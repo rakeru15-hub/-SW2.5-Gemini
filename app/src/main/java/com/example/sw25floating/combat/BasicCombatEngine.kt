@@ -928,13 +928,13 @@ class BasicCombatEngine(
 
     private fun parseMonsterDmgExpr(expr: String): Pair<Int, String> {
         val clean = expr.replace(" ", "")
-        val m = Regex("2d([+-]\d+)?", RegexOption.IGNORE_CASE).find(clean)
+        val m = Regex("2d([+-]\\d+)?", RegexOption.IGNORE_CASE).find(clean)
         val bonus = m?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
         return Pair(bonus, clean)
     }
 
     private fun calcWeaknessBonus(weakness: String, isMagic: Boolean): Int {
-        val m = Regex("\+(\d+)").find(weakness) ?: return 0
+        val m = Regex("\\+(\\d+)").find(weakness) ?: return 0
         val v = m.groupValues[1].toIntOrNull() ?: 0
         return when {
             !isMagic && weakness.contains("物理") -> v
@@ -959,25 +959,20 @@ class BasicCombatEngine(
         val sb = StringBuilder()
         sb.append("【第${round}ラウンド】 ${phase.label}  ")
         sb.append(if (useMonsterFixedValue) "[魔物:固定値]" else "[魔物:2d6]")
-        sb.append("
-")
+        sb.append("\n")
 
         for (area in listOf(BasicArea.ENEMY_BACK, BasicArea.FRONTLINE, BasicArea.ALLY_BACK)) {
             val tag = if (isMeleeArea(area)) "★" else "・"
-            sb.append("────────────────────
-")
-            sb.append("$tag ${areaDisplayName(area)}
-")
+            sb.append("────────────────────\n")
+            sb.append("$tag ${areaDisplayName(area)}\n")
             val inArea = units.filter { !it.excludedFromField && it.area == area }
             if (inArea.isEmpty()) {
-                sb.append("  （なし）
-")
+                sb.append("  （なし）\n")
             } else {
                 for (u in inArea) {
                     val mark = if (u.id == activeUnitId) "▶" else " "
                     val side = if (u.isAlly) "[味]" else "[敵]"
-                    sb.append("$mark $side ${u.name}  ${u.hpSummary()}${u.statusFlags()}
-")
+                    sb.append("$mark $side ${u.name}  ${u.hpSummary()}${u.statusFlags()}\n")
                 }
             }
         }

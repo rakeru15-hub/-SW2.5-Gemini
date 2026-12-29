@@ -414,8 +414,7 @@ class CombatActivity : AppCompatActivity() {
 
     private fun refreshUi() {
         tvBattlefield.text = engine.formatBattlefieldText()
-        tvCombatLog.text = engine.logs.joinToString("
-")
+        tvCombatLog.text = engine.logs.joinToString("\n")
         svCombatLog.post { svCombatLog.fullScroll(View.FOCUS_DOWN) }
         btnToggleFixed.text = if (engine.useMonsterFixedValue) "敵判定: 固定値" else "敵判定: 2d6"
 

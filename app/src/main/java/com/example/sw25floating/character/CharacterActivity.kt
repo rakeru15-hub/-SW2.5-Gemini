@@ -275,8 +275,7 @@ class CharacterActivity : AppCompatActivity() {
                     .setTitle("追加する戦闘特技")
                     .setItems(list.map { it.toString() }.toTypedArray()) { _, which ->
                         val cur = etCombatFeats.text.toString().trim()
-                        etCombatFeats.setText(if (cur.isEmpty()) list[which].name else "$cur
-${list[which].name}")
+                        etCombatFeats.setText(if (cur.isEmpty()) list[which].name else "$cur\n${list[which].name}")
                     }.show()
             }
             .setNegativeButton("キャンセル", null)
@@ -299,8 +298,7 @@ ${list[which].name}")
                     .setItems(list.map { it.toString() }.toTypedArray()) { _, which ->
                         val cur = etCrafts.text.toString().trim()
                         val entry = "[${list[which].artType}] ${list[which].name}"
-                        etCrafts.setText(if (cur.isEmpty()) entry else "$cur
-$entry")
+                        etCrafts.setText(if (cur.isEmpty()) entry else "$cur\n$entry")
                     }.show()
             }
             .setNegativeButton("キャンセル", null)
@@ -587,8 +585,7 @@ $entry")
         etArmorEva.setText(ar.evaMod.toString())
 
         etAccessoriesText.setText(
-            s.accessories.joinToString("
-") { "${it.slot}: ${it.name}" + if (it.note.isNotBlank()) " (${it.note})" else "" }
+            s.accessories.joinToString("\n") { "${it.slot}: ${it.name}" + if (it.note.isNotBlank()) " (${it.note})" else "" }
         )
         updateDerivedStats(s)
     }
@@ -701,16 +698,11 @@ $entry")
     private fun updateDerivedStats(s: CharacterSheet) {
         val w = s.weapons.first()
         tvDerivedStats.text =
-            "冒険者Lv: ${s.adventurerLevel()}  |  HP: ${s.maxHp()}  |  MP: ${s.maxMp()}
-" +
-                "生命抵抗: ${s.vitResist()}  |  精神抵抗: ${s.mndResist()}  |  魔物知識: ${s.monsterKnowledge()}  |  先制: ${s.initiative()}
-" +
-                "器用:${s.dex()}(B+${s.dexB()}) 敏捷:${s.agi()}(B+${s.agiB()}) 筋力:${s.str()}(B+${s.strB()})
-" +
-                "生命:${s.vit()}(B+${s.vitB()}) 知力:${s.intel()}(B+${s.intB()}) 精神:${s.mnd()}(B+${s.mndB()})
-" +
-                "移動力: 制限${s.limitMove()}m / 通常${s.moveSpeed()}m / 全力${s.dashMove()}m
-" +
+            "冒険者Lv: ${s.adventurerLevel()}  |  HP: ${s.maxHp()}  |  MP: ${s.maxMp()}\n" +
+                "生命抵抗: ${s.vitResist()}  |  精神抵抗: ${s.mndResist()}  |  魔物知識: ${s.monsterKnowledge()}  |  先制: ${s.initiative()}\n" +
+                "器用:${s.dex()}(B+${s.dexB()}) 敏捷:${s.agi()}(B+${s.agiB()}) 筋力:${s.str()}(B+${s.strB()})\n" +
+                "生命:${s.vit()}(B+${s.vitB()}) 知力:${s.intel()}(B+${s.intB()}) 精神:${s.mnd()}(B+${s.mndB()})\n" +
+                "移動力: 制限${s.limitMove()}m / 通常${s.moveSpeed()}m / 全力${s.dashMove()}m\n" +
                 "武器抽出 → k【${w.k}】 @【${w.critical}】 db【${s.calcWeaponDb(w)}】"
     }
 }

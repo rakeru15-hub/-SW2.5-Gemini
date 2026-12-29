@@ -26,14 +26,12 @@ data class CalculationResult(
     fun formatOutput(): String {
         val sb = StringBuilder()
         sb.append("k【").append(rating).append("】@【").append(criticalValue)
-            .append("】db【").append(damageBonus).append("】
-")
+            .append("】db【").append(damageBonus).append("】\n")
         for (step in steps) {
             sb.append(step.index).append("回目(")
                 .append(step.die1).append(",").append(step.die2).append(")")
             if (step.index == 1 && isFumble) sb.append(" 1ゾロ!")
-            sb.append("
-")
+            sb.append("\n")
         }
         if (isFumble) {
             sb.append("ダメージは0（1ゾロ自動失敗・経験点+50）")

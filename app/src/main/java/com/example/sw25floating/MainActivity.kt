@@ -310,8 +310,7 @@ class MainActivity : AppCompatActivity() {
             val tag = if (it.isMaster) "[標準]" else "[追加]"
             "$tag ${it.name} v${it.version} (${it.packId})"
         }
-        val msg = if (lines.isEmpty()) "パックなし" else lines.joinToString("
-")
+        val msg = if (lines.isEmpty()) "パックなし" else lines.joinToString("\n")
         AlertDialog.Builder(this)
             .setTitle("導入済みデータパック (${packs.size}件)")
             .setMessage(msg)

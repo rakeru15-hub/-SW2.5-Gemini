@@ -189,8 +189,7 @@ object YutoSheetConverter {
         if (combatFeatsText.isBlank()) {
             val extracted = listOf(1, 3, 5, 7, 9, 11, 13, 15, 16, 17)
                 .mapNotNull { lv -> obj.optString("combatFeatsLv$lv", "").takeIf { it.isNotBlank() } }
-            if (extracted.isNotEmpty()) combatFeatsText = extracted.joinToString("
-")
+            if (extracted.isNotEmpty()) combatFeatsText = extracted.joinToString("\n")
         }
 
         return CharacterSheet(
