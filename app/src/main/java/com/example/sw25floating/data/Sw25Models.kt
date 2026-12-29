@@ -169,7 +169,8 @@ data class MasterMagic(
     val rangeShape: String,
     val target: String,
     val resistance: String,
-    val summary: String
+    val summary: String,
+    val faith: String = ""
 ) {
     override fun toString(): String = "$name ($skillCategory Lv.$level)"
 }

@@ -591,36 +591,35 @@ object CharacterPickers {
     fun showPresetTransferDialog(
         context: Context,
         sheet: CharacterSheet,
-        weapon: WeaponEntry
+        weapon: WeaponEntry,
+        weaponIndex: Int = 0
     ) {
         val presets = PresetRepository.loadAll(context)
         val activeSlot = PresetRepository.getActiveSlot(context)
+        val effHit = sheet.calcWeaponHit(weapon)
         val effK = sheet.calcWeaponEffectiveK(weapon)
         val effC = sheet.calcWeaponEffectiveCrit(weapon)
         val effDb = sheet.calcWeaponDb(weapon)
 
         val labels = presets.mapIndexed { idx, p ->
             val mark = if (idx == activeSlot) "★選択中 " else ""
-            val curInfo = if (!p.isEmpty) "${p.name} (k${p.baseK} @${p.baseCritical} db${p.baseDb})" else "未登録"
+            val curInfo = if (!p.isEmpty) "${p.displayTitle()} (k${p.effectiveK()} @${p.effectiveCritical()} db${p.effectiveDb()})" else "未登録"
             "${mark}枠${idx + 1}: $curInfo"
         }.toTypedArray()
 
         AlertDialog.Builder(context)
-            .setTitle("転送先プリセット枠を選択 (k$effK @$effC db$effDb)")
+            .setTitle("連動登録する枠を選択 (命中+$effHit / k$effK @$effC db$effDb)")
             .setItems(labels) { _, which ->
-                val presetName = "${sheet.characterName.take(4)}:${weapon.name.ifBlank { "武器" }.take(6)}"
-                PresetRepository.saveSlot(
+                PresetRepository.assignWeaponToSlot(
                     context = context,
                     slot = which,
-                    name = presetName,
-                    baseK = effK,
-                    baseCritical = effC,
-                    baseDb = effDb
+                    sheet = sheet,
+                    weapon = weapon,
+                    weaponIndex = weaponIndex
                 )
-                PresetRepository.setActiveSlot(context, which)
                 Toast.makeText(
                     context,
-                    "プリセット枠${which + 1}に「$presetName」(k$effK @$effC db$effDb) を保存しました",
+                    "枠${which + 1}に「${weapon.name.ifBlank { "武器" }}」をキャラ連動で登録しました",
                     Toast.LENGTH_SHORT
                 ).show()
             }

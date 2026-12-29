@@ -28,6 +28,7 @@ import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.example.sw25floating.R
+import com.example.sw25floating.calc.PresetRepository
 import com.example.sw25floating.data.MasterAccessory
 import com.example.sw25floating.data.MasterArmor
 import com.example.sw25floating.data.MasterRace
@@ -394,6 +395,7 @@ class CharacterActivity : AppCompatActivity() {
                     if (!raw.isNullOrBlank()) {
                         val sheet = YutoSheetConverter.fromJsonString(raw)
                         characters = CharacterRepository.upsert(this, sheet)
+                        PresetRepository.onCharacterSaved(this, sheet)
                         applySheetToUi(sheet, markDirty = false)
                         refreshSavedCountUi()
                         Toast.makeText(this, "「${sheet.characterName}」を読み込み保存しました", Toast.LENGTH_SHORT).show()
@@ -1635,7 +1637,7 @@ class CharacterActivity : AppCompatActivity() {
                 ).apply { marginStart = dp(4) }
                 setOnClickListener {
                     val sheet = buildSheetFromUi()
-                    CharacterPickers.showPresetTransferDialog(this@CharacterActivity, sheet, wItem.toEntry())
+                    CharacterPickers.showPresetTransferDialog(this@CharacterActivity, sheet, wItem.toEntry(), weaponIndex = idx)
                 }
             })
 
@@ -3047,7 +3049,9 @@ class CharacterActivity : AppCompatActivity() {
                 .setTitle("削除確認")
                 .setMessage("「$targetName」を削除しますか？")
                 .setPositiveButton("削除") { _, _ ->
-                    characters = CharacterRepository.delete(this, currentId)
+                    val deletedId = currentId
+                    characters = CharacterRepository.delete(this, deletedId)
+                    PresetRepository.onCharacterDeleted(this, deletedId)
                     if (characters.isNotEmpty()) {
                         applySheetToUi(characters.first(), markDirty = false)
                     } else {
@@ -3290,6 +3294,7 @@ class CharacterActivity : AppCompatActivity() {
         val sheet = buildSheetFromUi()
         currentId = sheet.id
         characters = CharacterRepository.upsert(this, sheet)
+        PresetRepository.onCharacterSaved(this, sheet)
         setDirty(false)
         refreshSavedCountUi()
         recalculateAll()

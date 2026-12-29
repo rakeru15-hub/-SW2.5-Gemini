@@ -7,8 +7,12 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,6 +24,8 @@ import com.example.sw25floating.calc.FloatingCalcService
 import com.example.sw25floating.calc.PresetRepository
 import com.example.sw25floating.calc.RatingCalculator
 import com.example.sw25floating.character.CharacterActivity
+import com.example.sw25floating.character.CharacterRepository
+import com.example.sw25floating.character.CharacterSheet
 import com.example.sw25floating.combat.CombatActivity
 import com.example.sw25floating.data.DataPackImporter
 import com.example.sw25floating.data.StatModifier
@@ -41,6 +47,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvResult: TextView
     private lateinit var tvDetail: TextView
 
+    private lateinit var spLinkedCharacter: Spinner
+    private lateinit var btnSyncCharPresets: Button
     private lateinit var tvSelectedPreset: TextView
     private lateinit var presetButtons: List<Button>
     private lateinit var btnPresetSave: Button
@@ -48,8 +56,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnPresetRename: Button
     private lateinit var btnPresetDelete: Button
 
+    private var savedCharacters: List<CharacterSheet> = emptyList()
     private var presets: List<CalcPreset> = emptyList()
     private var activeSlot: Int = 0
+    private var isUpdatingCharSpinner: Boolean = false
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -93,6 +103,8 @@ class MainActivity : AppCompatActivity() {
         tvResult = findViewById(R.id.tv_result)
         tvDetail = findViewById(R.id.tv_detail)
 
+        spLinkedCharacter = findViewById(R.id.sp_linked_character)
+        btnSyncCharPresets = findViewById(R.id.btn_sync_char_presets)
         tvSelectedPreset = findViewById(R.id.tv_selected_preset)
         presetButtons = listOf(
             findViewById(R.id.btn_preset_0),
@@ -111,7 +123,43 @@ class MainActivity : AppCompatActivity() {
         etCrit.setText(db.getKv(PresetRepository.KEY_LAST_C, "10"))
         etDb.setText(db.getKv(PresetRepository.KEY_LAST_DB, "0"))
 
-        reloadPresets()
+        spLinkedCharacter.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                if (isUpdatingCharSpinner) return
+                val picked = savedCharacters.getOrNull(position) ?: return
+                if (picked.id != PresetRepository.getLinkedCharacterId(this@MainActivity)) {
+                    presets = PresetRepository.switchLinkedCharacter(this@MainActivity, picked.id)
+                    activeSlot = PresetRepository.getActiveSlot(this@MainActivity)
+                    applyPresetToTestInputs(presets.getOrNull(activeSlot))
+                    refreshPresetUi()
+                    Toast.makeText(
+                        this@MainActivity,
+                        "プリセット連動先を「${picked.characterName}」に切り替えました",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        btnSyncCharPresets.setOnClickListener {
+            val sheet = currentLinkedSheet()
+            if (sheet == null) {
+                Toast.makeText(this, "先にキャラクターを作成してください", Toast.LENGTH_SHORT).show()
+                startActivity(Intent(this, CharacterActivity::class.java))
+                return@setOnClickListener
+            }
+            presets = PresetRepository.syncAllSlotsFromCharacter(this, sheet, notify = true)
+            activeSlot = PresetRepository.getActiveSlot(this)
+            applyPresetToTestInputs(presets.getOrNull(activeSlot))
+            refreshPresetUi()
+            Toast.makeText(
+                this,
+                "「${sheet.characterName}」の装備・魔法をプリセットに一括同期しました",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
 
         presetButtons.forEachIndexed { index, button ->
             button.setOnClickListener {
@@ -119,17 +167,17 @@ class MainActivity : AppCompatActivity() {
                 PresetRepository.setActiveSlot(this, index)
                 val preset = presets[index]
                 if (!preset.isEmpty) {
-                    etRating.setText(preset.effectiveK().toString())
-                    etCrit.setText(preset.effectiveCritical().toString())
-                    etDb.setText(preset.effectiveDb().toString())
-                    saveInputs()
-                    Toast.makeText(this, "「${preset.displayTitle()}」を読込", Toast.LENGTH_SHORT).show()
+                    applyPresetToTestInputs(preset)
+                    PresetRepository.notifyPresetsChanged(this)
+                } else {
+                    // 空き枠をタップしたときも連動キャラがいれば直ちに装備割当ダイアログを案内可能
+                    PresetRepository.notifyPresetsChanged(this)
                 }
                 refreshPresetUi()
             }
         }
 
-        btnPresetSave.setOnClickListener { saveCurrentToActiveSlot() }
+        btnPresetSave.setOnClickListener { showAssignFromCharacterDialog() }
         btnPresetBuff.setOnClickListener { showPresetBuffDialog() }
         btnPresetRename.setOnClickListener { showRenameDialog(activeSlot) }
         btnPresetDelete.setOnClickListener {
@@ -139,8 +187,8 @@ class MainActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
             AlertDialog.Builder(this)
-                .setTitle("プリセット削除")
-                .setMessage("「${target.displayTitle()}」を初期化しますか？")
+                .setTitle("プリセット枠クリア")
+                .setMessage("枠${activeSlot + 1}「${target.displayTitle()}」をクリアしますか？")
                 .setPositiveButton("削除") { _, _ ->
                     presets = PresetRepository.deleteSlot(this, activeSlot)
                     refreshPresetUi()
@@ -181,18 +229,64 @@ class MainActivity : AppCompatActivity() {
             showDataPackDialog()
         }
         btnCalc.setOnClickListener { runCalculation() }
+
+        reloadCharactersAndPresets()
     }
 
     override fun onResume() {
         super.onResume()
         updatePermissionStatus()
-        reloadPresets()
+        reloadCharactersAndPresets()
     }
 
-    private fun reloadPresets() {
-        presets = PresetRepository.loadAll(this)
+    private fun currentLinkedSheet(): CharacterSheet? {
+        val linkedId = PresetRepository.getLinkedCharacterId(this)
+        return savedCharacters.firstOrNull { it.id == linkedId } ?: savedCharacters.firstOrNull()
+    }
+
+    private fun reloadCharactersAndPresets() {
+        savedCharacters = CharacterRepository.loadAll(this)
+        presets = PresetRepository.ensureCharacterLinked(this)
         activeSlot = PresetRepository.getActiveSlot(this)
+
+        isUpdatingCharSpinner = true
+        try {
+            if (savedCharacters.isEmpty()) {
+                spLinkedCharacter.adapter = ArrayAdapter(
+                    this,
+                    android.R.layout.simple_spinner_dropdown_item,
+                    listOf("（キャラクター未作成）")
+                )
+            } else {
+                val labels = savedCharacters.map { c ->
+                    "${c.characterName}（Lv.${c.adventurerLevel()} / ${c.race}）"
+                }
+                spLinkedCharacter.adapter = ArrayAdapter(
+                    this,
+                    android.R.layout.simple_spinner_dropdown_item,
+                    labels
+                )
+                val linkedId = PresetRepository.getLinkedCharacterId(this)
+                val idx = savedCharacters.indexOfFirst { it.id == linkedId }.takeIf { it >= 0 } ?: 0
+                spLinkedCharacter.setSelection(idx)
+            }
+        } finally {
+            isUpdatingCharSpinner = false
+        }
+
+        val current = presets.getOrNull(activeSlot)
+        if (current != null && !current.isEmpty) {
+            applyPresetToTestInputs(current)
+        }
         refreshPresetUi()
+    }
+
+    private fun applyPresetToTestInputs(preset: CalcPreset?) {
+        if (preset == null || preset.isEmpty) return
+        etRating.setText(preset.effectiveK().toString())
+        etCrit.setText(preset.effectiveCritical().toString())
+        etDb.setText(preset.effectiveDb().toString())
+        saveInputs()
     }
 
     private fun refreshPresetUi() {
@@ -213,28 +307,96 @@ class MainActivity : AppCompatActivity() {
             )
         }
         val current = presets.getOrNull(activeSlot)
+        val linkedChar = currentLinkedSheet()
         tvSelectedPreset.text = if (current == null || current.isEmpty) {
-            "選択中: 枠${activeSlot + 1}（未保存）"
+            val charHint = linkedChar?.let { "（連動PC: ${it.characterName} ／「装備割当」で登録）" } ?: "（未保存）"
+            "選択中: 枠${activeSlot + 1} $charHint"
         } else {
-            val buffs = current.modifiers.filter { it.enabled }.joinToString(",") { it.name }
+            val cStr = if (current.effectiveCritical() >= 13) "Cなし(13)" else "@${current.effectiveCritical()}"
+            val dbVal = current.effectiveDb()
+            val dbStr = if (dbVal >= 0) "db+$dbVal" else "db$dbVal"
+            val hitPart = if (current.isCharacterLinked()) {
+                "${current.hitLabel()}+${current.effectiveHit()} | "
+            } else {
+                ""
+            }
+            val buffs = current.modifiers.filter { it.enabled }.joinToString(",") { it.name.substringBefore(" ") }
             val buffText = if (buffs.isBlank()) "" else " [$buffs]"
-            "選択中: ${current.displayTitle()}  [k${current.effectiveK()} @${current.effectiveCritical()} db${current.effectiveDb()}]$buffText"
+            "選択中: ${current.displayTitle()}  [${hitPart}k${current.effectiveK()} $cStr $dbStr]$buffText"
         }
     }
 
-    private fun saveCurrentToActiveSlot() {
+    /**
+     * 連動キャラクターの武器・習得済み威力魔法から選択中の枠へ割り当てるダイアログ
+     */
+    private fun showAssignFromCharacterDialog() {
+        val sheet = currentLinkedSheet()
+        if (sheet == null) {
+            AlertDialog.Builder(this)
+                .setTitle("連動キャラクターが未作成です")
+                .setMessage("キャラクター作成画面でPCを作成・保存すると、装備武器や攻撃魔法がプリセットと自動連動します。テスト計算欄の数値を手動登録することもできます。")
+                .setPositiveButton("キャラ作成画面を開く") { _, _ ->
+                    startActivity(Intent(this, CharacterActivity::class.java))
+                }
+                .setNeutralButton("手動数値を登録") { _, _ ->
+                    saveManualTestValuesToActiveSlot()
+                }
+                .setNegativeButton("キャンセル", null)
+                .show()
+            return
+        }
+
+        val options = PresetRepository.buildAttackOptionsForCharacter(this, sheet)
+        if (options.isEmpty()) {
+            AlertDialog.Builder(this)
+                .setTitle("「${sheet.characterName}」の割当候補がありません")
+                .setMessage("キャラクターシートに武器または威力のある魔法が登録されていません。")
+                .setPositiveButton("キャラ編集を開く") { _, _ ->
+                    startActivity(Intent(this, CharacterActivity::class.java))
+                }
+                .setNeutralButton("手動数値を登録") { _, _ ->
+                    saveManualTestValuesToActiveSlot()
+                }
+                .setNegativeButton("キャンセル", null)
+                .show()
+            return
+        }
+
+        val labels = options.map { it.detailLabel }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("枠${activeSlot + 1}に「${sheet.characterName}」の装備・魔法を割当")
+            .setItems(labels) { _, which ->
+                val picked = options[which]
+                presets = PresetRepository.assignAttackOptionToSlot(this, activeSlot, sheet, picked)
+                applyPresetToTestInputs(presets.getOrNull(activeSlot))
+                refreshPresetUi()
+                Toast.makeText(
+                    this,
+                    "枠${activeSlot + 1}に「${picked.title}」を連動登録しました",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            .setNeutralButton("手動数値(下欄)で登録") { _, _ ->
+                saveManualTestValuesToActiveSlot()
+            }
+            .setNegativeButton("キャンセル", null)
+            .show()
+    }
+
+    private fun saveManualTestValuesToActiveSlot() {
         val k = etRating.text.toString().toIntOrNull()
         val c = etCrit.text.toString().toIntOrNull()
         val dbVal = etDb.text.toString().toIntOrNull()
         if (k == null || c == null || dbVal == null) {
-            Toast.makeText(this, "数値を正しく入力してください", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "テスト計算欄の数値を正しく入力してください", Toast.LENGTH_SHORT).show()
             return
         }
         val existing = presets[activeSlot]
+        val defaultTitle = if (existing.isEmpty) "手動(k$k)" else existing.displayTitle()
         presets = PresetRepository.saveSlot(
             context = this,
             slot = activeSlot,
-            name = existing.displayTitle(),
+            name = defaultTitle,
             baseK = k,
             baseCritical = c,
             baseDb = dbVal,
@@ -242,44 +404,61 @@ class MainActivity : AppCompatActivity() {
         )
         saveInputs()
         refreshPresetUi()
-        Toast.makeText(this, "枠${activeSlot + 1}に保存しました", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, "枠${activeSlot + 1}に手動数値(k$k @$c db$dbVal)を登録しました", Toast.LENGTH_SHORT).show()
     }
 
     private fun showPresetBuffDialog() {
         val current = presets[activeSlot]
-        val candidates = listOf(
+        if (current.isEmpty) {
+            Toast.makeText(this, "先に「装備割当」で武器または魔法を枠に割り当ててください", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val sheet = currentLinkedSheet()
+        val maxMagPower = sheet?.let { s ->
+            CharacterSheet.MAGIC_SKILL_KEYS
+                .filter { s.skillLevel(it) > 0 }
+                .maxOfOrNull { s.magicPower(it) } ?: 0
+        } ?: 0
+
+        val candidates = mutableListOf(
             StatModifier("全力攻撃Ⅰ (db+4)", "db", 4),
             StatModifier("全力攻撃Ⅱ (db+12)", "db", 12),
-            StatModifier("必殺攻撃 (C-1)", "crit", -1),
-            StatModifier("マッスルベアー (db+2)", "db", 2),
-            StatModifier("エンチャントウェポン (db+1)", "db", 1),
-            StatModifier("クリティカルレイ (C-1)", "crit", -1)
+            StatModifier("全力攻撃Ⅲ (db+20)", "db", 20),
+            StatModifier("必殺攻撃 (C-1)", "crit", -1)
         )
+        if (maxMagPower > 0) {
+            candidates.add(StatModifier("魔力撃 (db+$maxMagPower)", "db", maxMagPower))
+        }
+        candidates.addAll(
+            listOf(
+                StatModifier("マッスルベアー (db+2)", "db", 2),
+                StatModifier("エンチャント・ウェポン (db+1)", "db", 1),
+                StatModifier("バークメイル／鼓咆攻撃+2 (db+2)", "db", 2),
+                StatModifier("クリティカル・レイ (C-1)", "crit", -1)
+            )
+        )
+
         val checked = candidates.map { cand ->
-            current.modifiers.any { it.name == cand.name && it.enabled }
+            current.modifiers.any {
+                it.enabled && (it.name == cand.name || (cand.name.startsWith("魔力撃") && it.name.startsWith("魔力撃")))
+            }
         }.toBooleanArray()
 
         AlertDialog.Builder(this)
-            .setTitle("枠${activeSlot + 1}のバフ補正を選択")
+            .setTitle("枠${activeSlot + 1}「${current.displayTitle()}」のバフ補正")
             .setMultiChoiceItems(candidates.map { it.name }.toTypedArray(), checked) { _, which, isChecked ->
                 checked[which] = isChecked
             }
             .setPositiveButton("適用") { _, _ ->
                 val activeMods = candidates.filterIndexed { i, _ -> checked[i] }
-                presets = PresetRepository.saveSlot(
-                    context = this,
-                    slot = activeSlot,
-                    name = current.displayTitle(),
-                    baseK = current.baseK,
-                    baseCritical = current.baseCritical,
-                    baseDb = current.baseDb,
-                    modifiers = activeMods
-                )
-                val updated = presets[activeSlot]
-                etRating.setText(updated.effectiveK().toString())
-                etCrit.setText(updated.effectiveCritical().toString())
-                etDb.setText(updated.effectiveDb().toString())
-                saveInputs()
+                presets = PresetRepository.updateSlotModifiers(this, activeSlot, activeMods)
+                applyPresetToTestInputs(presets.getOrNull(activeSlot))
+                refreshPresetUi()
+            }
+            .setNeutralButton("すべて解除") { _, _ ->
+                presets = PresetRepository.updateSlotModifiers(this, activeSlot, emptyList())
+                applyPresetToTestInputs(presets.getOrNull(activeSlot))
                 refreshPresetUi()
             }
             .setNegativeButton("キャンセル", null)
@@ -290,7 +469,7 @@ class MainActivity : AppCompatActivity() {
         val current = presets[slot]
         val input = EditText(this).apply {
             setText(if (current.isEmpty) "" else current.name)
-            hint = "例: ロングソード / ファイアボール"
+            hint = "空欄で自動名に戻す（例: ロングソード）"
             setSingleLine()
         }
         AlertDialog.Builder(this)
@@ -375,7 +554,19 @@ class MainActivity : AppCompatActivity() {
             saveInputs()
             val result = calculator.calculate(k, c, dbVal)
             tvResult.text = result.formatOutput()
-            tvDetail.text = "内訳: ${result.formatDetailLine()}"
+
+            val activePreset = presets.getOrNull(activeSlot)
+            val hitPrefix = if (activePreset != null &&
+                activePreset.isCharacterLinked() &&
+                activePreset.effectiveK() == k &&
+                activePreset.effectiveCritical() == c &&
+                activePreset.effectiveDb() == dbVal
+            ) {
+                "【${activePreset.displayTitle()} / ${activePreset.hitLabel()}基準:+${activePreset.effectiveHit()}】 "
+            } else {
+                ""
+            }
+            tvDetail.text = "${hitPrefix}内訳: ${result.formatDetailLine()}"
         } catch (e: IllegalArgumentException) {
             tvResult.text = e.message ?: "入力値エラー"
             tvDetail.text = ""

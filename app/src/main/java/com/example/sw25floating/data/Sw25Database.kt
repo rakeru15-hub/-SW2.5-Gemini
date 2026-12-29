@@ -290,7 +290,8 @@ class Sw25Database private constructor(private val appContext: Context) {
         val powerClause = if (onlyWithPower) "AND power_k IS NOT NULL" else ""
         val sql = """
             SELECT id, name, skill_category, level, mp_cost, power_k, crit_c,
-                   COALESCE(range_shape, ''), COALESCE(target, ''), COALESCE(resistance, ''), COALESCE(summary, '')
+                   COALESCE(range_shape, ''), COALESCE(target, ''), COALESCE(resistance, ''),
+                   COALESCE(summary, ''), COALESCE(faith, '')
             FROM magics
             WHERE (name LIKE ? OR skill_category LIKE ?) $powerClause
             ORDER BY skill_category, level, name
@@ -310,7 +311,8 @@ class Sw25Database private constructor(private val appContext: Context) {
                         rangeShape = c.getString(7),
                         target = c.getString(8),
                         resistance = c.getString(9),
-                        summary = c.getString(10)
+                        summary = c.getString(10),
+                        faith = c.getString(11)
                     )
                 )
             }

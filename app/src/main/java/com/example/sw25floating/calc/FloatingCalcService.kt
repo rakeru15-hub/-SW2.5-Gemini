@@ -6,9 +6,13 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.os.Build
 import android.os.IBinder
 import android.view.Gravity
@@ -21,8 +25,10 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.example.sw25floating.MainActivity
 import com.example.sw25floating.R
+import com.example.sw25floating.character.CharacterRepository
 import com.example.sw25floating.data.Sw25Database
 import kotlin.math.abs
 
@@ -42,12 +48,22 @@ class FloatingCalcService : Service() {
     private lateinit var expandedContainer: LinearLayout
     private lateinit var minimizedBubble: TextView
     private lateinit var dragHandle: View
+    private lateinit var tvTitle: TextView
+    private lateinit var btnSwitchChar: TextView
     private lateinit var etRating: EditText
     private lateinit var etCrit: EditText
     private lateinit var etDb: EditText
     private lateinit var tvResult: TextView
     private lateinit var tvDetail: TextView
     private lateinit var presetChips: List<TextView>
+
+    private val presetSyncReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (::floatingView.isInitialized) {
+                refreshPresetChips(applyActiveSlotValues = true)
+            }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -59,6 +75,13 @@ class FloatingCalcService : Service() {
         createNotificationChannel()
         startForegroundCompat()
         setupFloatingWindow()
+
+        ContextCompat.registerReceiver(
+            this,
+            presetSyncReceiver,
+            IntentFilter(PresetRepository.ACTION_PRESETS_CHANGED),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -66,11 +89,15 @@ class FloatingCalcService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        refreshPresetChips()
+        refreshPresetChips(applyActiveSlotValues = true)
         return START_STICKY
     }
 
     override fun onDestroy() {
+        try {
+            unregisterReceiver(presetSyncReceiver)
+        } catch (_: Exception) {
+        }
         super.onDestroy()
         if (::floatingView.isInitialized && floatingView.isAttachedToWindow) {
             windowManager.removeView(floatingView)
@@ -130,6 +157,8 @@ class FloatingCalcService : Service() {
         expandedContainer = floatingView.findViewById(R.id.expanded_container)
         minimizedBubble = floatingView.findViewById(R.id.minimized_bubble)
         dragHandle = floatingView.findViewById(R.id.drag_handle)
+        tvTitle = floatingView.findViewById(R.id.float_tv_title)
+        btnSwitchChar = floatingView.findViewById(R.id.float_btn_switch_char)
         etRating = floatingView.findViewById(R.id.float_et_rating)
         etCrit = floatingView.findViewById(R.id.float_et_crit)
         etDb = floatingView.findViewById(R.id.float_et_db)
@@ -149,7 +178,21 @@ class FloatingCalcService : Service() {
         etCrit.setText(db.getKv(PresetRepository.KEY_LAST_C, "10"))
         etDb.setText(db.getKv(PresetRepository.KEY_LAST_DB, "0"))
 
-        refreshPresetChips()
+        btnSwitchChar.setOnClickListener {
+            val chars = CharacterRepository.loadAll(this)
+            if (chars.size >= 2) {
+                val curId = PresetRepository.getLinkedCharacterId(this)
+                val curIdx = chars.indexOfFirst { it.id == curId }
+                val next = chars[(curIdx + 1) % chars.size]
+                PresetRepository.switchLinkedCharacter(this, next.id)
+                refreshPresetChips(applyActiveSlotValues = true)
+            } else if (chars.size == 1) {
+                PresetRepository.syncAllSlotsFromCharacter(this, chars.first(), notify = false)
+                refreshPresetChips(applyActiveSlotValues = true)
+            }
+        }
+
+        refreshPresetChips(applyActiveSlotValues = true)
 
         floatingView.findViewById<TextView>(R.id.btn_minimize).setOnClickListener {
             expandedContainer.visibility = View.GONE
@@ -172,26 +215,59 @@ class FloatingCalcService : Service() {
             expandedContainer.visibility = View.VISIBLE
             layoutParams.flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
             windowManager.updateViewLayout(floatingView, layoutParams)
-            refreshPresetChips()
+            refreshPresetChips(applyActiveSlotValues = false)
         }
 
         windowManager.addView(floatingView, layoutParams)
     }
 
-    private fun refreshPresetChips() {
-        val presets = PresetRepository.loadAll(this)
+    private fun refreshPresetChips(applyActiveSlotValues: Boolean) {
+        val presets = PresetRepository.ensureCharacterLinked(this)
+        val activeSlot = PresetRepository.getActiveSlot(this)
+        val chars = CharacterRepository.loadAll(this)
+        val linkedChar = PresetRepository.getLinkedCharacter(this)
+
+        tvTitle.text = if (linkedChar != null) {
+            "⠿ ${linkedChar.characterName} (Lv.${linkedChar.adventurerLevel()})"
+        } else {
+            "⠿ SW2.5 威力"
+        }
+        btnSwitchChar.visibility = if (chars.isNotEmpty()) View.VISIBLE else View.GONE
+        btnSwitchChar.text = if (chars.size >= 2) "PC切替" else "同期"
+
+        val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
+        val colorBlue = ContextCompat.getColor(this, R.color.accent_blue)
+
         presets.forEachIndexed { idx, p ->
             val chip = presetChips[idx]
             chip.text = p.displayTitle()
-            chip.alpha = if (p.isEmpty) 0.55f else 1.0f
+            val isSelected = idx == activeSlot && !p.isEmpty
+            chip.alpha = when {
+                isSelected -> 1.0f
+                !p.isEmpty -> 0.85f
+                else -> 0.45f
+            }
+            chip.setTextColor(if (isSelected) colorBlue else colorPrimary)
+            chip.setTypeface(null, if (isSelected) Typeface.BOLD else Typeface.NORMAL)
+
             chip.setOnClickListener {
                 if (!p.isEmpty) {
+                    PresetRepository.setActiveSlot(this, idx)
                     etRating.setText(p.effectiveK().toString())
                     etCrit.setText(p.effectiveCritical().toString())
                     etDb.setText(p.effectiveDb().toString())
-                    PresetRepository.setActiveSlot(this, idx)
+                    refreshPresetChips(applyActiveSlotValues = false)
                     calculateAndShow()
                 }
+            }
+        }
+
+        if (applyActiveSlotValues) {
+            val active = presets.getOrNull(activeSlot)
+            if (active != null && !active.isEmpty) {
+                etRating.setText(active.effectiveK().toString())
+                etCrit.setText(active.effectiveCritical().toString())
+                etDb.setText(active.effectiveDb().toString())
             }
         }
     }
@@ -212,7 +288,19 @@ class FloatingCalcService : Service() {
             sw25Db.setKv(PresetRepository.KEY_LAST_DB, dbVal.toString())
             val res = calculator.calculate(k, c, dbVal)
             tvResult.text = res.formatOutput()
-            tvDetail.text = res.formatDetailLine()
+
+            val activePreset = PresetRepository.loadAll(this).getOrNull(PresetRepository.getActiveSlot(this))
+            val hitPrefix = if (activePreset != null &&
+                activePreset.isCharacterLinked() &&
+                activePreset.effectiveK() == k &&
+                activePreset.effectiveCritical() == c &&
+                activePreset.effectiveDb() == dbVal
+            ) {
+                "[${activePreset.displayTitle()} ${activePreset.hitLabel()}+${activePreset.effectiveHit()}] "
+            } else {
+                ""
+            }
+            tvDetail.text = "$hitPrefix${res.formatDetailLine()}"
         } catch (e: IllegalArgumentException) {
             tvResult.text = e.message ?: "入力エラー"
             tvDetail.text = ""
