@@ -1356,6 +1356,57 @@
                         android:textSize="11.5sp"
                         android:textStyle="bold" />
 
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <CheckBox
+                            android:id="@+id/cb_phys_fang"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="6dp"
+                            android:minWidth="0dp"
+                            android:minHeight="28dp"
+                            android:text="特徴:牙"
+                            android:textColor="@color/text_primary"
+                            android:textSize="10.5sp" />
+
+                        <CheckBox
+                            android:id="@+id/cb_phys_tail"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="6dp"
+                            android:minWidth="0dp"
+                            android:minHeight="28dp"
+                            android:text="特徴:尻尾"
+                            android:textColor="@color/text_primary"
+                            android:textSize="10.5sp" />
+
+                        <CheckBox
+                            android:id="@+id/cb_fencer_round_up"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:minWidth="0dp"
+                            android:minHeight="28dp"
+                            android:text="フェンサー必筋:切上げ(公式)"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="10.5sp" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tv_equip_rule_audit"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:background="@drawable/bg_stat_cell"
+                        android:padding="6dp"
+                        android:text="✓ 装備ルール適合"
+                        android:textColor="@color/accent_green"
+                        android:textSize="10.5sp" />
+
                     <Button
                         android:id="@+id/btn_open_shop_equip"
                         android:layout_width="match_parent"

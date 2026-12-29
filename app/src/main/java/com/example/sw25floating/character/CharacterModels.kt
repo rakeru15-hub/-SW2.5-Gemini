@@ -656,7 +656,57 @@ object Sw25Calc {
                             if (!ok) return "${names.joinToString("/")}Lv${reqLv}"
                         }
                     }
+                    "feat" -> {
+                        val reqVal = obj.optString("value", "").trim()
+                        val allFeats = sheet.allFeatNamesCombined()
+                        when {
+                            reqVal.contains("武器習熟A") -> {
+                                if (Sw25EquipRules.extractMasteredCategories(allFeats, "武器", "A").isEmpty()) {
+                                    return "同カテゴリの《武器習熟A/**》"
+                                }
+                            }
+                            reqVal.contains("武器習熟S") -> {
+                                if (Sw25EquipRules.extractMasteredCategories(allFeats, "武器", "S").isEmpty()) {
+                                    return "任意の《武器習熟S/**》"
+                                }
+                            }
+                            reqVal.contains("防具習熟A") -> {
+                                if (Sw25EquipRules.extractMasteredCategories(allFeats, "防具", "A").isEmpty()) {
+                                    return "同カテゴリの《防具習熟A/**》"
+                                }
+                            }
+                            reqVal.contains("防具習熟S") -> {
+                                if (Sw25EquipRules.extractMasteredCategories(allFeats, "防具", "S").isEmpty()) {
+                                    return "任意の《防具習熟S/**》"
+                                }
+                            }
+                            reqVal.contains("魔法拡大/**") -> {
+                                if (!allFeats.contains("魔法拡大/") && !allFeats.contains("魔法拡大／")) {
+                                    return "任意の《魔法拡大/**》"
+                                }
+                            }
+                            reqVal.isNotEmpty() -> {
+                                val coreName = reqVal
+                                    .removePrefix("《").removeSuffix("》")
+                                    .removeSuffix("Ⅰ").removeSuffix("Ⅱ").removeSuffix("Ⅲ")
+                                    .trim()
+                                if (coreName.isNotEmpty() && !allFeats.contains(coreName)) {
+                                    return reqVal
+                                }
+                            }
+                        }
+                    }
                     "replacement" -> {
+                        val fromFeat = obj.optString("from", "").trim()
+                        if (fromFeat.isNotEmpty()) {
+                            val baseCore = fromFeat.removePrefix("《").removeSuffix("》").trim()
+                            val allFeats = sheet.allFeatNamesCombined()
+                            // 置き換え型特技は下位特技（例:《全力攻撃Ⅰ》）を既に習得しているか確認
+                            val stem = baseCore.removeSuffix("Ⅰ").removeSuffix("Ⅱ")
+                            if (stem.isNotEmpty() && !allFeats.contains(stem)) {
+                                return "$fromFeat の習得"
+                            }
+                        }
                         val cond = obj.optString("condition", "")
                         val reqLv = cond.filter { it.isDigit() }.toIntOrNull() ?: 0
                         if (reqLv > 0) {
@@ -766,7 +816,10 @@ data class CharacterSheet(
     val dishonorOffset: Int = 0,
     val ownedInventory: List<OwnedItemEntry> = emptyList(),
     val inventoryInitialized: Boolean = true,
-    val currentRegionId: String = "region_adventurer_city"
+    val currentRegionId: String = "region_adventurer_city",
+    val hasPhysicalFang: Boolean = false,
+    val hasPhysicalTail: Boolean = false,
+    val fencerRoundUp: Boolean = false
 ) {
     /**
      * 武器・防具・装飾品・所持品・影響表の備考欄から `@` 常時補正を集計
@@ -788,7 +841,14 @@ data class CharacterSheet(
     fun intBaseOnly(): Int = sttBaseSpi + sttBaseE + sttGrowE
     fun mndBaseOnly(): Int = sttBaseSpi + sttBaseF + sttGrowF
 
-    fun dex(): Int = dexBaseOnly() + sttAddA + globalAtMods().totalDexMod
+    fun hasSuitArmorPenalty(): Boolean {
+        val checked = armorCombos.firstOrNull()?.checkedIndices?.toSet() ?: armors.indices.toSet()
+        return armors.withIndex().any { (idx, a) ->
+            idx in checked && a.name == "スーツアーマー" && !a.note.contains("@器用")
+        }
+    }
+
+    fun dex(): Int = (dexBaseOnly() + sttAddA + globalAtMods().totalDexMod - (if (hasSuitArmorPenalty()) 6 else 0)).coerceAtLeast(0)
     fun agi(): Int = agiBaseOnly() + sttAddB + globalAtMods().totalAgiMod
     fun str(): Int = strBaseOnly() + sttAddC + globalAtMods().totalStrMod
     fun vit(): Int = vitBaseOnly() + sttAddD + globalAtMods().totalVitMod
@@ -885,20 +945,24 @@ data class CharacterSheet(
 
     fun weaponMasteryDbBonus(weaponCategory: String): Int {
         if (weaponCategory.isBlank()) return 0
-        val all = allFeatNamesCombined()
+        val feats = allFeatNamesCombined()
+        val aSet = Sw25EquipRules.extractMasteredCategories(feats, "武器", "A")
+        val sSet = Sw25EquipRules.extractMasteredCategories(feats, "武器", "S")
         var b = 0
-        if (all.contains("武器習熟A/$weaponCategory") || all.contains("武器習熟Ａ/$weaponCategory")) b += 1
-        if (all.contains("武器習熟S/$weaponCategory") || all.contains("武器習熟Ｓ/$weaponCategory")) b += 2
+        if (weaponCategory in aSet) b += 1
+        if (weaponCategory in sSet) b += 2
         return b
     }
 
     fun armorMasteryDefBonus(categories: Collection<String>): Int {
-        val all = allFeatNamesCombined()
+        val feats = allFeatNamesCombined()
+        val aSet = Sw25EquipRules.extractMasteredCategories(feats, "防具", "A")
+        val sSet = Sw25EquipRules.extractMasteredCategories(feats, "防具", "S")
         var b = 0
         for (cat in categories.toSet()) {
             if (cat.isBlank()) continue
-            if (all.contains("防具習熟A/$cat") || all.contains("防具習熟Ａ/$cat")) b += 1
-            if (all.contains("防具習熟S/$cat") || all.contains("防具習熟Ｓ/$cat")) b += 2
+            if (cat in aSet) b += 1
+            if (cat in sSet) b += 2
         }
         return b
     }
@@ -984,14 +1048,27 @@ data class CharacterSheet(
         val rowHash = NoteModifierParser.parseRowHash(weapon.note)
         val effDex = rowHash.resolveStat("dex", dex()) + (if (weapon.isDedicated) 2 else 0)
         val effDexB = effDex / 6
-        val lv = skillLevel(weapon.skillKey)
-        return (if (lv > 0) lv + effDexB else 0) + weapon.hitMod + at.hitMod + rowHash.hitDelta
+        val isGun = weapon.category == "ガン" || weapon.category.equals("Gun", ignoreCase = true)
+        val lv = if (isGun) {
+            if (skillLevel("lvSho") > 0 && skillLevel("lvMag") > 0) skillLevel("lvSho") else 0
+        } else {
+            skillLevel(weapon.skillKey)
+        }
+        val stableFeetBonus = if (Sw25EquipRules.isThrowWeapon(weapon.name, weapon.note) &&
+            accessories.any { it.name == "ステイブルフィート" && !it.note.contains("@命中") }
+        ) 1 else 0
+        return (if (lv > 0) lv + effDexB else 0) + weapon.hitMod + stableFeetBonus + at.hitMod + rowHash.hitDelta
     }
 
     fun calcWeaponEffectiveReqStrLimit(weapon: WeaponEntry): Int {
         val at = globalAtMods()
         val rowHash = NoteModifierParser.parseRowHash(weapon.note)
-        return rowHash.resolveStat("str", str()) + at.weaponReqStrLimitMod
+        val effStr = rowHash.resolveStat("str", str()) + at.weaponReqStrLimitMod
+        return if (weapon.skillKey == "lvFen") {
+            Sw25EquipRules.fencerReqStrLimit(this, effStr)
+        } else {
+            effStr
+        }
     }
 
     fun calcWeaponEffectiveK(weapon: WeaponEntry): Int =
@@ -999,31 +1076,48 @@ data class CharacterSheet(
 
     fun calcWeaponEffectiveCrit(weapon: WeaponEntry): Int {
         val rowHash = NoteModifierParser.parseRowHash(weapon.note)
-        val fencerBonus = if (weapon.skillKey == "lvFen") -1 else 0
+        val isGun = weapon.category == "ガン" || weapon.category.equals("Gun", ignoreCase = true)
+        val fencerEligible = !isGun &&
+            weapon.skillKey == "lvFen" &&
+            skillLevel("lvFen") > 0 &&
+            weapon.reqStr <= calcWeaponEffectiveReqStrLimit(weapon)
+        val fencerBonus = if (fencerEligible) -1 else 0
         return (weapon.critical + fencerBonus + rowHash.critDelta).coerceAtLeast(3)
     }
 
     /**
      * 武器ごとの追加ダメージ算出（`BasicCombatEngine` 互換シグネチャ維持）
+     * - 〈ガン〉: 魔動機術の魔力（マギテックLv + 知力B） + 追加D + 《武器習熟/ガン》
+     * - 〈クロスボウ〉: シューターLv + 追加D + 《武器習熟/クロスボウ》（筋力ボーナスを加えない！）
+     * - その他: 使用技能Lv + 筋力B + 追加D + 《武器習熟》
      */
     fun calcWeaponDb(weapon: WeaponEntry): Int {
         val at = globalAtMods()
         val rowHash = NoteModifierParser.parseRowHash(weapon.note)
         val masteryBonus = weaponMasteryDbBonus(weapon.category)
-        val isGun = weapon.category.contains("ガン") || weapon.category.equals("Gun", ignoreCase = true)
-        return if (isGun) {
-            val magLv = skillLevel("lvMag")
-            val effIntB = rowHash.resolveStat("int", intel()) / 6
-            (if (magLv > 0) magLv + effIntB + raceMagicPowerBonus() + at.magicPowerMod else 0) +
-                weapon.extraDb + masteryBonus + at.dbMod + rowHash.dbDelta
-        } else {
-            val effStrB = rowHash.resolveStat("str", str()) / 6
-            skillLevel(weapon.skillKey) + effStrB + weapon.extraDb + masteryBonus + at.dbMod + rowHash.dbDelta
+        val isGun = weapon.category == "ガン" || weapon.category.equals("Gun", ignoreCase = true)
+        val isCrossbow = weapon.category == "クロスボウ" || weapon.category.equals("Crossbow", ignoreCase = true)
+        return when {
+            isGun -> {
+                val magLv = skillLevel("lvMag")
+                val effIntB = rowHash.resolveStat("int", intel()) / 6
+                (if (magLv > 0) magLv + effIntB + raceMagicPowerBonus() + at.magicPowerMod else 0) +
+                    weapon.extraDb + masteryBonus + at.dbMod + rowHash.dbDelta
+            }
+            isCrossbow -> {
+                val shoLv = skillLevel(if (weapon.skillKey == "lvSho") "lvSho" else weapon.skillKey)
+                shoLv + weapon.extraDb + masteryBonus + at.dbMod + rowHash.dbDelta
+            }
+            else -> {
+                val effStrB = rowHash.resolveStat("str", str()) / 6
+                val skLv = skillLevel(weapon.skillKey)
+                (if (skLv > 0) skLv + effStrB else 0) + weapon.extraDb + masteryBonus + at.dbMod + rowHash.dbDelta
+            }
         }
     }
 
     /**
-     * 防具チェック合算行の（回避力, 防護点）算出
+     * 防具チェック合算行の（回避力, 防護点）算出（フェンサー必筋半分・グラップラー/バトルダンサー防具制限・マナコート等に対応）
      */
     fun calcArmorComboEvaAndDef(combo: ArmorComboEntry): Pair<Int, Int> {
         val at = globalAtMods()
@@ -1034,26 +1128,52 @@ data class CharacterSheet(
         val anyDedicated = selectedArmors.any { it.isDedicated }
         val effAgi = rowHash.resolveStat("agi", agi()) + (if (anyDedicated) 2 else 0)
         val effAgiB = effAgi / 6
+        val effStr = rowHash.resolveStat("str", str())
+        val fenLimit = Sw25EquipRules.fencerReqStrLimit(this, effStr)
 
+        val canUseGrapOrBat = selectedArmors.none { it.category == "盾" } &&
+            selectedArmors.all {
+                it.name.isBlank() || Sw25EquipRules.isGrapplerCompatibleArmor(it.name, it.category, it.note)
+            }
+        val canUseFencer = selectedArmors.all { it.name.isBlank() || it.reqStr <= fenLimit }
+        val canUseGeneral = selectedArmors.all { it.name.isBlank() || it.reqStr <= effStr }
         val hasShooterArt = allFeatNamesCombined().contains("射手の体術")
+
         val evaSkillLv = when (combo.skillKey) {
             "none" -> 0
             "auto" -> {
-                val keys = mutableListOf("lvFig", "lvGra", "lvBat", "lvFen")
-                if (hasShooterArt) keys.add("lvSho")
-                keys.maxOfOrNull { skillLevel(it) } ?: 0
+                val validLevels = mutableListOf<Int>()
+                if (canUseGeneral) validLevels.add(skillLevel("lvFig"))
+                if (canUseGrapOrBat && canUseGeneral) {
+                    validLevels.add(skillLevel("lvGra"))
+                    validLevels.add(skillLevel("lvBat"))
+                }
+                if (canUseFencer) validLevels.add(skillLevel("lvFen"))
+                if (hasShooterArt && canUseGeneral) validLevels.add(skillLevel("lvSho"))
+                validLevels.maxOrNull() ?: 0
             }
-            "lvSho" -> if (hasShooterArt) skillLevel("lvSho") else 0
-            else -> skillLevel(combo.skillKey)
+            "lvGra", "lvBat" -> if (canUseGrapOrBat && canUseGeneral) skillLevel(combo.skillKey) else 0
+            "lvFen" -> if (canUseFencer) skillLevel("lvFen") else 0
+            "lvSho" -> if (hasShooterArt && canUseGeneral) skillLevel("lvSho") else 0
+            else -> if (canUseGeneral) skillLevel(combo.skillKey) else 0
         }
 
         val evaBase = if (evaSkillLv > 0) evaSkillLv + effAgiB else 0
         val armorEvaSum = selectedArmors.sumOf { it.evaMod }
         val totalEva = evaBase + armorEvaSum + passiveFeatEvasionBonus() + at.evaMod + rowHash.evaDelta
 
-        val armorDefSum = selectedArmors.sumOf { it.defPoint }
-        val masteryDef = armorMasteryDefBonus(selectedArmors.map { it.category })
-        val totalDef = armorDefSum + raceDefBonus() + masteryDef + at.defMod + rowHash.defDelta
+        val armorDefSum = selectedArmors.sumOf { a ->
+            when (a.name) {
+                "マナコート" -> if (a.defPoint == 0) intB().coerceIn(0, 6) else a.defPoint
+                "マナコートプラス" -> if (a.defPoint == 0) intB().coerceIn(0, 8) else a.defPoint
+                else -> a.defPoint
+            }
+        }
+        val corsetBonus = if (skillLevel("lvBat") >= 3 &&
+            accessories.any { it.name == "レースアップコルセット" && !it.note.contains("@防護") }
+        ) 1 else 0
+        val masteryDef = armorMasteryDefBonus(selectedArmors.filter { it.name.isNotBlank() }.map { it.category })
+        val totalDef = armorDefSum + corsetBonus + raceDefBonus() + masteryDef + at.defMod + rowHash.defDelta
         return totalEva to totalDef
     }
 

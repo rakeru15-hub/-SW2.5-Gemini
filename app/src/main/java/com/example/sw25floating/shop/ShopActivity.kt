@@ -31,9 +31,13 @@ import com.example.sw25floating.character.ArmorEntry
 import com.example.sw25floating.character.CharacterRepository
 import com.example.sw25floating.character.CharacterSheet
 import com.example.sw25floating.character.OwnedItemEntry
+import com.example.sw25floating.character.Sw25EquipRules
 import com.example.sw25floating.character.WeaponEntry
 import com.example.sw25floating.data.DataPackImporter
+import com.example.sw25floating.data.MasterAccessory
+import com.example.sw25floating.data.MasterArmor
 import com.example.sw25floating.data.MasterShopItem
+import com.example.sw25floating.data.MasterWeapon
 import com.example.sw25floating.data.Sw25Database
 import com.example.sw25floating.data.Sw25EquipSort
 import com.example.sw25floating.data.WorldFacility
@@ -74,6 +78,9 @@ class ShopActivity : AppCompatActivity() {
     private var regionShops: List<WorldFacility> = emptyList()
     private var allRegionFacilities: List<WorldFacility> = emptyList()
     private var allCatalogItems: List<MasterShopItem> = emptyList()
+    private var cachedWeapons: List<MasterWeapon> = emptyList()
+    private var cachedArmors: List<MasterArmor> = emptyList()
+    private var cachedAccessories: List<MasterAccessory> = emptyList()
 
     private var isSellMode: Boolean = false
     private var isBindingSpinners: Boolean = false
@@ -248,6 +255,9 @@ class ShopActivity : AppCompatActivity() {
 
     private fun reloadCatalogAndRegions() {
         allCatalogItems = db.loadShopCatalogItems()
+        cachedWeapons = db.searchWeapons(limit = 600)
+        cachedArmors = db.searchArmors(limit = 300)
+        cachedAccessories = db.loadAccessories()
         regions = db.loadWorldRegions().filter { it.unlocked }
         if (regions.isEmpty()) return
 
@@ -506,6 +516,63 @@ class ShopActivity : AppCompatActivity() {
         else -> sheet.accessories.count { it.name == entry.name }
     }
 
+    private data class ShopEquipEvaluation(
+        val isEquippableKind: Boolean,
+        val canEquipNow: Boolean,
+        val badgeNote: String? = null,
+        val isHardBlock: Boolean = false
+    )
+
+    private fun evaluateShopItemEquipStatus(sheet: CharacterSheet, item: MasterShopItem): ShopEquipEvaluation {
+        return when (item.kind) {
+            "weapon" -> {
+                val modes = cachedWeapons.filter { it.id == item.id || it.name == item.name }
+                if (modes.isEmpty()) return ShopEquipEvaluation(true, true)
+                val evals = modes.map { Sw25EquipRules.evaluateWeaponEligibility(sheet, it) }
+                val ok = evals.firstOrNull { it.canEquip }
+                if (ok != null) {
+                    val skName = if (modes.first().displayCategory == "ガン") "シューター+マギテック"
+                    else (CharacterSheet.SKILL_DEF_MAP[ok.recommendedSkillKey]?.name ?: "")
+                    ShopEquipEvaluation(true, true, badgeNote = if (skName.isNotEmpty()) "装備可($skName)" else null)
+                } else {
+                    ShopEquipEvaluation(true, false, badgeNote = "⛔ ${evals.first().reason}", isHardBlock = true)
+                }
+            }
+            "armor", "shield" -> {
+                val ma = cachedArmors.firstOrNull { it.id == item.id || it.name == item.name }
+                    ?: return ShopEquipEvaluation(true, true)
+                val reason = Sw25EquipRules.checkArmorEligibility(sheet, ma)
+                if (reason != null) {
+                    ShopEquipEvaluation(true, false, badgeNote = "⛔ $reason", isHardBlock = true)
+                } else {
+                    val tmp = ArmorEntry(name = ma.name, category = ma.displayCategory, reqStr = ma.reqStr, evaMod = ma.eva, defPoint = ma.def)
+                    val magWarn = Sw25EquipRules.calcArmorMagicPenaltyNote(sheet, listOf(tmp))
+                    ShopEquipEvaluation(true, true, badgeNote = magWarn?.let { "⚠ $it" }, isHardBlock = false)
+                }
+            }
+            else -> {
+                val ma = cachedAccessories.firstOrNull { it.id == item.id || it.name == item.name }
+                    ?: return ShopEquipEvaluation(false, false)
+                var firstErr: String? = null
+                val anyValidSlot = CharacterSheet.ACCESSORY_SLOTS.any { slot ->
+                    val err = Sw25EquipRules.checkAccessoryEligibility(sheet, ma, slot, currentAccessoryIndex = -1, allowAnyInOther = false)
+                    if (err == null) true else {
+                        if (firstErr == null && !err.startsWith("部位［")) firstErr = err
+                        false
+                    }
+                }
+                if (anyValidSlot) {
+                    val extraNote = if (ma.name == "レースアップコルセット" && sheet.skillLevel("lvBat") < 3) {
+                        "⚠ 防護点+1は要バトルダンサーLv3"
+                    } else null
+                    ShopEquipEvaluation(true, true, badgeNote = extraNote)
+                } else {
+                    ShopEquipEvaluation(true, false, badgeNote = "⛔ ${firstErr ?: "装備条件を満たしていません"}", isHardBlock = true)
+                }
+            }
+        }
+    }
+
     // ==================== 購入ダイアログ（個数ステッパー＆即装備対応） ====================
     private fun showPurchaseDialog(item: MasterShopItem) {
         val sheet = activeSheet()
@@ -518,11 +585,32 @@ class ShopActivity : AppCompatActivity() {
             setPadding(dp(16), dp(10), dp(16), dp(6))
         }
 
+        val equipStatus = evaluateShopItemEquipStatus(sheet, item)
+
         root.addView(TextView(this).apply {
             text = item.statsSummary + if (item.description.isNotBlank()) "\n\n${item.description}" else ""
             textSize = 12f
             setTextColor(ContextCompat.getColor(this@ShopActivity, R.color.text_secondary))
         })
+
+        if (equipStatus.badgeNote != null) {
+            root.addView(TextView(this).apply {
+                text = if (equipStatus.isHardBlock) {
+                    "${equipStatus.badgeNote}\n※購入して所持品に保管することは可能です（条件を満たした時点で装備可能になります）"
+                } else {
+                    equipStatus.badgeNote
+                }
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+                setPadding(0, dp(8), 0, 0)
+                setTextColor(
+                    ContextCompat.getColor(
+                        this@ShopActivity,
+                        if (equipStatus.isHardBlock) R.color.accent_red else R.color.accent_amber
+                    )
+                )
+            })
+        }
 
         val stepRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -589,9 +677,6 @@ class ShopActivity : AppCompatActivity() {
         root.addView(tvCalcInfo)
         updateCalcText()
 
-        val isEquippable = item.kind in setOf("weapon", "armor", "shield", "accessory") ||
-            db.loadAccessories().any { it.id == item.id || it.name == item.name }
-
         val builder = AlertDialog.Builder(this)
             .setTitle("購入: ${item.name}")
             .setView(root)
@@ -600,7 +685,7 @@ class ShopActivity : AppCompatActivity() {
             }
             .setNegativeButton("キャンセル", null)
 
-        if (isEquippable) {
+        if (equipStatus.isEquippableKind && equipStatus.canEquipNow) {
             builder.setNeutralButton("購入してすぐ装備") { _, _ ->
                 executePurchase(item, unitBuyPrice, qty, autoEquip = true)
             }
@@ -658,16 +743,13 @@ class ShopActivity : AppCompatActivity() {
     private fun autoEquipPurchasedItem(sheet: CharacterSheet, item: MasterShopItem): Pair<CharacterSheet, String> {
         return when (item.kind) {
             "weapon" -> {
-                val mw = db.searchWeapons(item.name, limit = 30).firstOrNull { it.id == item.id || it.name == item.name }
-                    ?: return sheet to ""
-                val bestSkill = when {
-                    mw.displayCategory == "ガン" -> "lvMag"
-                    mw.displayCategory == "ボウ" || mw.displayCategory == "クロスボウ" -> "lvSho"
-                    mw.displayCategory == "格闘" && sheet.skillLevel("lvGra") > 0 -> "lvGra"
-                    else -> listOf("lvFig", "lvFen", "lvBat", "lvGra")
-                        .maxByOrNull { sheet.skillLevel(it) }
-                        ?.takeIf { sheet.skillLevel(it) > 0 } ?: "lvFig"
-                }
+                val modes = cachedWeapons.filter { it.id == item.id || it.name == item.name }
+                if (modes.isEmpty()) return sheet to ""
+                val pickedPair = modes.firstNotNullOfOrNull { cand ->
+                    val ev = Sw25EquipRules.evaluateWeaponEligibility(sheet, cand)
+                    if (ev.canEquip) cand to ev else null
+                } ?: return sheet to "装備条件未達のため所持品へ保管"
+                val (mw, ev) = pickedPair
                 val autoNote = if (mw.description.contains("防護点+1")) "@防護点+1" else ""
                 val entry = WeaponEntry(
                     name = mw.name,
@@ -678,7 +760,7 @@ class ShopActivity : AppCompatActivity() {
                     critical = mw.c,
                     extraDb = mw.db,
                     category = mw.displayCategory,
-                    skillKey = bestSkill,
+                    skillKey = ev.recommendedSkillKey,
                     note = autoNote
                 )
                 val wList = sheet.weapons.toMutableList()
@@ -692,8 +774,10 @@ class ShopActivity : AppCompatActivity() {
                 }
             }
             "armor", "shield" -> {
-                val ma = db.searchArmors(item.name, limit = 30).firstOrNull { it.id == item.id || it.name == item.name }
+                val ma = cachedArmors.firstOrNull { it.id == item.id || it.name == item.name }
                     ?: return sheet to ""
+                val err = Sw25EquipRules.checkArmorEligibility(sheet, ma)
+                if (err != null) return sheet to "装備条件未達のため所持品へ保管"
                 val isShield = ma.displayCategory == "盾"
                 val aList = sheet.armors.toMutableList()
                 val targetIdx = if (isShield) {
@@ -729,17 +813,28 @@ class ShopActivity : AppCompatActivity() {
                 sheet.copy(armors = aList, armorCombos = combos) to "${ma.displayCategory}に装備"
             }
             else -> {
-                val ma = db.loadAccessories().firstOrNull { it.id == item.id || it.name == item.name }
+                val ma = cachedAccessories.firstOrNull { it.id == item.id || it.name == item.name }
                     ?: return sheet to ""
                 val accList = sheet.accessories.toMutableList()
-                val targetSlots = when (ma.slotPart) {
-                    "手" -> listOf("右手", "左手", "他")
-                    "任意", "" -> listOf("他", "首", "腰", "背中", "頭")
-                    else -> listOf(ma.slotPart, "他")
-                }
-                val openIdx = targetSlots.firstNotNullOfOrNull { sl ->
-                    accList.indexOfFirst { it.slot == sl && it.name.isBlank() }.takeIf { it >= 0 }
-                } ?: return sheet to "空き装飾枠なし(インベントリへ保管)"
+                val openIdx = accList.indices.firstOrNull { idx ->
+                    accList[idx].name.isBlank() &&
+                        Sw25EquipRules.checkAccessoryEligibility(
+                            sheet = sheet,
+                            ma = ma,
+                            targetUiSlot = accList[idx].slot,
+                            currentAccessoryIndex = idx,
+                            allowAnyInOther = false
+                        ) == null
+                } ?: accList.indices.firstOrNull { idx ->
+                    accList[idx].name.isBlank() &&
+                        Sw25EquipRules.checkAccessoryEligibility(
+                            sheet = sheet,
+                            ma = ma,
+                            targetUiSlot = accList[idx].slot,
+                            currentAccessoryIndex = idx,
+                            allowAnyInOther = true
+                        ) == null
+                } ?: return sheet to "装備可能な空き装飾枠なし(所持品へ保管)"
 
                 val atTag = ma.atModifier.ifBlank { suggestAccessoryAtTag(ma.name) }
                 val descNote = listOf(atTag, ma.description.take(40)).filter { it.isNotBlank() }.joinToString(" ")
@@ -1093,10 +1188,19 @@ class ShopActivity : AppCompatActivity() {
                 holder.tvTitle.text = "$rankBadge${item.name}$magBadge$modBadge"
                 holder.tvTitle.setTextColor(if (canAfford) colorPrimary else colorSecondary)
 
-                val strOver = item.reqStr > 0 && item.reqStr > sheet.str()
-                val strNote = if (strOver) "  ⚠必筋${item.reqStr}(現在筋力${sheet.str()})" else ""
-                holder.tvSub.text = item.statsSummary + strNote
-                holder.tvSub.setTextColor(if (strOver) colorRed else colorBlue)
+                val eqEval = evaluateShopItemEquipStatus(sheet, item)
+                val statusSuffix = when {
+                    eqEval.badgeNote != null -> "\n${eqEval.badgeNote}"
+                    else -> ""
+                }
+                holder.tvSub.text = item.statsSummary + statusSuffix
+                holder.tvSub.setTextColor(
+                    when {
+                        eqEval.isHardBlock -> colorRed
+                        eqEval.badgeNote?.startsWith("⚠") == true -> colorAmber
+                        else -> colorBlue
+                    }
+                )
 
                 if (item.description.isNotBlank()) {
                     holder.tvDesc.visibility = View.VISIBLE

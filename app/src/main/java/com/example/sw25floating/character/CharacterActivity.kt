@@ -329,6 +329,10 @@ class CharacterActivity : AppCompatActivity() {
 
     // Tab 3
     private lateinit var tvEquipLivePreview: TextView
+    private lateinit var cbPhysFang: CheckBox
+    private lateinit var cbPhysTail: CheckBox
+    private lateinit var cbFencerRoundUp: CheckBox
+    private lateinit var tvEquipRuleAudit: TextView
     private lateinit var containerWeapons: LinearLayout
     private lateinit var containerArmors: LinearLayout
     private lateinit var containerArmorCombos: LinearLayout
@@ -655,6 +659,10 @@ class CharacterActivity : AppCompatActivity() {
         cbDisableAutoLang = findViewById(R.id.cb_disable_auto_lang)
 
         tvEquipLivePreview = findViewById(R.id.tv_equip_live_preview)
+        cbPhysFang = findViewById(R.id.cb_phys_fang)
+        cbPhysTail = findViewById(R.id.cb_phys_tail)
+        cbFencerRoundUp = findViewById(R.id.cb_fencer_round_up)
+        tvEquipRuleAudit = findViewById(R.id.tv_equip_rule_audit)
         containerWeapons = findViewById(R.id.container_weapons)
         containerArmors = findViewById(R.id.container_armors)
         containerArmorCombos = findViewById(R.id.container_armor_combos)
@@ -1508,6 +1516,9 @@ class CharacterActivity : AppCompatActivity() {
         val colorRed = ContextCompat.getColor(this, R.color.accent_red)
 
         if (weaponItems.isEmpty()) {
+            val defaultPunchSkill = listOf("lvGra", "lvBat", "lvFig", "lvFen")
+                .filter { (skillLevels[it] ?: 0) > 0 }
+                .maxByOrNull { skillLevels[it] ?: 0 } ?: "lvFig"
             weaponItems.add(
                 MutableWeapon(
                     name = "パンチ",
@@ -1518,7 +1529,7 @@ class CharacterActivity : AppCompatActivity() {
                     critical = 12,
                     extraDb = 0,
                     category = "格闘",
-                    skillKey = "lvGra"
+                    skillKey = defaultPunchSkill
                 )
             )
         }
@@ -1584,14 +1595,42 @@ class CharacterActivity : AppCompatActivity() {
                         ViewGroup.LayoutParams.WRAP_CONTENT
                     ).apply { marginStart = dp(4) }
                     setOnClickListener {
-                        val curIdx = siblingModes.indexOfFirst { it.usage == wItem.usage }
-                        val nextMode = siblingModes[(curIdx + 1) % siblingModes.size]
-                        wItem.usage = nextMode.usage
-                        wItem.reqStr = nextMode.reqStr
-                        wItem.hitMod = nextMode.hit
-                        wItem.k = nextMode.k
-                        wItem.critical = nextMode.c
-                        wItem.extraDb = nextMode.db
+                        val snap = buildSheetFromUi()
+                        val curIdx = siblingModes.indexOfFirst { it.usage == wItem.usage }.coerceAtLeast(0)
+                        var pickedMode: MasterWeapon? = null
+                        var pickedEval: Sw25EquipRules.WeaponCheckResult? = null
+                        var firstRejectReason: String? = null
+                        for (step in 1 until siblingModes.size) {
+                            val cand = siblingModes[(curIdx + step) % siblingModes.size]
+                            val ev = Sw25EquipRules.evaluateWeaponEligibility(
+                                sheet = snap,
+                                mw = cand,
+                                weaponSlotIndex = idx,
+                                preferredSkillKey = wItem.skillKey
+                            )
+                            if (ev.canEquip) {
+                                pickedMode = cand
+                                pickedEval = ev
+                                break
+                            } else if (firstRejectReason == null) {
+                                firstRejectReason = "用法[${cand.usage}]: ${ev.reason}"
+                            }
+                        }
+                        if (pickedMode == null || pickedEval == null) {
+                            Toast.makeText(
+                                this@CharacterActivity,
+                                "別用法へ切り替えられません（${firstRejectReason ?: "条件未達"}）",
+                                Toast.LENGTH_LONG
+                            ).show()
+                            return@setOnClickListener
+                        }
+                        wItem.usage = pickedMode.usage
+                        wItem.reqStr = pickedMode.reqStr
+                        wItem.hitMod = pickedMode.hit
+                        wItem.k = pickedMode.k
+                        wItem.critical = pickedMode.c
+                        wItem.extraDb = pickedMode.db
+                        wItem.skillKey = pickedEval.recommendedSkillKey
                         setDirty(true)
                         renderWeaponsSection()
                         recalculateAll()
@@ -1666,6 +1705,7 @@ class CharacterActivity : AppCompatActivity() {
                     category = wItem.category,
                     candidatesInCategory = weaponsForCategory(wItem.category),
                     currentName = wItem.name,
+                    preferredSkillKey = wItem.skillKey,
                     onOpenShop = { openShopForCurrentCharacter("weapon") }
                 ) { picked ->
                     if (picked == null) {
@@ -1677,6 +1717,12 @@ class CharacterActivity : AppCompatActivity() {
                         wItem.critical = 12
                         wItem.extraDb = 0
                     } else {
+                        val ev = Sw25EquipRules.evaluateWeaponEligibility(
+                            sheet = snap,
+                            mw = picked,
+                            weaponSlotIndex = idx,
+                            preferredSkillKey = wItem.skillKey
+                        )
                         wItem.name = picked.name
                         wItem.usage = picked.usage
                         wItem.reqStr = picked.reqStr
@@ -1685,13 +1731,7 @@ class CharacterActivity : AppCompatActivity() {
                         wItem.critical = picked.c
                         wItem.extraDb = picked.db
                         wItem.category = picked.displayCategory
-                        if (picked.displayCategory == "ガン") {
-                            wItem.skillKey = "lvMag"
-                        } else if (picked.displayCategory == "ボウ" || picked.displayCategory == "クロスボウ") {
-                            wItem.skillKey = "lvSho"
-                        } else if (picked.displayCategory == "格闘" && (skillLevels["lvGra"] ?: 0) > 0) {
-                            wItem.skillKey = "lvGra"
-                        }
+                        wItem.skillKey = ev.recommendedSkillKey
                         if (wItem.note.isBlank() && picked.description.contains("防護点+1")) {
                             wItem.note = "@防護点+1"
                         }
@@ -1756,9 +1796,15 @@ class CharacterActivity : AppCompatActivity() {
                                     wItem.extraDb = 0
                                 }
                             }
-                            if (newCat == "ガン") wItem.skillKey = "lvMag"
-                            else if (newCat == "ボウ" || newCat == "クロスボウ") wItem.skillKey = "lvSho"
-                            else if (newCat == "格闘" && (skillLevels["lvGra"] ?: 0) > 0) wItem.skillKey = "lvGra"
+                            if (newCat == "ガン" || newCat == "ボウ" || newCat == "クロスボウ") {
+                                wItem.skillKey = "lvSho"
+                            } else if (newCat == "格闘" && (skillLevels["lvGra"] ?: 0) > 0) {
+                                wItem.skillKey = "lvGra"
+                            } else {
+                                wItem.skillKey = listOf("lvFig", "lvBat", "lvFen", "lvGra", "lvSho")
+                                    .filter { (skillLevels[it] ?: 0) > 0 }
+                                    .maxByOrNull { skillLevels[it] ?: 0 } ?: "lvFig"
+                            }
 
                             if (!isBindingUi) {
                                 setDirty(true)
@@ -1811,13 +1857,33 @@ class CharacterActivity : AppCompatActivity() {
 
             spSkill.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                    if (isBindingUi) return
                     val newKey = weaponSkillOptions.getOrNull(pos)?.first ?: "lvFig"
                     if (wItem.skillKey != newKey) {
-                        wItem.skillKey = newKey
-                        if (!isBindingUi) {
-                            setDirty(true)
-                            recalculateAll()
+                        if (wItem.name.isNotBlank()) {
+                            val snap = buildSheetFromUi()
+                            val mw = allMasterWeapons.firstOrNull { it.name == wItem.name && it.usage == wItem.usage }
+                                ?: allMasterWeapons.firstOrNull { it.name == wItem.name }
+                            val err = Sw25EquipRules.checkSkillCanUseWeapon(
+                                sheet = snap,
+                                skillKey = newKey,
+                                categoryJa = wItem.category,
+                                usage = wItem.usage,
+                                name = wItem.name,
+                                description = mw?.description ?: "",
+                                reqStr = wItem.reqStr,
+                                rowNote = wItem.note
+                            )
+                            if (err != null) {
+                                Toast.makeText(this@CharacterActivity, "その技能では扱えません: $err", Toast.LENGTH_LONG).show()
+                                val prevIdx = weaponSkillOptions.indexOfFirst { it.first == wItem.skillKey }.coerceAtLeast(0)
+                                spSkill.setSelection(prevIdx)
+                                return
+                            }
                         }
+                        wItem.skillKey = newKey
+                        setDirty(true)
+                        recalculateAll()
                     }
                 }
 
@@ -2272,12 +2338,8 @@ class CharacterActivity : AppCompatActivity() {
     }
 
     private fun accessoriesForSlot(slot: String): List<MasterAccessory> {
-        val targetPart = when (slot) {
-            "右手", "左手" -> "手"
-            else -> slot
-        }
         return allMasterAccessories
-            .filter { it.slotPart == targetPart || it.slotPart == "任意" || it.slotPart.isBlank() }
+            .filter { Sw25EquipRules.doesAccessoryFitSlot(it.slotPart, slot, allowAnyInOther = false) }
             .sortedWith(Sw25EquipSort.accessoryComparator)
     }
 
@@ -2888,6 +2950,15 @@ class CharacterActivity : AppCompatActivity() {
                 renderRaceLanguagesSection()
             }
         }
+        val equipRuleCheckListener = { _: Any, _: Boolean ->
+            if (!isBindingUi) {
+                setDirty(true)
+                recalculateAll()
+            }
+        }
+        cbPhysFang.setOnCheckedChangeListener(equipRuleCheckListener)
+        cbPhysTail.setOnCheckedChangeListener(equipRuleCheckListener)
+        cbFencerRoundUp.setOnCheckedChangeListener(equipRuleCheckListener)
     }
 
     private fun setupButtonActions() {
@@ -3058,9 +3129,15 @@ class CharacterActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.btn_add_weapon).setOnClickListener {
-            val bestSk = listOf("lvFig", "lvGra", "lvBat", "lvFen", "lvSho", "lvMag")
+            val bestSk = listOf("lvFig", "lvGra", "lvBat", "lvFen", "lvSho")
+                .filter { (skillLevels[it] ?: 0) > 0 }
                 .maxByOrNull { skillLevels[it] ?: 0 } ?: "lvFig"
-            weaponItems.add(MutableWeapon(name = "", usage = "-", k = 0, critical = 12, skillKey = bestSk))
+            val defaultCat = when (bestSk) {
+                "lvGra" -> "格闘"
+                "lvSho" -> if ((skillLevels["lvMag"] ?: 0) > 0) "ガン" else "ボウ"
+                else -> "ソード"
+            }
+            weaponItems.add(MutableWeapon(name = "", usage = "-", k = 0, critical = 12, category = defaultCat, skillKey = bestSk))
             setDirty(true)
             renderWeaponsSection()
             recalculateAll()
@@ -3205,7 +3282,10 @@ class CharacterActivity : AppCompatActivity() {
                 listOf(
                     "前衛戦士（ファイター2 / スカウト1）",
                     "軽戦士（フェンサー2 / スカウト1）",
+                    "拳闘士（グラップラー2 / スカウト1）",
+                    "戦舞士（バトルダンサー2 / スカウト1）",
                     "射手（シューター2 / レンジャー1）",
+                    "魔動機師（マギテック2 / シューター1）",
                     "魔法使い（ソーサラー2 / セージ1）",
                     "神官（プリースト2 / セージ1）"
                 )
@@ -3256,6 +3336,9 @@ class CharacterActivity : AppCompatActivity() {
                     val (skillMap, feat) = when {
                         role.contains("ファイター") -> mapOf("lvFig" to 2, "lvSco" to 1) to "《全力攻撃Ⅰ》"
                         role.contains("フェンサー") -> mapOf("lvFen" to 2, "lvSco" to 1) to "《必殺攻撃Ⅰ》"
+                        role.contains("グラップラー") -> mapOf("lvGra" to 2, "lvSco" to 1) to "《武器習熟A/格闘》"
+                        role.contains("バトルダンサー") -> mapOf("lvBat" to 2, "lvSco" to 1) to "《武器習熟A/ソード》"
+                        role.contains("マギテック") -> mapOf("lvMag" to 2, "lvSho" to 1) to "《ターゲッティング》"
                         role.contains("シューター") -> mapOf("lvSho" to 2, "lvRan" to 1) to "《ターゲッティング》"
                         role.contains("プリースト") -> mapOf("lvPri" to 2, "lvSag" to 1) to "《魔法拡大/数》"
                         else -> mapOf("lvSor" to 2, "lvSag" to 1) to "《ターゲッティング》"
@@ -3263,6 +3346,9 @@ class CharacterActivity : AppCompatActivity() {
                     skillMap.forEach { (k, v) -> skillLevels[k] = v }
                     featSlotValues.clear()
                     featSlotValues["1"] = feat
+                    if (role.contains("バトルダンサー")) {
+                        featSlotValues["bat"] = "《必殺攻撃Ⅰ》"
+                    }
                     renderFeatAndArtSlotsSection()
 
                     val rolledStr = (etPhy.text.toString().toIntOrNull() ?: race.basePhy) +
@@ -3325,9 +3411,112 @@ class CharacterActivity : AppCompatActivity() {
         // 1. 共通必需品: 冒険者セット (100G)
         tryBuyByName("冒険者セット")
 
-        val fencerStrLim = (rolledStr + 1) / 2
+        val fencerStrLim = if (cbFencerRoundUp.isChecked) (rolledStr + 1) / 2 else rolledStr / 2
 
         when {
+            role.contains("グラップラー") -> {
+                val punchCandidates = listOf("アイアンナックル", "ハードノッカー", "セスタス")
+                val pickedPunch = punchCandidates.firstNotNullOfOrNull { wn ->
+                    allMasterWeapons.firstOrNull { it.name == wn && it.reqStr <= rolledStr && (it.price ?: 9999) <= remainGold - 250 }
+                }
+                if (pickedPunch != null && tryBuyByName(pickedPunch.name)) {
+                    weaponItems.add(
+                        MutableWeapon(
+                            name = pickedPunch.name, usage = pickedPunch.usage, reqStr = pickedPunch.reqStr,
+                            hitMod = pickedPunch.hit, k = pickedPunch.k, critical = pickedPunch.c, extraDb = pickedPunch.db,
+                            category = "格闘", skillKey = "lvGra"
+                        )
+                    )
+                }
+                val kickCandidates = listOf("シンガード", "スパイクブーツ")
+                val pickedKick = kickCandidates.firstNotNullOfOrNull { wn ->
+                    allMasterWeapons.firstOrNull { it.name == wn && it.reqStr <= rolledStr && (it.price ?: 9999) <= remainGold - 150 }
+                }
+                if (pickedKick != null && tryBuyByName(pickedKick.name)) {
+                    weaponItems.add(
+                        MutableWeapon(
+                            name = pickedKick.name, usage = pickedKick.usage, reqStr = pickedKick.reqStr,
+                            hitMod = pickedKick.hit, k = pickedKick.k, critical = pickedKick.c, extraDb = pickedKick.db,
+                            category = "格闘", skillKey = "lvGra"
+                        )
+                    )
+                }
+                // 投げはグラップラー技能があれば購入不要で使用可能
+                allMasterWeapons.firstOrNull { it.name == "投げ" }?.let { th ->
+                    weaponItems.add(
+                        MutableWeapon(
+                            name = th.name, usage = th.usage, reqStr = th.reqStr,
+                            hitMod = th.hit, k = th.k, critical = th.c, extraDb = th.db,
+                            category = "格闘", skillKey = "lvGra"
+                        )
+                    )
+                }
+                val grapArmors = listOf("アラミドコート", "ポイントガード", "クロースアーマー")
+                val pickedA = grapArmors.firstNotNullOfOrNull { an ->
+                    allMasterArmors.firstOrNull { it.name == an && it.reqStr <= rolledStr && (it.price ?: 9999) <= remainGold - 120 }
+                }
+                if (pickedA != null && tryBuyByName(pickedA.name)) {
+                    armorItems.add(MutableArmor("鎧", pickedA.name, "非金属鎧", pickedA.reqStr, pickedA.eva, pickedA.def))
+                }
+                tryBuyByName("スカウト用ツール")
+                tryBuyByName("救命草", 2)
+            }
+
+            role.contains("バトルダンサー") -> {
+                val wCandidates = listOf("バスタードソード", "ブロードソード", "ロングソード", "サーベル", "ショートソード", "ダガー")
+                val pickedW = wCandidates.firstNotNullOfOrNull { wn ->
+                    allMasterWeapons.firstOrNull { it.name == wn && it.reqStr <= rolledStr && (it.price ?: 9999) <= remainGold - 220 }
+                }
+                if (pickedW != null && tryBuyByName(pickedW.name)) {
+                    weaponItems.add(
+                        MutableWeapon(
+                            name = pickedW.name, usage = pickedW.usage, reqStr = pickedW.reqStr,
+                            hitMod = pickedW.hit, k = pickedW.k, critical = pickedW.c, extraDb = pickedW.db,
+                            category = pickedW.displayCategory, skillKey = "lvBat"
+                        )
+                    )
+                }
+                val bdArmors = listOf("アラミドコート", "ポイントガード", "クロースアーマー")
+                val pickedA = bdArmors.firstNotNullOfOrNull { an ->
+                    allMasterArmors.firstOrNull { it.name == an && it.reqStr <= rolledStr && (it.price ?: 9999) <= remainGold - 120 }
+                }
+                if (pickedA != null && tryBuyByName(pickedA.name)) {
+                    armorItems.add(MutableArmor("鎧", pickedA.name, "非金属鎧", pickedA.reqStr, pickedA.eva, pickedA.def))
+                }
+                tryBuyByName("スカウト用ツール")
+                tryBuyByName("救命草", 2)
+            }
+
+            role.contains("マギテック") -> {
+                val gunCandidates = listOf("サーペンタインガン")
+                val pickedGun = gunCandidates.firstNotNullOfOrNull { wn ->
+                    allMasterWeapons.firstOrNull { it.name == wn && it.reqStr <= rolledStr && (it.price ?: 9999) <= remainGold - 320 }
+                }
+                if (pickedGun != null && tryBuyByName(pickedGun.name)) {
+                    weaponItems.add(
+                        MutableWeapon(
+                            name = pickedGun.name, usage = pickedGun.usage, reqStr = pickedGun.reqStr,
+                            hitMod = pickedGun.hit, k = pickedGun.k, critical = pickedGun.c, extraDb = pickedGun.db,
+                            category = "ガン", skillKey = "lvSho"
+                        )
+                    )
+                }
+                if (tryBuyByName("マギスフィア（小）")) {
+                    accessoryItems.add(MutableAccessory(slot = "首", name = "マギスフィア（小）", note = "魔動機術の行使に必須"))
+                }
+                if (tryBuyByName("ガンベルト")) {
+                    accessoryItems.add(MutableAccessory(slot = "腰", name = "ガンベルト", note = "弾丸を12発収納"))
+                }
+                tryBuyByName("弾丸（12個）", 2)
+                val pickedA = listOf("ソフトレザー", "クロースアーマー").firstNotNullOfOrNull { an ->
+                    allMasterArmors.firstOrNull { it.name == an && it.reqStr <= rolledStr && (it.price ?: 9999) <= remainGold }
+                }
+                if (pickedA != null && tryBuyByName(pickedA.name)) {
+                    armorItems.add(MutableArmor("鎧", pickedA.name, "非金属鎧", pickedA.reqStr, pickedA.eva, pickedA.def))
+                }
+                tryBuyByName("魔香草")
+            }
+
             role.contains("ファイター") -> {
                 val wCandidates = listOf("ブロードソード", "ロングソード", "サーベル", "ショートソード", "ダガー", "ナイフ")
                 val pickedW = wCandidates.firstNotNullOfOrNull { wn ->
@@ -3657,6 +3846,9 @@ class CharacterActivity : AppCompatActivity() {
             renderFeatAndArtSlotsSection()
 
             cbDisableAutoLang.isChecked = s.disableAutoRaceLang
+            cbPhysFang.isChecked = s.hasPhysicalFang
+            cbPhysTail.isChecked = s.hasPhysicalTail
+            cbFencerRoundUp.isChecked = s.fencerRoundUp
             renderRaceLanguagesSection()
 
             customLanguages.clear()
@@ -3891,7 +4083,10 @@ class CharacterActivity : AppCompatActivity() {
             dishonorOffset = etDishonorOffset.num(),
             ownedInventory = ownedInventoryList.filter { it.quantity > 0 },
             inventoryInitialized = true,
-            currentRegionId = currentRegionIdState
+            currentRegionId = currentRegionIdState,
+            hasPhysicalFang = cbPhysFang.isChecked,
+            hasPhysicalTail = cbPhysTail.isChecked,
+            fencerRoundUp = cbFencerRoundUp.isChecked
         )
 
         val syncedFeats = (
@@ -4157,7 +4352,7 @@ class CharacterActivity : AppCompatActivity() {
         val pickedChecks = customLanguages.sumOf { (if (it.speak) 1 else 0) + (if (it.read) 1 else 0) }
         tvLangLearnHint.text = "追加チェック数: $pickedChecks （セージ・魔法系等からの習得目安: 約${langBonusCount}枠）"
 
-        // 6. 装備タブ各カードのインプレース計算結果更新
+        // 6. 装備タブ各カードのインプレース計算結果＋装備ルール適合チェック更新
         weaponItems.forEachIndexed { idx, wItem ->
             val entry = s.weapons.getOrNull(idx) ?: wItem.toEntry()
             val hit = s.calcWeaponHit(entry)
@@ -4165,15 +4360,43 @@ class CharacterActivity : AppCompatActivity() {
             val effC = s.calcWeaponEffectiveCrit(entry)
             val db = s.calcWeaponDb(entry)
             val dbSign = if (db >= 0) "+$db" else "$db"
-            val strLim = s.calcWeaponEffectiveReqStrLimit(entry)
-            val overStr = entry.reqStr > strLim
-            val skName = CharacterSheet.SKILL_DEF_MAP[entry.skillKey]?.name ?: "技能"
+            val mw = allMasterWeapons.firstOrNull { it.name == entry.name && it.usage == entry.usage }
+                ?: allMasterWeapons.firstOrNull { it.name == entry.name }
+            val rankErr = if (entry.name.isNotBlank()) {
+                Sw25EquipRules.checkWeaponRankMastery(
+                    sheet = s,
+                    categoryJa = entry.category,
+                    rank = mw?.rank ?: "",
+                    isSpecialInstrument = Sw25EquipRules.isSpecialInstrumentWeapon(entry.name, mw?.description ?: "")
+                )
+            } else null
+            val traitErr = when {
+                (entry.name == "牙" || mw?.description?.contains("牙が必要") == true) && !Sw25EquipRules.effectiveHasFang(s) ->
+                    "身体的特徴［牙］が必要"
+                (entry.name == "尻尾" || mw?.description?.contains("尻尾が必要") == true) && !Sw25EquipRules.effectiveHasTail(s) ->
+                    "身体的特徴［尻尾］が必要"
+                else -> null
+            }
+            val skillErr = if (entry.name.isNotBlank()) {
+                Sw25EquipRules.checkSkillCanUseWeapon(
+                    sheet = s,
+                    skillKey = entry.skillKey,
+                    categoryJa = entry.category,
+                    usage = entry.usage,
+                    name = entry.name,
+                    description = mw?.description ?: "",
+                    reqStr = entry.reqStr,
+                    rowNote = entry.note
+                )
+            } else null
+            val combinedErr = rankErr ?: traitErr ?: skillErr
+            val skName = if (entry.category == "ガン") "シューター+マギテック" else (CharacterSheet.SKILL_DEF_MAP[entry.skillKey]?.name ?: "技能")
             val dedNote = if (entry.isDedicated) " [専用:器+2]" else ""
-            val strWarn = if (overStr) "  ⚠必筋超過(上限$strLim)" else ""
+            val errSuffix = if (combinedErr != null) "\n  ⛔ $combinedErr" else ""
 
             wItem.tvLiveSummary?.apply {
-                text = "→ [$skName$dedNote] 命中: $hit  |  k$effK @$effC  |  追加D: $dbSign$strWarn"
-                setTextColor(if (overStr) colorRed else colorGreen)
+                text = "→ [$skName$dedNote] 命中: $hit  |  k$effK @$effC  |  追加D: $dbSign$errSuffix"
+                setTextColor(if (combinedErr != null) colorRed else colorGreen)
             }
         }
 
@@ -4193,6 +4416,24 @@ class CharacterActivity : AppCompatActivity() {
         tvEquipLivePreview.text =
             "所持金: ${fmtNum(s.money)} G (所持品 ${invCount}点)  |  筋力: ${s.str()}  |  回避 $firstEva / 防護点 $firstDef\n" +
                 "武器1【$firstWLabel】 命中 ${s.calcWeaponHit(firstW)} / k${s.calcWeaponEffectiveK(firstW)} @${s.calcWeaponEffectiveCrit(firstW)} db$firstDbSign$atInfo"
+
+        val ruleProfile = Sw25EquipRules.buildActiveRuleProfileSummary(s)
+        val auditIssues = Sw25EquipRules.auditCharacterEquipment(s, allMasterWeapons, allMasterArmors)
+        if (auditIssues.isEmpty()) {
+            tvEquipRuleAudit.text = "✓ 装備ルール適合 ［$ruleProfile］"
+            tvEquipRuleAudit.setTextColor(colorGreen)
+        } else {
+            val hasBlocking = auditIssues.any { it.startsWith("⛔") }
+            val hasWarn = auditIssues.any { it.startsWith("⚠") }
+            tvEquipRuleAudit.text = "［$ruleProfile］\n" + auditIssues.joinToString("\n")
+            tvEquipRuleAudit.setTextColor(
+                when {
+                    hasBlocking -> colorRed
+                    hasWarn -> colorAmber
+                    else -> colorBlue
+                }
+            )
+        }
 
         // 7. 名誉点サマリ更新
         val usedHonor = s.usedHonorPoints()

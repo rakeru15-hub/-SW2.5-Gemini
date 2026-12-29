@@ -16,7 +16,7 @@ class Sw25Database private constructor(private val appContext: Context) {
 
     companion object {
         private const val MASTER_DB_NAME = "sw25_master.db"
-        private const val MASTER_ASSET_VERSION = 4
+        private const val MASTER_ASSET_VERSION = 5
         private const val PREF_META = "sw25_db_meta"
         private const val PREF_KEY_VER = "master_asset_version"
 
@@ -159,10 +159,16 @@ class Sw25Database private constructor(private val appContext: Context) {
         val trimmed = rawPart.trim()
         if (trimmed.isNotBlank()) return trimmed
         return when {
-            id == "gear_other_alchemy_kit" || id == "gear_skill_gunbelt" || id == "gear_skill_bullet_pouch" -> "腰"
-            id == "gear_other_quiver" || id == "gear_skill_ebira" -> "背中"
-            id == "gear_skill_bullet_slinger" -> "足"
-            id == "gear_other_holy_symbol" || id == "gear_skill_item_holy_symbol_of_purification" -> "任意"
+            id == "gear_other_alchemy_kit" -> "右手/左手/腰/他"
+            id == "gear_other_magic_catalyst" -> "右手/左手/他"
+            id == "gear_other_quiver" || id == "gear_skill_ebira" ||
+                id == "gear_skill_gunbelt" || id == "gear_magitech_magisphere_medium" -> "背中/腰/他"
+            id == "gear_magitech_magisphere_large" -> "背中/他"
+            id == "gear_skill_bullet_slinger" -> "足/他"
+            id == "gear_skill_bullet_pouch" -> "背中/腰/足/他"
+            id == "gear_other_holy_symbol" || id == "gear_skill_item_holy_symbol_of_purification" ||
+                id == "gear_magitech_magisphere_small" || id == "gear_skill_fairy_gem" ||
+                id == "gear_skill_gem_case" -> "任意"
             id.startsWith("accessory_head_") -> "頭"
             id.startsWith("accessory_face_") -> "顔"
             id.startsWith("accessory_ear_") -> "耳"
