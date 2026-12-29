@@ -5,7 +5,6 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
-import android.text.InputType
 import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
@@ -830,7 +829,7 @@ class CharacterActivity : AppCompatActivity() {
                     setHintTextColor(colorSecondary)
                     setBackgroundResource(R.drawable.bg_input_box)
                     setPadding(dp(8), dp(2), dp(8), dp(2))
-                    completionThreshold = 1
+                    threshold = 1
                     layoutParams = LinearLayout.LayoutParams(0, dp(32), 1f)
                     if (godNames.isNotEmpty()) {
                         setAdapter(ArrayAdapter(this@CharacterActivity, android.R.layout.simple_dropdown_item_1line, godNames))
@@ -914,7 +913,7 @@ class CharacterActivity : AppCompatActivity() {
                     setHintTextColor(colorSecondary)
                     setBackgroundResource(R.drawable.bg_input_box)
                     setPadding(dp(8), dp(2), dp(8), dp(2))
-                    completionThreshold = 1
+                    threshold = 1
                     layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginEnd = dp(6) }
                     if (generalSkillNames.isNotEmpty()) {
                         setAdapter(ArrayAdapter(this@CharacterActivity, android.R.layout.simple_dropdown_item_1line, generalSkillNames))
