@@ -78,7 +78,10 @@ data class MasterWeapon(
     val k: Int,
     val c: Int,
     val db: Int,
-    val price: Int?
+    val price: Int?,
+    val isMagical: Boolean = false,
+    val description: String = "",
+    val packId: String = "master"
 ) {
     val displayCategory: String get() = categoryJa.ifBlank { categoryEn }
     val displayRank: String get() = rank.ifBlank { "-" }
@@ -94,7 +97,10 @@ data class MasterArmor(
     val reqStr: Int,
     val eva: Int,
     val def: Int,
-    val price: Int?
+    val price: Int?,
+    val isMagical: Boolean = false,
+    val description: String = "",
+    val packId: String = "master"
 ) {
     val displayCategory: String get() = categoryJa.ifBlank { categoryEn }
     val displayRank: String get() = rank.ifBlank { "-" }
@@ -107,7 +113,9 @@ data class MasterAccessory(
     val slotPart: String,
     val price: Int?,
     val isMagical: Boolean,
-    val description: String
+    val description: String,
+    val atModifier: String = "",
+    val packId: String = "master"
 ) {
     override fun toString(): String {
         val partStr = if (slotPart.isBlank()) "任意" else slotPart
@@ -115,6 +123,60 @@ data class MasterAccessory(
         return "$name [$partStr / $priceStr]"
     }
 }
+
+/**
+ * ショップ・インベントリ共通の商品カタログエントリ（マスタDB＋MODパック統合）
+ */
+data class MasterShopItem(
+    val id: String,
+    val name: String,
+    val kind: String,          // "weapon" | "armor" | "shield" | "accessory" | "potion" | "ammo" | "skill_item" | "gear"
+    val subCategoryJa: String, // 例: "ソード", "非金属鎧", "盾", "手", "薬草・ポーション", "矢弾", "技能・魔導具", "冒険道具"
+    val rank: String,          // "B" | "A" | "S" | "SS" | ""
+    val basePrice: Int,
+    val reqStr: Int = 0,
+    val isMagical: Boolean = false,
+    val isForSale: Boolean = true,
+    val statsSummary: String = "",
+    val description: String = "",
+    val packId: String = "master"
+) {
+    val isModItem: Boolean get() = packId != "master" && packId != "core_et" && !packId.startsWith("core")
+}
+
+/**
+ * ワールドマップ上の地域データ（今後のワールドマップ・街移動・地域施設と直結）
+ */
+data class WorldRegion(
+    val id: String,
+    val packId: String,
+    val name: String,
+    val regionType: String = "town", // "city" | "town" | "village" | "fort"
+    val recommendedLv: String = "1〜5",
+    val mapX: Int = 50,
+    val mapY: Int = 50,
+    val unlocked: Boolean = true,
+    val description: String = ""
+)
+
+/**
+ * 地域内の施設データ（shop / inn / guild / arena 対応）
+ */
+data class WorldFacility(
+    val id: String,
+    val packId: String,
+    val regionId: String,
+    val facilityType: String, // "shop" | "inn" | "guild" | "arena"
+    val name: String,
+    val priceRate: Double = 1.0,
+    val sellRate: Double = 0.5,
+    val maxRank: String = "SS",
+    val allowedKinds: List<String> = emptyList(), // 空なら全種別取扱
+    val specialItemIds: Set<String> = emptySet(),
+    val excludeMagical: Boolean = false,
+    val description: String = "",
+    val configJson: String = "{}"
+)
 
 /**
  * SW2.5 装備品ソート規則（ランク B -> A -> S -> SS -> その他 の順、同一ランク内は日本語五十音・名前順）
@@ -128,6 +190,8 @@ object Sw25EquipSort {
     )
 
     val BODY_ARMOR_CATEGORIES = listOf("非金属鎧", "金属鎧")
+
+    val INNATE_FREE_WEAPON_NAMES = setOf("パンチ", "キック", "投げ", "尻尾", "牙", "ストーン")
 
     fun rankOrder(rank: String): Int = when (rank.trim().uppercase()) {
         "B" -> 1
@@ -154,6 +218,20 @@ object Sw25EquipSort {
     }
 
     val accessoryComparator: Comparator<MasterAccessory> = Comparator { a, b ->
+        jpCollator.compare(a.name, b.name)
+    }
+
+    val shopItemRankNameComparator: Comparator<MasterShopItem> = Comparator { a, b ->
+        val r = rankOrder(a.rank).compareTo(rankOrder(b.rank))
+        if (r != 0) return@Comparator r
+        val n = jpCollator.compare(a.name, b.name)
+        if (n != 0) return@Comparator n
+        a.basePrice.compareTo(b.basePrice)
+    }
+
+    val shopItemPriceComparator: Comparator<MasterShopItem> = Comparator { a, b ->
+        val p = a.basePrice.compareTo(b.basePrice)
+        if (p != 0) return@Comparator p
         jpCollator.compare(a.name, b.name)
     }
 }

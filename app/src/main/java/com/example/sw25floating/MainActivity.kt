@@ -27,6 +27,7 @@ import com.example.sw25floating.character.CharacterActivity
 import com.example.sw25floating.character.CharacterRepository
 import com.example.sw25floating.character.CharacterSheet
 import com.example.sw25floating.combat.CombatActivity
+import com.example.sw25floating.shop.ShopActivity
 import com.example.sw25floating.data.DataPackImporter
 import com.example.sw25floating.data.StatModifier
 import com.example.sw25floating.data.Sw25Database
@@ -73,14 +74,23 @@ class MainActivity : AppCompatActivity() {
                     val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                     if (!raw.isNullOrBlank()) {
                         val summary = DataPackImporter.importJsonPack(db, raw)
-                        Toast.makeText(
-                            this,
-                            "パック「${summary.packId}」を導入しました（武器:${summary.weaponsAdded} / 防具:${summary.armorsAdded} / 魔物:${summary.monstersAdded}）",
-                            Toast.LENGTH_LONG
-                        ).show()
+                        Toast.makeText(this, summary.toDisplayMessage(), Toast.LENGTH_LONG).show()
                     }
                 } catch (e: Exception) {
-                    Toast.makeText(this, "パック読込失敗: ${e.message}", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "MODパック読込失敗: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+    private val exportModSampleLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+            if (uri != null) {
+                try {
+                    val sample = DataPackImporter.buildSampleModTemplateJson()
+                    contentResolver.openOutputStream(uri)?.use { it.write(sample.toByteArray(Charsets.UTF_8)) }
+                    Toast.makeText(this, "MODサンプルJSONを書き出しました", Toast.LENGTH_LONG).show()
+                } catch (e: Exception) {
+                    Toast.makeText(this, "書き出し失敗: ${e.message}", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -221,6 +231,10 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btn_open_characters).setOnClickListener {
             startActivity(Intent(this, CharacterActivity::class.java))
+        }
+        findViewById<Button>(R.id.btn_open_shop).setOnClickListener {
+            val linkedId = currentLinkedSheet()?.id ?: ""
+            startActivity(Intent(this, ShopActivity::class.java).putExtra(ShopActivity.EXTRA_CHAR_ID, linkedId))
         }
         findViewById<Button>(R.id.btn_open_combat).setOnClickListener {
             startActivity(Intent(this, CombatActivity::class.java))
@@ -486,30 +500,33 @@ class MainActivity : AppCompatActivity() {
     private fun showDataPackDialog() {
         val packs = db.listDataPacks()
         val lines = packs.map {
-            val tag = if (it.isMaster) "[標準]" else "[追加]"
+            val tag = if (it.isMaster) "[標準]" else "[MOD]"
             "$tag ${it.name} v${it.version} (${it.packId})"
         }
-        val msg = if (lines.isEmpty()) "パックなし" else lines.joinToString("\n")
+        val msg = (if (lines.isEmpty()) "パックなし" else lines.joinToString("\n")) +
+            "\n\n※MODパックJSONで武器・防具・装飾品・消耗品・魔物・地域・店舗を自由に追加できます。"
         AlertDialog.Builder(this)
-            .setTitle("導入済みデータパック (${packs.size}件)")
+            .setTitle("MOD・拡張データパック管理 (${packs.size}件)")
             .setMessage(msg)
-            .setPositiveButton("JSONパックを追加") { _, _ ->
+            .setPositiveButton("MOD JSONを追加") { _, _ ->
                 importPackLauncher.launch(arrayOf("application/json", "text/*"))
             }
-            .setNeutralButton("追加パック削除") { _, _ ->
-                val custom = packs.filter { !it.isMaster }
-                if (custom.isEmpty()) {
-                    Toast.makeText(this, "削除可能な追加パックがありません", Toast.LENGTH_SHORT).show()
-                    return@setNeutralButton
-                }
-                AlertDialog.Builder(this)
-                    .setTitle("削除するパックを選択")
-                    .setItems(custom.map { "${it.name} (${it.packId})" }.toTypedArray()) { _, idx ->
-                        DataPackImporter.deletePack(db, custom[idx].packId)
-                        Toast.makeText(this, "「${custom[idx].name}」を削除しました", Toast.LENGTH_SHORT).show()
-                    }.show()
+            .setNeutralButton("サンプルJSON出力") { _, _ ->
+                exportModSampleLauncher.launch("sw25_mod_sample.json")
             }
-            .setNegativeButton("閉じる", null)
+            .setNegativeButton("MOD削除 / 閉じる") { _, _ ->
+                val custom = packs.filter { !it.isMaster }
+                if (custom.isNotEmpty()) {
+                    AlertDialog.Builder(this)
+                        .setTitle("削除するMODパックを選択")
+                        .setItems(custom.map { "${it.name} (${it.packId})" }.toTypedArray()) { _, idx ->
+                            DataPackImporter.deletePack(db, custom[idx].packId)
+                            Toast.makeText(this, "「${custom[idx].name}」を削除しました", Toast.LENGTH_SHORT).show()
+                        }
+                        .setNegativeButton("キャンセル", null)
+                        .show()
+                }
+            }
             .show()
     }
 

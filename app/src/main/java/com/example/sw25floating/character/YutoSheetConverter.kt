@@ -200,6 +200,9 @@ object YutoSheetConverter {
 
         put("statusEffectNote", s.statusEffectNote)
         put("items", s.itemsText)
+        put("ownedInventory", JSONArray().apply { s.ownedInventory.filter { it.quantity > 0 }.forEach { put(it.toJson()) } })
+        put("inventoryInitialized", s.inventoryInitialized)
+        put("currentRegionId", s.currentRegionId)
         put("freeNote", s.appearanceMemo)
         put("sessionHistoryText", s.sessionHistoryText)
 
@@ -637,8 +640,28 @@ object YutoSheetConverter {
             }
         }
 
+        // 所持インベントリの復元
+        val ownedList = mutableListOf<OwnedItemEntry>()
+        val ownedArr = obj.optJSONArray("ownedInventory")
+        if (ownedArr != null) {
+            for (i in 0 until ownedArr.length()) {
+                ownedArr.optJSONObject(i)?.let {
+                    val entry = OwnedItemEntry.fromJson(it)
+                    if (entry.name.isNotBlank() && entry.quantity > 0) ownedList.add(entry)
+                }
+            }
+        }
+        val invInit = if (obj.has("inventoryInitialized")) {
+            obj.optBoolean("inventoryInitialized", true)
+        } else {
+            false
+        }
+        val regionId = obj.optString("currentRegionId", "region_adventurer_city").ifBlank { "region_adventurer_city" }
+
         val hasExpKey = obj.has("history0Exp") || obj.has("expTotal")
         val parsedExp = if (hasExpKey) intVal("history0Exp", "expTotal") else 3000
+        val hasMoneyKey = obj.has("history0Money") || obj.has("money")
+        val parsedMoney = if (hasMoneyKey) intVal("history0Money", "money") else 1200
 
         return CharacterSheet(
             id = obj.optString("id", "").ifBlank { UUID.randomUUID().toString() },
@@ -649,7 +672,7 @@ object YutoSheetConverter {
             akaRuby = obj.optString("akaRuby", ""),
             playerName = obj.optString("playerName", ""),
             exp = parsedExp,
-            money = intVal("history0Money", "money"),
+            money = parsedMoney,
             deposit = intVal("deposit"),
             debt = intVal("debt"),
             honor = intVal("history0Honor", "honor"),
@@ -724,7 +747,10 @@ object YutoSheetConverter {
             armorCombos = comboList,
             barbarosRank = obj.optString("barbarosRank", obj.optString("rankBarbaros", "")),
             honorItems = honorList,
-            dishonorOffset = intVal("honorOffset", "dishonorOffset")
+            dishonorOffset = intVal("honorOffset", "dishonorOffset"),
+            ownedInventory = ownedList,
+            inventoryInitialized = invInit,
+            currentRegionId = regionId
         )
     }
 }

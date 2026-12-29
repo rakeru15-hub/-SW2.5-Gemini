@@ -1351,8 +1351,21 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:fontFamily="monospace"
-                        android:text="現在の筋力: 14 | メイン命中: 0 | 回避: 0 / 防護点: 2"
+                        android:text="現在の筋力: 14 | メイン命中: 0 | 回避: 0 / 防護点: 0"
                         android:textColor="@color/accent_green"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btn_open_shop_equip"
+                        android:layout_width="match_parent"
+                        android:layout_height="36dp"
+                        android:layout_marginTop="8dp"
+                        android:backgroundTint="@color/accent_green"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:text="ショップで装備・アイテムを購入／売却（購入済のみ装備可）"
+                        android:textColor="#FFFFFF"
                         android:textSize="11.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
@@ -1571,13 +1584,36 @@
                     android:orientation="vertical"
                     android:padding="10dp">
 
-                    <TextView
-                        android:layout_width="wrap_content"
+                    <LinearLayout
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="所持金・預金／借金・所持品"
-                        android:textColor="@color/text_primary"
-                        android:textSize="13sp"
-                        android:textStyle="bold" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="所持金・購入済みインベントリ・所持品メモ"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+
+                        <Button
+                            android:id="@+id/btn_open_shop_assets"
+                            android:layout_width="wrap_content"
+                            android:layout_height="30dp"
+                            android:backgroundTint="@color/accent_green"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:minHeight="0dp"
+                            android:paddingHorizontal="10dp"
+                            android:text="ショップへ"
+                            android:textColor="#FFFFFF"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
 
                     <LinearLayout
                         android:layout_width="match_parent"
@@ -1604,8 +1640,24 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:text="所持品（@器用度+1 や @防護点+1 等の常時補正記述にも対応）"
+                        android:layout_marginTop="8dp"
+                        android:text="購入済み所持品・装備一覧（ショップ連動）"
+                        android:textColor="@color/accent_blue"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:id="@+id/container_owned_inventory"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:orientation="vertical" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:text="その他所持品・戦利品メモ（@器用度+1 や @防護点+1 等の常時補正記述にも対応）"
                         android:textColor="@color/text_secondary"
                         android:textSize="10.5sp" />
 

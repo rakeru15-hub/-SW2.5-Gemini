@@ -4,18 +4,19 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import org.json.JSONArray
 import java.io.FileOutputStream
 
 /**
  * 2層SQLite統合マネージャー
- * - sw25_master.db : assets同梱の読み取り専用マスタ（v3）
- * - sw25_runtime.db : PC・プリセット6枠・設定KV・戦闘セッション・拡張データパック永続保存
+ * - sw25_master.db : assets同梱の読み取り専用マスタ（v4 / エピックトレジャリー準拠）
+ * - sw25_runtime.db : PC・プリセット6枠・設定KV・戦闘セッション・MODパック（武器/防具/アイテム/魔物/地域/施設）永続保存（v3）
  */
 class Sw25Database private constructor(private val appContext: Context) {
 
     companion object {
         private const val MASTER_DB_NAME = "sw25_master.db"
-        private const val MASTER_ASSET_VERSION = 3
+        private const val MASTER_ASSET_VERSION = 4
         private const val PREF_META = "sw25_db_meta"
         private const val PREF_KEY_VER = "master_asset_version"
 
@@ -54,7 +55,7 @@ class Sw25Database private constructor(private val appContext: Context) {
     fun openRuntimeReadable(): SQLiteDatabase = runtimeHelper.readableDatabase
 
     // =========================================================================
-    // マスタ参照 API
+    // マスタ＋ランタイムMOD統合参照 API
     // =========================================================================
     fun loadRatingTable(): Map<Int, IntArray> {
         val map = HashMap<Int, IntArray>(101)
@@ -154,14 +155,41 @@ class Sw25Database private constructor(private val appContext: Context) {
         return out
     }
 
+    private fun inferAccessorySlotPart(id: String, rawPart: String): String {
+        val trimmed = rawPart.trim()
+        if (trimmed.isNotBlank()) return trimmed
+        return when {
+            id == "gear_other_alchemy_kit" || id == "gear_skill_gunbelt" || id == "gear_skill_bullet_pouch" -> "腰"
+            id == "gear_other_quiver" || id == "gear_skill_ebira" -> "背中"
+            id == "gear_skill_bullet_slinger" -> "足"
+            id == "gear_other_holy_symbol" || id == "gear_skill_item_holy_symbol_of_purification" -> "任意"
+            id.startsWith("accessory_head_") -> "頭"
+            id.startsWith("accessory_face_") -> "顔"
+            id.startsWith("accessory_ear_") -> "耳"
+            id.startsWith("accessory_neck_") -> "首"
+            id.startsWith("accessory_back_") -> "背中"
+            id.startsWith("accessory_hand_") -> "手"
+            id.startsWith("accessory_waist_") -> "腰"
+            id.startsWith("accessory_feet_") -> "足"
+            id.startsWith("accessory_other_") -> "他"
+            else -> "任意"
+        }
+    }
+
+    /**
+     * 装飾品＋装備可能技能アイテム（聖印・矢筒・ガンベルト・アルケミーキット等）をマスタDB＋MODパックから統合ロード
+     */
     fun loadAccessories(): List<MasterAccessory> {
-        val out = mutableListOf<MasterAccessory>()
+        val byId = LinkedHashMap<String, MasterAccessory>()
+
         openMaster().rawQuery(
             """
-            SELECT id, name, COALESCE(slot_part, ''), price, COALESCE(is_magical, 0), COALESCE(description, '')
+            SELECT id, name, COALESCE(slot_part, ''), price, COALESCE(is_magical, 0),
+                   COALESCE(description, ''), COALESCE(pack_id, 'master')
             FROM items
             WHERE category = 'Accessory'
                OR category_ja = '装飾品'
+               OR slot_part IS NOT NULL AND TRIM(slot_part) != ''
                OR id IN (
                    'gear_other_holy_symbol',
                    'gear_skill_item_holy_symbol_of_purification',
@@ -173,47 +201,55 @@ class Sw25Database private constructor(private val appContext: Context) {
         ).use { c ->
             while (c.moveToNext()) {
                 val id = c.getString(0)
-                val rawPart = c.getString(2).trim()
-                val inferredPart = if (rawPart.isNotBlank()) {
-                    rawPart
-                } else {
-                    when {
-                        id == "gear_other_alchemy_kit" -> "腰"
-                        id == "gear_other_quiver" -> "背中"
-                        id == "gear_other_holy_symbol" || id == "gear_skill_item_holy_symbol_of_purification" -> "任意"
-                        id.startsWith("accessory_head_") -> "頭"
-                        id.startsWith("accessory_face_") -> "顔"
-                        id.startsWith("accessory_ear_") -> "耳"
-                        id.startsWith("accessory_neck_") -> "首"
-                        id.startsWith("accessory_back_") -> "背中"
-                        id.startsWith("accessory_hand_") -> "手"
-                        id.startsWith("accessory_waist_") -> "腰"
-                        id.startsWith("accessory_feet_") -> "足"
-                        id.startsWith("accessory_other_") -> "他"
-                        else -> "任意"
-                    }
-                }
-                out.add(
-                    MasterAccessory(
-                        id = id,
-                        name = c.getString(1),
-                        slotPart = inferredPart,
-                        price = if (c.isNull(3)) null else c.getInt(3),
-                        isMagical = c.getInt(4) == 1,
-                        description = c.getString(5)
-                    )
+                byId[id] = MasterAccessory(
+                    id = id,
+                    name = c.getString(1),
+                    slotPart = inferAccessorySlotPart(id, c.getString(2)),
+                    price = if (c.isNull(3)) null else c.getInt(3),
+                    isMagical = c.getInt(4) == 1,
+                    description = c.getString(5),
+                    atModifier = "",
+                    packId = c.getString(6)
                 )
             }
         }
-        return out.sortedWith(Sw25EquipSort.accessoryComparator)
+
+        openRuntimeReadable().rawQuery(
+            """
+            SELECT id, name, COALESCE(slot_part, ''), price, COALESCE(is_magical, 0),
+                   COALESCE(description, ''), COALESCE(at_modifier, ''), COALESCE(pack_id, 'mod')
+            FROM items
+            WHERE category = 'Accessory'
+               OR category_ja = '装飾品'
+               OR (slot_part IS NOT NULL AND TRIM(slot_part) != '')
+            """.trimIndent(),
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0)
+                byId[id] = MasterAccessory(
+                    id = id,
+                    name = c.getString(1),
+                    slotPart = inferAccessorySlotPart(id, c.getString(2)),
+                    price = if (c.isNull(3)) null else c.getInt(3),
+                    isMagical = c.getInt(4) == 1,
+                    description = c.getString(5),
+                    atModifier = c.getString(6),
+                    packId = c.getString(7)
+                )
+            }
+        }
+
+        return byId.values.sortedWith(Sw25EquipSort.accessoryComparator)
     }
 
-    fun searchWeapons(query: String = "", limit: Int = 500): List<MasterWeapon> {
+    fun searchWeapons(query: String = "", limit: Int = 600): List<MasterWeapon> {
         val result = mutableListOf<MasterWeapon>()
         val like = "%${query.trim()}%"
         val sql = """
             SELECT w.id, w.name, w.sub_category, COALESCE(w.sub_category_ja, ''), COALESCE(w.rank, ''),
-                   m.usage, m.req_str, m.hit_mod, m.power_k, m.crit_c, m.extra_db, w.price
+                   m.usage, m.req_str, m.hit_mod, m.power_k, m.crit_c, m.extra_db, w.price,
+                   COALESCE(w.is_magical, 0), COALESCE(w.description, ''), COALESCE(w.pack_id, 'master')
             FROM weapons w
             JOIN weapon_modes m ON w.id = m.weapon_id
             WHERE w.name LIKE ? OR w.sub_category LIKE ? OR w.sub_category_ja LIKE ?
@@ -237,7 +273,10 @@ class Sw25Database private constructor(private val appContext: Context) {
                             k = c.getInt(8),
                             c = c.getInt(9),
                             db = c.getInt(10),
-                            price = if (c.isNull(11)) null else c.getInt(11)
+                            price = if (c.isNull(11)) null else c.getInt(11),
+                            isMagical = c.getInt(12) == 1,
+                            description = c.getString(13),
+                            packId = c.getString(14)
                         )
                     )
                 }
@@ -249,11 +288,12 @@ class Sw25Database private constructor(private val appContext: Context) {
     }
 
     fun searchArmors(query: String = "", limit: Int = 300): List<MasterArmor> {
-        val result = mutableListOf<MasterArmor>()
+        val byId = LinkedHashMap<String, MasterArmor>()
         val like = "%${query.trim()}%"
         val sql = """
             SELECT id, name, sub_category, COALESCE(sub_category_ja, ''), COALESCE(rank, ''),
-                   req_str, eva_mod, def_point, price
+                   req_str, eva_mod, def_point, price, COALESCE(is_magical, 0),
+                   COALESCE(description, ''), COALESCE(pack_id, 'master')
             FROM armors
             WHERE name LIKE ? OR sub_category LIKE ? OR sub_category_ja LIKE ?
             ORDER BY name
@@ -263,26 +303,449 @@ class Sw25Database private constructor(private val appContext: Context) {
         fun queryDb(db: SQLiteDatabase) {
             db.rawQuery(sql, arrayOf(like, like, like, limit.toString())).use { c ->
                 while (c.moveToNext()) {
-                    result.add(
-                        MasterArmor(
-                            id = c.getString(0),
-                            name = c.getString(1),
-                            categoryEn = c.getString(2),
-                            categoryJa = c.getString(3),
-                            rank = c.getString(4),
-                            reqStr = c.getInt(5),
-                            eva = c.getInt(6),
-                            def = c.getInt(7),
-                            price = if (c.isNull(8)) null else c.getInt(8)
-                        )
+                    val id = c.getString(0)
+                    byId[id] = MasterArmor(
+                        id = id,
+                        name = c.getString(1),
+                        categoryEn = c.getString(2),
+                        categoryJa = c.getString(3),
+                        rank = c.getString(4),
+                        reqStr = c.getInt(5),
+                        eva = c.getInt(6),
+                        def = c.getInt(7),
+                        price = if (c.isNull(8)) null else c.getInt(8),
+                        isMagical = c.getInt(9) == 1,
+                        description = c.getString(10),
+                        packId = c.getString(11)
                     )
                 }
             }
         }
         queryDb(openMaster())
         queryDb(openRuntimeReadable())
-        return result.sortedWith(Sw25EquipSort.armorComparator)
+        return byId.values.sortedWith(Sw25EquipSort.armorComparator)
     }
+
+    /**
+     * ショップ画面用：武器（1武器1商品として全用法集約）・鎧・盾・装飾品・薬草ポーション・矢弾・技能道具・一般装備を統合ロード
+     */
+    fun loadShopCatalogItems(): List<MasterShopItem> {
+        val catalog = LinkedHashMap<String, MasterShopItem>()
+
+        // 1. 武器（weapon_id 単位で用法を1行にまとめる）
+        val allModes = searchWeapons("", limit = 1000)
+        allModes.groupBy { it.id }.forEach { (wId, modes) ->
+            val first = modes.first()
+            if (first.name in Sw25EquipSort.INNATE_FREE_WEAPON_NAMES) return@forEach
+            val price = first.price
+            val forSale = price != null && price > 0 && !first.description.contains("非売品")
+            val modesSummary = modes.joinToString(" / ") { m ->
+                val hitS = if (m.hit >= 0) "+${m.hit}" else "${m.hit}"
+                val dbS = if (m.db != 0) " D${if (m.db > 0) "+${m.db}" else "${m.db}"}" else ""
+                "${m.usage}:必${m.reqStr} 命$hitS k${m.k}@${m.c}$dbS"
+            }
+            val minReqStr = modes.minOfOrNull { it.reqStr } ?: 0
+            catalog[wId] = MasterShopItem(
+                id = wId,
+                name = first.name,
+                kind = "weapon",
+                subCategoryJa = first.displayCategory,
+                rank = first.displayRank,
+                basePrice = price ?: 0,
+                reqStr = minReqStr,
+                isMagical = first.isMagical,
+                isForSale = forSale,
+                statsSummary = "〈${first.displayCategory}〉 $modesSummary",
+                description = first.description,
+                packId = first.packId
+            )
+        }
+
+        // 2. 防具（鎧・盾）
+        searchArmors("", limit = 500).forEach { a ->
+            val price = a.price
+            val isShield = a.displayCategory == "盾"
+            val evaS = if (a.eva >= 0) "+${a.eva}" else "${a.eva}"
+            catalog[a.id] = MasterShopItem(
+                id = a.id,
+                name = a.name,
+                kind = if (isShield) "shield" else "armor",
+                subCategoryJa = a.displayCategory,
+                rank = a.displayRank,
+                basePrice = price ?: 0,
+                reqStr = a.reqStr,
+                isMagical = a.isMagical,
+                isForSale = price != null && price > 0 && !a.description.contains("非売品"),
+                statsSummary = "〈${a.displayCategory}〉 必筋:${a.reqStr}  防護点:${a.def}  回避:$evaS",
+                description = a.description,
+                packId = a.packId
+            )
+        }
+
+        // 3. アイテム（装飾品・矢弾・ポーション・薬品・技能道具・冒険道具・MOD追加アイテム）
+        fun classifyItemKindAndSubCat(
+            id: String,
+            category: String,
+            categoryJa: String,
+            subCategory: String,
+            slotPart: String
+        ): Pair<String, String> {
+            if (category == "Accessory" || categoryJa == "装飾品") {
+                val part = inferAccessorySlotPart(id, slotPart)
+                return "accessory" to part
+            }
+            if (category == "Ammunition" || categoryJa == "矢弾") {
+                val subJa = when (subCategory) {
+                    "Bow" -> "ボウ用矢"
+                    "Crossbow" -> "クロスボウ太矢"
+                    "Bow/Crossbow" -> "矢／太矢共通"
+                    "Gun" -> "ガン用弾丸"
+                    else -> subCategory.ifBlank { "矢弾" }
+                }
+                return "ammo" to subJa
+            }
+            return when (subCategory) {
+                "Potion", "Medicine", "RepairKit" -> "potion" to "薬草・ポーション・修理具"
+                "SkillItem", "Magitech", "Enhancement", "CraftingMaterial" -> "skill_item" to "技能アイテム・魔晶石"
+                else -> {
+                    when {
+                        category.equals("Potion", ignoreCase = true) || categoryJa.contains("ポーション") || categoryJa.contains("薬") ->
+                            "potion" to "薬草・ポーション・修理具"
+                        category.equals("SkillItem", ignoreCase = true) || categoryJa.contains("技能") ->
+                            "skill_item" to "技能アイテム・魔晶石"
+                        else -> "gear" to "冒険道具・一般装備"
+                    }
+                }
+            }
+        }
+
+        val seenGearNames = HashSet<String>()
+
+        openMaster().rawQuery(
+            """
+            SELECT id, name, COALESCE(category,''), COALESCE(category_ja,''), COALESCE(sub_category,''),
+                   COALESCE(slot_part,''), COALESCE(usage,''), price, COALESCE(is_magical,0),
+                   COALESCE(description,''), COALESCE(pack_id,'master')
+            FROM items
+            ORDER BY category, price, name
+            """.trimIndent(),
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0)
+                val name = c.getString(1)
+                val cat = c.getString(2)
+                val catJa = c.getString(3)
+                val subCat = c.getString(4)
+                val slotPart = c.getString(5)
+                val usage = c.getString(6)
+                val price = if (c.isNull(7)) null else c.getInt(7)
+                val isMag = c.getInt(8) == 1
+                val desc = c.getString(9)
+                val packId = c.getString(10)
+
+                val (kind, subJa) = classifyItemKindAndSubCat(id, cat, catJa, subCat, slotPart)
+                val dedupKey = "$kind::$name"
+                if (!seenGearNames.add(dedupKey)) continue
+
+                val summary = when (kind) {
+                    "accessory" -> "装飾品［部位:$subJa］"
+                    "ammo" -> "矢弾［$subJa］"
+                    else -> if (usage.isNotBlank() && usage != "-") "$subJa（用法:$usage）" else subJa
+                }
+                catalog[id] = MasterShopItem(
+                    id = id,
+                    name = name,
+                    kind = kind,
+                    subCategoryJa = subJa,
+                    rank = "",
+                    basePrice = price ?: 0,
+                    reqStr = 0,
+                    isMagical = isMag,
+                    isForSale = price != null && price > 0 && !desc.contains("非売品"),
+                    statsSummary = summary,
+                    description = desc,
+                    packId = packId
+                )
+            }
+        }
+
+        openRuntimeReadable().rawQuery(
+            """
+            SELECT id, name, COALESCE(category,''), COALESCE(category_ja,''), COALESCE(sub_category,''),
+                   COALESCE(slot_part,''), COALESCE(usage,''), price, COALESCE(is_magical,0),
+                   COALESCE(is_for_sale,1), COALESCE(at_modifier,''), COALESCE(description,''), COALESCE(pack_id,'mod')
+            FROM items
+            ORDER BY category, price, name
+            """.trimIndent(),
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0)
+                val name = c.getString(1)
+                val cat = c.getString(2)
+                val catJa = c.getString(3)
+                val subCat = c.getString(4)
+                val slotPart = c.getString(5)
+                val usage = c.getString(6)
+                val price = if (c.isNull(7)) null else c.getInt(7)
+                val isMag = c.getInt(8) == 1
+                val isForSaleFlag = c.getInt(9) == 1
+                val atMod = c.getString(10)
+                val desc = c.getString(11)
+                val packId = c.getString(12)
+
+                val (kind, subJa) = classifyItemKindAndSubCat(id, cat, catJa, subCat, slotPart)
+                val atNote = if (atMod.isNotBlank()) " $atMod" else ""
+                val summary = when (kind) {
+                    "accessory" -> "装飾品［部位:$subJa］$atNote"
+                    "ammo" -> "矢弾［$subJa］"
+                    else -> (if (usage.isNotBlank() && usage != "-") "$subJa（用法:$usage）" else subJa) + atNote
+                }
+                catalog[id] = MasterShopItem(
+                    id = id,
+                    name = name,
+                    kind = kind,
+                    subCategoryJa = subJa,
+                    rank = "",
+                    basePrice = price ?: 0,
+                    reqStr = 0,
+                    isMagical = isMag,
+                    isForSale = isForSaleFlag && price != null && price >= 0,
+                    statsSummary = summary,
+                    description = desc,
+                    packId = packId
+                )
+            }
+        }
+
+        return catalog.values.toList()
+    }
+
+    /**
+     * ワールド地域一覧（標準地域＋MOD追加地域。今後のワールドマップ画面と共有）
+     */
+    fun loadWorldRegions(): List<WorldRegion> {
+        val byId = LinkedHashMap<String, WorldRegion>()
+        defaultWorldRegions().forEach { byId[it.id] = it }
+
+        openRuntimeReadable().rawQuery(
+            """
+            SELECT id, pack_id, name, COALESCE(region_type,'town'), COALESCE(recommended_lv,'1〜5'),
+                   map_x, map_y, unlocked, COALESCE(description,'')
+            FROM world_regions
+            ORDER BY rowid
+            """.trimIndent(),
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val r = WorldRegion(
+                    id = c.getString(0),
+                    packId = c.getString(1),
+                    name = c.getString(2),
+                    regionType = c.getString(3),
+                    recommendedLv = c.getString(4),
+                    mapX = c.getInt(5),
+                    mapY = c.getInt(6),
+                    unlocked = c.getInt(7) == 1,
+                    description = c.getString(8)
+                )
+                byId[r.id] = r
+            }
+        }
+        return byId.values.toList()
+    }
+
+    /**
+     * 地域内施設一覧（shop / inn / guild / arena 対応。標準施設＋MOD追加施設）
+     */
+    fun loadWorldFacilities(regionId: String = "", facilityType: String = ""): List<WorldFacility> {
+        val byId = LinkedHashMap<String, WorldFacility>()
+        defaultWorldFacilities().forEach { byId[it.id] = it }
+
+        openRuntimeReadable().rawQuery(
+            """
+            SELECT id, pack_id, region_id, facility_type, name, price_rate, sell_rate,
+                   COALESCE(max_rank,'SS'), COALESCE(categories_json,'[]'),
+                   COALESCE(special_item_ids_json,'[]'), exclude_magical,
+                   COALESCE(description,''), COALESCE(config_json,'{}')
+            FROM world_facilities
+            ORDER BY rowid
+            """.trimIndent(),
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val kinds = parseJsonStringList(c.getString(8))
+                val specials = parseJsonStringList(c.getString(9)).toSet()
+                val fac = WorldFacility(
+                    id = c.getString(0),
+                    packId = c.getString(1),
+                    regionId = c.getString(2),
+                    facilityType = c.getString(3),
+                    name = c.getString(4),
+                    priceRate = c.getDouble(5),
+                    sellRate = c.getDouble(6),
+                    maxRank = c.getString(7),
+                    allowedKinds = kinds,
+                    specialItemIds = specials,
+                    excludeMagical = c.getInt(10) == 1,
+                    description = c.getString(11),
+                    configJson = c.getString(12)
+                )
+                byId[fac.id] = fac
+            }
+        }
+
+        return byId.values.filter { f ->
+            (regionId.isBlank() || f.regionId == regionId) &&
+                (facilityType.isBlank() || f.facilityType == facilityType)
+        }
+    }
+
+    private fun parseJsonStringList(raw: String): List<String> = try {
+        val arr = JSONArray(raw)
+        (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    private fun defaultWorldRegions(): List<WorldRegion> = listOf(
+        WorldRegion(
+            id = "region_adventurer_city",
+            packId = "core_world",
+            name = "始まりの冒険者都市（自由市場）",
+            regionType = "city",
+            recommendedLv = "1〜15",
+            mapX = 50,
+            mapY = 55,
+            unlocked = true,
+            description = "冒険者ギルドや各種専門店が揃う拠点都市。今後「宿屋・ギルド・闘技場」も開放予定。"
+        ),
+        WorldRegion(
+            id = "region_frontier_village",
+            packId = "core_world",
+            name = "辺境の開拓村",
+            regionType = "village",
+            recommendedLv = "1〜3",
+            mapX = 28,
+            mapY = 68,
+            unlocked = true,
+            description = "駆け出し冒険者が集う開拓村。Bランク以下の非魔法品のみ流通（輸送費で価格110%）。"
+        ),
+        WorldRegion(
+            id = "region_royal_capital",
+            packId = "core_world",
+            name = "王都グラン・マルシェ",
+            regionType = "city",
+            recommendedLv = "5〜15",
+            mapX = 72,
+            mapY = 35,
+            unlocked = true,
+            description = "大陸最大の商業区。高ランク武具や魔導装飾品が揃い、組合優待で5%割引。"
+        )
+    )
+
+    private fun defaultWorldFacilities(): List<WorldFacility> = listOf(
+        WorldFacility(
+            id = "shop_city_general",
+            packId = "core_world",
+            regionId = "region_adventurer_city",
+            facilityType = "shop",
+            name = "総合冒険者百貨店（全品・定価）",
+            priceRate = 1.0,
+            sellRate = 0.5,
+            maxRank = "SS",
+            allowedKinds = emptyList(),
+            description = "武器・防具・装飾品から薬草・矢弾まで定価（100%）で扱う総合商店。買取は半額（50%）。"
+        ),
+        WorldFacility(
+            id = "shop_city_blacksmith",
+            packId = "core_world",
+            regionId = "region_adventurer_city",
+            facilityType = "shop",
+            name = "鍛冶工房「鉄床亭」（武器・鎧・盾）",
+            priceRate = 1.0,
+            sellRate = 0.5,
+            maxRank = "S",
+            allowedKinds = listOf("weapon", "armor", "shield"),
+            description = "B〜Sランクの武器・鎧・盾を専門に扱う武具工房。"
+        ),
+        WorldFacility(
+            id = "shop_city_magic_jewel",
+            packId = "core_world",
+            regionId = "region_adventurer_city",
+            facilityType = "shop",
+            name = "魔導装飾店「星明かり」（装飾品・技能具）",
+            priceRate = 1.0,
+            sellRate = 0.5,
+            maxRank = "SS",
+            allowedKinds = listOf("accessory", "skill_item"),
+            description = "能力増強の指輪・腕輪や魔晶石、マギスフィア、聖印などを扱う専門店。"
+        ),
+        WorldFacility(
+            id = "shop_city_apothecary",
+            packId = "core_world",
+            regionId = "region_adventurer_city",
+            facilityType = "shop",
+            name = "薬師・道具店「緑の葉」（薬草・矢弾・雑貨）",
+            priceRate = 1.0,
+            sellRate = 0.5,
+            maxRank = "SS",
+            allowedKinds = listOf("potion", "ammo", "gear"),
+            description = "救命草、魔香草、各種ポーション、矢弾、冒険者セットなどの補給品店。"
+        ),
+        // 今後のワールドマップ展開用（宿屋・冒険者ギルド・闘技場）
+        WorldFacility(
+            id = "inn_city_rest",
+            packId = "core_world",
+            regionId = "region_adventurer_city",
+            facilityType = "inn",
+            name = "宿屋「旅人の休息亭」",
+            description = "素泊まり15G〜／スイート100G（ワールドマップ実装時に宿泊HP/MP回復連動予定）",
+            configJson = """{"basic_stay_g":30,"suite_stay_g":100}"""
+        ),
+        WorldFacility(
+            id = "guild_city_branch",
+            packId = "core_world",
+            regionId = "region_adventurer_city",
+            facilityType = "guild",
+            name = "冒険者ギルド「始まりの剣支部」",
+            description = "依頼受注・報酬精算・冒険者ランク昇格（ワールドマップ実装時に開放予定）"
+        ),
+        WorldFacility(
+            id = "arena_city_colosseum",
+            packId = "core_world",
+            regionId = "region_adventurer_city",
+            facilityType = "arena",
+            name = "都市闘技場コロッセオ",
+            description = "ランク別模擬戦・賞金＆名誉点獲得（ワールドマップ実装時に戦闘エンジン連動予定）"
+        ),
+        WorldFacility(
+            id = "shop_frontier_stall",
+            packId = "core_world",
+            regionId = "region_frontier_village",
+            facilityType = "shop",
+            name = "開拓村のよろず露店（Bランク非魔法・110%）",
+            priceRate = 1.1,
+            sellRate = 0.5,
+            maxRank = "B",
+            allowedKinds = emptyList(),
+            excludeMagical = true,
+            description = "Bランク以下の一般武具と日用品のみ販売。辺境輸送費のため販売価格110%。"
+        ),
+        WorldFacility(
+            id = "shop_capital_grand",
+            packId = "core_world",
+            regionId = "region_royal_capital",
+            facilityType = "shop",
+            name = "王都大市場・御用達商会（全品5%OFF）",
+            priceRate = 0.95,
+            sellRate = 0.5,
+            maxRank = "SS",
+            allowedKinds = emptyList(),
+            description = "SSランク秘宝まで取り揃える王都の大商会。販売価格5%割引（95%）。"
+        )
+    )
 
     fun searchMagics(query: String = "", onlyWithPower: Boolean = false): List<MasterMagic> {
         val result = mutableListOf<MasterMagic>()
@@ -551,17 +1014,17 @@ class Sw25Database private constructor(private val appContext: Context) {
     }
 
     private class RuntimeDbHelper(context: Context) :
-        SQLiteOpenHelper(context, "sw25_runtime.db", null, 2) {
+        SQLiteOpenHelper(context, "sw25_runtime.db", null, 3) {
 
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL("""
-                CREATE TABLE app_kv (
+                CREATE TABLE IF NOT EXISTS app_kv (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
                 )
             """)
             db.execSQL("""
-                CREATE TABLE characters (
+                CREATE TABLE IF NOT EXISTS characters (
                     id TEXT PRIMARY KEY,
                     name TEXT NOT NULL,
                     data_json TEXT NOT NULL,
@@ -569,14 +1032,14 @@ class Sw25Database private constructor(private val appContext: Context) {
                 )
             """)
             db.execSQL("""
-                CREATE TABLE calc_presets (
+                CREATE TABLE IF NOT EXISTS calc_presets (
                     slot INTEGER PRIMARY KEY,
                     data_json TEXT NOT NULL,
                     updated_at INTEGER NOT NULL
                 )
             """)
             db.execSQL("""
-                CREATE TABLE data_packs (
+                CREATE TABLE IF NOT EXISTS data_packs (
                     pack_id TEXT PRIMARY KEY,
                     name TEXT NOT NULL,
                     version TEXT NOT NULL,
@@ -586,7 +1049,7 @@ class Sw25Database private constructor(private val appContext: Context) {
                 )
             """)
             db.execSQL("""
-                CREATE TABLE weapons (
+                CREATE TABLE IF NOT EXISTS weapons (
                     id TEXT PRIMARY KEY, pack_id TEXT NOT NULL, name TEXT NOT NULL,
                     sub_category TEXT NOT NULL, sub_category_ja TEXT NOT NULL DEFAULT '',
                     rank TEXT, price INTEGER,
@@ -595,7 +1058,7 @@ class Sw25Database private constructor(private val appContext: Context) {
                 )
             """)
             db.execSQL("""
-                CREATE TABLE weapon_modes (
+                CREATE TABLE IF NOT EXISTS weapon_modes (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, weapon_id TEXT NOT NULL,
                     mode_order INTEGER NOT NULL DEFAULT 0, usage TEXT NOT NULL,
                     req_str INTEGER NOT NULL DEFAULT 0, hit_mod INTEGER NOT NULL DEFAULT 0,
@@ -604,7 +1067,7 @@ class Sw25Database private constructor(private val appContext: Context) {
                 )
             """)
             db.execSQL("""
-                CREATE TABLE armors (
+                CREATE TABLE IF NOT EXISTS armors (
                     id TEXT PRIMARY KEY, pack_id TEXT NOT NULL, name TEXT NOT NULL,
                     sub_category TEXT NOT NULL, sub_category_ja TEXT NOT NULL DEFAULT '',
                     rank TEXT, req_str INTEGER NOT NULL DEFAULT 0,
@@ -614,7 +1077,7 @@ class Sw25Database private constructor(private val appContext: Context) {
                 )
             """)
             db.execSQL("""
-                CREATE TABLE monsters (
+                CREATE TABLE IF NOT EXISTS monsters (
                     id TEXT PRIMARY KEY, pack_id TEXT NOT NULL, category TEXT NOT NULL,
                     level INTEGER NOT NULL, name TEXT NOT NULL, ref_page TEXT,
                     intelligence TEXT, perception TEXT, reaction TEXT, taint INTEGER NOT NULL DEFAULT 0,
@@ -626,7 +1089,7 @@ class Sw25Database private constructor(private val appContext: Context) {
                 )
             """)
             db.execSQL("""
-                CREATE TABLE monster_parts (
+                CREATE TABLE IF NOT EXISTS monster_parts (
                     id INTEGER PRIMARY KEY AUTOINCREMENT, monster_id TEXT NOT NULL,
                     part_order INTEGER NOT NULL DEFAULT 0, part_name TEXT NOT NULL,
                     part_count INTEGER NOT NULL DEFAULT 1, attack_method TEXT,
@@ -637,7 +1100,7 @@ class Sw25Database private constructor(private val appContext: Context) {
                 )
             """)
             db.execSQL("""
-                CREATE TABLE combat_sessions (
+                CREATE TABLE IF NOT EXISTS combat_sessions (
                     session_id TEXT PRIMARY KEY,
                     title TEXT NOT NULL,
                     round_num INTEGER NOT NULL DEFAULT 1,
@@ -646,6 +1109,59 @@ class Sw25Database private constructor(private val appContext: Context) {
                     grid_height INTEGER NOT NULL DEFAULT 15,
                     state_json TEXT NOT NULL,
                     updated_at INTEGER NOT NULL
+                )
+            """)
+            createV3ModAndWorldTables(db)
+        }
+
+        private fun createV3ModAndWorldTables(db: SQLiteDatabase) {
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS items (
+                    id TEXT PRIMARY KEY,
+                    pack_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    category_ja TEXT NOT NULL DEFAULT '',
+                    sub_category TEXT NOT NULL DEFAULT '',
+                    slot_part TEXT,
+                    usage TEXT,
+                    price INTEGER,
+                    is_magical INTEGER NOT NULL DEFAULT 0,
+                    is_for_sale INTEGER NOT NULL DEFAULT 1,
+                    at_modifier TEXT NOT NULL DEFAULT '',
+                    description TEXT,
+                    ext_json TEXT NOT NULL DEFAULT '{}'
+                )
+            """)
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS world_regions (
+                    id TEXT PRIMARY KEY,
+                    pack_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    region_type TEXT NOT NULL DEFAULT 'town',
+                    recommended_lv TEXT NOT NULL DEFAULT '1〜5',
+                    map_x INTEGER NOT NULL DEFAULT 50,
+                    map_y INTEGER NOT NULL DEFAULT 50,
+                    unlocked INTEGER NOT NULL DEFAULT 1,
+                    description TEXT NOT NULL DEFAULT '',
+                    ext_json TEXT NOT NULL DEFAULT '{}'
+                )
+            """)
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS world_facilities (
+                    id TEXT PRIMARY KEY,
+                    pack_id TEXT NOT NULL,
+                    region_id TEXT NOT NULL,
+                    facility_type TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    price_rate REAL NOT NULL DEFAULT 1.0,
+                    sell_rate REAL NOT NULL DEFAULT 0.5,
+                    max_rank TEXT NOT NULL DEFAULT 'SS',
+                    categories_json TEXT NOT NULL DEFAULT '[]',
+                    special_item_ids_json TEXT NOT NULL DEFAULT '[]',
+                    exclude_magical INTEGER NOT NULL DEFAULT 0,
+                    description TEXT NOT NULL DEFAULT '',
+                    config_json TEXT NOT NULL DEFAULT '{}'
                 )
             """)
         }
@@ -657,6 +1173,9 @@ class Sw25Database private constructor(private val appContext: Context) {
                 db.execSQL("CREATE TABLE IF NOT EXISTS calc_presets (slot INTEGER PRIMARY KEY, data_json TEXT NOT NULL, updated_at INTEGER NOT NULL)")
                 try { db.execSQL("ALTER TABLE weapons ADD COLUMN sub_category_ja TEXT NOT NULL DEFAULT ''") } catch (_: Exception) {}
                 try { db.execSQL("ALTER TABLE armors ADD COLUMN sub_category_ja TEXT NOT NULL DEFAULT ''") } catch (_: Exception) {}
+            }
+            if (oldVersion < 3) {
+                createV3ModAndWorldTables(db)
             }
         }
     }

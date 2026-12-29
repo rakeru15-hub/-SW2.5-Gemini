@@ -1,9 +1,13 @@
 package com.example.sw25floating.character
 
 import android.content.Context
+import com.example.sw25floating.data.MasterAccessory
+import com.example.sw25floating.data.MasterArmor
 import com.example.sw25floating.data.MasterFeat
 import com.example.sw25floating.data.MasterRace
+import com.example.sw25floating.data.MasterWeapon
 import com.example.sw25floating.data.Sw25Database
+import com.example.sw25floating.data.Sw25EquipSort
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -191,6 +195,38 @@ data class HonorItemEntry(
         fun fromJson(obj: JSONObject): HonorItemEntry = HonorItemEntry(
             name = obj.optString("name", ""),
             points = obj.optInt("points", 0)
+        )
+    }
+}
+
+/**
+ * キャラクターごとの購入済み所持品・装備インベントリエントリ
+ */
+data class OwnedItemEntry(
+    val itemId: String,
+    val name: String,
+    val kind: String, // "weapon" | "armor" | "shield" | "accessory" | "potion" | "ammo" | "skill_item" | "gear"
+    val subCategory: String = "",
+    val unitPrice: Int = 0,
+    val quantity: Int = 1
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("itemId", itemId)
+        put("name", name)
+        put("kind", kind)
+        put("subCategory", subCategory)
+        put("unitPrice", unitPrice)
+        put("quantity", quantity)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): OwnedItemEntry = OwnedItemEntry(
+            itemId = obj.optString("itemId", ""),
+            name = obj.optString("name", ""),
+            kind = obj.optString("kind", "gear"),
+            subCategory = obj.optString("subCategory", ""),
+            unitPrice = obj.optInt("unitPrice", 0),
+            quantity = obj.optInt("quantity", 1).coerceAtLeast(1)
         )
     }
 }
@@ -701,11 +737,12 @@ data class CharacterSheet(
     val honorItemsText: String = "",
     val appearanceMemo: String = "",
     val sessionHistoryText: String = "",
-    val weapons: List<WeaponEntry> = listOf(WeaponEntry(name = "ロングソード", usage = "1H両", reqStr = 13, k = 13, critical = 10)),
+    val weapons: List<WeaponEntry> = listOf(
+        WeaponEntry(name = "パンチ", usage = "1H拳", reqStr = 0, hitMod = 0, k = 0, critical = 12, category = "格闘", skillKey = "lvGra")
+    ),
     val armors: List<ArmorEntry> = listOf(
-        ArmorEntry(name = "ソフトレザー", category = "非金属鎧", reqStr = 1, defPoint = 2),
-        ArmorEntry(name = "", category = "盾", reqStr = 0, defPoint = 0),
-        ArmorEntry(name = "", category = "その他", reqStr = 0, defPoint = 0)
+        ArmorEntry(name = "", category = "非金属鎧", reqStr = 0, defPoint = 0),
+        ArmorEntry(name = "", category = "盾", reqStr = 0, defPoint = 0)
     ),
     val accessories: List<AccessoryEntry> = defaultAccessories(),
     val commonSkills: List<CommonSkillEntry> = emptyList(),
@@ -723,10 +760,13 @@ data class CharacterSheet(
     val artSlots: Map<String, List<String>> = emptyMap(),
     val languages: List<LanguageEntry> = emptyList(),
     val disableAutoRaceLang: Boolean = false,
-    val armorCombos: List<ArmorComboEntry> = listOf(ArmorComboEntry()),
+    val armorCombos: List<ArmorComboEntry> = listOf(ArmorComboEntry(checkedIndices = listOf(0, 1))),
     val barbarosRank: String = "",
     val honorItems: List<HonorItemEntry> = emptyList(),
-    val dishonorOffset: Int = 0
+    val dishonorOffset: Int = 0,
+    val ownedInventory: List<OwnedItemEntry> = emptyList(),
+    val inventoryInitialized: Boolean = true,
+    val currentRegionId: String = "region_adventurer_city"
 ) {
     /**
      * 武器・防具・装飾品・所持品・影響表の備考欄から `@` 常時補正を集計
@@ -1025,6 +1065,43 @@ data class CharacterSheet(
 
     fun remainingHonorPoints(): Int = honor - usedHonorPoints()
 
+    // ==================== 所持品・購入済み装備判定ヘルパー ====================
+    fun ownedWeaponQuantity(mw: MasterWeapon): Int {
+        if (mw.name in Sw25EquipSort.INNATE_FREE_WEAPON_NAMES || (mw.price != null && mw.price == 0)) {
+            return 99
+        }
+        return ownedInventory
+            .filter { it.quantity > 0 && (it.itemId == mw.id || (it.kind == "weapon" && it.name == mw.name)) }
+            .sumOf { it.quantity }
+    }
+
+    fun ownedArmorQuantity(ma: MasterArmor): Int {
+        val targetKind = if (ma.displayCategory == "盾") "shield" else "armor"
+        return ownedInventory
+            .filter {
+                it.quantity > 0 && (it.itemId == ma.id ||
+                    ((it.kind == targetKind || it.kind == "armor") && it.name == ma.name))
+            }
+            .sumOf { it.quantity }
+    }
+
+    fun ownedAccessoryQuantity(ma: MasterAccessory): Int =
+        ownedInventory
+            .filter {
+                it.quantity > 0 && (it.itemId == ma.id ||
+                    (it.name == ma.name && it.kind in setOf("accessory", "skill_item", "gear")))
+            }
+            .sumOf { it.quantity }
+
+    fun formatOwnedInventorySummary(): String {
+        if (ownedInventory.isEmpty()) return ""
+        return ownedInventory
+            .filter { it.quantity > 0 }
+            .joinToString("\n") { e ->
+                if (e.quantity > 1) "${e.name} ×${e.quantity}" else e.name
+            }
+    }
+
     companion object {
         const val CAT_WARRIOR = "戦士系技能"
         const val CAT_MAGIC = "魔法使い系技能"
@@ -1077,16 +1154,99 @@ data class CharacterSheet(
 }
 
 object CharacterRepository {
-    fun loadAll(context: Context): List<CharacterSheet> =
-        Sw25Database.getInstance(context).loadCharacterJsons().mapNotNull { raw ->
-            try { YutoSheetConverter.fromJsonString(raw) } catch (_: Exception) { null }
+    /**
+     * 旧データまたは外部ゆとシートⅡJSON読込時（`inventoryInitialized == false`）に、
+     * 現在装備している武器・防具・装飾品を自動的に所持インベントリへ初期登録する
+     */
+    fun migrateLegacyInventoryIfNeeded(context: Context, sheet: CharacterSheet): CharacterSheet {
+        if (sheet.inventoryInitialized) return sheet
+        val db = Sw25Database.getInstance(context)
+        val catalog = db.loadShopCatalogItems()
+        val inv = sheet.ownedInventory.toMutableList()
+
+        fun addCount(name: String, preferredKinds: Set<String>, fallbackKind: String, fallbackCat: String) {
+            val trimmed = name.trim()
+            if (trimmed.isEmpty() || trimmed == "武器" || trimmed in Sw25EquipSort.INNATE_FREE_WEAPON_NAMES) return
+            val matched = catalog.firstOrNull { it.name == trimmed && it.kind in preferredKinds }
+                ?: catalog.firstOrNull { it.name == trimmed }
+            val itemId = matched?.id ?: "legacy_${fallbackKind}_$trimmed"
+            val idx = inv.indexOfFirst { it.itemId == itemId || (it.name == trimmed && it.kind == (matched?.kind ?: fallbackKind)) }
+            if (idx >= 0) {
+                val cur = inv[idx]
+                inv[idx] = cur.copy(quantity = cur.quantity + 1)
+            } else {
+                inv.add(
+                    OwnedItemEntry(
+                        itemId = itemId,
+                        name = trimmed,
+                        kind = matched?.kind ?: fallbackKind,
+                        subCategory = matched?.subCategoryJa ?: fallbackCat,
+                        unitPrice = matched?.basePrice ?: 0,
+                        quantity = 1
+                    )
+                )
+            }
         }
 
+        // 同一武器の複数用法(1H両/2H)で2重計上しないよう、同一名で用法が異なる場合は1本として登録
+        val weaponCounts = mutableMapOf<String, MutableList<String>>()
+        sheet.weapons.forEach { w ->
+            if (w.name.isNotBlank() && w.name != "武器" && w.name !in Sw25EquipSort.INNATE_FREE_WEAPON_NAMES) {
+                weaponCounts.getOrPut(w.name) { mutableListOf() }.add(w.usage)
+            }
+        }
+        weaponCounts.forEach { (wName, usages) ->
+            val sameUsageMax = usages.groupingBy { it }.eachCount().values.maxOrNull() ?: 1
+            repeat(sameUsageMax) {
+                addCount(wName, setOf("weapon"), "weapon", "ソード")
+            }
+        }
+
+        sheet.armors.forEach { a ->
+            if (a.name.isNotBlank()) {
+                val isShield = a.category == "盾"
+                addCount(
+                    a.name,
+                    if (isShield) setOf("shield") else setOf("armor"),
+                    if (isShield) "shield" else "armor",
+                    a.category
+                )
+            }
+        }
+
+        sheet.accessories.forEach { acc ->
+            if (acc.name.isNotBlank()) {
+                addCount(acc.name, setOf("accessory", "skill_item", "gear"), "accessory", acc.slot)
+            }
+        }
+
+        return sheet.copy(ownedInventory = inv, inventoryInitialized = true)
+    }
+
+    fun loadAll(context: Context): List<CharacterSheet> {
+        val db = Sw25Database.getInstance(context)
+        return db.loadCharacterJsons().mapNotNull { raw ->
+            try {
+                val parsed = YutoSheetConverter.fromJsonString(raw)
+                if (!parsed.inventoryInitialized) {
+                    val migrated = migrateLegacyInventoryIfNeeded(context, parsed)
+                    db.upsertCharacterJson(migrated.id, migrated.characterName, YutoSheetConverter.toJson(migrated).toString())
+                    migrated
+                } else {
+                    parsed
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
     fun upsert(context: Context, sheet: CharacterSheet): List<CharacterSheet> {
+        val ready = if (sheet.inventoryInitialized) sheet else migrateLegacyInventoryIfNeeded(context, sheet)
         Sw25Database.getInstance(context).upsertCharacterJson(
-            id = sheet.id,
-            name = sheet.characterName,
-            json = YutoSheetConverter.toJson(sheet).toString()
+            id = ready.id,
+            name = ready.characterName,
+            json = YutoSheetConverter.toJson(ready).toString()
         )
         return loadAll(context)
     }

@@ -30,6 +30,11 @@
             android:windowSoftInputMode="adjustResize" />
 
         <activity
+            android:name=".shop.ShopActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
             android:name=".combat.CombatActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />

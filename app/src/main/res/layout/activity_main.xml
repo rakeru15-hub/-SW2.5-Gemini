@@ -87,6 +87,16 @@
                 android:textColor="@color/text_primary" />
 
             <Button
+                android:id="@+id/btn_open_shop"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:backgroundTint="@color/accent_green"
+                android:text="ショップを開く（地域店舗・装備購入／売却）"
+                android:textColor="#FFFFFF"
+                android:textStyle="bold" />
+
+            <Button
                 android:id="@+id/btn_open_combat"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -102,7 +112,7 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
                 android:backgroundTint="@color/surface_input"
-                android:text="拡張データパック管理（JSON追加・一覧）"
+                android:text="MOD・拡張データパック管理（アイテム・地域追加）"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
         </LinearLayout>

@@ -1,0 +1,1136 @@
+package com.example.sw25floating.shop
+
+import android.graphics.Typeface
+import android.net.Uri
+import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.BaseAdapter
+import android.widget.Button
+import android.widget.CheckBox
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.Spinner
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import com.example.sw25floating.R
+import com.example.sw25floating.calc.PresetRepository
+import com.example.sw25floating.character.AccessoryEntry
+import com.example.sw25floating.character.ArmorEntry
+import com.example.sw25floating.character.CharacterRepository
+import com.example.sw25floating.character.CharacterSheet
+import com.example.sw25floating.character.OwnedItemEntry
+import com.example.sw25floating.character.WeaponEntry
+import com.example.sw25floating.data.DataPackImporter
+import com.example.sw25floating.data.MasterShopItem
+import com.example.sw25floating.data.Sw25Database
+import com.example.sw25floating.data.Sw25EquipSort
+import com.example.sw25floating.data.WorldFacility
+import com.example.sw25floating.data.WorldRegion
+import java.text.NumberFormat
+import java.util.Locale
+import kotlin.math.roundToInt
+
+class ShopActivity : AppCompatActivity() {
+
+    companion object {
+        const val EXTRA_CHAR_ID = "extra_char_id"
+        const val EXTRA_INITIAL_KIND = "extra_initial_kind"
+    }
+
+    private lateinit var db: Sw25Database
+
+    private lateinit var spCharacter: Spinner
+    private lateinit var tvMoney: TextView
+    private lateinit var spRegion: Spinner
+    private lateinit var spFacility: Spinner
+    private lateinit var tvFacilityInfo: TextView
+    private lateinit var tabBuy: TextView
+    private lateinit var tabSell: TextView
+    private lateinit var layoutFilters: LinearLayout
+    private lateinit var spKind: Spinner
+    private lateinit var spSubCat: Spinner
+    private lateinit var spSort: Spinner
+    private lateinit var etSearch: EditText
+    private lateinit var cbAffordable: CheckBox
+    private lateinit var tvListHeader: TextView
+    private lateinit var lvItems: ListView
+
+    private var characters: List<CharacterSheet> = emptyList()
+    private var activeCharId: String = ""
+
+    private var regions: List<WorldRegion> = emptyList()
+    private var regionShops: List<WorldFacility> = emptyList()
+    private var allRegionFacilities: List<WorldFacility> = emptyList()
+    private var allCatalogItems: List<MasterShopItem> = emptyList()
+
+    private var isSellMode: Boolean = false
+    private var isBindingSpinners: Boolean = false
+
+    private var displayedBuyItems: List<MasterShopItem> = emptyList()
+    private var displayedOwnedItems: List<OwnedItemEntry> = emptyList()
+    private lateinit var listAdapter: ShopListAdapter
+
+    private val kindOptions = listOf(
+        "" to "全カテゴリ",
+        "weapon" to "武器",
+        "armor" to "鎧（非金属・金属）",
+        "shield" to "盾",
+        "accessory" to "装飾品",
+        "potion" to "薬草・ポーション",
+        "ammo" to "矢弾",
+        "skill_item" to "技能・魔晶石",
+        "gear" to "冒険道具・一般"
+    )
+
+    private val sortOptions = listOf(
+        "rank_name" to "ランク・名前順",
+        "price_asc" to "価格が安い順",
+        "price_desc" to "価格が高い順"
+    )
+
+    private val importModLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            if (uri != null) {
+                try {
+                    val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    if (!raw.isNullOrBlank()) {
+                        val summary = DataPackImporter.importJsonPack(db, raw)
+                        reloadCatalogAndRegions()
+                        Toast.makeText(this, summary.toDisplayMessage(), Toast.LENGTH_LONG).show()
+                    }
+                } catch (e: Exception) {
+                    Toast.makeText(this, "MODパック読込失敗: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+    private val exportModSampleLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+            if (uri != null) {
+                try {
+                    val sample = DataPackImporter.buildSampleModTemplateJson()
+                    contentResolver.openOutputStream(uri)?.use { it.write(sample.toByteArray(Charsets.UTF_8)) }
+                    Toast.makeText(this, "MODサンプルJSONを書き出しました。編集してMOD追加から読み込めます。", Toast.LENGTH_LONG).show()
+                } catch (e: Exception) {
+                    Toast.makeText(this, "書き出し失敗: ${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_shop)
+
+        db = Sw25Database.getInstance(this)
+        bindViews()
+
+        listAdapter = ShopListAdapter()
+        lvItems.adapter = listAdapter
+
+        setupCharacters(intent.getStringExtra(EXTRA_CHAR_ID) ?: "")
+        setupFilterSpinners(intent.getStringExtra(EXTRA_INITIAL_KIND) ?: "")
+        reloadCatalogAndRegions()
+        setupListeners()
+    }
+
+    private fun dp(v: Int): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
+    private fun fmtNum(v: Int): String = NumberFormat.getNumberInstance(Locale.JAPAN).format(v)
+
+    private fun bindViews() {
+        spCharacter = findViewById(R.id.sp_shop_character)
+        tvMoney = findViewById(R.id.tv_shop_money)
+        spRegion = findViewById(R.id.sp_shop_region)
+        spFacility = findViewById(R.id.sp_shop_facility)
+        tvFacilityInfo = findViewById(R.id.tv_shop_facility_info)
+        tabBuy = findViewById(R.id.tab_shop_buy)
+        tabSell = findViewById(R.id.tab_shop_sell)
+        layoutFilters = findViewById(R.id.layout_shop_filters)
+        spKind = findViewById(R.id.sp_shop_kind)
+        spSubCat = findViewById(R.id.sp_shop_subcat)
+        spSort = findViewById(R.id.sp_shop_sort)
+        etSearch = findViewById(R.id.et_shop_search)
+        cbAffordable = findViewById(R.id.cb_shop_affordable)
+        tvListHeader = findViewById(R.id.tv_shop_list_header)
+        lvItems = findViewById(R.id.lv_shop_items)
+    }
+
+    private fun activeSheet(): CharacterSheet {
+        val found = characters.firstOrNull { it.id == activeCharId } ?: characters.firstOrNull()
+        if (found != null) return found
+        val created = CharacterSheet(characterName = "新規冒険者", money = 1200, inventoryInitialized = true)
+        characters = CharacterRepository.upsert(this, created)
+        activeCharId = created.id
+        return characters.first()
+    }
+
+    private fun saveUpdatedSheet(updated: CharacterSheet) {
+        characters = CharacterRepository.upsert(this, updated)
+        activeCharId = updated.id
+        PresetRepository.onCharacterSaved(this, updated)
+        refreshTopCharacterUi()
+        refreshList()
+    }
+
+    private fun setupCharacters(preferredCharId: String) {
+        characters = CharacterRepository.loadAll(this)
+        if (characters.isEmpty()) {
+            val starter = CharacterSheet(characterName = "新規冒険者", money = 1200, inventoryInitialized = true)
+            characters = CharacterRepository.upsert(this, starter)
+            PresetRepository.onCharacterSaved(this, starter)
+        }
+        val linkedId = PresetRepository.getLinkedCharacterId(this)
+        activeCharId = when {
+            preferredCharId.isNotBlank() && characters.any { it.id == preferredCharId } -> preferredCharId
+            linkedId.isNotBlank() && characters.any { it.id == linkedId } -> linkedId
+            else -> characters.first().id
+        }
+        refreshTopCharacterUi()
+    }
+
+    private fun refreshTopCharacterUi() {
+        isBindingSpinners = true
+        try {
+            val labels = characters.map { "${it.characterName} (Lv.${it.adventurerLevel()})" }
+            spCharacter.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
+            val idx = characters.indexOfFirst { it.id == activeCharId }.coerceAtLeast(0)
+            spCharacter.setSelection(idx)
+        } finally {
+            isBindingSpinners = false
+        }
+        val sheet = activeSheet()
+        tvMoney.text = "${fmtNum(sheet.money)} G"
+        val totalOwnedKinds = sheet.ownedInventory.count { it.quantity > 0 }
+        tabSell.text = "売却・所持品 ($totalOwnedKinds)"
+    }
+
+    private fun setupFilterSpinners(initialKind: String) {
+        isBindingSpinners = true
+        try {
+            spKind.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, kindOptions.map { it.second })
+            val kIdx = kindOptions.indexOfFirst { it.first == initialKind }
+            if (kIdx >= 0) spKind.setSelection(kIdx)
+
+            spSort.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, sortOptions.map { it.second })
+            rebuildSubCategorySpinner()
+        } finally {
+            isBindingSpinners = false
+        }
+    }
+
+    private fun currentSelectedKind(): String =
+        kindOptions.getOrNull(spKind.selectedItemPosition)?.first ?: ""
+
+    private fun rebuildSubCategorySpinner() {
+        val kind = currentSelectedKind()
+        val subs = when (kind) {
+            "weapon" -> listOf("すべて") + Sw25EquipSort.WEAPON_CATEGORIES
+            "armor" -> listOf("すべて", "非金属鎧", "金属鎧")
+            "accessory" -> listOf("すべて", "頭", "顔", "耳", "首", "背中", "手", "腰", "足", "他", "任意")
+            "ammo" -> listOf("すべて", "ボウ用矢", "クロスボウ太矢", "矢／太矢共通", "ガン用弾丸")
+            else -> listOf("すべて")
+        }
+        spSubCat.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, subs)
+    }
+
+    private fun reloadCatalogAndRegions() {
+        allCatalogItems = db.loadShopCatalogItems()
+        regions = db.loadWorldRegions().filter { it.unlocked }
+        if (regions.isEmpty()) return
+
+        val sheet = activeSheet()
+        isBindingSpinners = true
+        try {
+            spRegion.adapter = ArrayAdapter(
+                this,
+                android.R.layout.simple_spinner_dropdown_item,
+                regions.map { "${it.name} (推奨Lv.${it.recommendedLv})" }
+            )
+            val rIdx = regions.indexOfFirst { it.id == sheet.currentRegionId }.takeIf { it >= 0 } ?: 0
+            spRegion.setSelection(rIdx)
+            reloadShopsForRegion(regions[rIdx].id)
+        } finally {
+            isBindingSpinners = false
+        }
+        refreshList()
+    }
+
+    private fun reloadShopsForRegion(regionId: String) {
+        allRegionFacilities = db.loadWorldFacilities(regionId = regionId)
+        regionShops = allRegionFacilities.filter { it.facilityType == "shop" }
+        spFacility.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            regionShops.map { it.name }.ifEmpty { listOf("店舗なし") }
+        )
+        updateFacilityBanner()
+    }
+
+    private fun currentShopFacility(): WorldFacility? =
+        regionShops.getOrNull(spFacility.selectedItemPosition) ?: regionShops.firstOrNull()
+
+    private fun updateFacilityBanner() {
+        val region = regions.getOrNull(spRegion.selectedItemPosition)
+        val shop = currentShopFacility()
+        val otherFacilities = allRegionFacilities.filter { it.facilityType != "shop" }
+        val upcomingNote = if (otherFacilities.isNotEmpty()) {
+            "\n地域内施設（ワールドマップ連動予定）: " + otherFacilities.joinToString(" ／ ") { it.name }
+        } else {
+            ""
+        }
+        if (shop == null) {
+            tvFacilityInfo.text = (region?.description ?: "") + upcomingNote
+        } else {
+            val buyPct = (shop.priceRate * 100).roundToInt()
+            val sellPct = (shop.sellRate * 100).roundToInt()
+            tvFacilityInfo.text = "${shop.description}［販売:${buyPct}% ／ 買取:${sellPct}% ／ 取扱上限:${shop.maxRank}ランク］$upcomingNote"
+        }
+    }
+
+    private fun setupListeners() {
+        findViewById<Button>(R.id.btn_shop_back).setOnClickListener { finish() }
+        findViewById<Button>(R.id.btn_shop_mod).setOnClickListener { showModPackManagerDialog() }
+
+        tabBuy.setOnClickListener { switchMode(sell = false) }
+        tabSell.setOnClickListener { switchMode(sell = true) }
+
+        spCharacter.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                if (isBindingSpinners) return
+                val picked = characters.getOrNull(pos) ?: return
+                if (picked.id != activeCharId) {
+                    activeCharId = picked.id
+                    PresetRepository.switchLinkedCharacter(this@ShopActivity, picked.id)
+                    val rIdx = regions.indexOfFirst { it.id == picked.currentRegionId }
+                    if (rIdx >= 0 && spRegion.selectedItemPosition != rIdx) {
+                        spRegion.setSelection(rIdx)
+                    }
+                    refreshTopCharacterUi()
+                    refreshList()
+                }
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        spRegion.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                if (isBindingSpinners) return
+                val reg = regions.getOrNull(pos) ?: return
+                val cur = activeSheet()
+                if (cur.currentRegionId != reg.id) {
+                    characters = CharacterRepository.upsert(this@ShopActivity, cur.copy(currentRegionId = reg.id))
+                }
+                isBindingSpinners = true
+                try {
+                    reloadShopsForRegion(reg.id)
+                } finally {
+                    isBindingSpinners = false
+                }
+                refreshList()
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        spFacility.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                if (isBindingSpinners) return
+                updateFacilityBanner()
+                refreshList()
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        spKind.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                if (isBindingSpinners) return
+                isBindingSpinners = true
+                try {
+                    rebuildSubCategorySpinner()
+                } finally {
+                    isBindingSpinners = false
+                }
+                refreshList()
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        val simpleRefreshListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                if (!isBindingSpinners) refreshList()
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        spSubCat.onItemSelectedListener = simpleRefreshListener
+        spSort.onItemSelectedListener = simpleRefreshListener
+
+        etSearch.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                refreshList()
+            }
+        })
+
+        cbAffordable.setOnCheckedChangeListener { _, _ -> refreshList() }
+
+        lvItems.setOnItemClickListener { _, _, position, _ ->
+            if (isSellMode) {
+                val owned = displayedOwnedItems.getOrNull(position) ?: return@setOnItemClickListener
+                showSellOrUseDialog(owned)
+            } else {
+                val shopItem = displayedBuyItems.getOrNull(position) ?: return@setOnItemClickListener
+                showPurchaseDialog(shopItem)
+            }
+        }
+    }
+
+    private fun switchMode(sell: Boolean) {
+        isSellMode = sell
+        if (sell) {
+            tabSell.setBackgroundResource(R.drawable.bg_tab_active)
+            tabSell.setTextColor(0xFFFFFFFF.toInt())
+            tabBuy.setBackgroundResource(R.drawable.bg_tab_inactive)
+            tabBuy.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+            layoutFilters.visibility = View.GONE
+        } else {
+            tabBuy.setBackgroundResource(R.drawable.bg_tab_active)
+            tabBuy.setTextColor(0xFFFFFFFF.toInt())
+            tabSell.setBackgroundResource(R.drawable.bg_tab_inactive)
+            tabSell.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
+            layoutFilters.visibility = View.VISIBLE
+        }
+        refreshList()
+    }
+
+    private fun calcBuyPrice(item: MasterShopItem, shop: WorldFacility?): Int {
+        val rate = shop?.priceRate ?: 1.0
+        return (item.basePrice * rate).roundToInt().coerceAtLeast(0)
+    }
+
+    private fun calcSellPrice(unitBasePrice: Int, shop: WorldFacility?): Int {
+        val rate = shop?.sellRate ?: 0.5
+        return (unitBasePrice * rate).toInt().coerceAtLeast(0)
+    }
+
+    private fun refreshList() {
+        val sheet = activeSheet()
+        val shop = currentShopFacility()
+
+        if (isSellMode) {
+            displayedOwnedItems = sheet.ownedInventory.filter { it.quantity > 0 }
+            val sellPct = ((shop?.sellRate ?: 0.5) * 100).roundToInt()
+            tvListHeader.text = "「${sheet.characterName}」の所持インベントリ ${displayedOwnedItems.size} 種（タップで売却［${sellPct}%］または消費）"
+            listAdapter.notifyDataSetChanged()
+            return
+        }
+
+        val maxRankOrd = Sw25EquipSort.rankOrder(shop?.maxRank ?: "SS")
+        val allowedKinds = shop?.allowedKinds ?: emptyList()
+        val specialIds = shop?.specialItemIds ?: emptySet()
+        val excludeMag = shop?.excludeMagical ?: false
+
+        val selectedKind = currentSelectedKind()
+        val selectedSub = spSubCat.selectedItem?.toString() ?: "すべて"
+        val query = etSearch.text.toString().trim().lowercase()
+        val onlyAffordable = cbAffordable.isChecked
+
+        var list = allCatalogItems.filter { item ->
+            val isSpecialHere = item.id in specialIds
+            val onShelf = item.isForSale || isSpecialHere
+            if (!onShelf) return@filter false
+
+            if (!isSpecialHere) {
+                if (allowedKinds.isNotEmpty() && item.kind !in allowedKinds) return@filter false
+                if (item.rank.isNotBlank() && item.rank != "-" && Sw25EquipSort.rankOrder(item.rank) > maxRankOrd) {
+                    return@filter false
+                }
+                if (excludeMag && item.isMagical) return@filter false
+            }
+
+            if (selectedKind.isNotEmpty() && item.kind != selectedKind) return@filter false
+            if (selectedSub != "すべて" && item.subCategoryJa != selectedSub) return@filter false
+
+            if (onlyAffordable && calcBuyPrice(item, shop) > sheet.money) return@filter false
+
+            if (query.isNotEmpty()) {
+                val hit = item.name.lowercase().contains(query) ||
+                    item.subCategoryJa.lowercase().contains(query) ||
+                    item.statsSummary.lowercase().contains(query) ||
+                    item.description.lowercase().contains(query)
+                if (!hit) return@filter false
+            }
+            true
+        }
+
+        val sortMode = sortOptions.getOrNull(spSort.selectedItemPosition)?.first ?: "rank_name"
+        list = when (sortMode) {
+            "price_asc" -> list.sortedWith(Sw25EquipSort.shopItemPriceComparator)
+            "price_desc" -> list.sortedWith(Sw25EquipSort.shopItemPriceComparator.reversed())
+            else -> list.sortedWith(Sw25EquipSort.shopItemRankNameComparator)
+        }
+
+        displayedBuyItems = list
+        tvListHeader.text = "取扱商品 ${list.size} 件（タップして個数選択・購入）"
+        listAdapter.notifyDataSetChanged()
+    }
+
+    private fun countOwnedOfItem(sheet: CharacterSheet, item: MasterShopItem): Int =
+        sheet.ownedInventory
+            .filter { it.itemId == item.id || (it.name == item.name && it.kind == item.kind) }
+            .sumOf { it.quantity }
+
+    private fun countCurrentlyEquipped(sheet: CharacterSheet, entry: OwnedItemEntry): Int = when (entry.kind) {
+        "weapon" -> {
+            val matching = sheet.weapons.filter { it.name == entry.name }
+            if (matching.isEmpty()) 0 else matching.groupingBy { it.usage }.eachCount().values.maxOrNull() ?: 1
+        }
+        "armor", "shield" -> sheet.armors.count { it.name == entry.name }
+        else -> sheet.accessories.count { it.name == entry.name }
+    }
+
+    // ==================== 購入ダイアログ（個数ステッパー＆即装備対応） ====================
+    private fun showPurchaseDialog(item: MasterShopItem) {
+        val sheet = activeSheet()
+        val shop = currentShopFacility()
+        val unitBuyPrice = calcBuyPrice(item, shop)
+        var qty = 1
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(10), dp(16), dp(6))
+        }
+
+        root.addView(TextView(this).apply {
+            text = item.statsSummary + if (item.description.isNotBlank()) "\n\n${item.description}" else ""
+            textSize = 12f
+            setTextColor(ContextCompat.getColor(this@ShopActivity, R.color.text_secondary))
+        })
+
+        val stepRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        }
+
+        val tvQty = TextView(this).apply {
+            text = "1 個"
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setTextColor(ContextCompat.getColor(this@ShopActivity, R.color.text_primary))
+            layoutParams = LinearLayout.LayoutParams(dp(72), dp(36))
+        }
+
+        val tvCalcInfo = TextView(this).apply {
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(0, dp(10), 0, dp(4))
+        }
+
+        fun updateCalcText() {
+            tvQty.text = "$qty 個"
+            val total = unitBuyPrice * qty
+            val remain = sheet.money - total
+            if (remain >= 0) {
+                tvCalcInfo.text = "単価: ${fmtNum(unitBuyPrice)} G × $qty = 合計 ${fmtNum(total)} G\n購入後所持金: ${fmtNum(sheet.money)} G → ${fmtNum(remain)} G"
+                tvCalcInfo.setTextColor(ContextCompat.getColor(this, R.color.accent_green))
+            } else {
+                tvCalcInfo.text = "合計 ${fmtNum(total)} G （所持金が ${fmtNum(-remain)} G 不足しています）"
+                tvCalcInfo.setTextColor(ContextCompat.getColor(this, R.color.accent_red))
+            }
+        }
+
+        fun makeQtyBtn(lbl: String, delta: Int): TextView = TextView(this).apply {
+            text = lbl
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setTextColor(ContextCompat.getColor(this@ShopActivity, R.color.text_primary))
+            setBackgroundResource(R.drawable.bg_stepper_btn)
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(36)).apply { marginEnd = dp(4) }
+            setOnClickListener {
+                qty = (qty + delta).coerceIn(1, 99)
+                updateCalcText()
+            }
+        }
+
+        stepRow.addView(TextView(this).apply {
+            text = "購入数:"
+            textSize = 12f
+            setTextColor(ContextCompat.getColor(this@ShopActivity, R.color.text_secondary))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        stepRow.addView(makeQtyBtn("－", -1))
+        stepRow.addView(tvQty)
+        stepRow.addView(makeQtyBtn("＋", 1))
+        stepRow.addView(makeQtyBtn("+5", 5))
+        root.addView(stepRow)
+        root.addView(tvCalcInfo)
+        updateCalcText()
+
+        val isEquippable = item.kind in setOf("weapon", "armor", "shield", "accessory") ||
+            db.loadAccessories().any { it.id == item.id || it.name == item.name }
+
+        val builder = AlertDialog.Builder(this)
+            .setTitle("購入: ${item.name}")
+            .setView(root)
+            .setPositiveButton("購入する") { _, _ ->
+                executePurchase(item, unitBuyPrice, qty, autoEquip = false)
+            }
+            .setNegativeButton("キャンセル", null)
+
+        if (isEquippable) {
+            builder.setNeutralButton("購入してすぐ装備") { _, _ ->
+                executePurchase(item, unitBuyPrice, qty, autoEquip = true)
+            }
+        }
+        builder.show()
+    }
+
+    private fun executePurchase(item: MasterShopItem, unitBuyPrice: Int, qty: Int, autoEquip: Boolean) {
+        val sheet = activeSheet()
+        val totalCost = unitBuyPrice * qty
+        if (sheet.money < totalCost) {
+            Toast.makeText(this, "所持金が不足しています（必要: ${fmtNum(totalCost)} G / 所持: ${fmtNum(sheet.money)} G）", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val inv = sheet.ownedInventory.toMutableList()
+        val existIdx = inv.indexOfFirst { it.itemId == item.id || (it.name == item.name && it.kind == item.kind) }
+        if (existIdx >= 0) {
+            val cur = inv[existIdx]
+            inv[existIdx] = cur.copy(quantity = cur.quantity + qty)
+        } else {
+            inv.add(
+                OwnedItemEntry(
+                    itemId = item.id,
+                    name = item.name,
+                    kind = item.kind,
+                    subCategory = item.subCategoryJa,
+                    unitPrice = item.basePrice,
+                    quantity = qty
+                )
+            )
+        }
+
+        var updated = sheet.copy(
+            money = sheet.money - totalCost,
+            ownedInventory = inv,
+            inventoryInitialized = true
+        )
+
+        var equippedMsg = ""
+        if (autoEquip) {
+            val (afterEquip, msg) = autoEquipPurchasedItem(updated, item)
+            updated = afterEquip
+            if (msg.isNotBlank()) equippedMsg = "（$msg）"
+        }
+
+        saveUpdatedSheet(updated)
+        Toast.makeText(
+            this,
+            "「${item.name}」×$qty を ${fmtNum(totalCost)} G で購入しました$equippedMsg",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun autoEquipPurchasedItem(sheet: CharacterSheet, item: MasterShopItem): Pair<CharacterSheet, String> {
+        return when (item.kind) {
+            "weapon" -> {
+                val mw = db.searchWeapons(item.name, limit = 30).firstOrNull { it.id == item.id || it.name == item.name }
+                    ?: return sheet to ""
+                val bestSkill = when {
+                    mw.displayCategory == "ガン" -> "lvMag"
+                    mw.displayCategory == "ボウ" || mw.displayCategory == "クロスボウ" -> "lvSho"
+                    mw.displayCategory == "格闘" && sheet.skillLevel("lvGra") > 0 -> "lvGra"
+                    else -> listOf("lvFig", "lvFen", "lvBat", "lvGra")
+                        .maxByOrNull { sheet.skillLevel(it) }
+                        ?.takeIf { sheet.skillLevel(it) > 0 } ?: "lvFig"
+                }
+                val autoNote = if (mw.description.contains("防護点+1")) "@防護点+1" else ""
+                val entry = WeaponEntry(
+                    name = mw.name,
+                    usage = mw.usage,
+                    reqStr = mw.reqStr,
+                    hitMod = mw.hit,
+                    k = mw.k,
+                    critical = mw.c,
+                    extraDb = mw.db,
+                    category = mw.displayCategory,
+                    skillKey = bestSkill,
+                    note = autoNote
+                )
+                val wList = sheet.weapons.toMutableList()
+                val replaceIdx = wList.indexOfFirst { it.name.isBlank() || it.name == "武器" || it.name == "パンチ" }
+                if (replaceIdx >= 0) {
+                    wList[replaceIdx] = entry
+                    sheet.copy(weapons = wList) to "武器#${replaceIdx + 1}に装備"
+                } else {
+                    wList.add(entry)
+                    sheet.copy(weapons = wList) to "武器#${wList.size}に追加装備"
+                }
+            }
+            "armor", "shield" -> {
+                val ma = db.searchArmors(item.name, limit = 30).firstOrNull { it.id == item.id || it.name == item.name }
+                    ?: return sheet to ""
+                val isShield = ma.displayCategory == "盾"
+                val aList = sheet.armors.toMutableList()
+                val targetIdx = if (isShield) {
+                    aList.indexOfFirst { it.category == "盾" && it.name.isBlank() }
+                        .takeIf { it >= 0 } ?: aList.indexOfFirst { it.category == "盾" }
+                } else {
+                    aList.indexOfFirst { it.category != "盾" && it.category != "その他" && it.name.isBlank() }
+                        .takeIf { it >= 0 } ?: aList.indexOfFirst { it.category != "盾" && it.category != "その他" }
+                }
+                val newEntry = ArmorEntry(
+                    name = ma.name,
+                    category = ma.displayCategory,
+                    reqStr = ma.reqStr,
+                    evaMod = ma.eva,
+                    defPoint = ma.def,
+                    equipped = true
+                )
+                val slotNum: Int
+                if (targetIdx != null && targetIdx >= 0) {
+                    aList[targetIdx] = newEntry
+                    slotNum = targetIdx
+                } else {
+                    aList.add(newEntry)
+                    slotNum = aList.lastIndex
+                }
+                val combos = sheet.armorCombos.toMutableList()
+                if (combos.isNotEmpty()) {
+                    val first = combos[0]
+                    if (slotNum !in first.checkedIndices) {
+                        combos[0] = first.copy(checkedIndices = (first.checkedIndices + slotNum).distinct().sorted())
+                    }
+                }
+                sheet.copy(armors = aList, armorCombos = combos) to "${ma.displayCategory}に装備"
+            }
+            else -> {
+                val ma = db.loadAccessories().firstOrNull { it.id == item.id || it.name == item.name }
+                    ?: return sheet to ""
+                val accList = sheet.accessories.toMutableList()
+                val targetSlots = when (ma.slotPart) {
+                    "手" -> listOf("右手", "左手", "他")
+                    "任意", "" -> listOf("他", "首", "腰", "背中", "頭")
+                    else -> listOf(ma.slotPart, "他")
+                }
+                val openIdx = targetSlots.firstNotNullOfOrNull { sl ->
+                    accList.indexOfFirst { it.slot == sl && it.name.isBlank() }.takeIf { it >= 0 }
+                } ?: return sheet to "空き装飾枠なし(インベントリへ保管)"
+
+                val atTag = ma.atModifier.ifBlank { suggestAccessoryAtTag(ma.name) }
+                val descNote = listOf(atTag, ma.description.take(40)).filter { it.isNotBlank() }.joinToString(" ")
+                accList[openIdx] = accList[openIdx].copy(name = ma.name, note = descNote)
+                sheet.copy(accessories = accList) to "装飾品［${accList[openIdx].slot}］に装備"
+            }
+        }
+    }
+
+    private fun suggestAccessoryAtTag(name: String): String = when {
+        name.contains("巧みの指輪") -> "@器用度増強+1"
+        name.contains("俊足の指輪") || name.contains("疾風の指輪") -> "@敏捷度増強+1"
+        name.contains("剛力の指輪") || name.contains("怪力の指輪") -> "@筋力増強+1"
+        name.contains("知性の指輪") || name.contains("叡智の指輪") -> "@知力増強+1"
+        name.contains("宗匠の腕輪") -> "@器用度増強+2"
+        name.contains("疾風の腕輪") -> "@敏捷度増強+2"
+        name.contains("怪力の腕輪") -> "@筋力増強+2"
+        name.contains("叡智の腕輪") -> "@知力増強+2"
+        name.contains("叡智のとんがり帽子") -> "@魔物知識+2"
+        name.contains("とんがり帽子") -> "@魔物知識+1"
+        name.contains("ブラックベルト") || name.contains("アイソアーマスク") -> "@防護点+1"
+        name.contains("韋駄天ブーツ") -> "@移動力+5"
+        name.contains("正しき信念のリング") -> "@精神抵抗力+2"
+        name.contains("信念のリング") -> "@精神抵抗力+1"
+        else -> ""
+    }
+
+    // ==================== 売却・消費ダイアログ（装備解除連動） ====================
+    private fun showSellOrUseDialog(entry: OwnedItemEntry) {
+        val sheet = activeSheet()
+        val shop = currentShopFacility()
+        val unitSell = calcSellPrice(entry.unitPrice, shop)
+        val equippedCount = countCurrentlyEquipped(sheet, entry)
+        var qty = 1
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(10), dp(16), dp(6))
+        }
+
+        val tvQty = TextView(this).apply {
+            text = "1 個"
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setTextColor(ContextCompat.getColor(this@ShopActivity, R.color.text_primary))
+            layoutParams = LinearLayout.LayoutParams(dp(72), dp(36))
+        }
+
+        val tvInfo = TextView(this).apply {
+            textSize = 12f
+            setPadding(0, dp(8), 0, dp(4))
+        }
+
+        fun updateSellText() {
+            tvQty.text = "$qty / ${entry.quantity} 個"
+            val totalGain = unitSell * qty
+            val remainQty = entry.quantity - qty
+            val unequipWarn = if (equippedCount > 0 && remainQty < equippedCount) {
+                "\n⚠ 現在装備中（${equippedCount}個）のため、売却すると超過分の装備が自動的に外れます。"
+            } else {
+                ""
+            }
+            tvInfo.text = "買取単価: ${fmtNum(unitSell)} G × $qty = +${fmtNum(totalGain)} G\n売却後所持金: ${fmtNum(sheet.money + totalGain)} G$unequipWarn"
+            tvInfo.setTextColor(
+                ContextCompat.getColor(
+                    this,
+                    if (unequipWarn.isNotEmpty()) R.color.accent_amber else R.color.accent_green
+                )
+            )
+        }
+
+        val stepRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        fun makeStep(lbl: String, delta: Int): TextView = TextView(this).apply {
+            text = lbl
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setTextColor(ContextCompat.getColor(this@ShopActivity, R.color.text_primary))
+            setBackgroundResource(R.drawable.bg_stepper_btn)
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(36)).apply { marginEnd = dp(4) }
+            setOnClickListener {
+                qty = (qty + delta).coerceIn(1, entry.quantity)
+                updateSellText()
+            }
+        }
+        stepRow.addView(TextView(this).apply {
+            text = "数量:"
+            textSize = 12f
+            setTextColor(ContextCompat.getColor(this@ShopActivity, R.color.text_secondary))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        stepRow.addView(makeStep("－", -1))
+        stepRow.addView(tvQty)
+        stepRow.addView(makeStep("＋", 1))
+        root.addView(stepRow)
+        root.addView(tvInfo)
+        updateSellText()
+
+        val builder = AlertDialog.Builder(this)
+            .setTitle("所持品: ${entry.name}")
+            .setView(root)
+            .setPositiveButton("売却する") { _, _ ->
+                removeOwnedItemAndSyncEquip(entry, qty, gainGold = unitSell * qty, actionLabel = "売却")
+            }
+            .setNegativeButton("キャンセル", null)
+
+        if (entry.kind in setOf("potion", "ammo", "gear", "skill_item")) {
+            builder.setNeutralButton("消費・破棄(0G)") { _, _ ->
+                removeOwnedItemAndSyncEquip(entry, qty, gainGold = 0, actionLabel = "消費")
+            }
+        }
+        builder.show()
+    }
+
+    private fun removeOwnedItemAndSyncEquip(entry: OwnedItemEntry, removeQty: Int, gainGold: Int, actionLabel: String) {
+        val sheet = activeSheet()
+        val inv = sheet.ownedInventory.toMutableList()
+        val idx = inv.indexOfFirst { it.itemId == entry.itemId && it.name == entry.name }
+        if (idx < 0) return
+
+        val remainQty = (inv[idx].quantity - removeQty).coerceAtLeast(0)
+        if (remainQty <= 0) {
+            inv.removeAt(idx)
+        } else {
+            inv[idx] = inv[idx].copy(quantity = remainQty)
+        }
+
+        // 残り所持数を超えて装備していた場合は自動的に装備解除
+        var weapons = sheet.weapons.toMutableList()
+        var armors = sheet.armors.toMutableList()
+        var accs = sheet.accessories.toMutableList()
+
+        if (entry.kind == "weapon") {
+            if (remainQty == 0) {
+                weapons.removeAll { it.name == entry.name }
+                if (weapons.isEmpty()) {
+                    weapons.add(WeaponEntry(name = "パンチ", usage = "1H拳", reqStr = 0, k = 0, critical = 12, category = "格闘", skillKey = "lvGra"))
+                }
+            } else {
+                // 同一用法で残り本数を超えているカードを外す
+                val usageCounts = mutableMapOf<String, Int>()
+                weapons = weapons.filter { w ->
+                    if (w.name != entry.name) {
+                        true
+                    } else {
+                        val c = (usageCounts[w.usage] ?: 0) + 1
+                        usageCounts[w.usage] = c
+                        c <= remainQty
+                    }
+                }.toMutableList()
+            }
+        } else if (entry.kind == "armor" || entry.kind == "shield") {
+            var kept = 0
+            armors = armors.map { a ->
+                if (a.name == entry.name) {
+                    if (kept < remainQty) {
+                        kept++
+                        a
+                    } else {
+                        a.copy(name = "", reqStr = 0, evaMod = 0, defPoint = 0, note = "", isDedicated = false)
+                    }
+                } else {
+                    a
+                }
+            }.toMutableList()
+        }
+
+        var keptAcc = 0
+        accs = accs.map { ac ->
+            if (ac.name == entry.name) {
+                if (keptAcc < remainQty) {
+                    keptAcc++
+                    ac
+                } else {
+                    AccessoryEntry(slot = ac.slot, isSubSlot = ac.isSubSlot)
+                }
+            } else {
+                ac
+            }
+        }.toMutableList()
+
+        val updated = sheet.copy(
+            money = sheet.money + gainGold,
+            ownedInventory = inv,
+            weapons = weapons,
+            armors = armors,
+            accessories = accs
+        )
+        saveUpdatedSheet(updated)
+
+        val goldNote = if (gainGold > 0) "（+${fmtNum(gainGold)} G）" else ""
+        Toast.makeText(this, "「${entry.name}」×$removeQty を${actionLabel}しました$goldNote", Toast.LENGTH_SHORT).show()
+    }
+
+    // ==================== MODパック管理ダイアログ ====================
+    private fun showModPackManagerDialog() {
+        val packs = db.listDataPacks()
+        val lines = packs.map {
+            val tag = if (it.isMaster) "[標準]" else "[MOD]"
+            "$tag ${it.name} v${it.version} (${it.packId})"
+        }
+        val msg = lines.joinToString("\n") +
+            "\n\n※JSON形式のMODパックを読み込むことで、オリジナル武器・防具・装飾品・消耗品・新しい街や地域限定ショップを自由に追加できます。"
+
+        AlertDialog.Builder(this)
+            .setTitle("MOD・拡張データパック管理 (${packs.size}件)")
+            .setMessage(msg)
+            .setPositiveButton("MOD JSONを追加") { _, _ ->
+                importModLauncher.launch(arrayOf("application/json", "text/*"))
+            }
+            .setNeutralButton("サンプルJSON出力") { _, _ ->
+                exportModSampleLauncher.launch("sw25_mod_sample.json")
+            }
+            .setNegativeButton("MOD削除 / 閉じる") { _, _ ->
+                val custom = packs.filter { !it.isMaster }
+                if (custom.isNotEmpty()) {
+                    AlertDialog.Builder(this)
+                        .setTitle("削除するMODパックを選択")
+                        .setItems(custom.map { "${it.name} (${it.packId})" }.toTypedArray()) { _, idx ->
+                            DataPackImporter.deletePack(db, custom[idx].packId)
+                            reloadCatalogAndRegions()
+                            Toast.makeText(this, "MOD「${custom[idx].name}」を削除しました", Toast.LENGTH_SHORT).show()
+                        }
+                        .setNegativeButton("キャンセル", null)
+                        .show()
+                }
+            }
+            .show()
+    }
+
+    // ==================== 商品・所持品リスト描画 Adapter ====================
+    private inner class ShopListAdapter : BaseAdapter() {
+        override fun getCount(): Int =
+            if (isSellMode) displayedOwnedItems.size else displayedBuyItems.size
+
+        override fun getItem(position: Int): Any =
+            if (isSellMode) displayedOwnedItems[position] else displayedBuyItems[position]
+
+        override fun getItemId(position: Int): Long = position.toLong()
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            val holder: RowHolder
+            val rowView: LinearLayout
+            if (convertView == null) {
+                rowView = LinearLayout(this@ShopActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setBackgroundResource(R.drawable.bg_stat_cell)
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                }
+                val leftCol = LinearLayout(this@ShopActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginEnd = dp(8)
+                    }
+                }
+                val tvTitle = TextView(this@ShopActivity).apply {
+                    textSize = 13f
+                    setTypeface(null, Typeface.BOLD)
+                }
+                val tvSub = TextView(this@ShopActivity).apply {
+                    textSize = 11f
+                    setPadding(0, dp(2), 0, 0)
+                }
+                val tvDesc = TextView(this@ShopActivity).apply {
+                    textSize = 10.5f
+                    maxLines = 2
+                    setPadding(0, dp(2), 0, 0)
+                }
+                leftCol.addView(tvTitle)
+                leftCol.addView(tvSub)
+                leftCol.addView(tvDesc)
+
+                val rightCol = LinearLayout(this@ShopActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.END
+                }
+                val tvPrice = TextView(this@ShopActivity).apply {
+                    textSize = 13f
+                    setTypeface(null, Typeface.BOLD)
+                }
+                val tvStock = TextView(this@ShopActivity).apply {
+                    textSize = 10.5f
+                    setPadding(0, dp(2), 0, dp(3))
+                }
+                val tvActionBadge = TextView(this@ShopActivity).apply {
+                    textSize = 11f
+                    setTypeface(null, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    setBackgroundResource(R.drawable.bg_stepper_btn)
+                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                }
+                rightCol.addView(tvPrice)
+                rightCol.addView(tvStock)
+                rightCol.addView(tvActionBadge)
+
+                rowView.addView(leftCol)
+                rowView.addView(rightCol)
+                holder = RowHolder(tvTitle, tvSub, tvDesc, tvPrice, tvStock, tvActionBadge)
+                rowView.tag = holder
+            } else {
+                rowView = convertView as LinearLayout
+                holder = rowView.tag as RowHolder
+            }
+
+            val colorPrimary = ContextCompat.getColor(this@ShopActivity, R.color.text_primary)
+            val colorSecondary = ContextCompat.getColor(this@ShopActivity, R.color.text_secondary)
+            val colorAmber = ContextCompat.getColor(this@ShopActivity, R.color.accent_amber)
+            val colorGreen = ContextCompat.getColor(this@ShopActivity, R.color.accent_green)
+            val colorBlue = ContextCompat.getColor(this@ShopActivity, R.color.accent_blue)
+            val colorRed = ContextCompat.getColor(this@ShopActivity, R.color.accent_red)
+
+            val sheet = activeSheet()
+            val shop = currentShopFacility()
+
+            if (isSellMode) {
+                val owned = displayedOwnedItems[position]
+                val eqCount = countCurrentlyEquipped(sheet, owned)
+                val unitSell = calcSellPrice(owned.unitPrice, shop)
+
+                holder.tvTitle.text = "${owned.name}  ×${owned.quantity}"
+                holder.tvTitle.setTextColor(colorPrimary)
+                holder.tvSub.text = "区分: ${owned.subCategory.ifBlank { owned.kind }}  |  購入基準単価: ${fmtNum(owned.unitPrice)} G"
+                holder.tvSub.setTextColor(colorSecondary)
+                if (eqCount > 0) {
+                    holder.tvDesc.visibility = View.VISIBLE
+                    holder.tvDesc.text = "★現在装備中 (${eqCount}個)"
+                    holder.tvDesc.setTextColor(colorGreen)
+                } else {
+                    holder.tvDesc.visibility = View.GONE
+                }
+                holder.tvPrice.text = "買取 ${fmtNum(unitSell)} G"
+                holder.tvPrice.setTextColor(colorAmber)
+                holder.tvStock.text = "所持数: ${owned.quantity}"
+                holder.tvStock.setTextColor(colorSecondary)
+                holder.tvActionBadge.text = "売却/使用"
+                holder.tvActionBadge.setTextColor(colorAmber)
+            } else {
+                val item = displayedBuyItems[position]
+                val buyPrice = calcBuyPrice(item, shop)
+                val ownedQty = countOwnedOfItem(sheet, item)
+                val canAfford = sheet.money >= buyPrice
+
+                val rankBadge = if (item.rank.isNotBlank() && item.rank != "-") "[${item.rank}] " else ""
+                val magBadge = if (item.isMagical) " ◆魔" else ""
+                val modBadge = if (item.isModItem) " [MOD]" else ""
+                holder.tvTitle.text = "$rankBadge${item.name}$magBadge$modBadge"
+                holder.tvTitle.setTextColor(if (canAfford) colorPrimary else colorSecondary)
+
+                val strOver = item.reqStr > 0 && item.reqStr > sheet.str()
+                val strNote = if (strOver) "  ⚠必筋${item.reqStr}(現在筋力${sheet.str()})" else ""
+                holder.tvSub.text = item.statsSummary + strNote
+                holder.tvSub.setTextColor(if (strOver) colorRed else colorBlue)
+
+                if (item.description.isNotBlank()) {
+                    holder.tvDesc.visibility = View.VISIBLE
+                    holder.tvDesc.text = item.description
+                    holder.tvDesc.setTextColor(colorSecondary)
+                } else {
+                    holder.tvDesc.visibility = View.GONE
+                }
+
+                holder.tvPrice.text = "${fmtNum(buyPrice)} G"
+                holder.tvPrice.setTextColor(if (canAfford) colorAmber else colorRed)
+
+                if (ownedQty > 0) {
+                    holder.tvStock.text = "所持済: $ownedQty"
+                    holder.tvStock.setTextColor(colorGreen)
+                } else {
+                    holder.tvStock.text = "未所持"
+                    holder.tvStock.setTextColor(colorSecondary)
+                }
+
+                holder.tvActionBadge.text = if (canAfford) "購入" else "資金不足"
+                holder.tvActionBadge.setTextColor(if (canAfford) colorGreen else colorSecondary)
+            }
+
+            return rowView
+        }
+    }
+
+    private data class RowHolder(
+        val tvTitle: TextView,
+        val tvSub: TextView,
+        val tvDesc: TextView,
+        val tvPrice: TextView,
+        val tvStock: TextView,
+        val tvActionBadge: TextView
+    )
+}
