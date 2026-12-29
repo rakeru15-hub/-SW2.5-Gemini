@@ -1,8 +1,10 @@
 package com.example.sw25floating.character
 
 import android.content.Context
+import com.example.sw25floating.data.MasterFeat
 import com.example.sw25floating.data.MasterRace
 import com.example.sw25floating.data.Sw25Database
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
@@ -16,7 +18,8 @@ data class WeaponEntry(
     val extraDb: Int = 0,
     val category: String = "ソード",
     val skillKey: String = "lvFig",
-    val note: String = ""
+    val note: String = "",
+    val isDedicated: Boolean = false
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("name", name)
@@ -29,6 +32,7 @@ data class WeaponEntry(
         put("category", category)
         put("skillKey", skillKey)
         put("note", note)
+        put("isDedicated", isDedicated)
     }
 
     companion object {
@@ -42,7 +46,8 @@ data class WeaponEntry(
             extraDb = obj.optInt("extraDb", 0),
             category = obj.optString("category", "ソード"),
             skillKey = obj.optString("skillKey", "lvFig"),
-            note = obj.optString("note", "")
+            note = obj.optString("note", ""),
+            isDedicated = obj.optBoolean("isDedicated", false)
         )
     }
 }
@@ -53,7 +58,9 @@ data class ArmorEntry(
     val reqStr: Int = 0,
     val evaMod: Int = 0,
     val defPoint: Int = 0,
-    val note: String = ""
+    val note: String = "",
+    val isDedicated: Boolean = false,
+    val equipped: Boolean = true
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("name", name)
@@ -62,6 +69,8 @@ data class ArmorEntry(
         put("evaMod", evaMod)
         put("defPoint", defPoint)
         put("note", note)
+        put("isDedicated", isDedicated)
+        put("equipped", equipped)
     }
 
     companion object {
@@ -71,27 +80,63 @@ data class ArmorEntry(
             reqStr = obj.optInt("reqStr", 0),
             evaMod = obj.optInt("evaMod", 0),
             defPoint = obj.optInt("defPoint", 0),
-            note = obj.optString("note", "")
+            note = obj.optString("note", ""),
+            isDedicated = obj.optBoolean("isDedicated", false),
+            equipped = obj.optBoolean("equipped", true)
         )
+    }
+}
+
+data class ArmorComboEntry(
+    val skillKey: String = "auto",
+    val checkedIndices: List<Int> = listOf(0, 1, 2),
+    val note: String = ""
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("skillKey", skillKey)
+        put("checkedIndices", JSONArray().apply { checkedIndices.forEach { put(it) } })
+        put("note", note)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): ArmorComboEntry {
+            val arr = obj.optJSONArray("checkedIndices")
+            val indices = if (arr != null) {
+                (0 until arr.length()).map { arr.optInt(it, -1) }.filter { it >= 0 }
+            } else {
+                listOf(0, 1, 2)
+            }
+            return ArmorComboEntry(
+                skillKey = obj.optString("skillKey", "auto").ifBlank { "auto" },
+                checkedIndices = indices,
+                note = obj.optString("note", "")
+            )
+        }
     }
 }
 
 data class AccessoryEntry(
     val slot: String = "",
     val name: String = "",
-    val note: String = ""
+    val note: String = "",
+    val isSubSlot: Boolean = false,
+    val dedicatedType: String = "" // "" | "HP" | "MP"
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("slot", slot)
         put("name", name)
         put("note", note)
+        put("isSubSlot", isSubSlot)
+        put("dedicatedType", dedicatedType)
     }
 
     companion object {
         fun fromJson(obj: JSONObject): AccessoryEntry = AccessoryEntry(
             slot = obj.optString("slot", ""),
             name = obj.optString("name", ""),
-            note = obj.optString("note", "")
+            note = obj.optString("note", ""),
+            isSubSlot = obj.optBoolean("isSubSlot", false),
+            dedicatedType = obj.optString("dedicatedType", "")
         )
     }
 }
@@ -113,6 +158,43 @@ data class CommonSkillEntry(
     }
 }
 
+data class LanguageEntry(
+    val name: String = "",
+    val speak: Boolean = false,
+    val read: Boolean = false
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("name", name)
+        put("speak", speak)
+        put("read", read)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): LanguageEntry = LanguageEntry(
+            name = obj.optString("name", ""),
+            speak = obj.optBoolean("speak", false),
+            read = obj.optBoolean("read", false)
+        )
+    }
+}
+
+data class HonorItemEntry(
+    val name: String = "",
+    val points: Int = 0
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("name", name)
+        put("points", points)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): HonorItemEntry = HonorItemEntry(
+            name = obj.optString("name", ""),
+            points = obj.optInt("points", 0)
+        )
+    }
+}
+
 data class SkillDef(
     val key: String,
     val name: String,
@@ -121,10 +203,246 @@ data class SkillDef(
 )
 
 /**
- * SW2.5 経験点表（テーブルA/B）および ETポイント割り振り（p.54）計算エンジン
+ * 備考欄の `@項目±数値`（常時有効・増強は能力値ごとに最大値採用）および
+ * `#項目±数値` / `#項目15` / `#項目+2/15` / `[巨人化]` / `〈レッサー・アームスフィア〉`（行限定）パーサー
+ */
+data class GlobalAtModifiers(
+    val dexAdd: Int = 0,
+    val agiAdd: Int = 0,
+    val strAdd: Int = 0,
+    val vitAdd: Int = 0,
+    val intAdd: Int = 0,
+    val mndAdd: Int = 0,
+    val dexAugMax: Int = 0,
+    val agiAugMax: Int = 0,
+    val strAugMax: Int = 0,
+    val vitAugMax: Int = 0,
+    val intAugMax: Int = 0,
+    val mndAugMax: Int = 0,
+    val hpMod: Int = 0,
+    val mpMod: Int = 0,
+    val vitResMod: Int = 0,
+    val mndResMod: Int = 0,
+    val evaMod: Int = 0,
+    val defMod: Int = 0,
+    val hitMod: Int = 0,
+    val dbMod: Int = 0,
+    val moveMod: Int = 0,
+    val magicPowerMod: Int = 0,
+    val monsterLoreMod: Int = 0,
+    val initiativeMod: Int = 0,
+    val weaponReqStrLimitMod: Int = 0
+) {
+    val totalDexMod: Int get() = dexAdd + dexAugMax
+    val totalAgiMod: Int get() = agiAdd + agiAugMax
+    val totalStrMod: Int get() = strAdd + strAugMax
+    val totalVitMod: Int get() = vitAdd + vitAugMax
+    val totalIntMod: Int get() = intAdd + intAugMax
+    val totalMndMod: Int get() = mndAdd + mndAugMax
+
+    fun isEmpty(): Boolean =
+        totalDexMod == 0 && totalAgiMod == 0 && totalStrMod == 0 &&
+            totalVitMod == 0 && totalIntMod == 0 && totalMndMod == 0 &&
+            hpMod == 0 && mpMod == 0 && vitResMod == 0 && mndResMod == 0 &&
+            evaMod == 0 && defMod == 0 && hitMod == 0 && dbMod == 0 &&
+            moveMod == 0 && magicPowerMod == 0 && monsterLoreMod == 0 &&
+            initiativeMod == 0 && weaponReqStrLimitMod == 0
+
+    fun toSummaryText(): String {
+        val parts = mutableListOf<String>()
+        fun addIf(label: String, v: Int) {
+            if (v != 0) parts.add("$label${if (v > 0) "+$v" else "$v"}")
+        }
+        addIf("器用", totalDexMod)
+        addIf("敏捷", totalAgiMod)
+        addIf("筋力", totalStrMod)
+        addIf("生命", totalVitMod)
+        addIf("知力", totalIntMod)
+        addIf("精神", totalMndMod)
+        addIf("HP", hpMod)
+        addIf("MP", mpMod)
+        addIf("生命抵抗", vitResMod)
+        addIf("精神抵抗", mndResMod)
+        addIf("命中", hitMod)
+        addIf("追加D", dbMod)
+        addIf("回避", evaMod)
+        addIf("防護", defMod)
+        addIf("移動", moveMod)
+        addIf("魔力", magicPowerMod)
+        addIf("魔物知識", monsterLoreMod)
+        addIf("先制", initiativeMod)
+        addIf("武器必筋上限", weaponReqStrLimitMod)
+        return if (parts.isEmpty()) "なし" else parts.joinToString(" / ")
+    }
+}
+
+data class RowHashModifiers(
+    val statDelta: Map<String, Int> = emptyMap(),
+    val statFixed: Map<String, Int> = emptyMap(),
+    val statFloor: Map<String, Int> = emptyMap(),
+    val hitDelta: Int = 0,
+    val dbDelta: Int = 0,
+    val kDelta: Int = 0,
+    val critDelta: Int = 0,
+    val evaDelta: Int = 0,
+    val defDelta: Int = 0
+) {
+    fun resolveStat(key: String, baseStat: Int): Int {
+        val fixed = statFixed[key]
+        if (fixed != null) return fixed
+        val withDelta = baseStat + (statDelta[key] ?: 0)
+        val floorVal = statFloor[key]
+        return if (floorVal != null) maxOf(withDelta, floorVal) else withDelta
+    }
+}
+
+object NoteModifierParser {
+    private val AT_TOKEN_REGEX = Regex("""@([^\s@#、,，。()（）＋+\-－0-9]+)([+-])([0-9]+)""")
+    private val HASH_TOKEN_REGEX = Regex("""#([^\s@#、,，。()（）＋+\-－/0-9]+)([+-]?[0-9]+)(?:/([0-9]+))?""")
+
+    private fun normalizeFullWidth(raw: String): String {
+        if (raw.isBlank()) return ""
+        val sb = StringBuilder(raw.length)
+        for (ch in raw) {
+            when (ch) {
+                '＠' -> sb.append('@')
+                '＃' -> sb.append('#')
+                '＋' -> sb.append('+')
+                '－', 'ー', '−' -> sb.append('-')
+                '／' -> sb.append('/')
+                in '０'..'９' -> sb.append(('0'.code + (ch.code - '０'.code)).toChar())
+                'Ｈ' -> sb.append('H')
+                'Ｍ' -> sb.append('M')
+                'Ｐ' -> sb.append('P')
+                'Ｄ' -> sb.append('D')
+                'Ｃ' -> sb.append('C')
+                else -> sb.append(ch)
+            }
+        }
+        return sb.toString()
+    }
+
+    fun parseGlobalAt(texts: List<String>): GlobalAtModifiers {
+        var dexAdd = 0; var agiAdd = 0; var strAdd = 0
+        var vitAdd = 0; var intAdd = 0; var mndAdd = 0
+        var dexAug = 0; var agiAug = 0; var strAug = 0
+        var vitAug = 0; var intAug = 0; var mndAug = 0
+        var hp = 0; var mp = 0; var vitRes = 0; var mndRes = 0
+        var eva = 0; var def = 0; var hit = 0; var db = 0
+        var move = 0; var mag = 0; var lore = 0; var init = 0; var reqLim = 0
+
+        for (raw in texts) {
+            if (!raw.contains('@') && !raw.contains('＠')) continue
+            val norm = normalizeFullWidth(raw)
+            for (m in AT_TOKEN_REGEX.findAll(norm)) {
+                val target = m.groupValues[1]
+                val sign = if (m.groupValues[2] == "-") -1 else 1
+                val num = (m.groupValues[3].toIntOrNull() ?: 0) * sign
+                when (target) {
+                    "器用度増強", "器用増強" -> if (num > dexAug) dexAug = num
+                    "敏捷度増強", "敏捷増強" -> if (num > agiAug) agiAug = num
+                    "筋力増強" -> if (num > strAug) strAug = num
+                    "生命力増強", "生命増強" -> if (num > vitAug) vitAug = num
+                    "知力増強" -> if (num > intAug) intAug = num
+                    "精神力増強", "精神増強" -> if (num > mndAug) mndAug = num
+                    "器用度", "器用" -> dexAdd += num
+                    "敏捷度", "敏捷" -> agiAdd += num
+                    "筋力" -> strAdd += num
+                    "生命力", "生命" -> vitAdd += num
+                    "知力" -> intAdd += num
+                    "精神力", "精神" -> mndAdd += num
+                    "HP", "最大HP" -> hp += num
+                    "MP", "最大MP" -> mp += num
+                    "生命抵抗力", "生命抵抗" -> vitRes += num
+                    "精神抵抗力", "精神抵抗" -> mndRes += num
+                    "回避力", "回避" -> eva += num
+                    "防護点", "防護" -> def += num
+                    "命中力", "命中" -> hit += num
+                    "追加D", "追加ダメージ", "ダメージ" -> db += num
+                    "移動力", "通常移動" -> move += num
+                    "魔力", "行使判定", "魔法行使" -> mag += num
+                    "魔物知識" -> lore += num
+                    "先制力", "先制" -> init += num
+                    "武器必筋上限", "必筋上限" -> reqLim += num
+                }
+            }
+        }
+        return GlobalAtModifiers(
+            dexAdd = dexAdd, agiAdd = agiAdd, strAdd = strAdd,
+            vitAdd = vitAdd, intAdd = intAdd, mndAdd = mndAdd,
+            dexAugMax = dexAug, agiAugMax = agiAug, strAugMax = strAug,
+            vitAugMax = vitAug, intAugMax = intAug, mndAugMax = mndAug,
+            hpMod = hp, mpMod = mp, vitResMod = vitRes, mndResMod = mndRes,
+            evaMod = eva, defMod = def, hitMod = hit, dbMod = db,
+            moveMod = move, magicPowerMod = mag, monsterLoreMod = lore,
+            initiativeMod = init, weaponReqStrLimitMod = reqLim
+        )
+    }
+
+    fun parseRowHash(rawNote: String): RowHashModifiers {
+        if (rawNote.isBlank()) return RowHashModifiers()
+        val norm = normalizeFullWidth(rawNote)
+        val deltas = mutableMapOf<String, Int>()
+        val fixed = mutableMapOf<String, Int>()
+        val floors = mutableMapOf<String, Int>()
+        var hitD = 0; var dbD = 0; var kD = 0; var critD = 0; var evaD = 0; var defD = 0
+
+        if (norm.contains("[巨人化]") || norm.contains("［巨人化］")) {
+            deltas["agi"] = (deltas["agi"] ?: 0) - 6
+            deltas["str"] = (deltas["str"] ?: 0) + 12
+        }
+        when {
+            norm.contains("グレーター・アームスフィア") -> floors["str"] = maxOf(floors["str"] ?: 0, 24)
+            norm.contains("レッサー・アームスフィア") -> floors["str"] = maxOf(floors["str"] ?: 0, 16)
+            norm.contains("アームスフィア") -> floors["str"] = maxOf(floors["str"] ?: 0, 20)
+        }
+
+        if (norm.contains('#')) {
+            for (m in HASH_TOKEN_REGEX.findAll(norm)) {
+                val target = m.groupValues[1]
+                val valStr = m.groupValues[2]
+                val floorStr = m.groupValues[3]
+                val hasSign = valStr.startsWith("+") || valStr.startsWith("-")
+                val v = valStr.toIntOrNull() ?: 0
+                val fl = floorStr.toIntOrNull()
+
+                val statKey = when (target) {
+                    "器用度", "器用" -> "dex"
+                    "敏捷度", "敏捷" -> "agi"
+                    "筋力" -> "str"
+                    "生命力", "生命" -> "vit"
+                    "知力" -> "int"
+                    "精神力", "精神" -> "mnd"
+                    else -> null
+                }
+
+                if (statKey != null) {
+                    if (hasSign) {
+                        deltas[statKey] = (deltas[statKey] ?: 0) + v
+                        if (fl != null) floors[statKey] = maxOf(floors[statKey] ?: 0, fl)
+                    } else {
+                        fixed[statKey] = v
+                    }
+                } else {
+                    when (target) {
+                        "命中力", "命中" -> hitD += v
+                        "追加D", "追加ダメージ", "ダメージ" -> dbD += v
+                        "威力" -> kD += v
+                        "C値", "クリティカル" -> critD += v
+                        "回避力", "回避" -> evaD += v
+                        "防護点", "防護" -> defD += v
+                    }
+                }
+            }
+        }
+        return RowHashModifiers(deltas, fixed, floors, hitD, dbD, kD, critD, evaD, defD)
+    }
+}
+
+/**
+ * SW2.5 経験点表（テーブルA/B）・ETポイント割り振り・特技前提条件・名誉ランク計算
  */
 object Sw25Calc {
-    // 累積必要経験点（Lv0〜Lv17）
     val EXP_TABLE_A = intArrayOf(
         0, 1000, 2000, 3500, 5000, 7000, 9500, 12500, 16500, 21500, 27500,
         35000, 44000, 54500, 66500, 80000, 95000, 111500
@@ -133,6 +451,42 @@ object Sw25Calc {
         0, 500, 1500, 2500, 4000, 5500, 7500, 10000, 13000, 17000, 22000,
         28000, 35500, 44500, 55000, 67000, 80500, 95500
     )
+
+    val ADVENTURER_RANKS = listOf(
+        "" to 0,
+        "ダガー" to 20,
+        "レイピア" to 50,
+        "ブロードソード" to 100,
+        "グレートソード" to 200,
+        "フランベルジュ" to 350,
+        "センチネル" to 500,
+        "ハイペリオン" to 700,
+        "〈始まりの剣〉級" to 1000
+    )
+
+    val BARBAROS_RANKS = listOf(
+        "" to 0,
+        "ブロンズ" to 20,
+        "シルバー" to 50,
+        "ゴールド" to 100,
+        "プラチナ" to 200,
+        "オリハルコン" to 350,
+        "アダマンタイト" to 500
+    )
+
+    val STANDARD_LANGUAGES = listOf(
+        "交易共通語", "地方語", "エルフ語", "ドワーフ語", "神紀文明語",
+        "魔動機文明語", "魔法文明語", "妖精語", "魔神語", "ドラゴン語",
+        "汎用蛮族語", "妖魔語", "巨人語", "ドレイク語", "バジリスク語",
+        "ノスフェラトゥ語", "リカント語", "グラスランナー語", "シャドウ語",
+        "ソレイユ語", "ミアキス語", "ライカンスロープ語", "ケンタウロス語", "海獣語"
+    )
+
+    fun rankCost(rankName: String): Int =
+        ADVENTURER_RANKS.firstOrNull { it.first == rankName }?.second ?: 0
+
+    fun barbarosRankCost(rankName: String): Int =
+        BARBAROS_RANKS.firstOrNull { it.first == rankName }?.second ?: 0
 
     fun cumulativeExp(expTable: String, level: Int): Int {
         val lv = level.coerceIn(0, 17)
@@ -145,9 +499,6 @@ object Sw25Calc {
         return table[currentLevel + 1] - table[currentLevel]
     }
 
-    /**
-     * "2d+6" -> Pair(2, 6), "1d" -> Pair(1, 0)
-     */
     fun parseDiceSpec(expr: String): Pair<Int, Int> {
         val clean = expr.trim().lowercase()
         val parts = clean.split("+")
@@ -161,57 +512,24 @@ object Sw25Calc {
         return (cnt + bonus)..(cnt * 6 + bonus)
     }
 
-    /**
-     * SW2.5 エピックトレジャリー(ET p.54) A〜F決定表のポイント算出
-     * 範囲外の場合は null（ゆとシートⅡの「×」表示相当）
-     */
     fun calcEtStatPoint(diceExpr: String, statDiceVal: Int): Int? {
         val (diceCount, fixedBonus) = parseDiceSpec(diceExpr)
         val raw = statDiceVal - fixedBonus
         return if (diceCount == 1) {
             when (raw) {
-                1 -> -15
-                2 -> -10
-                3 -> -5
-                4 -> 5
-                5 -> 10
-                6 -> 15
-                else -> null
+                1 -> -15; 2 -> -10; 3 -> -5; 4 -> 5; 5 -> 10; 6 -> 15; else -> null
             }
         } else {
             when (raw) {
-                2 -> -25
-                3 -> -20
-                4 -> -15
-                5 -> -10
-                6 -> -5
-                7 -> 0
-                8 -> 5
-                9 -> 10
-                10 -> 20
-                11 -> 40
-                12 -> 70
-                else -> null
+                2 -> -25; 3 -> -20; 4 -> -15; 5 -> -10; 6 -> -5; 7 -> 0
+                8 -> 5; 9 -> 10; 10 -> 20; 11 -> 40; 12 -> 70; else -> null
             }
         }
     }
 
-    /**
-     * SW2.5 ET p.54 人間（冒険者生まれ）基礎能力値 技・体・心 2d表のポイント算出
-     */
     fun calcEtAdventurerBasePoint(val2d: Int): Int? = when (val2d) {
-        2 -> -100
-        3 -> -80
-        4 -> -60
-        5 -> -40
-        6 -> -20
-        7 -> 0
-        8 -> 20
-        9 -> 40
-        10 -> 70
-        11 -> 110
-        12 -> 160
-        else -> null
+        2 -> -100; 3 -> -80; 4 -> -60; 5 -> -40; 6 -> -20; 7 -> 0
+        8 -> 20; 9 -> 40; 10 -> 70; 11 -> 110; 12 -> 160; else -> null
     }
 
     fun calcEtTotalAfPoints(race: MasterRace?, afValues: List<Int>): Int? {
@@ -232,22 +550,94 @@ object Sw25Calc {
         return p1 + p2 + p3
     }
 
-    /**
-     * ETポイント割り振りの初期平均値（合計Ptが0以下になる初期値）を返す
-     */
     fun defaultEtInitialValues(race: MasterRace?): List<Int> {
         val specs = race?.diceList() ?: listOf("2d", "2d", "2d", "2d", "2d", "2d")
         var toggle1dUpper = false
         return specs.map { spec ->
             val (cnt, bonus) = parseDiceSpec(spec)
             if (cnt == 1) {
-                // 1dは3(-5pt)と4(+5pt)を交互に割り当てて合計0pt近くに揃える
                 val raw = if (toggle1dUpper) 4 else 3
                 toggle1dUpper = !toggle1dUpper
                 raw + bonus
             } else {
-                7 + bonus // 2dの7は 0pt
+                7 + bonus
             }
+        }
+    }
+
+    /**
+     * 種族の初期習得言語JSON文字列（例: `["神紀文明語（読文）", "交易共通語（会話・読文）"]`）を解析
+     */
+    fun parseRaceInitialLanguages(languagesJson: String): List<LanguageEntry> {
+        return try {
+            val arr = JSONArray(languagesJson)
+            (0 until arr.length()).mapNotNull { idx ->
+                val raw = arr.optString(idx, "").trim()
+                if (raw.isBlank()) return@mapNotNull null
+                val name = raw.substringBefore("（").substringBefore("(").trim()
+                val qual = raw.substringAfter("（", raw.substringAfter("(", ""))
+                val hasParen = raw.contains("（") || raw.contains("(")
+                val speak = if (!hasParen) true else qual.contains("会話")
+                val read = if (!hasParen) true else qual.contains("読文")
+                LanguageEntry(name, speak, read)
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    /**
+     * 戦闘特技の前提条件判定（未充足なら理由テキストを返し、充足なら null）
+     */
+    fun checkFeatPrerequisiteUnmetReason(feat: MasterFeat, sheet: CharacterSheet): String? {
+        if (!sheet.allowVagrantFeats && (feat.name.startsWith("△") || feat.name.startsWith("●"))) {
+            return "ヴァグランツ専用"
+        }
+        if (feat.prerequisitesJson.isBlank() || feat.prerequisitesJson == "[]") return null
+        return try {
+            val arr = JSONArray(feat.prerequisitesJson)
+            val advLv = sheet.adventurerLevel()
+            val skillByName = CharacterSheet.SKILL_DEFS.associate { it.name to sheet.skillLevel(it.key) }
+            val magicMax = CharacterSheet.MAGIC_SKILL_KEYS.maxOfOrNull { sheet.skillLevel(it) } ?: 0
+
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                when (obj.optString("type", "")) {
+                    "level" -> {
+                        val valText = obj.optString("value", "")
+                        val digits = valText.filter { it.isDigit() }.toIntOrNull() ?: 0
+                        if (digits > 0 && advLv < digits) return "冒険者Lv${digits}以上"
+                    }
+                    "skill_level" -> {
+                        val reqLv = obj.optInt("level", 1)
+                        val skillsArr = obj.optJSONArray("skill")
+                        if (skillsArr != null && skillsArr.length() > 0) {
+                            val names = (0 until skillsArr.length()).map { skillsArr.optString(it, "") }
+                            val ok = names.any { sName ->
+                                if (sName.contains("魔法")) magicMax >= reqLv
+                                else (skillByName[sName] ?: 0) >= reqLv
+                            }
+                            if (!ok) return "${names.joinToString("/")}Lv${reqLv}"
+                        }
+                    }
+                    "replacement" -> {
+                        val cond = obj.optString("condition", "")
+                        val reqLv = cond.filter { it.isDigit() }.toIntOrNull() ?: 0
+                        if (reqLv > 0) {
+                            val matchedSkills = CharacterSheet.SKILL_DEFS.filter { cond.contains(it.name) }
+                            val current = if (matchedSkills.isNotEmpty()) {
+                                matchedSkills.maxOf { sheet.skillLevel(it.key) }
+                            } else {
+                                advLv
+                            }
+                            if (current < reqLv) return cond
+                        }
+                    }
+                }
+            }
+            null
+        } catch (_: Exception) {
+            null
         }
     }
 }
@@ -312,7 +702,11 @@ data class CharacterSheet(
     val appearanceMemo: String = "",
     val sessionHistoryText: String = "",
     val weapons: List<WeaponEntry> = listOf(WeaponEntry(name = "ロングソード", usage = "1H両", reqStr = 13, k = 13, critical = 10)),
-    val armors: List<ArmorEntry> = listOf(ArmorEntry(name = "ソフトレザー", category = "非金属鎧", reqStr = 1, defPoint = 2)),
+    val armors: List<ArmorEntry> = listOf(
+        ArmorEntry(name = "ソフトレザー", category = "非金属鎧", reqStr = 1, defPoint = 2),
+        ArmorEntry(name = "", category = "盾", reqStr = 0, defPoint = 0),
+        ArmorEntry(name = "", category = "その他", reqStr = 0, defPoint = 0)
+    ),
     val accessories: List<AccessoryEntry> = defaultAccessories(),
     val commonSkills: List<CommonSkillEntry> = emptyList(),
     val monsterLoreAdd: Int = 0,
@@ -322,8 +716,31 @@ data class CharacterSheet(
     val packAgiAdd: Int = 0,
     val packObsAdd: Int = 0,
     val packKnoAdd: Int = 0,
-    val pointBuyMode: String = "et_normal"
+    val pointBuyMode: String = "et_normal",
+    val featSlots: Map<String, String> = emptyMap(),
+    val allowVagrantFeats: Boolean = false,
+    val showUnmetRequirements: Boolean = false,
+    val artSlots: Map<String, List<String>> = emptyMap(),
+    val languages: List<LanguageEntry> = emptyList(),
+    val disableAutoRaceLang: Boolean = false,
+    val armorCombos: List<ArmorComboEntry> = listOf(ArmorComboEntry()),
+    val barbarosRank: String = "",
+    val honorItems: List<HonorItemEntry> = emptyList(),
+    val dishonorOffset: Int = 0
 ) {
+    /**
+     * 武器・防具・装飾品・所持品・影響表の備考欄から `@` 常時補正を集計
+     */
+    fun globalAtMods(): GlobalAtModifiers {
+        val sources = ArrayList<String>(weapons.size + armors.size + accessories.size + 2)
+        weapons.forEach { if (it.note.isNotBlank()) sources.add(it.note) }
+        armors.forEach { if (it.note.isNotBlank()) sources.add(it.note) }
+        accessories.forEach { if (it.note.isNotBlank()) sources.add(it.note) }
+        if (statusEffectNote.isNotBlank()) sources.add(statusEffectNote)
+        if (itemsText.isNotBlank()) sources.add(itemsText)
+        return NoteModifierParser.parseGlobalAt(sources)
+    }
+
     fun dexBaseOnly(): Int = sttBaseTec + sttBaseA + sttGrowA
     fun agiBaseOnly(): Int = sttBaseTec + sttBaseB + sttGrowB
     fun strBaseOnly(): Int = sttBasePhy + sttBaseC + sttGrowC
@@ -331,12 +748,12 @@ data class CharacterSheet(
     fun intBaseOnly(): Int = sttBaseSpi + sttBaseE + sttGrowE
     fun mndBaseOnly(): Int = sttBaseSpi + sttBaseF + sttGrowF
 
-    fun dex(): Int = dexBaseOnly() + sttAddA
-    fun agi(): Int = agiBaseOnly() + sttAddB
-    fun str(): Int = strBaseOnly() + sttAddC
-    fun vit(): Int = vitBaseOnly() + sttAddD
-    fun intel(): Int = intBaseOnly() + sttAddE
-    fun mnd(): Int = mndBaseOnly() + sttAddF
+    fun dex(): Int = dexBaseOnly() + sttAddA + globalAtMods().totalDexMod
+    fun agi(): Int = agiBaseOnly() + sttAddB + globalAtMods().totalAgiMod
+    fun str(): Int = strBaseOnly() + sttAddC + globalAtMods().totalStrMod
+    fun vit(): Int = vitBaseOnly() + sttAddD + globalAtMods().totalVitMod
+    fun intel(): Int = intBaseOnly() + sttAddE + globalAtMods().totalIntMod
+    fun mnd(): Int = mndBaseOnly() + sttAddF + globalAtMods().totalMndMod
 
     fun dexB(): Int = dex() / 6
     fun agiB(): Int = agi() / 6
@@ -358,7 +775,102 @@ data class CharacterSheet(
 
     fun remainingExp(): Int = exp - usedExp()
 
-    // 種族パッシブ補正（SW2.5公式ルール準拠）
+    /**
+     * 技能レベルから自動習得される戦闘特技リスト
+     */
+    fun autoAcquiredFeats(): List<Pair<String, String>> {
+        val out = mutableListOf<Pair<String, String>>()
+        val fig = skillLevel("lvFig")
+        val gra = skillLevel("lvGra")
+        val bat = skillLevel("lvBat")
+        val sco = skillLevel("lvSco")
+        val ran = skillLevel("lvRan")
+        val sag = skillLevel("lvSag")
+        val maxMag = MAGIC_SKILL_KEYS.maxOfOrNull { skillLevel(it) } ?: 0
+
+        if (gra >= 1) out.add("《追加攻撃》" to "グラップラーLv1")
+        if (fig >= 7) out.add("《タフネス》" to "ファイターLv7 (HP+15)")
+        if (gra >= 7) out.add("《カウンター》" to "グラップラーLv7")
+        if (bat >= 7) out.add("《舞い流し》" to "バトルダンサーLv7")
+        if (maxOf(fig, gra, bat) >= 13) out.add("《バトルマスター》" to "戦士系Lv13")
+        if (maxMag >= 11) out.add("《ルーンマスター》" to "魔法系Lv11")
+
+        if (sco >= 5) out.add("《トレジャーハント》" to "スカウトLv5")
+        if (sco >= 7) out.add("《ファストアクション》" to "スカウトLv7")
+        if (sco >= 9) out.add("《影走り》" to "スカウトLv9")
+        if (sco >= 12) out.add("《トレジャーマスター》" to "スカウトLv12")
+        if (sco >= 15) out.add("《匠の技》" to "スカウトLv15")
+
+        if (ran >= 5) out.add("《サバイバビリティ》" to "レンジャーLv5")
+        if (ran >= 7) out.add("《不屈》" to "レンジャーLv7")
+        if (ran >= 9) out.add("《ポーションマスター》" to "レンジャーLv9")
+        if (ran >= 12) out.add("《縮地》" to "レンジャーLv12")
+        if (ran >= 15) out.add("《ランアンドガン》" to "レンジャーLv15")
+
+        if (sag >= 5) out.add("《鋭い目》" to "セージLv5")
+        if (sag >= 7) out.add("《弱点看破》" to "セージLv7")
+        if (sag >= 9) out.add("《マナセーブ》" to "セージLv9")
+        if (sag >= 12) out.add("《マナ耐性》" to "セージLv12")
+        if (sag >= 15) out.add("《賢人の知恵》" to "セージLv15")
+        return out
+    }
+
+    fun allFeatNamesCombined(): String =
+        (featSlots.values.filter { it.isNotBlank() } + autoAcquiredFeats().map { it.first } + listOf(combatFeatsText))
+            .joinToString("\n")
+
+    // パッシブ特技ボーナス
+    fun passiveFeatHpBonus(): Int {
+        val all = allFeatNamesCombined()
+        var b = 0
+        if (all.contains("タフネス")) b += 15
+        if (all.contains("頑強")) b += 15 // 《頑強》で+15
+        if (all.contains("超頑強")) b += 15 // 《超頑強》でさらに+15
+        return b
+    }
+
+    fun passiveFeatMpBonus(): Int {
+        val all = allFeatNamesCombined()
+        return if (all.contains("キャパシティ")) 15 else 0
+    }
+
+    fun passiveFeatEvasionBonus(): Int {
+        val all = allFeatNamesCombined()
+        return when {
+            all.contains("回避行動Ⅱ") || all.contains("回避行動II") -> 2
+            all.contains("回避行動") -> 1
+            else -> 0
+        }
+    }
+
+    fun weaponMasteryDbBonus(weaponCategory: String): Int {
+        if (weaponCategory.isBlank()) return 0
+        val all = allFeatNamesCombined()
+        var b = 0
+        if (all.contains("武器習熟A/$weaponCategory") || all.contains("武器習熟Ａ/$weaponCategory")) b += 1
+        if (all.contains("武器習熟S/$weaponCategory") || all.contains("武器習熟Ｓ/$weaponCategory")) b += 2
+        return b
+    }
+
+    fun armorMasteryDefBonus(categories: Collection<String>): Int {
+        val all = allFeatNamesCombined()
+        var b = 0
+        for (cat in categories.toSet()) {
+            if (cat.isBlank()) continue
+            if (all.contains("防具習熟A/$cat") || all.contains("防具習熟Ａ/$cat")) b += 1
+            if (all.contains("防具習熟S/$cat") || all.contains("防具習熟Ｓ/$cat")) b += 2
+        }
+        return b
+    }
+
+    // 専用装飾品ボーナス（SW2.5ルール：HP最大+2、MP最大+2、重複不可）
+    fun dedicatedAccessoryHpBonus(): Int =
+        if (accessories.any { it.name.isNotBlank() && it.dedicatedType == "HP" }) 2 else 0
+
+    fun dedicatedAccessoryMpBonus(): Int =
+        if (accessories.any { it.name.isNotBlank() && it.dedicatedType == "MP" }) 2 else 0
+
+    // 種族パッシブ補正
     fun hasNoMp(): Boolean = race.contains("グラスランナー")
 
     fun raceMpBonus(): Int = when {
@@ -390,53 +902,128 @@ data class CharacterSheet(
         else -> 0
     }
 
-    fun maxHp(): Int = vit() + adventurerLevel() * 3 + hpAdd
+    fun maxHp(): Int =
+        vit() + adventurerLevel() * 3 + passiveFeatHpBonus() + dedicatedAccessoryHpBonus() + globalAtMods().hpMod + hpAdd
 
     fun maxMp(): Int {
         if (hasNoMp()) return 0
-        return mnd() + magicLvSum() * 3 + raceMpBonus() + mpAdd
+        return mnd() + magicLvSum() * 3 + raceMpBonus() + passiveFeatMpBonus() + dedicatedAccessoryMpBonus() + globalAtMods().mpMod + mpAdd
     }
 
-    fun vitResist(): Int = adventurerLevel() + vitB() + vitResistAdd
-    fun mndResist(): Int = adventurerLevel() + mndB() + raceMndResistBonus() + mndResistAdd
+    fun vitResist(): Int = adventurerLevel() + vitB() + globalAtMods().vitResMod + vitResistAdd
+    fun mndResist(): Int = adventurerLevel() + mndB() + raceMndResistBonus() + globalAtMods().mndResMod + mndResistAdd
 
     fun monsterKnowledgeBase(): Int {
         val bestLv = maxOf(skillLevel("lvSag"), skillLevel("lvRid"))
         return if (bestLv > 0) bestLv + intB() else 0
     }
 
-    fun monsterKnowledge(): Int = monsterKnowledgeBase() + monsterLoreAdd + packKnoAdd
+    fun monsterKnowledge(): Int = monsterKnowledgeBase() + monsterLoreAdd + packKnoAdd + globalAtMods().monsterLoreMod
 
     fun initiativeBase(): Int {
         val bestLv = maxOf(skillLevel("lvSco"), skillLevel("lvWar"))
         return if (bestLv > 0) bestLv + agiB() else 0
     }
 
-    fun initiative(): Int = initiativeBase() + initiativeAdd + packAgiAdd
+    fun initiative(): Int = initiativeBase() + initiativeAdd + packAgiAdd + globalAtMods().initiativeMod
 
-    fun moveSpeed(): Int = (agi() + mobilityAdd).coerceAtLeast(0)
+    fun moveSpeed(): Int = (agi() + mobilityAdd + globalAtMods().moveMod).coerceAtLeast(0)
     fun limitMove(): Int = minOf(3, moveSpeed())
     fun dashMove(): Int = moveSpeed() * 3
 
     fun magicPower(skillKey: String): Int {
         val lv = skillLevel(skillKey)
-        return if (lv > 0) lv + intB() + raceMagicPowerBonus() else 0
+        return if (lv > 0) lv + intB() + raceMagicPowerBonus() + globalAtMods().magicPowerMod else 0
     }
 
+    /**
+     * 武器ごとの命中力算出（専用武器の器用度+2、`@命中`、行限定 `#器用度` `#命中` を反映）
+     */
     fun calcWeaponHit(weapon: WeaponEntry): Int {
+        val at = globalAtMods()
+        val rowHash = NoteModifierParser.parseRowHash(weapon.note)
+        val effDex = rowHash.resolveStat("dex", dex()) + (if (weapon.isDedicated) 2 else 0)
+        val effDexB = effDex / 6
         val lv = skillLevel(weapon.skillKey)
-        return if (lv > 0) lv + dexB() + weapon.hitMod else weapon.hitMod
+        return (if (lv > 0) lv + effDexB else 0) + weapon.hitMod + at.hitMod + rowHash.hitDelta
     }
 
+    fun calcWeaponEffectiveReqStrLimit(weapon: WeaponEntry): Int {
+        val at = globalAtMods()
+        val rowHash = NoteModifierParser.parseRowHash(weapon.note)
+        return rowHash.resolveStat("str", str()) + at.weaponReqStrLimitMod
+    }
+
+    fun calcWeaponEffectiveK(weapon: WeaponEntry): Int =
+        (weapon.k + NoteModifierParser.parseRowHash(weapon.note).kDelta).coerceIn(0, 100)
+
+    fun calcWeaponEffectiveCrit(weapon: WeaponEntry): Int {
+        val rowHash = NoteModifierParser.parseRowHash(weapon.note)
+        val fencerBonus = if (weapon.skillKey == "lvFen") -1 else 0
+        return (weapon.critical + fencerBonus + rowHash.critDelta).coerceAtLeast(3)
+    }
+
+    /**
+     * 武器ごとの追加ダメージ算出（`BasicCombatEngine` 互換シグネチャ維持）
+     */
     fun calcWeaponDb(weapon: WeaponEntry): Int {
+        val at = globalAtMods()
+        val rowHash = NoteModifierParser.parseRowHash(weapon.note)
+        val masteryBonus = weaponMasteryDbBonus(weapon.category)
         val isGun = weapon.category.contains("ガン") || weapon.category.equals("Gun", ignoreCase = true)
         return if (isGun) {
             val magLv = skillLevel("lvMag")
-            (if (magLv > 0) magLv + intB() + raceMagicPowerBonus() else 0) + weapon.extraDb
+            val effIntB = rowHash.resolveStat("int", intel()) / 6
+            (if (magLv > 0) magLv + effIntB + raceMagicPowerBonus() + at.magicPowerMod else 0) +
+                weapon.extraDb + masteryBonus + at.dbMod + rowHash.dbDelta
         } else {
-            skillLevel(weapon.skillKey) + strB() + weapon.extraDb
+            val effStrB = rowHash.resolveStat("str", str()) / 6
+            skillLevel(weapon.skillKey) + effStrB + weapon.extraDb + masteryBonus + at.dbMod + rowHash.dbDelta
         }
     }
+
+    /**
+     * 防具チェック合算行の（回避力, 防護点）算出
+     */
+    fun calcArmorComboEvaAndDef(combo: ArmorComboEntry): Pair<Int, Int> {
+        val at = globalAtMods()
+        val rowHash = NoteModifierParser.parseRowHash(combo.note)
+        val selectedArmors = combo.checkedIndices.mapNotNull { idx ->
+            armors.getOrNull(idx)?.takeIf { it.name.isNotBlank() || it.defPoint != 0 || it.evaMod != 0 }
+        }
+        val anyDedicated = selectedArmors.any { it.isDedicated }
+        val effAgi = rowHash.resolveStat("agi", agi()) + (if (anyDedicated) 2 else 0)
+        val effAgiB = effAgi / 6
+
+        val hasShooterArt = allFeatNamesCombined().contains("射手の体術")
+        val evaSkillLv = when (combo.skillKey) {
+            "none" -> 0
+            "auto" -> {
+                val keys = mutableListOf("lvFig", "lvGra", "lvBat", "lvFen")
+                if (hasShooterArt) keys.add("lvSho")
+                keys.maxOfOrNull { skillLevel(it) } ?: 0
+            }
+            "lvSho" -> if (hasShooterArt) skillLevel("lvSho") else 0
+            else -> skillLevel(combo.skillKey)
+        }
+
+        val evaBase = if (evaSkillLv > 0) evaSkillLv + effAgiB else 0
+        val armorEvaSum = selectedArmors.sumOf { it.evaMod }
+        val totalEva = evaBase + armorEvaSum + passiveFeatEvasionBonus() + at.evaMod + rowHash.evaDelta
+
+        val armorDefSum = selectedArmors.sumOf { it.defPoint }
+        val masteryDef = armorMasteryDefBonus(selectedArmors.map { it.category })
+        val totalDef = armorDefSum + raceDefBonus() + masteryDef + at.defMod + rowHash.defDelta
+        return totalEva to totalDef
+    }
+
+    fun usedHonorPoints(): Int =
+        Sw25Calc.rankCost(adventurerRank) +
+            Sw25Calc.barbarosRankCost(barbarosRank) +
+            honorItems.sumOf { it.points } +
+            dishonorOffset
+
+    fun remainingHonorPoints(): Int = honor - usedHonorPoints()
 
     companion object {
         const val CAT_WARRIOR = "戦士系技能"
@@ -445,19 +1032,19 @@ data class CharacterSheet(
 
         val ACCESSORY_SLOTS = listOf("頭", "顔", "耳", "首", "背中", "右手", "左手", "腰", "足", "他")
 
+        val FEAT_SLOT_LEVELS = listOf(1, 3, 5, 7, 9, 11, 13, 15, 16, 17)
+
         val MAGIC_SKILL_KEYS = listOf(
             "lvSor", "lvCon", "lvPri", "lvMag", "lvFai", "lvDru", "lvDem", "lvAby", "lvBib", "lvWit"
         )
 
         val SKILL_DEFS = listOf(
-            // 戦士系技能 (6)
             SkillDef("lvFig", "ファイター", CAT_WARRIOR, "A"),
             SkillDef("lvGra", "グラップラー", CAT_WARRIOR, "A"),
             SkillDef("lvBat", "バトルダンサー", CAT_WARRIOR, "A"),
             SkillDef("lvVit", "ヴァイタルスミス", CAT_WARRIOR, "B"),
             SkillDef("lvFen", "フェンサー", CAT_WARRIOR, "B"),
             SkillDef("lvSho", "シューター", CAT_WARRIOR, "B"),
-            // 魔法使い系技能 (10)
             SkillDef("lvSor", "ソーサラー", CAT_MAGIC, "A"),
             SkillDef("lvCon", "コンジャラー", CAT_MAGIC, "A"),
             SkillDef("lvPri", "プリースト", CAT_MAGIC, "A"),
@@ -468,7 +1055,6 @@ data class CharacterSheet(
             SkillDef("lvAby", "アビスゲイザー", CAT_MAGIC, "A"),
             SkillDef("lvBib", "ビブリオマンサー", CAT_MAGIC, "A"),
             SkillDef("lvWit", "ウィッチ", CAT_MAGIC, "A"),
-            // その他系技能 (11)
             SkillDef("lvSco", "スカウト", CAT_OTHER, "B"),
             SkillDef("lvRan", "レンジャー", CAT_OTHER, "B"),
             SkillDef("lvSag", "セージ", CAT_OTHER, "B"),
@@ -483,7 +1069,6 @@ data class CharacterSheet(
         )
 
         val ALL_SKILL_KEYS: List<Pair<String, String>> = SKILL_DEFS.map { it.key to it.name }
-
         val SKILL_DEF_MAP: Map<String, SkillDef> = SKILL_DEFS.associateBy { it.key }
 
         fun defaultAccessories(): List<AccessoryEntry> =

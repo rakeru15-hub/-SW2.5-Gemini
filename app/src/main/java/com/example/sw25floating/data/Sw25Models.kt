@@ -94,7 +94,22 @@ data class MasterArmor(
     val price: Int?
 ) {
     val displayCategory: String get() = categoryJa.ifBlank { categoryEn }
-    override fun toString(): String = "$name [$displayCategory/$rank] 防$def 回$eva"
+    override fun toString(): String = "$name [$displayCategory/$rank] 必筋$reqStr 防$def 回$eva"
+}
+
+data class MasterAccessory(
+    val id: String,
+    val name: String,
+    val slotPart: String,
+    val price: Int?,
+    val isMagical: Boolean,
+    val description: String
+) {
+    override fun toString(): String {
+        val partStr = if (slotPart.isBlank()) "装飾品" else slotPart
+        val priceStr = price?.let { "${it}G" } ?: "-"
+        return "$name [$partStr / $priceStr]"
+    }
 }
 
 data class MasterMagic(
@@ -119,7 +134,8 @@ data class MasterFeat(
     val featType: String,
     val risk: String,
     val description: String,
-    val modifiersJson: String
+    val modifiersJson: String,
+    val prerequisitesJson: String = "[]"
 ) {
     override fun toString(): String = "$name - $description"
 }

@@ -154,6 +154,50 @@ class Sw25Database private constructor(private val appContext: Context) {
         return out
     }
 
+    fun loadAccessories(): List<MasterAccessory> {
+        val out = mutableListOf<MasterAccessory>()
+        openMaster().rawQuery(
+            """
+            SELECT id, name, COALESCE(slot_part, ''), price, COALESCE(is_magical, 0), COALESCE(description, '')
+            FROM items
+            WHERE category = 'Accessory' OR category_ja = '装飾品'
+            ORDER BY price, name
+            """.trimIndent(),
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0)
+                val rawPart = c.getString(2).trim()
+                val inferredPart = if (rawPart.isNotBlank()) {
+                    rawPart
+                } else {
+                    when {
+                        id.startsWith("accessory_head_") -> "頭"
+                        id.startsWith("accessory_face_") -> "顔"
+                        id.startsWith("accessory_ear_") -> "耳"
+                        id.startsWith("accessory_neck_") -> "首"
+                        id.startsWith("accessory_back_") -> "背中"
+                        id.startsWith("accessory_hand_") -> "手"
+                        id.startsWith("accessory_waist_") -> "腰"
+                        id.startsWith("accessory_feet_") -> "足"
+                        else -> "任意"
+                    }
+                }
+                out.add(
+                    MasterAccessory(
+                        id = id,
+                        name = c.getString(1),
+                        slotPart = inferredPart,
+                        price = if (c.isNull(3)) null else c.getInt(3),
+                        isMagical = c.getInt(4) == 1,
+                        description = c.getString(5)
+                    )
+                )
+            }
+        }
+        return out
+    }
+
     fun searchWeapons(query: String = "", limit: Int = 350): List<MasterWeapon> {
         val result = mutableListOf<MasterWeapon>()
         val like = "%${query.trim()}%"
@@ -269,14 +313,25 @@ class Sw25Database private constructor(private val appContext: Context) {
         val like = "%${query.trim()}%"
         openMaster().rawQuery(
             """
-            SELECT id, name, feat_type, COALESCE(risk, ''), COALESCE(description, ''), COALESCE(modifiers_json, '[]')
+            SELECT id, name, feat_type, COALESCE(risk, ''), COALESCE(description, ''),
+                   COALESCE(modifiers_json, '[]'), COALESCE(prerequisites_json, '[]')
             FROM combat_feats WHERE name LIKE ? OR description LIKE ?
             ORDER BY feat_type, name
             """.trimIndent(),
             arrayOf(like, like)
         ).use { c ->
             while (c.moveToNext()) {
-                list.add(MasterFeat(c.getString(0), c.getString(1), c.getString(2), c.getString(3), c.getString(4), c.getString(5)))
+                list.add(
+                    MasterFeat(
+                        id = c.getString(0),
+                        name = c.getString(1),
+                        featType = c.getString(2),
+                        risk = c.getString(3),
+                        description = c.getString(4),
+                        modifiersJson = c.getString(5),
+                        prerequisitesJson = c.getString(6)
+                    )
+                )
             }
         }
         return list
