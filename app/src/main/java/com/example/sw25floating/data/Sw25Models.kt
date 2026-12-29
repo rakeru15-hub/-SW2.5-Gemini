@@ -47,8 +47,10 @@ data class MasterRace(
     val diceE: String,
     val diceF: String,
     val languagesJson: String,
-    val featuresJson: String
+    val featuresJson: String,
+    val unselectableSkillsJson: String = "[]"
 ) {
+    fun diceList(): List<String> = listOf(diceA, diceB, diceC, diceD, diceE, diceF)
     override fun toString(): String = name
 }
 

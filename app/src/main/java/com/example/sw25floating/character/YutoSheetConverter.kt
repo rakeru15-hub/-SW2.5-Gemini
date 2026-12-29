@@ -9,6 +9,12 @@ import java.util.UUID
  */
 object YutoSheetConverter {
 
+    private val SKILL_NAME_TO_KEY: Map<String, String> =
+        CharacterSheet.ALL_SKILL_KEYS.associate { (k, v) -> v to k }
+
+    private val SKILL_KEY_TO_NAME: Map<String, String> =
+        CharacterSheet.ALL_SKILL_KEYS.toMap()
+
     fun toJson(s: CharacterSheet): JSONObject = JSONObject().apply {
         put("id", s.id)
         put("group", s.group)
@@ -18,10 +24,15 @@ object YutoSheetConverter {
         put("akaRuby", s.akaRuby)
         put("playerName", s.playerName)
         put("history0Exp", s.exp)
+        put("expTotal", s.exp)
+        put("expRest", s.remainingExp())
+        put("level", s.adventurerLevel())
         put("history0Money", s.money)
+        put("money", s.money)
         put("deposit", s.deposit)
         put("debt", s.debt)
         put("history0Honor", s.honor)
+        put("honor", s.honor)
         put("dishonor", s.dishonor)
         put("adventurerRank", s.adventurerRank)
         put("history0Note", s.regulationNote)
@@ -61,8 +72,32 @@ object YutoSheetConverter {
         put("hpAdd", s.hpAdd)
         put("mpAdd", s.mpAdd)
 
-        s.skills.forEach { (k, v) -> put(k, v) }
-        put("commonClassesText", s.commonClassesText)
+        put("monsterLoreAdd", s.monsterLoreAdd)
+        put("initiativeAdd", s.initiativeAdd)
+        put("mobilityAdd", s.mobilityAdd)
+        put("packTecAdd", s.packTecAdd)
+        put("packAgiAdd", s.packAgiAdd)
+        put("packObsAdd", s.packObsAdd)
+        put("packKnoAdd", s.packKnoAdd)
+        put("pointBuyMode", s.pointBuyMode)
+
+        s.skills.forEach { (k, v) -> if (v > 0) put(k, v) }
+
+        val validCommon = s.commonSkills.filter { it.name.isNotBlank() }
+        put("commonSkills", JSONArray().apply { validCommon.forEach { put(it.toJson()) } })
+        put("commonClassNum", validCommon.size)
+        validCommon.forEachIndexed { idx, entry ->
+            val n = idx + 1
+            put("commonClass$n", entry.name)
+            put("lvCommon$n", entry.level)
+        }
+        val syncedCommonText = if (validCommon.isNotEmpty()) {
+            validCommon.joinToString(" / ") { "${it.name} ${it.level}" }
+        } else {
+            s.commonClassesText
+        }
+        put("commonClassesText", syncedCommonText)
+
         put("combatFeatsText", s.combatFeatsText)
         put("mysticArtsText", s.mysticArtsText)
         put("craftsText", s.craftsText)
@@ -78,6 +113,7 @@ object YutoSheetConverter {
         put("accessories", JSONArray().apply { s.accessories.forEach { put(it.toJson()) } })
 
         // ゆとシートⅡフラットキー互換出力
+        put("weaponNum", s.weapons.size)
         s.weapons.forEachIndexed { i, w ->
             val n = i + 1
             put("weapon${n}Name", w.name)
@@ -88,8 +124,10 @@ object YutoSheetConverter {
             put("weapon${n}Crit", w.critical)
             put("weapon${n}Dmg", w.extraDb)
             put("weapon${n}Category", w.category)
+            put("weapon${n}Class", SKILL_KEY_TO_NAME[w.skillKey] ?: "ファイター")
             put("weapon${n}Note", w.note)
         }
+        put("armourNum", s.armors.size)
         s.armors.forEachIndexed { i, a ->
             val n = i + 1
             put("armour${n}Name", a.name)
@@ -121,6 +159,45 @@ object YutoSheetConverter {
             if (lv > 0) skillMap[key] = lv
         }
 
+        // 一般技能の復元（配列 -> ゆとシートⅡフラットキー -> 旧テキスト の順でフォールバック）
+        val commonList = mutableListOf<CommonSkillEntry>()
+        val commonArr = obj.optJSONArray("commonSkills")
+        if (commonArr != null && commonArr.length() > 0) {
+            for (i in 0 until commonArr.length()) {
+                commonArr.optJSONObject(i)?.let {
+                    val e = CommonSkillEntry.fromJson(it)
+                    if (e.name.isNotBlank()) commonList.add(e)
+                }
+            }
+        }
+        if (commonList.isEmpty()) {
+            val maxCommon = intVal("commonClassNum").coerceIn(10, 20)
+            for (n in 1..maxCommon) {
+                val cName = obj.optString("commonClass$n", "").trim()
+                if (cName.isNotBlank()) {
+                    val cLv = intVal("lvCommon$n").let { if (it <= 0) 1 else it }
+                    commonList.add(CommonSkillEntry(cName, cLv))
+                }
+            }
+        }
+        val legacyCommonText = obj.optString("commonClassesText", "").trim()
+        if (commonList.isEmpty() && legacyCommonText.isNotBlank()) {
+            legacyCommonText.split("/", "／", "\n", "、", ",").forEach { token ->
+                val t = token.trim()
+                if (t.isNotBlank()) {
+                    val trailingDigits = t.takeLastWhile { it.isDigit() }
+                    val lv = trailingDigits.toIntOrNull() ?: 1
+                    val namePart = t.removeSuffix(trailingDigits).removeSuffix("Lv").removeSuffix("lv").removeSuffix(":").trim()
+                    if (namePart.isNotBlank()) {
+                        commonList.add(CommonSkillEntry(namePart, lv.coerceIn(1, 15)))
+                    }
+                }
+            }
+        }
+
+        val defaultMainSkill = listOf("lvFig", "lvGra", "lvBat", "lvFen", "lvSho", "lvMag")
+            .maxByOrNull { skillMap[it] ?: 0 } ?: "lvFig"
+
         val weaponList = mutableListOf<WeaponEntry>()
         val weaponsArr = obj.optJSONArray("weapons")
         if (weaponsArr != null && weaponsArr.length() > 0) {
@@ -128,9 +205,12 @@ object YutoSheetConverter {
                 weaponsArr.optJSONObject(i)?.let { weaponList.add(WeaponEntry.fromJson(it)) }
             }
         } else {
-            for (n in 1..6) {
+            val maxW = intVal("weaponNum").coerceIn(6, 12)
+            for (n in 1..maxW) {
                 val name = obj.optString("weapon${n}Name", "")
                 if (name.isNotBlank()) {
+                    val clsName = obj.optString("weapon${n}Class", "").trim()
+                    val mappedSkill = SKILL_NAME_TO_KEY[clsName] ?: defaultMainSkill
                     weaponList.add(
                         WeaponEntry(
                             name = name,
@@ -141,14 +221,16 @@ object YutoSheetConverter {
                             critical = intVal("weapon${n}Crit").let { if (it == 0) 10 else it }.coerceAtLeast(3),
                             extraDb = intVal("weapon${n}Dmg", "weapon${n}Damage"),
                             category = obj.optString("weapon${n}Category", "ソード"),
-                            skillKey = "lvFig",
+                            skillKey = mappedSkill,
                             note = obj.optString("weapon${n}Note", "")
                         )
                     )
                 }
             }
         }
-        if (weaponList.isEmpty()) weaponList.add(WeaponEntry(name = "ロングソード", usage = "1H両", reqStr = 13, k = 13, critical = 10))
+        if (weaponList.isEmpty()) {
+            weaponList.add(WeaponEntry(name = "ロングソード", usage = "1H両", reqStr = 13, k = 13, critical = 10))
+        }
 
         val armorList = mutableListOf<ArmorEntry>()
         val armorsArr = obj.optJSONArray("armors")
@@ -157,7 +239,8 @@ object YutoSheetConverter {
                 armorsArr.optJSONObject(i)?.let { armorList.add(ArmorEntry.fromJson(it)) }
             }
         } else {
-            for (n in 1..3) {
+            val maxA = intVal("armourNum").coerceIn(3, 8)
+            for (n in 1..maxA) {
                 val name = obj.optString("armour${n}Name", "")
                 if (name.isNotBlank()) {
                     armorList.add(
@@ -173,7 +256,9 @@ object YutoSheetConverter {
                 }
             }
         }
-        if (armorList.isEmpty()) armorList.add(ArmorEntry(name = "ソフトレザー", category = "非金属鎧", defPoint = 2))
+        if (armorList.isEmpty()) {
+            armorList.add(ArmorEntry(name = "ソフトレザー", category = "非金属鎧", defPoint = 2))
+        }
 
         val accList = mutableListOf<AccessoryEntry>()
         val accArr = obj.optJSONArray("accessories")
@@ -192,6 +277,9 @@ object YutoSheetConverter {
             if (extracted.isNotEmpty()) combatFeatsText = extracted.joinToString("\n")
         }
 
+        val hasExpKey = obj.has("history0Exp") || obj.has("expTotal")
+        val parsedExp = if (hasExpKey) intVal("history0Exp", "expTotal") else 3000
+
         return CharacterSheet(
             id = obj.optString("id", "").ifBlank { UUID.randomUUID().toString() },
             group = obj.optString("group", "pc"),
@@ -200,7 +288,7 @@ object YutoSheetConverter {
             aka = obj.optString("aka", ""),
             akaRuby = obj.optString("akaRuby", ""),
             playerName = obj.optString("playerName", ""),
-            exp = intVal("history0Exp", "expTotal").let { if (it == 0) 3000 else it },
+            exp = parsedExp,
             money = intVal("history0Money", "money"),
             deposit = intVal("deposit"),
             debt = intVal("debt"),
@@ -215,21 +303,21 @@ object YutoSheetConverter {
             sin = intVal("sin"),
             birth = obj.optString("birth", ""),
             faith = obj.optString("faith", ""),
-            sttBaseTec = intVal("sttBaseTec"),
-            sttBasePhy = intVal("sttBasePhy"),
-            sttBaseSpi = intVal("sttBaseSpi"),
+            sttBaseTec = intVal("sttBaseTec").let { if (!obj.has("sttBaseTec")) 7 else it },
+            sttBasePhy = intVal("sttBasePhy").let { if (!obj.has("sttBasePhy")) 7 else it },
+            sttBaseSpi = intVal("sttBaseSpi").let { if (!obj.has("sttBaseSpi")) 7 else it },
             sttBaseA = intVal("sttBaseA"),
             sttBaseB = intVal("sttBaseB"),
             sttBaseC = intVal("sttBaseC"),
             sttBaseD = intVal("sttBaseD"),
             sttBaseE = intVal("sttBaseE"),
             sttBaseF = intVal("sttBaseF"),
-            sttGrowA = intVal("sttPreGrowA", "sttGrowA"),
-            sttGrowB = intVal("sttPreGrowB", "sttGrowB"),
-            sttGrowC = intVal("sttPreGrowC", "sttGrowC"),
-            sttGrowD = intVal("sttPreGrowD", "sttGrowD"),
-            sttGrowE = intVal("sttPreGrowE", "sttGrowE"),
-            sttGrowF = intVal("sttPreGrowF", "sttGrowF"),
+            sttGrowA = intVal("sttPreGrowA", "sttGrowA", "sttHistGrowA"),
+            sttGrowB = intVal("sttPreGrowB", "sttGrowB", "sttHistGrowB"),
+            sttGrowC = intVal("sttPreGrowC", "sttGrowC", "sttHistGrowC"),
+            sttGrowD = intVal("sttPreGrowD", "sttGrowD", "sttHistGrowD"),
+            sttGrowE = intVal("sttPreGrowE", "sttGrowE", "sttHistGrowE"),
+            sttGrowF = intVal("sttPreGrowF", "sttGrowF", "sttHistGrowF"),
             sttAddA = intVal("sttAddA"),
             sttAddB = intVal("sttAddB"),
             sttAddC = intVal("sttAddC"),
@@ -241,7 +329,11 @@ object YutoSheetConverter {
             hpAdd = intVal("hpAdd"),
             mpAdd = intVal("mpAdd"),
             skills = skillMap,
-            commonClassesText = obj.optString("commonClassesText", ""),
+            commonClassesText = if (commonList.isNotEmpty()) {
+                commonList.joinToString(" / ") { "${it.name} ${it.level}" }
+            } else {
+                legacyCommonText
+            },
             combatFeatsText = combatFeatsText,
             mysticArtsText = obj.optString("mysticArtsText", ""),
             craftsText = obj.optString("craftsText", ""),
@@ -253,7 +345,16 @@ object YutoSheetConverter {
             sessionHistoryText = obj.optString("sessionHistoryText", ""),
             weapons = weaponList,
             armors = armorList,
-            accessories = accList
+            accessories = accList,
+            commonSkills = commonList,
+            monsterLoreAdd = intVal("monsterLoreAdd"),
+            initiativeAdd = intVal("initiativeAdd"),
+            mobilityAdd = intVal("mobilityAdd"),
+            packTecAdd = intVal("packTecAdd"),
+            packAgiAdd = intVal("packAgiAdd"),
+            packObsAdd = intVal("packObsAdd"),
+            packKnoAdd = intVal("packKnoAdd"),
+            pointBuyMode = obj.optString("pointBuyMode", "et_normal").ifBlank { "et_normal" }
         )
     }
 }

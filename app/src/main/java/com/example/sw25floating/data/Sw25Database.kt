@@ -78,7 +78,8 @@ class Sw25Database private constructor(private val appContext: Context) {
             SELECT id, name, taint, base_tec, base_phy, base_spi,
                    COALESCE(dice_a,'2d'), COALESCE(dice_b,'2d'), COALESCE(dice_c,'2d'),
                    COALESCE(dice_d,'2d'), COALESCE(dice_e,'2d'), COALESCE(dice_f,'2d'),
-                   initial_languages_json, features_json
+                   COALESCE(initial_languages_json,'[]'), COALESCE(features_json,'[]'),
+                   COALESCE(unselectable_skills_json,'[]')
             FROM races ORDER BY rowid
             """.trimIndent(),
             null
@@ -99,7 +100,8 @@ class Sw25Database private constructor(private val appContext: Context) {
                         diceE = c.getString(10),
                         diceF = c.getString(11),
                         languagesJson = c.getString(12),
-                        featuresJson = c.getString(13)
+                        featuresJson = c.getString(13),
+                        unselectableSkillsJson = c.getString(14)
                     )
                 )
             }
@@ -118,6 +120,35 @@ class Sw25Database private constructor(private val appContext: Context) {
         ).use { c ->
             while (c.moveToNext()) {
                 out.add(MasterSkill(c.getString(0), c.getString(1), c.getString(2), c.getString(3), c.getString(4)))
+            }
+        }
+        return out
+    }
+
+    fun loadGeneralSkillNames(): List<String> {
+        val out = mutableListOf<String>()
+        openMaster().rawQuery(
+            "SELECT name FROM skills WHERE skill_kind != 'adventurer' ORDER BY name",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val raw = c.getString(0).trim()
+                val cleaned = if (raw.endsWith("技能") && raw.length > 2) raw.removeSuffix("技能") else raw
+                if (cleaned.isNotBlank()) out.add(cleaned)
+            }
+        }
+        return out
+    }
+
+    fun loadGodNames(): List<String> {
+        val out = mutableListOf<String>()
+        openMaster().rawQuery(
+            "SELECT name FROM gods ORDER BY rowid",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val name = c.getString(0).trim()
+                if (name.isNotBlank()) out.add(name)
             }
         }
         return out
