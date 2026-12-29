@@ -6,6 +6,7 @@ import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.ViewGroup
 import android.widget.ArrayAdapter
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ListView
@@ -15,12 +16,16 @@ import androidx.appcompat.app.AlertDialog
 import androidx.core.content.ContextCompat
 import com.example.sw25floating.R
 import com.example.sw25floating.calc.PresetRepository
+import com.example.sw25floating.data.MasterAccessory
+import com.example.sw25floating.data.MasterArmor
 import com.example.sw25floating.data.MasterArt
 import com.example.sw25floating.data.MasterFeat
+import com.example.sw25floating.data.MasterWeapon
 import com.example.sw25floating.data.Sw25Database
+import com.example.sw25floating.data.Sw25EquipSort
 
 /**
- * 戦闘特技・練技等・フロート電卓プリセット6枠のリアルタイム検索ピッカーダイアログ群
+ * 戦闘特技・練技等・カテゴリ別武器／防具・部位別装飾品・プリセット6枠の検索ピッカー群
  */
 object CharacterPickers {
 
@@ -36,7 +41,296 @@ object CharacterPickers {
     }
 
     /**
-     * 戦闘特技枠ピッカー（リアルタイム検索＋習得レベル条件フィルタ対応）
+     * カテゴリ絞り込み＆ランク順(B→A→S→SS)→名前順ソート済みの武器選択ピッカー
+     */
+    fun showCategoryWeaponPicker(
+        context: Context,
+        category: String,
+        candidatesInCategory: List<MasterWeapon>,
+        currentName: String,
+        onSelected: (MasterWeapon?) -> Unit
+    ) {
+        val sorted = candidatesInCategory.sortedWith(Sw25EquipSort.weaponComparator)
+
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(context, 14), dp(context, 8), dp(context, 14), dp(context, 4))
+        }
+
+        val searchInput = EditText(context).apply {
+            hint = "〈$category〉内を名前・用法で絞り込み（現在: ${currentName.ifBlank { "未選択" }}）"
+            textSize = 12.5f
+            setSingleLine(true)
+            setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+            setHintTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+            setBackgroundResource(R.drawable.bg_input_box)
+            setPadding(dp(context, 10), dp(context, 6), dp(context, 10), dp(context, 6))
+        }
+
+        val countTv = TextView(context).apply {
+            textSize = 10.5f
+            setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+            setPadding(dp(context, 2), dp(context, 4), dp(context, 2), dp(context, 4))
+        }
+
+        val listView = ListView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(context, 340)
+            )
+        }
+
+        fun formatWeaponRow(w: MasterWeapon): String {
+            val hitStr = if (w.hit >= 0) "+${w.hit}" else "${w.hit}"
+            val dbStr = if (w.db >= 0) "+${w.db}" else "${w.db}"
+            val priceStr = w.price?.let { "${it}G" } ?: "-"
+            return "[${w.displayRank}ランク] ${w.name} (${w.usage})\n  必筋:${w.reqStr}  命中:$hitStr  威力:k${w.k}@${w.c}  追加D:$dbStr  価格:$priceStr"
+        }
+
+        var filtered = sorted
+        val displayList = ArrayList<String>(filtered.map { formatWeaponRow(it) })
+        val adapter = ArrayAdapter(context, android.R.layout.simple_list_item_1, displayList)
+        listView.adapter = adapter
+        countTv.text = "カテゴリ〈$category〉 ${filtered.size} 件（ランク順 B→A→S→SS ／ 名前順）"
+
+        searchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                val q = s?.toString()?.trim()?.lowercase() ?: ""
+                filtered = if (q.isEmpty()) {
+                    sorted
+                } else {
+                    sorted.filter {
+                        it.name.lowercase().contains(q) ||
+                            it.usage.lowercase().contains(q) ||
+                            it.displayRank.lowercase() == q
+                    }
+                }
+                displayList.clear()
+                displayList.addAll(filtered.map { formatWeaponRow(it) })
+                adapter.notifyDataSetChanged()
+                countTv.text = "カテゴリ〈$category〉 ${filtered.size} 件"
+            }
+        })
+
+        root.addView(searchInput)
+        root.addView(countTv)
+        root.addView(listView)
+
+        val dialog = AlertDialog.Builder(context)
+            .setTitle("〈$category〉から武器を選択")
+            .setView(root)
+            .setNegativeButton("未装備(クリア)") { _, _ -> onSelected(null) }
+            .setPositiveButton("閉じる", null)
+            .create()
+
+        listView.setOnItemClickListener { _, _, position, _ ->
+            val picked = filtered.getOrNull(position) ?: return@setOnItemClickListener
+            onSelected(picked)
+            dialog.dismiss()
+        }
+
+        dialog.show()
+    }
+
+    /**
+     * カテゴリ絞り込み＆ランク順(B→A→S→SS)→名前順ソート済みの防具選択ピッカー
+     */
+    fun showCategoryArmorPicker(
+        context: Context,
+        category: String,
+        candidatesInCategory: List<MasterArmor>,
+        currentName: String,
+        onSelected: (MasterArmor?) -> Unit
+    ) {
+        val sorted = candidatesInCategory.sortedWith(Sw25EquipSort.armorComparator)
+
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(context, 14), dp(context, 8), dp(context, 14), dp(context, 4))
+        }
+
+        val searchInput = EditText(context).apply {
+            hint = "〈$category〉内を名前で絞り込み（現在: ${currentName.ifBlank { "未選択" }}）"
+            textSize = 12.5f
+            setSingleLine(true)
+            setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+            setHintTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+            setBackgroundResource(R.drawable.bg_input_box)
+            setPadding(dp(context, 10), dp(context, 6), dp(context, 10), dp(context, 6))
+        }
+
+        val countTv = TextView(context).apply {
+            textSize = 10.5f
+            setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+            setPadding(dp(context, 2), dp(context, 4), dp(context, 2), dp(context, 4))
+        }
+
+        val listView = ListView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(context, 340)
+            )
+        }
+
+        fun formatArmorRow(a: MasterArmor): String {
+            val evaStr = if (a.eva >= 0) "+${a.eva}" else "${a.eva}"
+            val priceStr = a.price?.let { "${it}G" } ?: "-"
+            return "[${a.displayRank}ランク] ${a.name}\n  必筋:${a.reqStr}  防護点:${a.def}  回避:$evaStr  価格:$priceStr"
+        }
+
+        var filtered = sorted
+        val displayList = ArrayList<String>(filtered.map { formatArmorRow(it) })
+        val adapter = ArrayAdapter(context, android.R.layout.simple_list_item_1, displayList)
+        listView.adapter = adapter
+        countTv.text = "カテゴリ〈$category〉 ${filtered.size} 件（ランク順 B→A→S→SS ／ 名前順）"
+
+        searchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                val q = s?.toString()?.trim()?.lowercase() ?: ""
+                filtered = if (q.isEmpty()) {
+                    sorted
+                } else {
+                    sorted.filter {
+                        it.name.lowercase().contains(q) || it.displayRank.lowercase() == q
+                    }
+                }
+                displayList.clear()
+                displayList.addAll(filtered.map { formatArmorRow(it) })
+                adapter.notifyDataSetChanged()
+                countTv.text = "カテゴリ〈$category〉 ${filtered.size} 件"
+            }
+        })
+
+        root.addView(searchInput)
+        root.addView(countTv)
+        root.addView(listView)
+
+        val dialog = AlertDialog.Builder(context)
+            .setTitle("〈$category〉から防具を選択")
+            .setView(root)
+            .setNegativeButton("未装備(クリア)") { _, _ -> onSelected(null) }
+            .setPositiveButton("閉じる", null)
+            .create()
+
+        listView.setOnItemClickListener { _, _, position, _ ->
+            val picked = filtered.getOrNull(position) ?: return@setOnItemClickListener
+            onSelected(picked)
+            dialog.dismiss()
+        }
+
+        dialog.show()
+    }
+
+    /**
+     * 部位別装飾品ピッカー（頭には頭＋任意のみ、足には足＋任意のみを厳密表示。「他」枠のみ全装飾品切替可）
+     */
+    fun showSlotAccessoryPicker(
+        context: Context,
+        slot: String,
+        strictSlotCandidates: List<MasterAccessory>,
+        allAccessories: List<MasterAccessory>,
+        currentName: String,
+        onSelected: (MasterAccessory?) -> Unit
+    ) {
+        val root = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(context, 14), dp(context, 8), dp(context, 14), dp(context, 4))
+        }
+
+        val searchInput = EditText(context).apply {
+            hint = "部位［$slot］の装飾品を名前・効果で検索"
+            textSize = 12.5f
+            setSingleLine(true)
+            setTextColor(ContextCompat.getColor(context, R.color.text_primary))
+            setHintTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+            setBackgroundResource(R.drawable.bg_input_box)
+            setPadding(dp(context, 10), dp(context, 6), dp(context, 10), dp(context, 6))
+        }
+        root.addView(searchInput)
+
+        var allowAllInOtherSlot = false
+        if (slot == "他") {
+            val cbAll = CheckBox(context).apply {
+                text = "他部位の装飾品も「他」枠に表示する（SW2.5任意装着ルール）"
+                textSize = 10.5f
+                setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+            }
+            root.addView(cbAll)
+            cbAll.setOnCheckedChangeListener { _, checked ->
+                allowAllInOtherSlot = checked
+                searchInput.text = searchInput.text // 再フィルタ発火
+            }
+        }
+
+        val countTv = TextView(context).apply {
+            textSize = 10.5f
+            setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+            setPadding(dp(context, 2), dp(context, 4), dp(context, 2), dp(context, 4))
+        }
+        root.addView(countTv)
+
+        val listView = ListView(context).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(context, 330)
+            )
+        }
+        root.addView(listView)
+
+        fun formatAccRow(a: MasterAccessory): String {
+            val priceStr = a.price?.let { "${it}G" } ?: "-"
+            val descShort = a.description.replace("\n", " ").take(46)
+            return "${a.name} [${a.slotPart} / $priceStr]" + if (descShort.isNotBlank()) "\n  $descShort" else ""
+        }
+
+        var filtered = strictSlotCandidates
+        val displayList = ArrayList<String>(filtered.map { formatAccRow(it) })
+        val adapter = ArrayAdapter(context, android.R.layout.simple_list_item_1, displayList)
+        listView.adapter = adapter
+        countTv.text = "部位［$slot］装備可能 ${filtered.size} 件（現在: ${currentName.ifBlank { "未装備" }}）"
+
+        searchInput.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                val basePool = if (slot == "他" && allowAllInOtherSlot) allAccessories else strictSlotCandidates
+                val q = s?.toString()?.trim()?.lowercase() ?: ""
+                filtered = if (q.isEmpty()) {
+                    basePool
+                } else {
+                    basePool.filter {
+                        it.name.lowercase().contains(q) || it.description.lowercase().contains(q)
+                    }
+                }
+                displayList.clear()
+                displayList.addAll(filtered.map { formatAccRow(it) })
+                adapter.notifyDataSetChanged()
+                countTv.text = "部位［$slot］候補 ${filtered.size} 件"
+            }
+        })
+
+        val dialog = AlertDialog.Builder(context)
+            .setTitle("部位［$slot］の装飾品を選択")
+            .setView(root)
+            .setNegativeButton("未装備(クリア)") { _, _ -> onSelected(null) }
+            .setPositiveButton("閉じる", null)
+            .create()
+
+        listView.setOnItemClickListener { _, _, position, _ ->
+            val picked = filtered.getOrNull(position) ?: return@setOnItemClickListener
+            onSelected(picked)
+            dialog.dismiss()
+        }
+
+        dialog.show()
+    }
+
+    /**
+     * 戦闘特技枠ピッカー
      */
     fun showFeatSlotPicker(
         context: Context,
@@ -127,15 +421,12 @@ object CharacterPickers {
             .setNeutralButton("自由入力") { _, _ ->
                 showFreeTextFeatDialog(context, slotTitle, currentValue, onSelected)
             }
-            .setNegativeButton("枠をクリア") { _, _ ->
-                onSelected("")
-            }
+            .setNegativeButton("枠をクリア") { _, _ -> onSelected("") }
             .setPositiveButton("閉じる", null)
             .create()
 
         listView.setOnItemClickListener { _, _, position, _ ->
             val picked = filtered.getOrNull(position)?.feat ?: return@setOnItemClickListener
-            // 《武器習熟A/**》や《防具習熟A/**》の場合は対象カテゴリ選択を補助
             if (picked.name.contains("**") || picked.name.contains("＊＊")) {
                 dialog.dismiss()
                 showMasteryCategorySubPicker(context, picked.name, onSelected)
@@ -157,7 +448,7 @@ object CharacterPickers {
         val cats = if (isArmor) {
             arrayOf("非金属鎧", "金属鎧", "盾")
         } else {
-            arrayOf("ソード", "アックス", "スピア", "メイス", "スタッフ", "フレイル", "ウォーハンマー", "格闘", "投擲", "ボウ", "クロスボウ", "ガン")
+            Sw25EquipSort.WEAPON_CATEGORIES.toTypedArray()
         }
         AlertDialog.Builder(context)
             .setTitle("$templateName のカテゴリ選択")

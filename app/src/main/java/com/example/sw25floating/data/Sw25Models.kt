@@ -1,6 +1,8 @@
 package com.example.sw25floating.data
 
 import org.json.JSONObject
+import java.text.Collator
+import java.util.Locale
 
 data class StatModifier(
     val name: String,
@@ -79,7 +81,8 @@ data class MasterWeapon(
     val price: Int?
 ) {
     val displayCategory: String get() = categoryJa.ifBlank { categoryEn }
-    override fun toString(): String = "$name ($usage) [$displayCategory/$rank] k$k @$c"
+    val displayRank: String get() = rank.ifBlank { "-" }
+    override fun toString(): String = "[$displayRank] $name ($usage) 必筋$reqStr k$k @$c"
 }
 
 data class MasterArmor(
@@ -94,7 +97,8 @@ data class MasterArmor(
     val price: Int?
 ) {
     val displayCategory: String get() = categoryJa.ifBlank { categoryEn }
-    override fun toString(): String = "$name [$displayCategory/$rank] 必筋$reqStr 防$def 回$eva"
+    val displayRank: String get() = rank.ifBlank { "-" }
+    override fun toString(): String = "[$displayRank] $name (必筋$reqStr 防$def 回$eva)"
 }
 
 data class MasterAccessory(
@@ -106,9 +110,51 @@ data class MasterAccessory(
     val description: String
 ) {
     override fun toString(): String {
-        val partStr = if (slotPart.isBlank()) "装飾品" else slotPart
+        val partStr = if (slotPart.isBlank()) "任意" else slotPart
         val priceStr = price?.let { "${it}G" } ?: "-"
         return "$name [$partStr / $priceStr]"
+    }
+}
+
+/**
+ * SW2.5 装備品ソート規則（ランク B -> A -> S -> SS -> その他 の順、同一ランク内は日本語五十音・名前順）
+ */
+object Sw25EquipSort {
+    private val jpCollator: Collator = Collator.getInstance(Locale.JAPAN)
+
+    val WEAPON_CATEGORIES = listOf(
+        "ソード", "アックス", "スピア", "メイス", "スタッフ", "フレイル",
+        "ウォーハンマー", "格闘", "投擲", "ボウ", "クロスボウ", "ガン"
+    )
+
+    val BODY_ARMOR_CATEGORIES = listOf("非金属鎧", "金属鎧")
+
+    fun rankOrder(rank: String): Int = when (rank.trim().uppercase()) {
+        "B" -> 1
+        "A" -> 2
+        "S" -> 3
+        "SS" -> 4
+        else -> 5
+    }
+
+    fun compareNames(a: String, b: String): Int = jpCollator.compare(a, b)
+
+    val weaponComparator: Comparator<MasterWeapon> = Comparator { a, b ->
+        val r = rankOrder(a.rank).compareTo(rankOrder(b.rank))
+        if (r != 0) return@Comparator r
+        val n = jpCollator.compare(a.name, b.name)
+        if (n != 0) return@Comparator n
+        a.usage.compareTo(b.usage)
+    }
+
+    val armorComparator: Comparator<MasterArmor> = Comparator { a, b ->
+        val r = rankOrder(a.rank).compareTo(rankOrder(b.rank))
+        if (r != 0) return@Comparator r
+        jpCollator.compare(a.name, b.name)
+    }
+
+    val accessoryComparator: Comparator<MasterAccessory> = Comparator { a, b ->
+        jpCollator.compare(a.name, b.name)
     }
 }
 

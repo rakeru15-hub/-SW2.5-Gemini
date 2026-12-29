@@ -16,6 +16,7 @@ import android.widget.AutoCompleteTextView
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.Filter
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
@@ -32,6 +33,7 @@ import com.example.sw25floating.data.MasterArmor
 import com.example.sw25floating.data.MasterRace
 import com.example.sw25floating.data.MasterWeapon
 import com.example.sw25floating.data.Sw25Database
+import com.example.sw25floating.data.Sw25EquipSort
 import org.json.JSONArray
 import java.text.NumberFormat
 import java.util.Locale
@@ -111,6 +113,7 @@ class CharacterActivity : AppCompatActivity() {
     private val weaponItems = mutableListOf<MutableWeapon>()
 
     private data class MutableArmor(
+        var slotRole: String = "鎧", // "鎧" | "盾" | "他"
         var name: String = "",
         var category: String = "非金属鎧",
         var reqStr: Int = 0,
@@ -119,9 +122,15 @@ class CharacterActivity : AppCompatActivity() {
         var note: String = "",
         var isDedicated: Boolean = false
     ) {
+        fun normalizedCategory(): String = when (slotRole) {
+            "盾" -> "盾"
+            "他" -> "その他"
+            else -> if (category in Sw25EquipSort.BODY_ARMOR_CATEGORIES) category else "非金属鎧"
+        }
+
         fun toEntry(equipped: Boolean): ArmorEntry = ArmorEntry(
             name = name,
-            category = category.ifBlank { "非金属鎧" },
+            category = normalizedCategory(),
             reqStr = reqStr,
             evaMod = evaMod,
             defPoint = defPoint,
@@ -347,8 +356,6 @@ class CharacterActivity : AppCompatActivity() {
         "lvMag" to "マギテック",
         "lvPhy" to "フィジカルマスター"
     )
-
-    private val armorCategoryOptions = listOf("非金属鎧", "金属鎧", "盾", "その他")
 
     private val evasionSkillOptions = listOf(
         "auto" to "自動(最高Lv)",
@@ -1367,8 +1374,131 @@ class CharacterActivity : AppCompatActivity() {
     }
 
     // =========================================================================
-    // Tab 3: 複数武器カード・防具カード・チェック合算行・装飾品部位スロット
+    // Tab 3: 複数武器カード・部位別防具カード・チェック合算行・部位別装飾品スロット
     // =========================================================================
+    private fun <T> makeSortedSearchAdapter(
+        items: List<T>,
+        rowLabel: (T) -> String,
+        selectedText: (T) -> String,
+        matchesQuery: (T, String) -> Boolean
+    ): ArrayAdapter<T> {
+        val mutable = ArrayList<T>(items)
+        return object : ArrayAdapter<T>(this, android.R.layout.simple_dropdown_item_1line, mutable) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val v = super.getView(position, convertView, parent)
+                (v as? TextView)?.let { tv ->
+                    getItem(position)?.let { item -> tv.text = rowLabel(item) }
+                    tv.textSize = 12f
+                }
+                return v
+            }
+
+            override fun getFilter(): Filter = object : Filter() {
+                override fun convertResultToString(resultValue: Any?): CharSequence {
+                    @Suppress("UNCHECKED_CAST")
+                    val typed = resultValue as? T ?: return ""
+                    return selectedText(typed)
+                }
+
+                override fun performFiltering(constraint: CharSequence?): FilterResults {
+                    val q = constraint?.toString()?.trim()?.lowercase() ?: ""
+                    val matched = if (q.isEmpty()) items else items.filter { matchesQuery(it, q) }
+                    return FilterResults().apply {
+                        values = ArrayList(matched)
+                        count = matched.size
+                    }
+                }
+
+                override fun publishResults(constraint: CharSequence?, results: FilterResults?) {
+                    mutable.clear()
+                    @Suppress("UNCHECKED_CAST")
+                    val list = results?.values as? List<T>
+                    if (list != null) mutable.addAll(list)
+                    notifyDataSetChanged()
+                }
+            }
+        }
+    }
+
+    private fun weaponsForCategory(category: String): List<MasterWeapon> {
+        val cat = category.trim()
+        return allMasterWeapons
+            .filter { it.displayCategory == cat }
+            .sortedWith(Sw25EquipSort.weaponComparator)
+    }
+
+    private fun armorsForCategory(category: String): List<MasterArmor> {
+        val cat = category.trim()
+        return allMasterArmors
+            .filter { it.displayCategory == cat }
+            .sortedWith(Sw25EquipSort.armorComparator)
+    }
+
+    private fun inferArmorRoleAndCategory(index: Int, rawCategory: String, rawName: String): Pair<String, String> {
+        val cat = rawCategory.trim()
+        val matchedMaster = if (rawName.isNotBlank()) allMasterArmors.firstOrNull { it.name == rawName } else null
+        val effCat = when {
+            cat in Sw25EquipSort.BODY_ARMOR_CATEGORIES || cat == "盾" || cat == "その他" -> cat
+            matchedMaster != null -> matchedMaster.displayCategory
+            cat.contains("盾") -> "盾"
+            cat.contains("金属") && !cat.contains("非") -> "金属鎧"
+            cat.contains("鎧") || cat.contains("非金属") -> "非金属鎧"
+            cat.isNotBlank() -> "その他"
+            index == 0 -> "非金属鎧"
+            index == 1 -> "盾"
+            else -> "その他"
+        }
+        val role = when (effCat) {
+            "盾" -> "盾"
+            "その他" -> "他"
+            else -> "鎧"
+        }
+        val normalizedCat = when (role) {
+            "鎧" -> if (effCat in Sw25EquipSort.BODY_ARMOR_CATEGORIES) effCat else "非金属鎧"
+            "盾" -> "盾"
+            else -> "その他"
+        }
+        return role to normalizedCat
+    }
+
+    private fun armorSlotLabel(targetIndex: Int): String {
+        val role = armorItems.getOrNull(targetIndex)?.slotRole ?: "鎧"
+        var count = 0
+        for (i in 0..targetIndex) {
+            if (armorItems.getOrNull(i)?.slotRole == role) count++
+        }
+        return "$role$count"
+    }
+
+    /**
+     * 1つの防具合計パターン内で「鎧の二重装備」および「盾の二重装備」が起きないよう排他正規化
+     */
+    private fun sanitizeArmorComboExclusivity(combo: MutableArmorCombo) {
+        var hasBody = false
+        var hasShield = false
+        val cleaned = mutableListOf<Int>()
+        for (idx in combo.checkedIndices.sorted()) {
+            val item = armorItems.getOrNull(idx) ?: continue
+            when (item.slotRole) {
+                "鎧" -> {
+                    if (!hasBody) {
+                        hasBody = true
+                        cleaned.add(idx)
+                    }
+                }
+                "盾" -> {
+                    if (!hasShield) {
+                        hasShield = true
+                        cleaned.add(idx)
+                    }
+                }
+                else -> cleaned.add(idx)
+            }
+        }
+        combo.checkedIndices.clear()
+        combo.checkedIndices.addAll(cleaned)
+    }
+
     private fun makeSmallNumberBox(initial: Int, signed: Boolean, onChanged: (Int) -> Unit): EditText =
         EditText(this).apply {
             setText(initial.toString())
@@ -1420,10 +1550,23 @@ class CharacterActivity : AppCompatActivity() {
         val colorRed = ContextCompat.getColor(this, R.color.accent_red)
 
         if (weaponItems.isEmpty()) {
-            weaponItems.add(MutableWeapon(name = "ロングソード", usage = "1H両", reqStr = 13, k = 13, critical = 10))
+            weaponItems.add(
+                MutableWeapon(
+                    name = "ロングソード",
+                    usage = "1H両",
+                    reqStr = 13,
+                    k = 13,
+                    critical = 10,
+                    category = "ソード"
+                )
+            )
         }
 
         weaponItems.forEachIndexed { idx, wItem ->
+            if (wItem.category.isBlank()) {
+                wItem.category = allMasterWeapons.firstOrNull { it.name == wItem.name }?.displayCategory ?: "ソード"
+            }
+
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundResource(R.drawable.bg_stat_cell)
@@ -1434,7 +1577,7 @@ class CharacterActivity : AppCompatActivity() {
                 ).apply { topMargin = dp(6) }
             }
 
-            // 上段: #番号 + 複製 + 電卓転送 + 削除
+            // 1段目: #番号 + 専用 + 複製 + 電卓転送 + 削除
             val headerRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -1517,17 +1660,9 @@ class CharacterActivity : AppCompatActivity() {
             }
             card.addView(headerRow)
 
-            // 武器名 AutoComplete (DB連動)
+            // 連動入力フィールド群
             val etUsage = EditText(this).apply {
                 setText(wItem.usage)
-                textSize = 12f
-                setSingleLine(true)
-                gravity = Gravity.CENTER
-                setTextColor(colorPrimary)
-                setBackgroundResource(R.drawable.bg_input_box)
-            }
-            val etCat = EditText(this).apply {
-                setText(wItem.category)
                 textSize = 12f
                 setSingleLine(true)
                 gravity = Gravity.CENTER
@@ -1550,9 +1685,21 @@ class CharacterActivity : AppCompatActivity() {
             val etC = makeSmallNumberBox(wItem.critical, false) { wItem.critical = it }
             val etDb = makeSmallNumberBox(wItem.extraDb, true) { wItem.extraDb = it }
 
+            fun makeWeaponAdapterFor(cat: String): ArrayAdapter<MasterWeapon> =
+                makeSortedSearchAdapter(
+                    items = weaponsForCategory(cat),
+                    rowLabel = { mw -> mw.toString() },
+                    selectedText = { mw -> mw.name },
+                    matchesQuery = { mw, q ->
+                        mw.name.lowercase().contains(q) ||
+                            mw.usage.lowercase().contains(q) ||
+                            mw.displayRank.lowercase() == q
+                    }
+                )
+
             val acName = AutoCompleteTextView(this).apply {
                 setText(wItem.name, false)
-                hint = "武器名・カテゴリで検索（タップでDB候補）"
+                hint = "〈${wItem.category}〉の武器名（ランク順・名前順）"
                 textSize = 12.5f
                 setSingleLine(true)
                 setTextColor(colorPrimary)
@@ -1564,10 +1711,27 @@ class CharacterActivity : AppCompatActivity() {
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     dp(36)
                 ).apply { topMargin = dp(4) }
-                setAdapter(ArrayAdapter(this@CharacterActivity, android.R.layout.simple_dropdown_item_1line, allMasterWeapons))
+                setAdapter(makeWeaponAdapterFor(wItem.category))
                 setOnClickListener { showDropDown() }
-                setOnItemClickListener { parent, _, pos, _ ->
-                    val mw = parent.getItemAtPosition(pos) as? MasterWeapon ?: return@setOnItemClickListener
+            }
+
+            fun applyMasterWeaponSelection(mw: MasterWeapon?) {
+                if (mw == null) {
+                    wItem.name = ""
+                    wItem.usage = "1H"
+                    wItem.reqStr = 0
+                    wItem.hitMod = 0
+                    wItem.k = 0
+                    wItem.critical = 10
+                    wItem.extraDb = 0
+                    acName.setText("", false)
+                    etUsage.setText("1H")
+                    etReq.setText("0")
+                    etHit.setText("0")
+                    etK.setText("0")
+                    etC.setText("10")
+                    etDb.setText("0")
+                } else {
                     wItem.name = mw.name
                     wItem.usage = mw.usage
                     wItem.reqStr = mw.reqStr
@@ -1576,12 +1740,13 @@ class CharacterActivity : AppCompatActivity() {
                     wItem.critical = mw.c
                     wItem.extraDb = mw.db
                     wItem.category = mw.displayCategory
-                    if (mw.displayCategory.contains("ガン")) wItem.skillKey = "lvMag"
-                    else if (mw.displayCategory.contains("ボウ") || mw.displayCategory.contains("クロスボウ")) wItem.skillKey = "lvSho"
-
-                    setText(mw.name, false)
+                    if (mw.displayCategory == "ガン") {
+                        wItem.skillKey = "lvMag"
+                    } else if (mw.displayCategory == "ボウ" || mw.displayCategory == "クロスボウ") {
+                        wItem.skillKey = "lvSho"
+                    }
+                    acName.setText(mw.name, false)
                     etUsage.setText(mw.usage)
-                    etCat.setText(mw.displayCategory)
                     etReq.setText(mw.reqStr.toString())
                     etHit.setText(mw.hit.toString())
                     etK.setText(mw.k.toString())
@@ -1589,21 +1754,138 @@ class CharacterActivity : AppCompatActivity() {
                     etDb.setText(mw.db.toString())
                     val skPos = weaponSkillOptions.indexOfFirst { it.first == wItem.skillKey }
                     if (skPos >= 0) spSkill.setSelection(skPos)
-                    setDirty(true)
-                    recalculateAll()
                 }
-                addTextChangedListener(object : TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                    override fun afterTextChanged(s: Editable?) {
-                        wItem.name = s?.toString()?.trim() ?: ""
-                        if (!isBindingUi) {
-                            setDirty(true)
-                            recalculateAll()
+                setDirty(true)
+                recalculateAll()
+            }
+
+            acName.setOnItemClickListener { parent, _, pos, _ ->
+                val mw = parent.getItemAtPosition(pos) as? MasterWeapon ?: return@setOnItemClickListener
+                applyMasterWeaponSelection(mw)
+            }
+            acName.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    wItem.name = s?.toString()?.trim() ?: ""
+                    if (!isBindingUi) {
+                        setDirty(true)
+                        recalculateAll()
+                    }
+                }
+            })
+
+            // 2段目: カテゴリ選択 Spinner ＋ カテゴリ内武器ピッカーボタン（ランク順 B→A→S→SS ／ 名前順）
+            val weaponCategories = if (wItem.category in Sw25EquipSort.WEAPON_CATEGORIES) {
+                Sw25EquipSort.WEAPON_CATEGORIES
+            } else {
+                Sw25EquipSort.WEAPON_CATEGORIES + wItem.category
+            }
+
+            val catRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(5) }
+            }
+            catRow.addView(TextView(this).apply {
+                text = "カテゴリ:"
+                textSize = 11f
+                setTextColor(colorSecondary)
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(4) }
+            })
+
+            val spWeaponCat = Spinner(this).apply {
+                adapter = ArrayAdapter(
+                    this@CharacterActivity,
+                    android.R.layout.simple_spinner_dropdown_item,
+                    weaponCategories
+                )
+                val cIdx = weaponCategories.indexOf(wItem.category)
+                if (cIdx >= 0) setSelection(cIdx)
+                setBackgroundResource(R.drawable.bg_input_box)
+                layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginEnd = dp(6) }
+                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                    override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                        val newCat = weaponCategories.getOrNull(pos) ?: "ソード"
+                        if (wItem.category != newCat) {
+                            wItem.category = newCat
+                            acName.hint = "〈$newCat〉の武器名（ランク順・名前順）"
+                            acName.setAdapter(makeWeaponAdapterFor(newCat))
+
+                            // 旧武器が別カテゴリのマスタ武器だった場合はクリアして誤装備を防止
+                            if (wItem.name.isNotBlank()) {
+                                val inAnyMaster = allMasterWeapons.any { it.name == wItem.name }
+                                val inNewCat = allMasterWeapons.any { it.name == wItem.name && it.displayCategory == newCat }
+                                if (inAnyMaster && !inNewCat) {
+                                    wItem.name = ""
+                                    wItem.reqStr = 0
+                                    wItem.hitMod = 0
+                                    wItem.k = 0
+                                    wItem.critical = 10
+                                    wItem.extraDb = 0
+                                    acName.setText("", false)
+                                    etReq.setText("0")
+                                    etHit.setText("0")
+                                    etK.setText("0")
+                                    etC.setText("10")
+                                    etDb.setText("0")
+                                }
+                            }
+
+                            if (newCat == "ガン" && wItem.skillKey != "lvMag") {
+                                wItem.skillKey = "lvMag"
+                                val skPos = weaponSkillOptions.indexOfFirst { it.first == "lvMag" }
+                                if (skPos >= 0) spSkill.setSelection(skPos)
+                            } else if ((newCat == "ボウ" || newCat == "クロスボウ") && wItem.skillKey != "lvSho") {
+                                wItem.skillKey = "lvSho"
+                                val skPos = weaponSkillOptions.indexOfFirst { it.first == "lvSho" }
+                                if (skPos >= 0) spSkill.setSelection(skPos)
+                            }
+
+                            if (!isBindingUi) {
+                                setDirty(true)
+                                recalculateAll()
+                            }
                         }
                     }
-                })
+
+                    override fun onNothingSelected(parent: AdapterView<*>?) {}
+                }
             }
+            catRow.addView(spWeaponCat)
+
+            val btnPickWeapon = TextView(this).apply {
+                text = "武器一覧▼"
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(colorBlue)
+                gravity = Gravity.CENTER
+                setBackgroundResource(R.drawable.bg_stepper_btn)
+                setPadding(dp(10), dp(6), dp(10), dp(6))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    dp(34)
+                )
+                setOnClickListener {
+                    val candidates = weaponsForCategory(wItem.category)
+                    CharacterPickers.showCategoryWeaponPicker(
+                        context = this@CharacterActivity,
+                        category = wItem.category,
+                        candidatesInCategory = candidates,
+                        currentName = wItem.name
+                    ) { picked ->
+                        applyMasterWeaponSelection(picked)
+                    }
+                }
+            }
+            catRow.addView(btnPickWeapon)
+            card.addView(catRow)
             card.addView(acName)
 
             etUsage.addTextChangedListener(object : TextWatcher {
@@ -1612,17 +1894,6 @@ class CharacterActivity : AppCompatActivity() {
                 override fun afterTextChanged(s: Editable?) {
                     wItem.usage = s?.toString()?.trim() ?: ""
                     if (!isBindingUi) setDirty(true)
-                }
-            })
-            etCat.addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                override fun afterTextChanged(s: Editable?) {
-                    wItem.category = s?.toString()?.trim() ?: ""
-                    if (!isBindingUi) {
-                        setDirty(true)
-                        recalculateAll()
-                    }
                 }
             })
             spSkill.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
@@ -1636,6 +1907,7 @@ class CharacterActivity : AppCompatActivity() {
                         }
                     }
                 }
+
                 override fun onNothingSelected(parent: AdapterView<*>?) {}
             }
 
@@ -1646,9 +1918,8 @@ class CharacterActivity : AppCompatActivity() {
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { topMargin = dp(4) }
             }
-            midRow1.addView(makeLabeledCol("使用技能", 1.35f, spSkill))
-            midRow1.addView(makeLabeledCol("用法", 0.75f, etUsage))
-            midRow1.addView(makeLabeledCol("カテゴリ", 1.0f, etCat))
+            midRow1.addView(makeLabeledCol("使用技能", 1.6f, spSkill))
+            midRow1.addView(makeLabeledCol("用法", 1.0f, etUsage))
             card.addView(midRow1)
 
             val midRow2 = LinearLayout(this).apply {
@@ -1710,15 +1981,24 @@ class CharacterActivity : AppCompatActivity() {
         val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
         val colorSecondary = ContextCompat.getColor(this, R.color.text_secondary)
         val colorBlue = ContextCompat.getColor(this, R.color.accent_blue)
+        val colorAmber = ContextCompat.getColor(this, R.color.accent_amber)
         val colorRed = ContextCompat.getColor(this, R.color.accent_red)
 
         if (armorItems.isEmpty()) {
-            armorItems.add(MutableArmor(name = "ソフトレザー", category = "非金属鎧", reqStr = 1, defPoint = 2))
-            armorItems.add(MutableArmor(name = "", category = "盾"))
-            armorItems.add(MutableArmor(name = "", category = "その他"))
+            armorItems.add(MutableArmor(slotRole = "鎧", name = "ソフトレザー", category = "非金属鎧", reqStr = 1, defPoint = 2))
+            armorItems.add(MutableArmor(slotRole = "盾", name = "", category = "盾"))
+            armorItems.add(MutableArmor(slotRole = "他", name = "", category = "その他"))
         }
 
         armorItems.forEachIndexed { idx, aItem ->
+            aItem.category = aItem.normalizedCategory()
+            val slotLbl = armorSlotLabel(idx)
+            val allowedCategories = when (aItem.slotRole) {
+                "鎧" -> Sw25EquipSort.BODY_ARMOR_CATEGORIES // 非金属鎧・金属鎧のみ（盾は不可）
+                "盾" -> listOf("盾") // 盾のみ（鎧は不可）
+                else -> listOf("その他") // その他枠（DB鎧・盾は非表示）
+            }
+
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundResource(R.drawable.bg_stat_cell)
@@ -1729,46 +2009,40 @@ class CharacterActivity : AppCompatActivity() {
                 ).apply { topMargin = dp(5) }
             }
 
+            // 1段目: 部位ラベル(鎧1 / 盾1 / 他1) + カテゴリ選択 + DB一覧ピッカー + 削除
             val topRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
             topRow.addView(TextView(this).apply {
-                text = "防${idx + 1}"
+                text = slotLbl
                 textSize = 12f
                 setTypeface(null, Typeface.BOLD)
-                setTextColor(colorBlue)
-                layoutParams = LinearLayout.LayoutParams(dp(34), ViewGroup.LayoutParams.WRAP_CONTENT)
+                setTextColor(if (aItem.slotRole == "盾") colorAmber else colorBlue)
+                layoutParams = LinearLayout.LayoutParams(dp(36), ViewGroup.LayoutParams.WRAP_CONTENT)
             })
-
-            val spCat = Spinner(this).apply {
-                adapter = ArrayAdapter(this@CharacterActivity, android.R.layout.simple_spinner_dropdown_item, armorCategoryOptions)
-                val cPos = armorCategoryOptions.indexOfFirst { aItem.category.contains(it) || it == aItem.category }
-                if (cPos >= 0) setSelection(cPos)
-                layoutParams = LinearLayout.LayoutParams(dp(106), dp(32)).apply { marginEnd = dp(4) }
-                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                    override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                        val picked = armorCategoryOptions[pos]
-                        if (aItem.category != picked) {
-                            aItem.category = picked
-                            if (!isBindingUi) {
-                                setDirty(true)
-                                recalculateAll()
-                            }
-                        }
-                    }
-                    override fun onNothingSelected(parent: AdapterView<*>?) {}
-                }
-            }
-            topRow.addView(spCat)
 
             val etReq = makeSmallNumberBox(aItem.reqStr, false) { aItem.reqStr = it }
             val etEva = makeSmallNumberBox(aItem.evaMod, true) { aItem.evaMod = it }
             val etDef = makeSmallNumberBox(aItem.defPoint, false) { aItem.defPoint = it }
 
+            fun makeArmorAdapterFor(cat: String): ArrayAdapter<MasterArmor> =
+                makeSortedSearchAdapter(
+                    items = armorsForCategory(cat),
+                    rowLabel = { ma -> ma.toString() },
+                    selectedText = { ma -> ma.name },
+                    matchesQuery = { ma, q ->
+                        ma.name.lowercase().contains(q) || ma.displayRank.lowercase() == q
+                    }
+                )
+
             val acName = AutoCompleteTextView(this).apply {
                 setText(aItem.name, false)
-                hint = "防具名（タップでDB候補）"
+                hint = when (aItem.slotRole) {
+                    "鎧" -> "〈${aItem.category}〉の鎧名（ランク順・名前順）"
+                    "盾" -> "〈盾〉の盾名（ランク順・名前順）"
+                    else -> "その他防具・補正名（自由入力）"
+                }
                 textSize = 12f
                 setSingleLine(true)
                 setTextColor(colorPrimary)
@@ -1776,40 +2050,141 @@ class CharacterActivity : AppCompatActivity() {
                 setBackgroundResource(R.drawable.bg_input_box)
                 setPadding(dp(8), dp(2), dp(8), dp(2))
                 threshold = 1
-                layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f)
-                setAdapter(ArrayAdapter(this@CharacterActivity, android.R.layout.simple_dropdown_item_1line, allMasterArmors))
-                setOnClickListener { showDropDown() }
-                setOnItemClickListener { parent, _, pos, _ ->
-                    val ma = parent.getItemAtPosition(pos) as? MasterArmor ?: return@setOnItemClickListener
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    dp(34)
+                ).apply { topMargin = dp(4) }
+                if (aItem.slotRole == "鎧" || aItem.slotRole == "盾") {
+                    setAdapter(makeArmorAdapterFor(aItem.category))
+                    setOnClickListener { showDropDown() }
+                }
+            }
+
+            fun applyMasterArmorSelection(ma: MasterArmor?) {
+                if (ma == null) {
+                    aItem.name = ""
+                    aItem.reqStr = 0
+                    aItem.evaMod = 0
+                    aItem.defPoint = 0
+                    acName.setText("", false)
+                    etReq.setText("0")
+                    etEva.setText("0")
+                    etDef.setText("0")
+                } else {
                     aItem.name = ma.name
                     aItem.category = ma.displayCategory
                     aItem.reqStr = ma.reqStr
                     aItem.evaMod = ma.eva
                     aItem.defPoint = ma.def
-
-                    setText(ma.name, false)
-                    val catIdx = armorCategoryOptions.indexOfFirst { ma.displayCategory.contains(it) }
-                    if (catIdx >= 0) spCat.setSelection(catIdx)
+                    acName.setText(ma.name, false)
                     etReq.setText(ma.reqStr.toString())
                     etEva.setText(ma.eva.toString())
                     etDef.setText(ma.def.toString())
-                    setDirty(true)
-                    renderArmorCombosSection()
-                    recalculateAll()
                 }
-                addTextChangedListener(object : TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                    override fun afterTextChanged(s: Editable?) {
-                        aItem.name = s?.toString()?.trim() ?: ""
-                        if (!isBindingUi) {
-                            setDirty(true)
-                            recalculateAll()
+                setDirty(true)
+                renderArmorCombosSection()
+                recalculateAll()
+            }
+
+            acName.setOnItemClickListener { parent, _, pos, _ ->
+                val ma = parent.getItemAtPosition(pos) as? MasterArmor ?: return@setOnItemClickListener
+                applyMasterArmorSelection(ma)
+            }
+            acName.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    aItem.name = s?.toString()?.trim() ?: ""
+                    if (!isBindingUi) {
+                        setDirty(true)
+                        recalculateAll()
+                    }
+                }
+            })
+
+            if (aItem.slotRole == "鎧") {
+                val spCat = Spinner(this).apply {
+                    adapter = ArrayAdapter(
+                        this@CharacterActivity,
+                        android.R.layout.simple_spinner_dropdown_item,
+                        allowedCategories
+                    )
+                    val cPos = allowedCategories.indexOf(aItem.category)
+                    if (cPos >= 0) setSelection(cPos)
+                    setBackgroundResource(R.drawable.bg_input_box)
+                    layoutParams = LinearLayout.LayoutParams(0, dp(32), 1f).apply { marginEnd = dp(6) }
+                    onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                        override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                            val picked = allowedCategories.getOrNull(pos) ?: "非金属鎧"
+                            if (aItem.category != picked) {
+                                aItem.category = picked
+                                acName.hint = "〈$picked〉の鎧名（ランク順・名前順）"
+                                acName.setAdapter(makeArmorAdapterFor(picked))
+
+                                if (aItem.name.isNotBlank()) {
+                                    val inAnyArmor = allMasterArmors.any { it.name == aItem.name }
+                                    val inPickedCat = allMasterArmors.any { it.name == aItem.name && it.displayCategory == picked }
+                                    if (inAnyArmor && !inPickedCat) {
+                                        aItem.name = ""
+                                        aItem.reqStr = 0
+                                        aItem.evaMod = 0
+                                        aItem.defPoint = 0
+                                        acName.setText("", false)
+                                        etReq.setText("0")
+                                        etEva.setText("0")
+                                        etDef.setText("0")
+                                        renderArmorCombosSection()
+                                    }
+                                }
+
+                                if (!isBindingUi) {
+                                    setDirty(true)
+                                    recalculateAll()
+                                }
+                            }
+                        }
+
+                        override fun onNothingSelected(parent: AdapterView<*>?) {}
+                    }
+                }
+                topRow.addView(spCat)
+            } else {
+                topRow.addView(TextView(this).apply {
+                    text = if (aItem.slotRole == "盾") "カテゴリ: 盾" else "カテゴリ: その他"
+                    textSize = 11.5f
+                    setTextColor(colorSecondary)
+                    gravity = Gravity.CENTER_VERTICAL
+                    setBackgroundResource(R.drawable.bg_input_box)
+                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                    layoutParams = LinearLayout.LayoutParams(0, dp(32), 1f).apply { marginEnd = dp(6) }
+                })
+            }
+
+            if (aItem.slotRole == "鎧" || aItem.slotRole == "盾") {
+                topRow.addView(TextView(this).apply {
+                    text = if (aItem.slotRole == "盾") "盾一覧▼" else "鎧一覧▼"
+                    textSize = 11.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(colorBlue)
+                    gravity = Gravity.CENTER
+                    setBackgroundResource(R.drawable.bg_stepper_btn)
+                    setPadding(dp(10), dp(5), dp(10), dp(5))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        dp(32)
+                    )
+                    setOnClickListener {
+                        CharacterPickers.showCategoryArmorPicker(
+                            context = this@CharacterActivity,
+                            category = aItem.category,
+                            candidatesInCategory = armorsForCategory(aItem.category),
+                            currentName = aItem.name
+                        ) { picked ->
+                            applyMasterArmorSelection(picked)
                         }
                     }
                 })
             }
-            topRow.addView(acName)
 
             if (armorItems.size > 1) {
                 topRow.addView(TextView(this).apply {
@@ -1831,6 +2206,7 @@ class CharacterActivity : AppCompatActivity() {
                             }
                             combo.checkedIndices.clear()
                             combo.checkedIndices.addAll(updated)
+                            sanitizeArmorComboExclusivity(combo)
                         }
                         setDirty(true)
                         renderArmorsSection()
@@ -1840,6 +2216,7 @@ class CharacterActivity : AppCompatActivity() {
                 })
             }
             card.addView(topRow)
+            card.addView(acName)
 
             val statRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1908,7 +2285,11 @@ class CharacterActivity : AppCompatActivity() {
         val colorRed = ContextCompat.getColor(this, R.color.accent_red)
 
         if (armorComboItems.isEmpty()) {
-            armorComboItems.add(MutableArmorCombo(checkedIndices = armorItems.indices.toMutableSet()))
+            val defaultCombo = MutableArmorCombo(checkedIndices = armorItems.indices.toMutableSet())
+            sanitizeArmorComboExclusivity(defaultCombo)
+            armorComboItems.add(defaultCombo)
+        } else {
+            armorComboItems.forEach { sanitizeArmorComboExclusivity(it) }
         }
 
         armorComboItems.forEachIndexed { cIdx, combo ->
@@ -1947,6 +2328,7 @@ class CharacterActivity : AppCompatActivity() {
                             }
                         }
                     }
+
                     override fun onNothingSelected(parent: AdapterView<*>?) {}
                 }
             }
@@ -1982,32 +2364,49 @@ class CharacterActivity : AppCompatActivity() {
             }
             box.addView(topRow)
 
-            // 防具チェックボックス列
-            val checksRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(2) }
-            }
-            armorItems.forEachIndexed { aIdx, ar ->
-                val shortLabel = "防${aIdx + 1}" + if (ar.name.isNotBlank()) "(${ar.name.take(4)})" else ""
-                checksRow.addView(CheckBox(this).apply {
-                    text = shortLabel
-                    textSize = 10.5f
-                    setTextColor(colorPrimary)
-                    isChecked = aIdx in combo.checkedIndices
-                    setOnCheckedChangeListener { _, checked ->
-                        if (checked) combo.checkedIndices.add(aIdx) else combo.checkedIndices.remove(aIdx)
-                        if (!isBindingUi) {
+            // 防具チェックボックス（3件ずつ折り返し・鎧同士／盾同士は排他選択）
+            armorItems.indices.chunked(3).forEach { indexChunk ->
+                val checksRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(2) }
+                }
+                indexChunk.forEach { aIdx ->
+                    val ar = armorItems[aIdx]
+                    val slotLbl = armorSlotLabel(aIdx)
+                    val shortLabel = slotLbl + if (ar.name.isNotBlank()) "(${ar.name.take(4)})" else ""
+                    checksRow.addView(CheckBox(this).apply {
+                        text = shortLabel
+                        textSize = 10.5f
+                        setTextColor(colorPrimary)
+                        isChecked = aIdx in combo.checkedIndices
+                        setOnCheckedChangeListener { _, checked ->
+                            if (isBindingUi) return@setOnCheckedChangeListener
+                            var exclusivityTriggered = false
+                            if (checked) {
+                                if (ar.slotRole == "鎧" || ar.slotRole == "盾") {
+                                    val removed = combo.checkedIndices.removeAll { otherIdx ->
+                                        otherIdx != aIdx && armorItems.getOrNull(otherIdx)?.slotRole == ar.slotRole
+                                    }
+                                    if (removed) exclusivityTriggered = true
+                                }
+                                combo.checkedIndices.add(aIdx)
+                            } else {
+                                combo.checkedIndices.remove(aIdx)
+                            }
                             setDirty(true)
+                            if (exclusivityTriggered) {
+                                renderArmorCombosSection()
+                            }
                             recalculateAll()
                         }
-                    }
-                })
+                    })
+                }
+                box.addView(checksRow)
             }
-            box.addView(checksRow)
 
             val etComboNote = EditText(this).apply {
                 setText(combo.note)
@@ -2040,15 +2439,17 @@ class CharacterActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * 部位一致（右手・左手は「手」）＋「任意」のみを名前順で返す（頭に足装飾品など別部位は一切混入させない）
+     */
     private fun accessoriesForSlot(slot: String): List<MasterAccessory> {
         val targetPart = when (slot) {
             "右手", "左手" -> "手"
             else -> slot
         }
-        val exact = allMasterAccessories.filter { it.slotPart == targetPart }
-        val wild = allMasterAccessories.filter { it.slotPart == "任意" || it.slotPart.isBlank() }
-        val others = allMasterAccessories.filter { it.slotPart != targetPart && it.slotPart != "任意" && it.slotPart.isNotBlank() }
-        return exact + wild + others
+        return allMasterAccessories
+            .filter { it.slotPart == targetPart || it.slotPart == "任意" || it.slotPart.isBlank() }
+            .sortedWith(Sw25EquipSort.accessoryComparator)
     }
 
     private fun ensureBaseAccessoriesOrder() {
@@ -2058,7 +2459,15 @@ class CharacterActivity : AppCompatActivity() {
             val primary = matches.firstOrNull { !it.isSubSlot } ?: MutableAccessory(slot = slot, isSubSlot = false)
             ordered.add(primary)
             matches.filter { it !== primary }.forEach { sub ->
-                ordered.add(MutableAccessory(slot = slot, name = sub.name, note = sub.note, isSubSlot = true, dedicatedType = sub.dedicatedType))
+                ordered.add(
+                    MutableAccessory(
+                        slot = slot,
+                        name = sub.name,
+                        note = sub.note,
+                        isSubSlot = true,
+                        dedicatedType = sub.dedicatedType
+                    )
+                )
             }
         }
         accessoryItems.clear()
@@ -2127,7 +2536,7 @@ class CharacterActivity : AppCompatActivity() {
                 textSize = 11.5f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(if (acc.isSubSlot) colorBlue else colorPrimary)
-                layoutParams = LinearLayout.LayoutParams(dp(42), ViewGroup.LayoutParams.WRAP_CONTENT)
+                layoutParams = LinearLayout.LayoutParams(dp(40), ViewGroup.LayoutParams.WRAP_CONTENT)
             })
 
             val etNote = EditText(this).apply {
@@ -2148,7 +2557,7 @@ class CharacterActivity : AppCompatActivity() {
             val candidates = accessoriesForSlot(acc.slot)
             val acName = AutoCompleteTextView(this).apply {
                 setText(acc.name, false)
-                hint = "${acc.slot}の装飾品（タップでDB候補）"
+                hint = "［${acc.slot}］装飾品（名前順）"
                 textSize = 12f
                 setSingleLine(true)
                 setTextColor(colorPrimary)
@@ -2156,15 +2565,31 @@ class CharacterActivity : AppCompatActivity() {
                 setBackgroundResource(R.drawable.bg_input_box)
                 setPadding(dp(8), dp(2), dp(8), dp(2))
                 threshold = 1
-                layoutParams = LinearLayout.LayoutParams(0, dp(32), 1f).apply { marginEnd = dp(4) }
+                layoutParams = LinearLayout.LayoutParams(0, dp(32), 1f).apply { marginEnd = dp(3) }
                 if (candidates.isNotEmpty()) {
-                    setAdapter(ArrayAdapter(this@CharacterActivity, android.R.layout.simple_dropdown_item_1line, candidates))
+                    setAdapter(
+                        makeSortedSearchAdapter(
+                            items = candidates,
+                            rowLabel = { ma -> ma.toString() },
+                            selectedText = { ma -> ma.name },
+                            matchesQuery = { ma, q ->
+                                ma.name.lowercase().contains(q) || ma.description.lowercase().contains(q)
+                            }
+                        )
+                    )
                     setOnClickListener { showDropDown() }
                 }
-                setOnItemClickListener { parent, _, pos, _ ->
-                    val ma = parent.getItemAtPosition(pos) as? MasterAccessory ?: return@setOnItemClickListener
+            }
+
+            fun applyMasterAccessorySelection(ma: MasterAccessory?) {
+                if (ma == null) {
+                    acc.name = ""
+                    acc.note = ""
+                    acName.setText("", false)
+                    etNote.setText("")
+                } else {
                     acc.name = ma.name
-                    setText(ma.name, false)
+                    acName.setText(ma.name, false)
                     if (acc.note.isBlank() && ma.description.isNotBlank()) {
                         val autoAt = suggestAtTagForAccessory(ma.name)
                         val descShort = ma.description.take(45)
@@ -2172,22 +2597,53 @@ class CharacterActivity : AppCompatActivity() {
                         acc.note = combined
                         etNote.setText(combined)
                     }
-                    setDirty(true)
-                    recalculateAll()
                 }
-                addTextChangedListener(object : TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                    override fun afterTextChanged(s: Editable?) {
-                        acc.name = s?.toString()?.trim() ?: ""
-                        if (!isBindingUi) {
-                            setDirty(true)
-                            recalculateAll()
-                        }
-                    }
-                })
+                setDirty(true)
+                recalculateAll()
             }
+
+            acName.setOnItemClickListener { parent, _, pos, _ ->
+                val ma = parent.getItemAtPosition(pos) as? MasterAccessory ?: return@setOnItemClickListener
+                applyMasterAccessorySelection(ma)
+            }
+            acName.addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    acc.name = s?.toString()?.trim() ?: ""
+                    if (!isBindingUi) {
+                        setDirty(true)
+                        recalculateAll()
+                    }
+                }
+            })
             row1.addView(acName)
+
+            val btnPickAcc = TextView(this).apply {
+                text = "一覧▼"
+                textSize = 10.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(colorBlue)
+                gravity = Gravity.CENTER
+                setBackgroundResource(R.drawable.bg_stepper_btn)
+                setPadding(dp(6), dp(4), dp(6), dp(4))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    dp(32)
+                ).apply { marginEnd = dp(3) }
+                setOnClickListener {
+                    CharacterPickers.showSlotAccessoryPicker(
+                        context = this@CharacterActivity,
+                        slot = acc.slot,
+                        strictSlotCandidates = candidates,
+                        allAccessories = allMasterAccessories,
+                        currentName = acc.name
+                    ) { picked ->
+                        applyMasterAccessorySelection(picked)
+                    }
+                }
+            }
+            row1.addView(btnPickAcc)
 
             val spDed = Spinner(this).apply {
                 adapter = ArrayAdapter(
@@ -2197,7 +2653,7 @@ class CharacterActivity : AppCompatActivity() {
                 )
                 val dIdx = accessoryDedicatedOptions.indexOfFirst { it.first == acc.dedicatedType }
                 if (dIdx >= 0) setSelection(dIdx)
-                layoutParams = LinearLayout.LayoutParams(dp(98), dp(32))
+                layoutParams = LinearLayout.LayoutParams(dp(92), dp(32))
                 onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                     override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
                         val picked = accessoryDedicatedOptions[pos].first
@@ -2209,6 +2665,7 @@ class CharacterActivity : AppCompatActivity() {
                             }
                         }
                     }
+
                     override fun onNothingSelected(parent: AdapterView<*>?) {}
                 }
             }
@@ -2737,17 +3194,41 @@ class CharacterActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.btn_add_armor).setOnClickListener {
-            val newIdx = armorItems.size
-            armorItems.add(MutableArmor(name = "", category = "その他"))
-            armorComboItems.firstOrNull()?.checkedIndices?.add(newIdx)
-            setDirty(true)
-            renderArmorsSection()
-            renderArmorCombosSection()
-            recalculateAll()
+            val options = arrayOf(
+                "鎧枠を追加（非金属鎧 ／ 金属鎧）",
+                "盾枠を追加（盾）",
+                "その他枠を追加（追加防護・回避補正）"
+            )
+            AlertDialog.Builder(this)
+                .setTitle("追加する防具枠の種類を選択")
+                .setItems(options) { _, which ->
+                    val (role, defaultCat) = when (which) {
+                        0 -> "鎧" to "非金属鎧"
+                        1 -> "盾" to "盾"
+                        else -> "他" to "その他"
+                    }
+                    val newIdx = armorItems.size
+                    armorItems.add(MutableArmor(slotRole = role, name = "", category = defaultCat))
+                    armorComboItems.firstOrNull()?.let { firstCombo ->
+                        val hasSameExclusiveRole = (role == "鎧" || role == "盾") &&
+                            firstCombo.checkedIndices.any { armorItems.getOrNull(it)?.slotRole == role }
+                        if (!hasSameExclusiveRole) {
+                            firstCombo.checkedIndices.add(newIdx)
+                        }
+                    }
+                    setDirty(true)
+                    renderArmorsSection()
+                    renderArmorCombosSection()
+                    recalculateAll()
+                }
+                .setNegativeButton("キャンセル", null)
+                .show()
         }
 
         findViewById<Button>(R.id.btn_add_armor_combo).setOnClickListener {
-            armorComboItems.add(MutableArmorCombo(checkedIndices = armorItems.indices.toMutableSet()))
+            val combo = MutableArmorCombo(checkedIndices = armorItems.indices.toMutableSet())
+            sanitizeArmorComboExclusivity(combo)
+            armorComboItems.add(combo)
             setDirty(true)
             renderArmorCombosSection()
             recalculateAll()
@@ -3094,6 +3575,11 @@ class CharacterActivity : AppCompatActivity() {
 
             weaponItems.clear()
             s.weapons.forEach { w ->
+                val resolvedCat = when {
+                    w.category.isNotBlank() -> w.category
+                    w.name.isNotBlank() -> allMasterWeapons.firstOrNull { it.name == w.name }?.displayCategory ?: "ソード"
+                    else -> "ソード"
+                }
                 weaponItems.add(
                     MutableWeapon(
                         name = w.name,
@@ -3103,7 +3589,7 @@ class CharacterActivity : AppCompatActivity() {
                         k = w.k,
                         critical = w.critical,
                         extraDb = w.extraDb,
-                        category = w.category,
+                        category = resolvedCat,
                         skillKey = w.skillKey,
                         note = w.note,
                         isDedicated = w.isDedicated
@@ -3113,11 +3599,13 @@ class CharacterActivity : AppCompatActivity() {
             renderWeaponsSection()
 
             armorItems.clear()
-            s.armors.forEach { a ->
+            s.armors.forEachIndexed { idx, a ->
+                val (role, normCat) = inferArmorRoleAndCategory(idx, a.category, a.name)
                 armorItems.add(
                     MutableArmor(
+                        slotRole = role,
                         name = a.name,
-                        category = a.category,
+                        category = normCat,
                         reqStr = a.reqStr,
                         evaMod = a.evaMod,
                         defPoint = a.defPoint,
@@ -3126,12 +3614,14 @@ class CharacterActivity : AppCompatActivity() {
                     )
                 )
             }
-            while (armorItems.size < 3) {
-                val defaultCat = when (armorItems.size) {
-                    1 -> "盾"
-                    else -> "その他"
-                }
-                armorItems.add(MutableArmor(category = defaultCat))
+            if (armorItems.none { it.slotRole == "鎧" }) {
+                armorItems.add(0, MutableArmor(slotRole = "鎧", category = "非金属鎧"))
+            }
+            if (armorItems.none { it.slotRole == "盾" }) {
+                armorItems.add(MutableArmor(slotRole = "盾", category = "盾"))
+            }
+            if (armorItems.size < 3 && armorItems.none { it.slotRole == "他" }) {
+                armorItems.add(MutableArmor(slotRole = "他", category = "その他"))
             }
             renderArmorsSection()
 

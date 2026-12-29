@@ -1376,7 +1376,7 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="武器（DB検索・専用器用+2・電卓転送）"
+                            android:text="武器（カテゴリ選択→ランク・名前順／電卓転送）"
                             android:textColor="@color/text_primary"
                             android:textSize="13sp"
                             android:textStyle="bold" />
@@ -1431,7 +1431,7 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="防具（鎧・盾・他 ／ 専用敏捷+2）"
+                            android:text="防具（鎧・盾・他 枠分離／ランク・名前順）"
                             android:textColor="@color/text_primary"
                             android:textSize="13sp"
                             android:textStyle="bold" />
@@ -1516,7 +1516,7 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="装飾品（DB検索・専用HP/MP+2・サブ枠）"
+                            android:text="装飾品（部位一致フィルタ／名前順・専用HP/MP+2）"
                             android:textColor="@color/text_primary"
                             android:textSize="13sp"
                             android:textStyle="bold" />

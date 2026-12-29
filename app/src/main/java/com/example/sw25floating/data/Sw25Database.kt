@@ -160,8 +160,14 @@ class Sw25Database private constructor(private val appContext: Context) {
             """
             SELECT id, name, COALESCE(slot_part, ''), price, COALESCE(is_magical, 0), COALESCE(description, '')
             FROM items
-            WHERE category = 'Accessory' OR category_ja = '装飾品'
-            ORDER BY price, name
+            WHERE category = 'Accessory'
+               OR category_ja = '装飾品'
+               OR id IN (
+                   'gear_other_holy_symbol',
+                   'gear_skill_item_holy_symbol_of_purification',
+                   'gear_other_alchemy_kit',
+                   'gear_other_quiver'
+               )
             """.trimIndent(),
             null
         ).use { c ->
@@ -172,6 +178,9 @@ class Sw25Database private constructor(private val appContext: Context) {
                     rawPart
                 } else {
                     when {
+                        id == "gear_other_alchemy_kit" -> "腰"
+                        id == "gear_other_quiver" -> "背中"
+                        id == "gear_other_holy_symbol" || id == "gear_skill_item_holy_symbol_of_purification" -> "任意"
                         id.startsWith("accessory_head_") -> "頭"
                         id.startsWith("accessory_face_") -> "顔"
                         id.startsWith("accessory_ear_") -> "耳"
@@ -180,6 +189,7 @@ class Sw25Database private constructor(private val appContext: Context) {
                         id.startsWith("accessory_hand_") -> "手"
                         id.startsWith("accessory_waist_") -> "腰"
                         id.startsWith("accessory_feet_") -> "足"
+                        id.startsWith("accessory_other_") -> "他"
                         else -> "任意"
                     }
                 }
@@ -195,10 +205,10 @@ class Sw25Database private constructor(private val appContext: Context) {
                 )
             }
         }
-        return out
+        return out.sortedWith(Sw25EquipSort.accessoryComparator)
     }
 
-    fun searchWeapons(query: String = "", limit: Int = 350): List<MasterWeapon> {
+    fun searchWeapons(query: String = "", limit: Int = 500): List<MasterWeapon> {
         val result = mutableListOf<MasterWeapon>()
         val like = "%${query.trim()}%"
         val sql = """
@@ -235,10 +245,10 @@ class Sw25Database private constructor(private val appContext: Context) {
         }
         queryDb(openMaster())
         queryDb(openRuntimeReadable())
-        return result
+        return result.sortedWith(Sw25EquipSort.weaponComparator)
     }
 
-    fun searchArmors(query: String = "", limit: Int = 200): List<MasterArmor> {
+    fun searchArmors(query: String = "", limit: Int = 300): List<MasterArmor> {
         val result = mutableListOf<MasterArmor>()
         val like = "%${query.trim()}%"
         val sql = """
@@ -271,7 +281,7 @@ class Sw25Database private constructor(private val appContext: Context) {
         }
         queryDb(openMaster())
         queryDb(openRuntimeReadable())
-        return result
+        return result.sortedWith(Sw25EquipSort.armorComparator)
     }
 
     fun searchMagics(query: String = "", onlyWithPower: Boolean = false): List<MasterMagic> {
