@@ -16,18 +16,22 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Auto-unpack sw25_clean_repo.zip if present
+      - name: Auto-unpack any sw25*.zip bundle if present
         run: |
-          if [ -f "sw25_clean_repo.zip" ]; then
-            echo "Unpacking sw25_clean_repo.zip into clean Android structure..."
-            unzip -q -o sw25_clean_repo.zip -x ".github/*"
-            rm -f sw25_clean_repo.zip
+          shopt -s nullglob
+          zips=(sw25*.zip)
+          if [ ${#zips[@]} -gt 0 ]; then
+            for z in "${zips[@]}"; do
+              echo "Unpacking $z into clean Android structure..."
+              unzip -q -o "$z" -x ".github/*"
+              rm -f "$z"
+            done
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add -A
             if ! git diff --cached --quiet; then
-              git commit -m "Unpack clean SW2.5 Android project structure"
-              git push || echo "Push skipped (check workflow permissions); continuing build"
+              git commit -m "Apply SW2.5 clean Android bundle"
+              git push || echo "Push skipped; continuing build"
             fi
           fi
 
