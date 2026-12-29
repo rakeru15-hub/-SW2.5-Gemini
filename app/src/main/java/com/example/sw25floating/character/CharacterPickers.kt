@@ -310,7 +310,7 @@ object CharacterPickers {
 
         val labels = presets.mapIndexed { idx, p ->
             val mark = if (idx == activeSlot) "★選択中 " else ""
-            val curInfo = if (p.saved) "${p.name} (k${p.baseK} @${p.baseCritical} db${p.baseDb})" else "未登録"
+            val curInfo = if (!p.isEmpty) "${p.name} (k${p.baseK} @${p.baseCritical} db${p.baseDb})" else "未登録"
             "${mark}枠${idx + 1}: $curInfo"
         }.toTypedArray()
 
