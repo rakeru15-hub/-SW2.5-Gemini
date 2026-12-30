@@ -35,10 +35,19 @@ import com.example.sw25floating.data.MasterMonster
 import com.example.sw25floating.data.MasterMonsterPart
 import com.example.sw25floating.data.MasterMonsterSpoil
 import com.example.sw25floating.data.Sw25Database
+import com.example.sw25floating.world.RaxiaWorldRepository
+import com.example.sw25floating.world.WorldCombatPayload
 import kotlin.math.abs
 import org.json.JSONObject
 
 class CombatActivity : AppCompatActivity() {
+
+    companion object {
+        const val EXTRA_WORLD_ENCOUNTER_JSON = "extra_world_encounter_json"
+    }
+
+    private var activeWorldPayload: WorldCombatPayload? = null
+    private var worldVictoryRecorded: Boolean = false
 
     private lateinit var engine: BasicCombatEngine
     private lateinit var db: Sw25Database
@@ -72,6 +81,9 @@ class CombatActivity : AppCompatActivity() {
                 CharacterRepository.setSwordGraceAvailability(this@CombatActivity, sheetId, false)
             }
         }
+
+        activeWorldPayload = intent.getStringExtra(EXTRA_WORLD_ENCOUNTER_JSON)
+            ?.let { WorldCombatPayload.fromJsonString(it) }
 
         bindViews()
         setupListeners()
@@ -115,6 +127,20 @@ class CombatActivity : AppCompatActivity() {
         if (partyFellows.isNotEmpty()) {
             partyFellows.forEach { engine.addFellowUnit(it) }
             engine.log("同行フェロー ${partyFellows.size} 名（${partyFellows.joinToString("・") { it.name }}）が参加しました。")
+        }
+        val payload = activeWorldPayload
+        if (payload != null) {
+            engine.log("🗺 ${payload.title}")
+            var firstEnemy = true
+            for ((mId, cnt) in payload.monsterIds) {
+                val found = db.searchMonsters(includeDetails = true).firstOrNull { it.id == mId }
+                    ?: db.searchMonsters(query = mId.substringAfterLast("_"), includeDetails = true).firstOrNull()
+                    ?: fallbackMonsters().first()
+                val shards = if (firstEnemy) payload.swordShardsOnLeader else 0
+                firstEnemy = false
+                engine.addEnemyFromMonster(found, cnt, shards)
+                engine.log("  出現敵: Lv.${found.level} ${found.name} ×${cnt}体" + (if (shards > 0) "（剣のかけら${shards}個）" else ""))
+            }
         }
         engine.log("編成フェイズ：味方PC・騎獣・ゴーレム・フェローと敵魔物を確認して「戦闘開始」を押してください。")
     }
@@ -1270,21 +1296,24 @@ class CombatActivity : AppCompatActivity() {
             textSize = 11.5f
             setTextColor(ContextCompat.getColor(this@CombatActivity, R.color.text_secondary))
         })
+        val payloadSuggestExp = activeWorldPayload?.suggestedExpPerPc?.takeIf { it > 0 } ?: monsterExpHint
+        val payloadSuggestGold = activeWorldPayload?.suggestedGoldPerPc ?: 0
         val etAddExp = EditText(this).apply {
-            hint = "1人あたり追加獲得EXP（例: $monsterExpHint）"
-            setText(monsterExpHint.toString())
+            hint = "1人あたり追加獲得EXP（例: $payloadSuggestExp）"
+            setText(payloadSuggestExp.toString())
             inputType = InputType.TYPE_CLASS_NUMBER
         }
         val etAddGold = EditText(this).apply {
             hint = "1人あたり戦利品分配G（例: 200）"
-            setText("0")
+            setText(payloadSuggestGold.toString())
             inputType = InputType.TYPE_CLASS_NUMBER
         }
         val etMemo = EditText(this).apply {
             hint = "ログ理由メモ"
             val enemySummary = defeated.groupBy { it.name.trimEnd { c -> c in 'A'..'Z' } }
                 .entries.joinToString("・") { "${it.key}×${it.value.size}" }.ifBlank { "戦闘報酬" }
-            setText("戦闘勝利（$enemySummary）")
+            val defaultMemo = activeWorldPayload?.title ?: "戦闘勝利（$enemySummary）"
+            setText(defaultMemo)
         }
         box.addView(TextView(this).apply { text = "追加獲得経験点 (EXP / 1人あたり)"; textSize = 11f; setPadding(0, dp(8), 0, 0) })
         box.addView(etAddExp)
@@ -1305,8 +1334,13 @@ class CombatActivity : AppCompatActivity() {
                     return@setPositiveButton
                 }
                 var updatedCount = 0
+                val bonusHonor = activeWorldPayload?.suggestedHonor ?: 0
                 for (pc in validPcs) {
-                    if (CharacterRepository.recordBattleReward(this, pc.sheetId, addExp, addGold, memo) != null) {
+                    val saved = CharacterRepository.recordBattleReward(this, pc.sheetId, addExp, addGold, memo)
+                    if (saved != null) {
+                        if (bonusHonor > 0) {
+                            CharacterRepository.upsert(this, saved.copy(honor = saved.honor + bonusHonor))
+                        }
                         updatedCount++
                     }
                 }
@@ -1782,6 +1816,11 @@ class CombatActivity : AppCompatActivity() {
             }
             CombatPhase.FINISHED -> {
                 panelFinished.visibility = View.VISIBLE
+                val payload = activeWorldPayload
+                if (!worldVictoryRecorded && payload != null && engine.enemies().isNotEmpty() && engine.enemies().all { it.isDefeated() }) {
+                    worldVictoryRecorded = true
+                    RaxiaWorldRepository.recordPendingCombatVictory(this, payload)
+                }
                 tvTurnPrompt.text = "戦闘終了：ログの戦利品を確認してください"
             }
         }

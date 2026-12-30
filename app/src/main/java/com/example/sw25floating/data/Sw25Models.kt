@@ -32,7 +32,8 @@ data class DataPackInfo(
     val name: String,
     val version: String,
     val sourceBook: String,
-    val isMaster: Boolean
+    val isMaster: Boolean,
+    val priority: Int = 10
 )
 
 data class MasterRace(
@@ -125,7 +126,7 @@ data class MasterAccessory(
 }
 
 /**
- * ショップ・インベントリ共通の商品カタログエントリ（マスタDB＋MODパック統合）
+ * ショップ・インベントリ共通の商品カタログエントリ（マスタDB＋地域特産＋サプリ/MODパック統合）
  */
 data class MasterShopItem(
     val id: String,
@@ -141,32 +142,78 @@ data class MasterShopItem(
     val description: String = "",
     val packId: String = "master"
 ) {
-    val isModItem: Boolean get() = packId != "master" && packId != "core_et" && !packId.startsWith("core")
+    val isRegionalSpecialty: Boolean
+        get() = packId == "core_world_specialty" || description.startsWith("【地域特産")
+
+    val isModItem: Boolean
+        get() = packId != "master" && !packId.startsWith("core")
 }
 
 /**
- * ワールドマップ上の地域データ（今後のワールドマップ・街移動・地域施設と直結）
+ * ラクシア大陸・地方区分データ（アルフレイム大陸6地方 ＋ ケルディオン大陸 ＋ サプリ追加地方）
+ */
+data class WorldMacroRegion(
+    val id: String,
+    val packId: String = "core_dx_world",
+    val priority: Int = 10,
+    val continent: String = "アルフレイム大陸",
+    val name: String,
+    val subtitle: String = "",
+    val climateOverview: String = "",
+    val localGods: List<String> = emptyList(),
+    val boundsX1: Int = 0,
+    val boundsY1: Int = 0,
+    val boundsX2: Int = 1000,
+    val boundsY2: Int = 1000,
+    val sortOrder: Int = 0,
+    val extJson: String = "{}"
+)
+
+/**
+ * ワールドマップ上の地域・国家・街・拠点データ（今後の地域サプリメント拡張に priority で準拠対応）
  */
 data class WorldRegion(
     val id: String,
     val packId: String,
     val name: String,
-    val regionType: String = "town", // "city" | "town" | "village" | "fort"
+    val regionType: String = "town", // "capital" | "city" | "town" | "village" | "fort" | "floating" | "ruin" | "wilderness" | "abyss" | "labyrinth" | "arena"
     val recommendedLv: String = "1〜5",
-    val mapX: Int = 50,
-    val mapY: Int = 50,
+    val mapX: Int = 500,             // 0..1000 正規化マップ座標
+    val mapY: Int = 500,             // 0..1000 正規化マップ座標
     val unlocked: Boolean = true,
-    val description: String = ""
-)
+    val description: String = "",
+    val priority: Int = 10,
+    val macroRegionId: String = "bullight",
+    val epithet: String = "",
+    val population: String = "",
+    val ruler: String = "",
+    val government: String = "",
+    val hasDefenseSword: Int = 1,    // 1:〈守りの剣〉あり, 0:なし(魔域/無法域), 2:一部未設置の噂
+    val dangerLevel: Int = 1,        // 0..5
+    val climateCulture: String = "",
+    val tags: List<String> = emptyList(),
+    val abyssThreatMin: Int = 3,
+    val abyssThreatMax: Int = 8,
+    val extJson: String = "{}"
+) {
+    val fullTitle: String
+        get() = if (epithet.isNotBlank() && !name.startsWith(epithet)) "$epithet$name" else name
+
+    fun defenseSwordLabel(): String = when (hasDefenseSword) {
+        1 -> "🛡 〈守りの剣〉守護圏内"
+        2 -> "⚠ 〈守りの剣〉あり（一部未設置区画の噂）"
+        else -> "☠ 〈守りの剣〉圏外（魔神・魔域警戒域）"
+    }
+}
 
 /**
- * 地域内の施設データ（shop / inn / guild / arena 対応）
+ * 地域内の施設データ（shop / inn / guild / temple / forge / abyss_forge / arena 対応）
  */
 data class WorldFacility(
     val id: String,
     val packId: String,
     val regionId: String,
-    val facilityType: String, // "shop" | "inn" | "guild" | "arena"
+    val facilityType: String, // "shop" | "inn" | "guild" | "temple" | "forge" | "abyss_forge" | "arena"
     val name: String,
     val priceRate: Double = 1.0,
     val sellRate: Double = 0.5,
@@ -175,8 +222,134 @@ data class WorldFacility(
     val specialItemIds: Set<String> = emptySet(),
     val excludeMagical: Boolean = false,
     val description: String = "",
-    val configJson: String = "{}"
-)
+    val configJson: String = "{}",
+    val priority: Int = 10
+) {
+    fun categoryPriceMultiplier(kind: String): Double {
+        if (configJson.isBlank() || configJson == "{}") return priceRate
+        return try {
+            val obj = JSONObject(configJson)
+            val catObj = obj.optJSONObject("category_rates")
+            if (catObj != null && catObj.has(kind)) {
+                catObj.optDouble(kind, priceRate)
+            } else {
+                priceRate
+            }
+        } catch (_: Exception) {
+            priceRate
+        }
+    }
+
+    val supportsBargainAbyss: Boolean
+        get() = try {
+            JSONObject(configJson).optBoolean("bargain_abyss", false)
+        } catch (_: Exception) {
+            false
+        }
+
+    val hasSuhbarSpecialAbyssArt: Boolean
+        get() = try {
+            JSONObject(configJson).optBoolean("suhbar_special_abyss_art", false)
+        } catch (_: Exception) {
+            false
+        }
+}
+
+/**
+ * 街間の多様な移動ルートデータ（徒歩・乗合馬車・荷馬車チャーター・騎獣・魔動列車・魔船艇・渡し船・砂上船・飛空船・テレポーター）
+ */
+data class WorldRoute(
+    val id: String,
+    val packId: String = "core_dx_world",
+    val priority: Int = 10,
+    val fromRegionId: String,
+    val toRegionId: String,
+    val bidirectional: Boolean = true,
+    val transportMode: String,
+    val routeName: String,
+    val hours: Int = 6,
+    val costPerPerson: Int = 0,
+    val charterCostGroup: Int = 0,
+    val dangerRate: Int = 15,
+    val encounterTags: List<String> = emptyList(),
+    val reqNote: String = "",
+    val description: String = "",
+    val extJson: String = "{}"
+) {
+    fun transportIcon(): String = Companion.modeIcon(transportMode)
+    fun transportLabel(): String = Companion.modeLabel(transportMode)
+
+    fun durationLabel(): String {
+        return if (hours < 24) {
+            "約${hours}時間"
+        } else {
+            val d = hours / 24
+            val rem = hours % 24
+            if (rem == 0) "約${d}日（${hours}時間）" else "約${d}日${rem}時間"
+        }
+    }
+
+    companion object {
+        fun modeIcon(mode: String): String = when (mode) {
+            "train", "train_first" -> "🚂"
+            "stagecoach" -> "🐴"
+            "wagon_charter" -> "🛞"
+            "mount" -> "🐎"
+            "ship" -> "⛵"
+            "ferry" -> "🛶"
+            "sand_ship" -> "🏜"
+            "airship", "airship_charter" -> "🛩"
+            "teleporter" -> "✨"
+            else -> "🥾"
+        }
+
+        fun modeLabel(mode: String): String = when (mode) {
+            "walk" -> "徒歩・野営"
+            "stagecoach" -> "乗合馬車"
+            "wagon_charter" -> "荷馬車チャーター"
+            "mount" -> "契約騎獣・魔動バイク"
+            "train" -> "魔動列車（二等）"
+            "train_first" -> "魔動列車（一等個室）"
+            "ship" -> "外洋・沿岸魔船艇"
+            "ferry" -> "渡し舟・昇降機"
+            "sand_ship" -> "砂上船・ラクダ隊商"
+            "airship" -> "飛空船（定期便）"
+            "airship_charter" -> "小型飛空船チャーター"
+            "teleporter" -> "古代テレポーター"
+            else -> mode
+        }
+    }
+}
+
+/**
+ * 各地域の有名人・NPC・コネクションデータ
+ */
+data class WorldNpc(
+    val id: String,
+    val packId: String = "core_dx_world",
+    val priority: Int = 10,
+    val regionId: String,
+    val macroRegionId: String,
+    val name: String,
+    val epithet: String = "",
+    val race: String = "",
+    val gender: String = "",
+    val age: String = "",
+    val roleTitle: String = "",
+    val alignment: String = "friendly", // "friendly" | "neutral" | "hostile"
+    val honorAcquaintance: Int? = null,
+    val honorFriend: Int? = null,
+    val honorCloseFriend: Int? = null,
+    val description: String = "",
+    val specialtyBenefit: String = "",
+    val extJson: String = "{}"
+) {
+    val isConnectable: Boolean
+        get() = alignment != "hostile" && honorAcquaintance != null
+
+    val fullDisplayName: String
+        get() = if (epithet.isNotBlank()) "$epithet $name" else name
+}
 
 /**
  * SW2.5 装備品ソート規則（ランク B -> A -> S -> SS -> その他 の順、同一ランク内は日本語五十音・名前順）
@@ -547,7 +720,6 @@ data class MasterMount(
 
     override fun toString(): String = "[$categoryJa Lv.$levelRange] $name (購入:${price}G / 貸出:${rentalPrice}G)"
 }
-
 
 data class MasterCreationRow(
     val id: Int,

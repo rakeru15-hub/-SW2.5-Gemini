@@ -68,7 +68,7 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- 2. 地域・店舗選択バー（今後のワールドマップ＆地域施設と共通基盤） -->
+    <!-- 2. 地域・店舗選択バー（ラクシア世界地図・地域特産・アビス掘り出し物連動） -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -123,9 +123,69 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="総合冒険者百貨店（販売100% / 買取50% / 上限SSランク）"
+            android:text="ハーヴェス青空市場（販売100% / 買取50% / 上限Sランク）"
             android:textColor="@color/text_secondary"
             android:textSize="10.5sp" />
+
+        <!-- ワールドマップ遷移 ＆ 地域特産フィルタ ＆ 掘り出し物アビス武具バー -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btn_shop_open_worldmap"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:layout_marginEnd="5dp"
+                android:backgroundTint="@color/surface_input"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="8dp"
+                android:singleLine="true"
+                android:text="🗺 世界地図・施設"
+                android:textColor="@color/accent_blue"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <CheckBox
+                android:id="@+id/cb_shop_specialty_only"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:layout_marginEnd="5dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:text="🌟 地域特産のみ"
+                android:textColor="@color/accent_green"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+
+            <View
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <Button
+                android:id="@+id/btn_shop_bargain_abyss"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:backgroundTint="#581C87"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="8dp"
+                android:singleLine="true"
+                android:text="🕳 アビス掘り出し物(半額)"
+                android:textColor="#F3E8FF"
+                android:textSize="10sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+        </LinearLayout>
     </LinearLayout>
 
     <!-- 3. 購入 ／ 売却・所持品 モード切替タブ -->

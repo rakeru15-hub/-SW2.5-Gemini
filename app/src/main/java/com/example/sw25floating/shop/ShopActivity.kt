@@ -1,5 +1,6 @@
 package com.example.sw25floating.shop
 
+import android.content.Intent
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
@@ -41,7 +42,10 @@ import com.example.sw25floating.data.MasterWeapon
 import com.example.sw25floating.data.Sw25Database
 import com.example.sw25floating.data.Sw25EquipSort
 import com.example.sw25floating.data.WorldFacility
+import com.example.sw25floating.character.ArcaneRelicRaceCatalog
 import com.example.sw25floating.data.WorldRegion
+import com.example.sw25floating.world.RaxiaWorldRepository
+import com.example.sw25floating.world.WorldMapActivity
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -51,6 +55,8 @@ class ShopActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_CHAR_ID = "extra_char_id"
         const val EXTRA_INITIAL_KIND = "extra_initial_kind"
+        const val EXTRA_REGION_ID = "extra_region_id"
+        const val EXTRA_FACILITY_ID = "extra_facility_id"
     }
 
     private lateinit var db: Sw25Database
@@ -68,6 +74,8 @@ class ShopActivity : AppCompatActivity() {
     private lateinit var spSort: Spinner
     private lateinit var etSearch: EditText
     private lateinit var cbAffordable: CheckBox
+    private lateinit var cbSpecialtyOnly: CheckBox
+    private lateinit var btnBargainAbyss: Button
     private lateinit var tvListHeader: TextView
     private lateinit var lvItems: ListView
 
@@ -89,6 +97,7 @@ class ShopActivity : AppCompatActivity() {
     private var displayedOwnedItems: List<OwnedItemEntry> = emptyList()
     private var activeRecommendationMap: Map<String, ShopRecommendationEngine.ItemRecommendation> = emptyMap()
     private var pinnedRecommendedCount: Int = 0
+    private var pinnedSpecialtyCount: Int = 0
     private var latestDiagnosis: ShopRecommendationEngine.CharacterDiagnosis? = null
     private lateinit var listAdapter: ShopListAdapter
 
@@ -175,6 +184,8 @@ class ShopActivity : AppCompatActivity() {
         spSort = findViewById(R.id.sp_shop_sort)
         etSearch = findViewById(R.id.et_shop_search)
         cbAffordable = findViewById(R.id.cb_shop_affordable)
+        cbSpecialtyOnly = findViewById(R.id.cb_shop_specialty_only)
+        btnBargainAbyss = findViewById(R.id.btn_shop_bargain_abyss)
         tvListHeader = findViewById(R.id.tv_shop_list_header)
         lvItems = findViewById(R.id.lv_shop_items)
     }
@@ -268,16 +279,20 @@ class ShopActivity : AppCompatActivity() {
                 android.R.layout.simple_spinner_dropdown_item,
                 regions.map { "${it.name} (推奨Lv.${it.recommendedLv})" }
             )
-            val rIdx = regions.indexOfFirst { it.id == sheet.currentRegionId }.takeIf { it >= 0 } ?: 0
+            val requestedRegId = intent.getStringExtra(EXTRA_REGION_ID)?.takeIf { it.isNotBlank() }
+                ?.let { db.resolveCanonicalRegionId(it) }
+            val partyRegId = RaxiaWorldRepository.getCurrentPartyRegionId(this)
+            val targetRegId = requestedRegId ?: db.resolveCanonicalRegionId(sheet.currentRegionId.ifBlank { partyRegId })
+            val rIdx = regions.indexOfFirst { it.id == targetRegId }.takeIf { it >= 0 } ?: 0
             spRegion.setSelection(rIdx)
-            reloadShopsForRegion(regions[rIdx].id)
+            reloadShopsForRegion(regions[rIdx].id, intent.getStringExtra(EXTRA_FACILITY_ID).orEmpty())
         } finally {
             isBindingSpinners = false
         }
         refreshList()
     }
 
-    private fun reloadShopsForRegion(regionId: String) {
+    private fun reloadShopsForRegion(regionId: String, preferredFacilityId: String = "") {
         allRegionFacilities = db.loadWorldFacilities(regionId = regionId)
         regionShops = allRegionFacilities.filter { it.facilityType == "shop" }
         spFacility.adapter = ArrayAdapter(
@@ -285,6 +300,10 @@ class ShopActivity : AppCompatActivity() {
             android.R.layout.simple_spinner_dropdown_item,
             regionShops.map { it.name }.ifEmpty { listOf("店舗なし") }
         )
+        if (preferredFacilityId.isNotBlank()) {
+            val fIdx = regionShops.indexOfFirst { it.id == preferredFacilityId }
+            if (fIdx >= 0) spFacility.setSelection(fIdx)
+        }
         updateFacilityBanner()
     }
 
@@ -296,16 +315,19 @@ class ShopActivity : AppCompatActivity() {
         val shop = currentShopFacility()
         val otherFacilities = allRegionFacilities.filter { it.facilityType != "shop" }
         val upcomingNote = if (otherFacilities.isNotEmpty()) {
-            "\n地域内施設（ワールドマップ連動予定）: " + otherFacilities.joinToString(" ／ ") { it.name }
+            "\n地域内施設（🗺世界地図で利用可）: " + otherFacilities.joinToString(" ／ ") { it.name }
         } else {
             ""
         }
+        btnBargainAbyss.visibility = if (shop?.supportsBargainAbyss == true) View.VISIBLE else View.GONE
         if (shop == null) {
             tvFacilityInfo.text = (region?.description ?: "") + upcomingNote
         } else {
             val buyPct = (shop.priceRate * 100).roundToInt()
             val sellPct = (shop.sellRate * 100).roundToInt()
-            tvFacilityInfo.text = "${shop.description}［販売:${buyPct}% ／ 買取:${sellPct}% ／ 取扱上限:${shop.maxRank}ランク］$upcomingNote"
+            val specCnt = shop.specialItemIds.size
+            val specNote = if (specCnt > 0) " ／ 🌟地域特産・限定${specCnt}種" else ""
+            tvFacilityInfo.text = "${shop.description}［販売:${buyPct}% ／ 買取:${sellPct}% ／ 上限:${shop.maxRank}ランク$specNote］$upcomingNote"
         }
     }
 
@@ -313,6 +335,14 @@ class ShopActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btn_shop_back).setOnClickListener { finish() }
         findViewById<Button>(R.id.btn_shop_mod).setOnClickListener { showModPackManagerDialog() }
         findViewById<Button>(R.id.btn_shop_recommend_info).setOnClickListener { showRecommendationDiagnosisDialog() }
+        findViewById<Button>(R.id.btn_shop_open_worldmap).setOnClickListener {
+            val regId = regions.getOrNull(spRegion.selectedItemPosition)?.id ?: ""
+            startActivity(
+                Intent(this, WorldMapActivity::class.java)
+                    .putExtra(WorldMapActivity.EXTRA_FOCUS_REGION_ID, regId)
+            )
+        }
+        btnBargainAbyss.setOnClickListener { showBargainAbyssWeaponDialog() }
 
         tabBuy.setOnClickListener { switchMode(sell = false) }
         tabSell.setOnClickListener { switchMode(sell = true) }
@@ -400,6 +430,7 @@ class ShopActivity : AppCompatActivity() {
         })
 
         cbAffordable.setOnCheckedChangeListener { _, _ -> refreshList() }
+        cbSpecialtyOnly.setOnCheckedChangeListener { _, _ -> refreshList() }
 
         lvItems.setOnItemClickListener { _, _, position, _ ->
             if (isSellMode) {
@@ -431,7 +462,7 @@ class ShopActivity : AppCompatActivity() {
     }
 
     private fun calcBuyPrice(item: MasterShopItem, shop: WorldFacility?): Int {
-        val rate = shop?.priceRate ?: 1.0
+        val rate = shop?.categoryPriceMultiplier(item.kind) ?: 1.0
         return (item.basePrice * rate).roundToInt().coerceAtLeast(0)
     }
 
@@ -461,11 +492,13 @@ class ShopActivity : AppCompatActivity() {
         val selectedSub = spSubCat.selectedItem?.toString() ?: "すべて"
         val query = etSearch.text.toString().trim().lowercase()
         val onlyAffordable = cbAffordable.isChecked
+        val onlySpecialty = cbSpecialtyOnly.isChecked
 
         var list = allCatalogItems.filter { item ->
             val isSpecialHere = item.id in specialIds
             val onShelf = item.isForSale || isSpecialHere
             if (!onShelf) return@filter false
+            if (onlySpecialty && !isSpecialHere && !item.isRegionalSpecialty) return@filter false
 
             if (!isSpecialHere) {
                 if (allowedKinds.isNotEmpty() && item.kind !in allowedKinds) return@filter false
@@ -520,19 +553,28 @@ class ShopActivity : AppCompatActivity() {
         val recIds = recs.map { it.item.id }.toSet()
         activeRecommendationMap = recs.associateBy { it.item.id }
 
-        // 最上段におすすめ品を配置し、その下にカテゴリ順→小分類順→値段順の全商品ラインナップを並べる
+        // 最上段におすすめ品を配置し、続いてこの街の地域特産・限定入荷品、その下にカテゴリ順→小分類順→値段順の全商品ラインナップを並べる
         val pinnedTop = recs.map { it.item }
+        val specialtyPinned = if (!onlySpecialty && query.isEmpty() && selectedKind.isEmpty() && specialIds.isNotEmpty()) {
+            sortedRegular
+                .filter { (it.id in specialIds || it.isRegionalSpecialty) && it.id !in recIds }
+                .sortedBy { priceFn(it) }
+        } else {
+            emptyList()
+        }
         val bodyItems = if (query.isEmpty()) {
             sortedRegular
         } else {
             sortedRegular.filter { it.id !in recIds }
         }
         pinnedRecommendedCount = pinnedTop.size
-        displayedBuyItems = pinnedTop + bodyItems
+        pinnedSpecialtyCount = specialtyPinned.size
+        displayedBuyItems = pinnedTop + specialtyPinned + bodyItems
 
-        val recSummary = if (pinnedRecommendedCount > 0) "★おすすめ ${pinnedRecommendedCount}件（最上段） ＋ " else ""
+        val recSummary = if (pinnedRecommendedCount > 0) "★おすすめ ${pinnedRecommendedCount}件 ＋ " else ""
+        val specSummary = if (pinnedSpecialtyCount > 0) "🌟地域特産 ${pinnedSpecialtyCount}件 ＋ " else ""
         val orderHint = if (selectedKind.isEmpty() || selectedSub == "すべて") "カテゴリ・小分類・値段順" else "値段順"
-        tvListHeader.text = "${recSummary}商品 ${sortedRegular.size} 件［$orderHint］"
+        tvListHeader.text = "${recSummary}${specSummary}商品 ${sortedRegular.size} 件［$orderHint］"
         listAdapter.notifyDataSetChanged()
     }
 
@@ -1219,6 +1261,104 @@ class ShopActivity : AppCompatActivity() {
             .show()
     }
 
+    // ==================== 流通する掘り出し物のアビス武具（DX p.156: 定価50%＋カース1つ付与） ====================
+    private fun showBargainAbyssWeaponDialog() {
+        val shop = currentShopFacility() ?: return
+        val sheet = activeSheet()
+        val cal = RaxiaWorldRepository.loadCalendar(this)
+        val boughtKey = "${RaxiaWorldRepository.KV_BARGAIN_BOUGHT_PREFIX}${shop.id}_${cal.dayStampKey()}"
+        if (db.getKv(boughtKey, "") == "1") {
+            Toast.makeText(this, "本日の「${shop.name}」の掘り出し物アビス武具は既に購入済みです（宿屋で翌日に進むと再入荷します）", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        val seed = (shop.id.hashCode().toLong() xor cal.dayStampKey().hashCode().toLong())
+        val rng = kotlin.random.Random(seed)
+        val candidates = allCatalogItems.filter {
+            it.isForSale && it.kind in setOf("weapon", "armor", "shield") &&
+                it.rank in setOf("B", "A") && it.basePrice in 200..8000
+        }
+        if (candidates.isEmpty()) return
+
+        val picks = (1..3).map {
+            val item = candidates[rng.nextInt(candidates.size)]
+            val curse = ArcaneRelicRaceCatalog.ABYSS_CURSES[rng.nextInt(ArcaneRelicRaceCatalog.ABYSS_CURSES.size)]
+            val halfPrice = (calcBuyPrice(item, shop) * 0.5).roundToInt().coerceAtLeast(50)
+            Triple(item, curse, halfPrice)
+        }
+
+        val labels = picks.map { (item, curse, halfPrice) ->
+            "🕳 [${item.rank}] ${item.name}（カース付特価: ${fmtNum(halfPrice)} G / 通常半額）\n  付与カース: ${curse.code}${curse.title}(${curse.timing}) — ${curse.effect}"
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("🕳 本日の掘り出し物アビス武具（1日1点限定・半額）")
+            .setItems(labels) { _, idx ->
+                val (pickedItem, curse, halfPrice) = picks[idx]
+                if (sheet.money < halfPrice) {
+                    Toast.makeText(this, "所持金が不足しています（必要:${fmtNum(halfPrice)}G）", Toast.LENGTH_SHORT).show()
+                    return@setItems
+                }
+                val cursedName = "${pickedItem.name}［${curse.title.replace("「", "").replace("」", "")}］"
+                val inv = sheet.ownedInventory.toMutableList()
+                inv.add(
+                    OwnedItemEntry(
+                        itemId = "${pickedItem.id}_cursed_${curse.code}",
+                        name = cursedName,
+                        kind = pickedItem.kind,
+                        subCategory = pickedItem.subCategoryJa,
+                        unitPrice = halfPrice,
+                        quantity = 1
+                    )
+                )
+                var updated = sheet.withAppendedAssetLog(
+                    timestamp = CharacterRepository.nowTimestamp(),
+                    source = "自動/掘り出し物購入",
+                    moneyDelta = -halfPrice,
+                    reason = "掘り出し物アビス武具「$cursedName」購入（${shop.name}）",
+                    newMoney = sheet.money - halfPrice
+                ).copy(ownedInventory = inv)
+
+                if (pickedItem.kind == "weapon") {
+                    val mw = cachedWeapons.firstOrNull { it.id == pickedItem.id }
+                    if (mw != null) {
+                        val wEntry = WeaponEntry(
+                            name = cursedName,
+                            usage = mw.usage,
+                            reqStr = mw.reqStr + (if (curse.code == "2-1") 2 else 0),
+                            hitMod = mw.hit + 1,
+                            k = mw.k,
+                            critical = mw.c,
+                            extraDb = mw.db,
+                            category = mw.displayCategory,
+                            note = "[アビス強化:命中+1] ${curse.formattedTraitTag()}"
+                        )
+                        updated = updated.copy(weapons = updated.weapons + wEntry)
+                    }
+                } else {
+                    val ma = cachedArmors.firstOrNull { it.id == pickedItem.id }
+                    if (ma != null) {
+                        val aEntry = ArmorEntry(
+                            name = cursedName,
+                            category = ma.displayCategory,
+                            reqStr = ma.reqStr + (if (curse.code == "2-1") 2 else 0),
+                            evaMod = ma.eva,
+                            defPoint = ma.def + 1,
+                            note = "[アビス強化:防護+1] ${curse.formattedTraitTag()}",
+                            equipped = false
+                        )
+                        updated = updated.copy(armors = updated.armors + aEntry)
+                    }
+                }
+
+                db.setKv(boughtKey, "1")
+                saveUpdatedSheet(updated)
+                Toast.makeText(this, "🕳 掘り出し物「$cursedName」を ${fmtNum(halfPrice)} G で入手しました！", Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("閉じる", null)
+            .show()
+    }
+
     // ==================== MODパック管理ダイアログ ====================
     private fun showModPackManagerDialog() {
         val packs = db.listDataPacks()
@@ -1257,6 +1397,7 @@ class ShopActivity : AppCompatActivity() {
 
     private fun sectionKeyForBuyPosition(position: Int): String {
         if (position < pinnedRecommendedCount) return "RECOMMENDED"
+        if (position < pinnedRecommendedCount + pinnedSpecialtyCount) return "REGIONAL_SPECIALTY"
         val item = displayedBuyItems.getOrNull(position) ?: return ""
         val sortMode = sortOptions.getOrNull(spSort.selectedItemPosition)?.first ?: "cat_price_asc"
         if (sortMode == "flat_price_asc") return "FLAT_ALL"
@@ -1266,6 +1407,10 @@ class ShopActivity : AppCompatActivity() {
     private fun sectionTitleForBuyPosition(position: Int, sheetName: String): String {
         if (position < pinnedRecommendedCount) {
             return "★ 「$sheetName」へのおすすめ品（キャラデータ自動判定・${pinnedRecommendedCount}件）"
+        }
+        if (position < pinnedRecommendedCount + pinnedSpecialtyCount) {
+            val regName = regions.getOrNull(spRegion.selectedItemPosition)?.name?.substringBefore("（") ?: "この地域"
+            return "🌟 ${regName}の地域特産・限定入荷ラインナップ（値段順・${pinnedSpecialtyCount}件）"
         }
         val item = displayedBuyItems.getOrNull(position) ?: return ""
         val sortMode = sortOptions.getOrNull(spSort.selectedItemPosition)?.first ?: "cat_price_asc"
@@ -1437,8 +1582,9 @@ class ShopActivity : AppCompatActivity() {
                 val recPrefix = if (rec != null) "★[${rec.badge}] " else ""
                 val rankBadge = if (item.rank.isNotBlank() && item.rank != "-") "[${item.rank}] " else ""
                 val magBadge = if (item.isMagical) " ◆魔" else ""
+                val specBadge = if (item.isRegionalSpecialty || (shop != null && item.id in shop.specialItemIds)) " 🌟[特産]" else ""
                 val modBadge = if (item.isModItem) " [MOD]" else ""
-                holder.tvTitle.text = "$recPrefix$rankBadge${item.name}$magBadge$modBadge"
+                holder.tvTitle.text = "$recPrefix$rankBadge${item.name}$magBadge$specBadge$modBadge"
                 holder.tvTitle.setTextColor(
                     when {
                         rec != null && canAfford -> colorAmber

@@ -10,16 +10,22 @@ import java.io.FileOutputStream
 
 /**
  * 2層SQLite統合マネージャー
- * - sw25_master.db : assets同梱の読み取り専用マスタ（v4 / エピックトレジャリー準拠）
- * - sw25_runtime.db : PC・プリセット6枠・設定KV・戦闘セッション・MODパック（武器/防具/アイテム/魔物/地域/施設）永続保存（v3）
+ * - sw25_master.db : assets同梱の読み取り専用マスタ（v11 / ET・ML・MA・AR・OPBサプリ優先＋ルルブDXラクシア世界収録）
+ * - sw25_runtime.db : PC・プリセット6枠・設定KV・戦闘セッション・地域サプリ/MODパック（priority優先上書き・拡張）永続保存（v4）
  */
 class Sw25Database private constructor(private val appContext: Context) {
 
     companion object {
         private const val MASTER_DB_NAME = "sw25_master.db"
-        private const val MASTER_ASSET_VERSION = 10
+        private const val MASTER_ASSET_VERSION = 11
         private const val PREF_META = "sw25_db_meta"
         private const val PREF_KEY_VER = "master_asset_version"
+
+        val LEGACY_REGION_ALIASES = mapOf(
+            "region_adventurer_city" to "bullight_harves",
+            "region_frontier_village" to "bullight_dikehorn",
+            "region_royal_capital" to "dorden_kingsfall"
+        )
 
         @Volatile
         private var instance: Sw25Database? = null
@@ -54,6 +60,16 @@ class Sw25Database private constructor(private val appContext: Context) {
 
     fun openRuntimeWritable(): SQLiteDatabase = runtimeHelper.writableDatabase
     fun openRuntimeReadable(): SQLiteDatabase = runtimeHelper.readableDatabase
+
+    fun resolveCanonicalRegionId(rawRegionId: String): String {
+        val trimmed = rawRegionId.trim()
+        if (trimmed.isEmpty()) return "bullight_harves"
+        val regions = loadWorldRegions()
+        if (regions.any { it.id == trimmed }) return trimmed
+        val mapped = LEGACY_REGION_ALIASES[trimmed]
+        if (mapped != null && regions.any { it.id == mapped }) return mapped
+        return regions.firstOrNull()?.id ?: "bullight_harves"
+    }
 
     // =========================================================================
     // マスタ＋ランタイムMOD統合参照 API
@@ -127,7 +143,7 @@ class Sw25Database private constructor(private val appContext: Context) {
         return out
     }
 
-        fun loadCreationRows(tableGroup: String, tableName: String? = null): List<MasterCreationRow> {
+    fun loadCreationRows(tableGroup: String, tableName: String? = null): List<MasterCreationRow> {
         val out = mutableListOf<MasterCreationRow>()
         val sql = if (tableName != null) {
             """
@@ -162,7 +178,7 @@ class Sw25Database private constructor(private val appContext: Context) {
         return out
     }
 
-fun loadGeneralSkillNames(): List<String> {
+    fun loadGeneralSkillNames(): List<String> {
         val out = mutableListOf<String>()
         openMaster().rawQuery(
             "SELECT name FROM skills WHERE skill_kind != 'adventurer' ORDER BY name",
@@ -189,6 +205,20 @@ fun loadGeneralSkillNames(): List<String> {
             }
         }
         return out
+    }
+
+    fun loadGodRanksMap(): Map<String, String> {
+        val map = LinkedHashMap<String, String>()
+        openMaster().rawQuery(
+            "SELECT name, COALESCE(rank, '大神') FROM gods ORDER BY rowid",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val name = c.getString(0).trim()
+                if (name.isNotBlank()) map[name] = c.getString(1).trim()
+            }
+        }
+        return map
     }
 
     private fun inferAccessorySlotPart(id: String, rawPart: String): String {
@@ -231,7 +261,7 @@ fun loadGeneralSkillNames(): List<String> {
             FROM items
             WHERE category = 'Accessory'
                OR category_ja = '装飾品'
-               OR slot_part IS NOT NULL AND TRIM(slot_part) != ''
+               OR (slot_part IS NOT NULL AND TRIM(slot_part) != '')
                OR id IN (
                    'gear_other_holy_symbol',
                    'gear_skill_item_holy_symbol_of_purification',
@@ -286,7 +316,7 @@ fun loadGeneralSkillNames(): List<String> {
     }
 
     fun searchWeapons(query: String = "", limit: Int = 600): List<MasterWeapon> {
-        val result = mutableListOf<MasterWeapon>()
+        val byKey = LinkedHashMap<String, MasterWeapon>()
         val like = "%${query.trim()}%"
         val sql = """
             SELECT w.id, w.name, w.sub_category, COALESCE(w.sub_category_ja, ''), COALESCE(w.rank, ''),
@@ -299,34 +329,39 @@ fun loadGeneralSkillNames(): List<String> {
             LIMIT ?
         """.trimIndent()
 
-        fun queryDb(db: SQLiteDatabase) {
+        fun queryDb(db: SQLiteDatabase, replaceExistingWeapon: Boolean) {
+            val replacedWeaponIds = HashSet<String>()
             db.rawQuery(sql, arrayOf(like, like, like, limit.toString())).use { c ->
                 while (c.moveToNext()) {
-                    result.add(
-                        MasterWeapon(
-                            id = c.getString(0),
-                            name = c.getString(1),
-                            categoryEn = c.getString(2),
-                            categoryJa = c.getString(3),
-                            rank = c.getString(4),
-                            usage = c.getString(5),
-                            reqStr = c.getInt(6),
-                            hit = c.getInt(7),
-                            k = c.getInt(8),
-                            c = c.getInt(9),
-                            db = c.getInt(10),
-                            price = if (c.isNull(11)) null else c.getInt(11),
-                            isMagical = c.getInt(12) == 1,
-                            description = c.getString(13),
-                            packId = c.getString(14)
-                        )
+                    val wId = c.getString(0)
+                    val usage = c.getString(5)
+                    if (replaceExistingWeapon && replacedWeaponIds.add(wId)) {
+                        val toRemove = byKey.keys.filter { it.startsWith("$wId::") }
+                        toRemove.forEach { byKey.remove(it) }
+                    }
+                    byKey["$wId::$usage"] = MasterWeapon(
+                        id = wId,
+                        name = c.getString(1),
+                        categoryEn = c.getString(2),
+                        categoryJa = c.getString(3),
+                        rank = c.getString(4),
+                        usage = usage,
+                        reqStr = c.getInt(6),
+                        hit = c.getInt(7),
+                        k = c.getInt(8),
+                        c = c.getInt(9),
+                        db = c.getInt(10),
+                        price = if (c.isNull(11)) null else c.getInt(11),
+                        isMagical = c.getInt(12) == 1,
+                        description = c.getString(13),
+                        packId = c.getString(14)
                     )
                 }
             }
         }
-        queryDb(openMaster())
-        queryDb(openRuntimeReadable())
-        return result.sortedWith(Sw25EquipSort.weaponComparator)
+        queryDb(openMaster(), replaceExistingWeapon = false)
+        queryDb(openRuntimeReadable(), replaceExistingWeapon = true)
+        return byKey.values.sortedWith(Sw25EquipSort.weaponComparator)
     }
 
     fun searchArmors(query: String = "", limit: Int = 300): List<MasterArmor> {
@@ -369,7 +404,7 @@ fun loadGeneralSkillNames(): List<String> {
     }
 
     /**
-     * ショップ画面用：武器（1武器1商品として全用法集約）・鎧・盾・装飾品・薬草ポーション・矢弾・技能道具・一般装備を統合ロード
+     * ショップ画面用：武器（1武器1商品として全用法集約）・鎧・盾・装飾品・薬草ポーション・矢弾・技能道具・一般装備・地域特産品を統合ロード
      */
     fun loadShopCatalogItems(): List<MasterShopItem> {
         val catalog = LinkedHashMap<String, MasterShopItem>()
@@ -424,7 +459,7 @@ fun loadGeneralSkillNames(): List<String> {
             )
         }
 
-        // 3. アイテム（装飾品・矢弾・ポーション・薬品・技能道具・冒険道具・MOD追加アイテム）
+        // 3. アイテム（装飾品・矢弾・ポーション・薬品・技能道具・冒険道具・地域特産・MOD追加アイテム）
         val skillGearIds = setOf(
             "gear_other_holy_symbol",
             "gear_skill_item_holy_symbol_of_purification",
@@ -436,7 +471,10 @@ fun loadGeneralSkillNames(): List<String> {
             "gear_other_ammunition_pouch"
         )
 
-        fun descContainsGolem(itemId: String): Boolean = itemId.contains("twig_of_intellect") || itemId.contains("stone_of_life") || itemId.contains("crystal_of_magic") || itemId.startsWith("golem_")
+        fun descContainsGolem(itemId: String): Boolean =
+            itemId.contains("twig_of_intellect") || itemId.contains("stone_of_life") ||
+                itemId.contains("crystal_of_magic") || itemId.startsWith("golem_")
+
         fun classifyItemKindAndSubCat(
             id: String,
             name: String,
@@ -445,7 +483,10 @@ fun loadGeneralSkillNames(): List<String> {
             subCategory: String,
             slotPart: String
         ): Pair<String, String> {
-            if (id.startsWith("acc_ma_geograph_") || id.startsWith("acc_ma_gunshi_") || id.startsWith("acc_ma_meisei_gunshi_") || id.startsWith("acc_ma_eiyo_gunshi_") || id == "acc_ma_kabi_houseki_kazari") {
+            if (id.startsWith("acc_ma_geograph_") || id.startsWith("acc_ma_gunshi_") ||
+                id.startsWith("acc_ma_meisei_gunshi_") || id.startsWith("acc_ma_eiyo_gunshi_") ||
+                id == "acc_ma_kabi_houseki_kazari"
+            ) {
                 return "skill_item" to "技能用アイテム"
             }
             if (category == "Accessory" || categoryJa == "装飾品") {
@@ -479,7 +520,7 @@ fun loadGeneralSkillNames(): List<String> {
             if (id in skillGearIds) {
                 return "skill_item" to "技能用アイテム"
             }
-            if (name.startsWith("魔晶石")) {
+            if (name.startsWith("魔晶石") || name.startsWith("消魔の守護石") || name == "アビスシャード") {
                 return "skill_item" to "魔晶石・強化品"
             }
             if (name.contains("マテリアルカード")) {
@@ -524,7 +565,8 @@ fun loadGeneralSkillNames(): List<String> {
                    COALESCE(slot_part,''), COALESCE(usage,''), price, COALESCE(is_magical,0),
                    COALESCE(description,''), COALESCE(pack_id,'master')
             FROM items
-            ORDER BY category, price, name
+            ORDER BY CASE WHEN pack_id IN ('core_et','core_ma','core_ar','core_companion','core_v2') THEN 0 ELSE 1 END,
+                     category, price, name
             """.trimIndent(),
             null
         ).use { c ->
@@ -550,6 +592,8 @@ fun loadGeneralSkillNames(): List<String> {
                     "ammo" -> "矢弾［$subJa］"
                     else -> if (usage.isNotBlank() && usage != "-") "$subJa（用法:$usage）" else subJa
                 }
+                // core_world_specialty（地域特産品）は標準店舗には並べず、該当地域の special_item_ids 指定店のみに陳列
+                val regionalOnly = packId == "core_world_specialty"
                 catalog[id] = MasterShopItem(
                     id = id,
                     name = name,
@@ -559,7 +603,7 @@ fun loadGeneralSkillNames(): List<String> {
                     basePrice = price ?: 0,
                     reqStr = 0,
                     isMagical = isMag,
-                    isForSale = price != null && price > 0 && !desc.contains("非売品"),
+                    isForSale = !regionalOnly && price != null && price > 0 && !desc.contains("非売品"),
                     statsSummary = summary,
                     description = desc,
                     packId = packId
@@ -608,7 +652,7 @@ fun loadGeneralSkillNames(): List<String> {
                     basePrice = price ?: 0,
                     reqStr = 0,
                     isMagical = isMag,
-                    isForSale = isForSaleFlag && price != null && price >= 0,
+                    isForSale = isForSaleFlag && price != null && price >= 0 && !desc.contains("非売品"),
                     statsSummary = summary,
                     description = desc,
                     packId = packId
@@ -659,83 +703,298 @@ fun loadGeneralSkillNames(): List<String> {
         return catalog.values.toList()
     }
 
-    /**
-     * ワールド地域一覧（標準地域＋MOD追加地域。今後のワールドマップ画面と共有）
-     */
-    fun loadWorldRegions(): List<WorldRegion> {
-        val byId = LinkedHashMap<String, WorldRegion>()
-        defaultWorldRegions().forEach { byId[it.id] = it }
+    // =========================================================================
+    // ラクシア・ワールドマップ 5テーブル統合ロード（priority によるサプリ優先上書き対応）
+    // =========================================================================
+    fun loadWorldMacroRegions(): List<WorldMacroRegion> {
+        val byId = LinkedHashMap<String, WorldMacroRegion>()
+        val sql = """
+            SELECT id, COALESCE(pack_id,'core_dx_world'), COALESCE(priority,10),
+                   COALESCE(continent,'アルフレイム大陸'), name, COALESCE(subtitle,''),
+                   COALESCE(climate_overview,''), COALESCE(local_gods_json,'[]'),
+                   COALESCE(map_bounds_json,'{}'), COALESCE(sort_order,0), COALESCE(ext_json,'{}')
+            FROM world_macro_regions
+            ORDER BY sort_order, rowid
+        """.trimIndent()
 
-        openRuntimeReadable().rawQuery(
-            """
-            SELECT id, pack_id, name, COALESCE(region_type,'town'), COALESCE(recommended_lv,'1〜5'),
-                   map_x, map_y, unlocked, COALESCE(description,'')
-            FROM world_regions
-            ORDER BY rowid
-            """.trimIndent(),
-            null
-        ).use { c ->
-            while (c.moveToNext()) {
-                val r = WorldRegion(
-                    id = c.getString(0),
-                    packId = c.getString(1),
-                    name = c.getString(2),
-                    regionType = c.getString(3),
-                    recommendedLv = c.getString(4),
-                    mapX = c.getInt(5),
-                    mapY = c.getInt(6),
-                    unlocked = c.getInt(7) == 1,
-                    description = c.getString(8)
-                )
-                byId[r.id] = r
+        fun readFrom(db: SQLiteDatabase) {
+            try {
+                db.rawQuery(sql, null).use { c ->
+                    while (c.moveToNext()) {
+                        val id = c.getString(0)
+                        val prio = c.getInt(2)
+                        val prev = byId[id]
+                        if (prev != null && prev.priority > prio) continue
+                        val bObj = try { JSONObject(c.getString(8)) } catch (_: Exception) { JSONObject() }
+                        byId[id] = WorldMacroRegion(
+                            id = id,
+                            packId = c.getString(1),
+                            priority = prio,
+                            continent = c.getString(3),
+                            name = c.getString(4),
+                            subtitle = c.getString(5),
+                            climateOverview = c.getString(6),
+                            localGods = parseJsonStringList(c.getString(7)),
+                            boundsX1 = bObj.optInt("x1", 0),
+                            boundsY1 = bObj.optInt("y1", 0),
+                            boundsX2 = bObj.optInt("x2", 1000),
+                            boundsY2 = bObj.optInt("y2", 1000),
+                            sortOrder = c.getInt(9),
+                            extJson = c.getString(10)
+                        )
+                    }
+                }
+            } catch (_: Exception) {
             }
         }
+        readFrom(openMaster())
+        readFrom(openRuntimeReadable())
+        return byId.values.sortedBy { it.sortOrder }
+    }
+
+    fun loadWorldRegions(macroRegionId: String = ""): List<WorldRegion> {
+        val byId = LinkedHashMap<String, WorldRegion>()
+        val sql = """
+            SELECT id, COALESCE(pack_id,'core_dx_world'), name, COALESCE(region_type,'town'),
+                   COALESCE(recommended_lv,'1〜5'), map_x, map_y, unlocked, COALESCE(description,''),
+                   COALESCE(priority,10), COALESCE(macro_region_id,'bullight'), COALESCE(epithet,''),
+                   COALESCE(population,''), COALESCE(ruler,''), COALESCE(government,''),
+                   COALESCE(has_defense_sword,1), COALESCE(danger_level,1), COALESCE(climate_culture,''),
+                   COALESCE(tags_json,'[]'), COALESCE(abyss_threat_min,3), COALESCE(abyss_threat_max,8),
+                   COALESCE(ext_json,'{}')
+            FROM world_regions
+            ORDER BY rowid
+        """.trimIndent()
+
+        fun readFrom(db: SQLiteDatabase, isRuntime: Boolean) {
+            try {
+                db.rawQuery(sql, null).use { c ->
+                    while (c.moveToNext()) {
+                        val id = c.getString(0)
+                        val prio = c.getInt(9).let { if (isRuntime && it <= 10) 50 else it }
+                        val prev = byId[id]
+                        if (prev != null && prev.priority > prio) continue
+                        val rawX = c.getInt(5)
+                        val rawY = c.getInt(6)
+                        val extStr = c.getString(21)
+                        val scale10 = isRuntime && rawX in 1..100 && rawY in 1..100 && !extStr.contains("\"coord_1000\":true")
+                        val normX = (if (scale10) rawX * 10 else rawX).coerceIn(20, 980)
+                        val normY = (if (scale10) rawY * 10 else rawY).coerceIn(20, 980)
+
+                        byId[id] = WorldRegion(
+                            id = id,
+                            packId = c.getString(1),
+                            name = c.getString(2),
+                            regionType = c.getString(3),
+                            recommendedLv = c.getString(4),
+                            mapX = normX,
+                            mapY = normY,
+                            unlocked = c.getInt(7) == 1,
+                            description = c.getString(8),
+                            priority = prio,
+                            macroRegionId = c.getString(10).ifBlank { "bullight" },
+                            epithet = c.getString(11),
+                            population = c.getString(12),
+                            ruler = c.getString(13),
+                            government = c.getString(14),
+                            hasDefenseSword = c.getInt(15),
+                            dangerLevel = c.getInt(16),
+                            climateCulture = c.getString(17),
+                            tags = parseJsonStringList(c.getString(18)),
+                            abyssThreatMin = c.getInt(19),
+                            abyssThreatMax = c.getInt(20),
+                            extJson = extStr
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        readFrom(openMaster(), isRuntime = false)
+        readFrom(openRuntimeReadable(), isRuntime = true)
+
+        return byId.values.filter { r ->
+            macroRegionId.isBlank() || r.macroRegionId == macroRegionId
+        }
+    }
+
+    fun loadWorldFacilities(regionId: String = "", facilityType: String = ""): List<WorldFacility> {
+        val byId = LinkedHashMap<String, WorldFacility>()
+        val knownRegionIds = loadWorldRegions().map { it.id }.toSet()
+
+        val sql = """
+            SELECT id, COALESCE(pack_id,'core_dx_world'), region_id, facility_type, name,
+                   price_rate, sell_rate, COALESCE(max_rank,'SS'), COALESCE(categories_json,'[]'),
+                   COALESCE(special_item_ids_json,'[]'), exclude_magical,
+                   COALESCE(description,''), COALESCE(config_json,'{}'), COALESCE(priority,10)
+            FROM world_facilities
+            ORDER BY rowid
+        """.trimIndent()
+
+        fun readFrom(db: SQLiteDatabase, isRuntime: Boolean) {
+            try {
+                db.rawQuery(sql, null).use { c ->
+                    while (c.moveToNext()) {
+                        val id = c.getString(0)
+                        val prio = c.getInt(13).let { if (isRuntime && it <= 10) 50 else it }
+                        val prev = byId[id]
+                        if (prev != null && prev.priority > prio) continue
+
+                        val rawRegId = c.getString(2)
+                        val resolvedRegId = if (rawRegId in knownRegionIds) {
+                            rawRegId
+                        } else {
+                            LEGACY_REGION_ALIASES[rawRegId] ?: rawRegId
+                        }
+                        val kinds = parseJsonStringList(c.getString(8))
+                        val newSpecials = parseJsonStringList(c.getString(9)).toSet()
+                        val cfgStr = c.getString(12)
+                        val mergeSpecials = try {
+                            JSONObject(cfgStr).optBoolean("merge_special_items", true)
+                        } catch (_: Exception) {
+                            true
+                        }
+                        val combinedSpecials = if (prev != null && mergeSpecials) {
+                            prev.specialItemIds + newSpecials
+                        } else {
+                            newSpecials
+                        }
+
+                        byId[id] = WorldFacility(
+                            id = id,
+                            packId = c.getString(1),
+                            regionId = resolvedRegId,
+                            facilityType = c.getString(3),
+                            name = c.getString(4),
+                            priceRate = c.getDouble(5),
+                            sellRate = c.getDouble(6),
+                            maxRank = c.getString(7),
+                            allowedKinds = kinds,
+                            specialItemIds = combinedSpecials,
+                            excludeMagical = c.getInt(10) == 1,
+                            description = c.getString(11),
+                            configJson = cfgStr,
+                            priority = prio
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        readFrom(openMaster(), isRuntime = false)
+        readFrom(openRuntimeReadable(), isRuntime = true)
+
+        val canonicalTarget = if (regionId.isBlank()) "" else resolveCanonicalRegionId(regionId)
+        return byId.values.filter { f ->
+            (canonicalTarget.isBlank() || f.regionId == canonicalTarget) &&
+                (facilityType.isBlank() || f.facilityType == facilityType)
+        }
+    }
+
+    fun loadWorldRoutes(): List<WorldRoute> {
+        val byId = LinkedHashMap<String, WorldRoute>()
+        val sql = """
+            SELECT id, COALESCE(pack_id,'core_dx_world'), COALESCE(priority,10),
+                   from_region_id, to_region_id, COALESCE(bidirectional,1),
+                   transport_mode, route_name, COALESCE(hours,6),
+                   COALESCE(cost_per_person,0), COALESCE(charter_cost_group,0),
+                   COALESCE(danger_rate,15), COALESCE(encounter_tags_json,'[]'),
+                   COALESCE(req_note,''), COALESCE(description,''), COALESCE(ext_json,'{}')
+            FROM world_routes
+            ORDER BY rowid
+        """.trimIndent()
+
+        fun readFrom(db: SQLiteDatabase, isRuntime: Boolean) {
+            try {
+                db.rawQuery(sql, null).use { c ->
+                    while (c.moveToNext()) {
+                        val id = c.getString(0)
+                        val prio = c.getInt(2).let { if (isRuntime && it <= 10) 50 else it }
+                        val prev = byId[id]
+                        if (prev != null && prev.priority > prio) continue
+                        byId[id] = WorldRoute(
+                            id = id,
+                            packId = c.getString(1),
+                            priority = prio,
+                            fromRegionId = LEGACY_REGION_ALIASES[c.getString(3)] ?: c.getString(3),
+                            toRegionId = LEGACY_REGION_ALIASES[c.getString(4)] ?: c.getString(4),
+                            bidirectional = c.getInt(5) == 1,
+                            transportMode = c.getString(6),
+                            routeName = c.getString(7),
+                            hours = c.getInt(8).coerceAtLeast(1),
+                            costPerPerson = c.getInt(9).coerceAtLeast(0),
+                            charterCostGroup = c.getInt(10).coerceAtLeast(0),
+                            dangerRate = c.getInt(11).coerceIn(0, 100),
+                            encounterTags = parseJsonStringList(c.getString(12)),
+                            reqNote = c.getString(13),
+                            description = c.getString(14),
+                            extJson = c.getString(15)
+                        )
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        readFrom(openMaster(), isRuntime = false)
+        readFrom(openRuntimeReadable(), isRuntime = true)
         return byId.values.toList()
     }
 
-    /**
-     * 地域内施設一覧（shop / inn / guild / arena 対応。標準施設＋MOD追加施設）
-     */
-    fun loadWorldFacilities(regionId: String = "", facilityType: String = ""): List<WorldFacility> {
-        val byId = LinkedHashMap<String, WorldFacility>()
-        defaultWorldFacilities().forEach { byId[it.id] = it }
-
-        openRuntimeReadable().rawQuery(
-            """
-            SELECT id, pack_id, region_id, facility_type, name, price_rate, sell_rate,
-                   COALESCE(max_rank,'SS'), COALESCE(categories_json,'[]'),
-                   COALESCE(special_item_ids_json,'[]'), exclude_magical,
-                   COALESCE(description,''), COALESCE(config_json,'{}')
-            FROM world_facilities
+    fun loadWorldNpcs(regionId: String = "", macroRegionId: String = ""): List<WorldNpc> {
+        val byId = LinkedHashMap<String, WorldNpc>()
+        val sql = """
+            SELECT id, COALESCE(pack_id,'core_dx_world'), COALESCE(priority,10),
+                   region_id, COALESCE(macro_region_id,'bullight'), name, COALESCE(epithet,''),
+                   COALESCE(race,''), COALESCE(gender,''), COALESCE(age,''),
+                   COALESCE(role_title,''), COALESCE(alignment,'friendly'),
+                   honor_acquaintance, honor_friend, honor_close_friend,
+                   COALESCE(description,''), COALESCE(specialty_benefit,''), COALESCE(ext_json,'{}')
+            FROM world_npcs
             ORDER BY rowid
-            """.trimIndent(),
-            null
-        ).use { c ->
-            while (c.moveToNext()) {
-                val kinds = parseJsonStringList(c.getString(8))
-                val specials = parseJsonStringList(c.getString(9)).toSet()
-                val fac = WorldFacility(
-                    id = c.getString(0),
-                    packId = c.getString(1),
-                    regionId = c.getString(2),
-                    facilityType = c.getString(3),
-                    name = c.getString(4),
-                    priceRate = c.getDouble(5),
-                    sellRate = c.getDouble(6),
-                    maxRank = c.getString(7),
-                    allowedKinds = kinds,
-                    specialItemIds = specials,
-                    excludeMagical = c.getInt(10) == 1,
-                    description = c.getString(11),
-                    configJson = c.getString(12)
-                )
-                byId[fac.id] = fac
+        """.trimIndent()
+
+        fun readFrom(db: SQLiteDatabase, isRuntime: Boolean) {
+            try {
+                db.rawQuery(sql, null).use { c ->
+                    while (c.moveToNext()) {
+                        val id = c.getString(0)
+                        val prio = c.getInt(2).let { if (isRuntime && it <= 10) 50 else it }
+                        val prev = byId[id]
+                        if (prev != null && prev.priority > prio) continue
+                        byId[id] = WorldNpc(
+                            id = id,
+                            packId = c.getString(1),
+                            priority = prio,
+                            regionId = LEGACY_REGION_ALIASES[c.getString(3)] ?: c.getString(3),
+                            macroRegionId = c.getString(4),
+                            name = c.getString(5),
+                            epithet = c.getString(6),
+                            race = c.getString(7),
+                            gender = c.getString(8),
+                            age = c.getString(9),
+                            roleTitle = c.getString(10),
+                            alignment = c.getString(11),
+                            honorAcquaintance = if (c.isNull(12)) null else c.getInt(12),
+                            honorFriend = if (c.isNull(13)) null else c.getInt(13),
+                            honorCloseFriend = if (c.isNull(14)) null else c.getInt(14),
+                            description = c.getString(15),
+                            specialtyBenefit = c.getString(16),
+                            extJson = c.getString(17)
+                        )
+                    }
+                }
+            } catch (_: Exception) {
             }
         }
+        readFrom(openMaster(), isRuntime = false)
+        readFrom(openRuntimeReadable(), isRuntime = true)
 
-        return byId.values.filter { f ->
-            (regionId.isBlank() || f.regionId == regionId) &&
-                (facilityType.isBlank() || f.facilityType == facilityType)
+        val canonicalReg = if (regionId.isBlank()) "" else resolveCanonicalRegionId(regionId)
+        return byId.values.filter { n ->
+            (canonicalReg.isBlank() || n.regionId == canonicalReg || n.id == "npc_dark_dwarf_smith") &&
+                (macroRegionId.isBlank() || n.macroRegionId == macroRegionId)
         }
     }
 
@@ -745,145 +1004,6 @@ fun loadGeneralSkillNames(): List<String> {
     } catch (_: Exception) {
         emptyList()
     }
-
-    private fun defaultWorldRegions(): List<WorldRegion> = listOf(
-        WorldRegion(
-            id = "region_adventurer_city",
-            packId = "core_world",
-            name = "始まりの冒険者都市（自由市場）",
-            regionType = "city",
-            recommendedLv = "1〜15",
-            mapX = 50,
-            mapY = 55,
-            unlocked = true,
-            description = "冒険者ギルドや各種専門店が揃う拠点都市。今後「宿屋・ギルド・闘技場」も開放予定。"
-        ),
-        WorldRegion(
-            id = "region_frontier_village",
-            packId = "core_world",
-            name = "辺境の開拓村",
-            regionType = "village",
-            recommendedLv = "1〜3",
-            mapX = 28,
-            mapY = 68,
-            unlocked = true,
-            description = "駆け出し冒険者が集う開拓村。Bランク以下の非魔法品のみ流通（輸送費で価格110%）。"
-        ),
-        WorldRegion(
-            id = "region_royal_capital",
-            packId = "core_world",
-            name = "王都グラン・マルシェ",
-            regionType = "city",
-            recommendedLv = "5〜15",
-            mapX = 72,
-            mapY = 35,
-            unlocked = true,
-            description = "大陸最大の商業区。高ランク武具や魔導装飾品が揃い、組合優待で5%割引。"
-        )
-    )
-
-    private fun defaultWorldFacilities(): List<WorldFacility> = listOf(
-        WorldFacility(
-            id = "shop_city_general",
-            packId = "core_world",
-            regionId = "region_adventurer_city",
-            facilityType = "shop",
-            name = "総合冒険者百貨店（全品・定価）",
-            priceRate = 1.0,
-            sellRate = 0.5,
-            maxRank = "SS",
-            allowedKinds = emptyList(),
-            description = "武器・防具・装飾品から薬草・矢弾まで定価（100%）で扱う総合商店。買取は半額（50%）。"
-        ),
-        WorldFacility(
-            id = "shop_city_blacksmith",
-            packId = "core_world",
-            regionId = "region_adventurer_city",
-            facilityType = "shop",
-            name = "鍛冶工房「鉄床亭」（武器・鎧・盾）",
-            priceRate = 1.0,
-            sellRate = 0.5,
-            maxRank = "S",
-            allowedKinds = listOf("weapon", "armor", "shield"),
-            description = "B〜Sランクの武器・鎧・盾を専門に扱う武具工房。"
-        ),
-        WorldFacility(
-            id = "shop_city_magic_jewel",
-            packId = "core_world",
-            regionId = "region_adventurer_city",
-            facilityType = "shop",
-            name = "魔導装飾店「星明かり」（装飾品・技能具）",
-            priceRate = 1.0,
-            sellRate = 0.5,
-            maxRank = "SS",
-            allowedKinds = listOf("accessory", "skill_item"),
-            description = "能力増強の指輪・腕輪や魔晶石、マギスフィア、聖印などを扱う専門店。"
-        ),
-        WorldFacility(
-            id = "shop_city_apothecary",
-            packId = "core_world",
-            regionId = "region_adventurer_city",
-            facilityType = "shop",
-            name = "薬師・道具店「緑の葉」（薬草・矢弾・雑貨）",
-            priceRate = 1.0,
-            sellRate = 0.5,
-            maxRank = "SS",
-            allowedKinds = listOf("potion", "ammo", "gear"),
-            description = "救命草、魔香草、各種ポーション、矢弾、冒険者セットなどの補給品店。"
-        ),
-        // 今後のワールドマップ展開用（宿屋・冒険者ギルド・闘技場）
-        WorldFacility(
-            id = "inn_city_rest",
-            packId = "core_world",
-            regionId = "region_adventurer_city",
-            facilityType = "inn",
-            name = "宿屋「旅人の休息亭」",
-            description = "素泊まり15G〜／スイート100G（ワールドマップ実装時に宿泊HP/MP回復連動予定）",
-            configJson = """{"basic_stay_g":30,"suite_stay_g":100}"""
-        ),
-        WorldFacility(
-            id = "guild_city_branch",
-            packId = "core_world",
-            regionId = "region_adventurer_city",
-            facilityType = "guild",
-            name = "冒険者ギルド「始まりの剣支部」",
-            description = "依頼受注・報酬精算・冒険者ランク昇格（ワールドマップ実装時に開放予定）"
-        ),
-        WorldFacility(
-            id = "arena_city_colosseum",
-            packId = "core_world",
-            regionId = "region_adventurer_city",
-            facilityType = "arena",
-            name = "都市闘技場コロッセオ",
-            description = "ランク別模擬戦・賞金＆名誉点獲得（ワールドマップ実装時に戦闘エンジン連動予定）"
-        ),
-        WorldFacility(
-            id = "shop_frontier_stall",
-            packId = "core_world",
-            regionId = "region_frontier_village",
-            facilityType = "shop",
-            name = "開拓村のよろず露店（Bランク非魔法・110%）",
-            priceRate = 1.1,
-            sellRate = 0.5,
-            maxRank = "B",
-            allowedKinds = emptyList(),
-            excludeMagical = true,
-            description = "Bランク以下の一般武具と日用品のみ販売。辺境輸送費のため販売価格110%。"
-        ),
-        WorldFacility(
-            id = "shop_capital_grand",
-            packId = "core_world",
-            regionId = "region_royal_capital",
-            facilityType = "shop",
-            name = "王都大市場・御用達商会（全品5%OFF）",
-            priceRate = 0.95,
-            sellRate = 0.5,
-            maxRank = "SS",
-            allowedKinds = emptyList(),
-            description = "SSランク秘宝まで取り揃える王都の大商会。販売価格5%割引（95%）。"
-        )
-    )
-
 
     fun loadMounts(): List<MasterMount> {
         val out = mutableListOf<MasterMount>()
@@ -1084,7 +1204,7 @@ fun loadGeneralSkillNames(): List<String> {
         maxLv: Int = 30,
         includeDetails: Boolean = false
     ): List<MasterMonster> {
-        val list = mutableListOf<MasterMonster>()
+        val byId = LinkedHashMap<String, MasterMonster>()
         val like = "%${query.trim()}%"
         val catArg = if (category.isBlank()) "%" else category
         val masterSql = """
@@ -1101,7 +1221,8 @@ fun loadGeneralSkillNames(): List<String> {
 
         val runtimeSql = """
             SELECT id, category, level, name, initiative, notoriety, weakness_val,
-                   COALESCE(weakness, ''), vit_res_base, mnd_res_base, COALESCE(core_part, ''), COALESCE(ext_json, '{}')
+                   COALESCE(weakness, ''), vit_res_base, mnd_res_base, COALESCE(core_part, ''), COALESCE(ext_json, '{}'),
+                   COALESCE(intelligence, '人間並み'), COALESCE(perception, '五感'), COALESCE(reaction, '敵対的')
             FROM monsters
             WHERE (name LIKE ? OR category LIKE ?)
               AND category LIKE ?
@@ -1113,31 +1234,29 @@ fun loadGeneralSkillNames(): List<String> {
             db.rawQuery(masterSql, arrayOf(like, like, catArg, minLv.toString(), maxLv.toString())).use { c ->
                 while (c.moveToNext()) {
                     val mId = c.getString(0)
-                    list.add(
-                        MasterMonster(
-                            id = mId,
-                            category = c.getString(1),
-                            level = c.getInt(2),
-                            name = c.getString(3),
-                            initiative = if (c.isNull(4)) null else c.getInt(4),
-                            notoriety = if (c.isNull(5)) null else c.getInt(5),
-                            weaknessVal = if (c.isNull(6)) null else c.getInt(6),
-                            weakness = c.getString(7),
-                            vitResBase = if (c.isNull(8)) null else c.getInt(8),
-                            mndResBase = if (c.isNull(9)) null else c.getInt(9),
-                            corePart = c.getString(10),
-                            extJson = c.getString(11),
-                            parts = loadMonsterParts(db, mId),
-                            abilities = if (includeDetails) loadMonsterAbilities(db, mId) else emptyList(),
-                            spoils = if (includeDetails) loadMonsterSpoils(db, mId) else emptyList(),
-                            intelligence = c.getString(12).ifBlank { "人間並み" },
-                            perception = c.getString(13),
-                            reaction = c.getString(14),
-                            vitResFixed = if (c.isNull(15)) null else c.getInt(15),
-                            mndResFixed = if (c.isNull(16)) null else c.getInt(16),
-                            moveGround = c.getString(17),
-                            moveOther = c.getString(18)
-                        )
+                    byId[mId] = MasterMonster(
+                        id = mId,
+                        category = c.getString(1),
+                        level = c.getInt(2),
+                        name = c.getString(3),
+                        initiative = if (c.isNull(4)) null else c.getInt(4),
+                        notoriety = if (c.isNull(5)) null else c.getInt(5),
+                        weaknessVal = if (c.isNull(6)) null else c.getInt(6),
+                        weakness = c.getString(7),
+                        vitResBase = if (c.isNull(8)) null else c.getInt(8),
+                        mndResBase = if (c.isNull(9)) null else c.getInt(9),
+                        corePart = c.getString(10),
+                        extJson = c.getString(11),
+                        parts = loadMonsterParts(db, mId),
+                        abilities = if (includeDetails) loadMonsterAbilities(db, mId) else emptyList(),
+                        spoils = if (includeDetails) loadMonsterSpoils(db, mId) else emptyList(),
+                        intelligence = c.getString(12).ifBlank { "人間並み" },
+                        perception = c.getString(13),
+                        reaction = c.getString(14),
+                        vitResFixed = if (c.isNull(15)) null else c.getInt(15),
+                        mndResFixed = if (c.isNull(16)) null else c.getInt(16),
+                        moveGround = c.getString(17),
+                        moveOther = c.getString(18)
                     )
                 }
             }
@@ -1147,29 +1266,30 @@ fun loadGeneralSkillNames(): List<String> {
             db.rawQuery(runtimeSql, arrayOf(like, like, catArg, minLv.toString(), maxLv.toString())).use { c ->
                 while (c.moveToNext()) {
                     val mId = c.getString(0)
-                    list.add(
-                        MasterMonster(
-                            id = mId,
-                            category = c.getString(1),
-                            level = c.getInt(2),
-                            name = c.getString(3),
-                            initiative = if (c.isNull(4)) null else c.getInt(4),
-                            notoriety = if (c.isNull(5)) null else c.getInt(5),
-                            weaknessVal = if (c.isNull(6)) null else c.getInt(6),
-                            weakness = c.getString(7),
-                            vitResBase = if (c.isNull(8)) null else c.getInt(8),
-                            mndResBase = if (c.isNull(9)) null else c.getInt(9),
-                            corePart = c.getString(10),
-                            extJson = c.getString(11),
-                            parts = loadMonsterParts(db, mId),
-                            abilities = if (includeDetails) loadMonsterAbilities(db, mId) else emptyList(),
-                            spoils = if (includeDetails) loadMonsterSpoils(db, mId) else emptyList()
-                        )
+                    byId[mId] = MasterMonster(
+                        id = mId,
+                        category = c.getString(1),
+                        level = c.getInt(2),
+                        name = c.getString(3),
+                        initiative = if (c.isNull(4)) null else c.getInt(4),
+                        notoriety = if (c.isNull(5)) null else c.getInt(5),
+                        weaknessVal = if (c.isNull(6)) null else c.getInt(6),
+                        weakness = c.getString(7),
+                        vitResBase = if (c.isNull(8)) null else c.getInt(8),
+                        mndResBase = if (c.isNull(9)) null else c.getInt(9),
+                        corePart = c.getString(10),
+                        extJson = c.getString(11),
+                        parts = loadMonsterParts(db, mId),
+                        abilities = if (includeDetails) loadMonsterAbilities(db, mId) else emptyList(),
+                        spoils = if (includeDetails) loadMonsterSpoils(db, mId) else emptyList(),
+                        intelligence = c.getString(12).ifBlank { "人間並み" },
+                        perception = c.getString(13),
+                        reaction = c.getString(14)
                     )
                 }
             }
         }
-        return list
+        return byId.values.toList()
     }
 
     private fun loadMonsterParts(db: SQLiteDatabase, monsterId: String): List<MasterMonsterPart> {
@@ -1206,40 +1326,52 @@ fun loadGeneralSkillNames(): List<String> {
 
     private fun loadMonsterAbilities(db: SQLiteDatabase, monsterId: String): List<MasterMonsterAbility> {
         val list = mutableListOf<MasterMonsterAbility>()
-        db.rawQuery(
-            "SELECT part_scope, action_type, name, COALESCE(description, '') FROM monster_abilities WHERE monster_id = ? ORDER BY id",
-            arrayOf(monsterId)
-        ).use { c ->
-            while (c.moveToNext()) {
-                list.add(MasterMonsterAbility(c.getString(0), c.getString(1), c.getString(2), c.getString(3)))
+        try {
+            db.rawQuery(
+                "SELECT part_scope, action_type, name, COALESCE(description, '') FROM monster_abilities WHERE monster_id = ? ORDER BY id",
+                arrayOf(monsterId)
+            ).use { c ->
+                while (c.moveToNext()) {
+                    list.add(MasterMonsterAbility(c.getString(0), c.getString(1), c.getString(2), c.getString(3)))
+                }
             }
+        } catch (_: Exception) {
         }
         return list
     }
 
     private fun loadMonsterSpoils(db: SQLiteDatabase, monsterId: String): List<MasterMonsterSpoil> {
         val list = mutableListOf<MasterMonsterSpoil>()
-        db.rawQuery(
-            "SELECT COALESCE(roll_range, ''), item_text FROM monster_spoils WHERE monster_id = ? ORDER BY spoil_order",
-            arrayOf(monsterId)
-        ).use { c ->
-            while (c.moveToNext()) {
-                list.add(MasterMonsterSpoil(c.getString(0), c.getString(1)))
+        try {
+            db.rawQuery(
+                "SELECT COALESCE(roll_range, ''), item_text FROM monster_spoils WHERE monster_id = ? ORDER BY spoil_order",
+                arrayOf(monsterId)
+            ).use { c ->
+                while (c.moveToNext()) {
+                    list.add(MasterMonsterSpoil(c.getString(0), c.getString(1)))
+                }
             }
+        } catch (_: Exception) {
         }
         return list
     }
 
     fun listDataPacks(): List<DataPackInfo> {
         val out = mutableListOf<DataPackInfo>()
-        openMaster().rawQuery("SELECT pack_id, name, version, COALESCE(source_book,'') FROM data_packs ORDER BY priority", null).use { c ->
+        openMaster().rawQuery(
+            "SELECT pack_id, name, version, COALESCE(source_book,''), COALESCE(priority,10) FROM data_packs ORDER BY priority DESC",
+            null
+        ).use { c ->
             while (c.moveToNext()) {
-                out.add(DataPackInfo(c.getString(0), c.getString(1), c.getString(2), c.getString(3), true))
+                out.add(DataPackInfo(c.getString(0), c.getString(1), c.getString(2), c.getString(3), true, c.getInt(4)))
             }
         }
-        openRuntimeReadable().rawQuery("SELECT pack_id, name, version, COALESCE(source_book,'') FROM data_packs ORDER BY installed_at", null).use { c ->
+        openRuntimeReadable().rawQuery(
+            "SELECT pack_id, name, version, COALESCE(source_book,''), COALESCE(priority,50) FROM data_packs ORDER BY priority DESC, installed_at DESC",
+            null
+        ).use { c ->
             while (c.moveToNext()) {
-                out.add(DataPackInfo(c.getString(0), c.getString(1), c.getString(2), c.getString(3), false))
+                out.add(DataPackInfo(c.getString(0), c.getString(1), c.getString(2), c.getString(3), false, c.getInt(4)))
             }
         }
         return out
@@ -1304,7 +1436,7 @@ fun loadGeneralSkillNames(): List<String> {
     }
 
     private class RuntimeDbHelper(context: Context) :
-        SQLiteOpenHelper(context, "sw25_runtime.db", null, 3) {
+        SQLiteOpenHelper(context, "sw25_runtime.db", null, 4) {
 
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL("""
@@ -1334,6 +1466,7 @@ fun loadGeneralSkillNames(): List<String> {
                     name TEXT NOT NULL,
                     version TEXT NOT NULL,
                     source_book TEXT,
+                    priority INTEGER NOT NULL DEFAULT 50,
                     enabled INTEGER NOT NULL DEFAULT 1,
                     installed_at INTEGER NOT NULL
                 )
@@ -1402,6 +1535,7 @@ fun loadGeneralSkillNames(): List<String> {
                 )
             """)
             createV3ModAndWorldTables(db)
+            createOrUpgradeV4RaxiaWorldTables(db)
         }
 
         private fun createV3ModAndWorldTables(db: SQLiteDatabase) {
@@ -1427,13 +1561,25 @@ fun loadGeneralSkillNames(): List<String> {
                 CREATE TABLE IF NOT EXISTS world_regions (
                     id TEXT PRIMARY KEY,
                     pack_id TEXT NOT NULL,
+                    priority INTEGER NOT NULL DEFAULT 50,
+                    macro_region_id TEXT NOT NULL DEFAULT 'bullight',
                     name TEXT NOT NULL,
+                    epithet TEXT NOT NULL DEFAULT '',
                     region_type TEXT NOT NULL DEFAULT 'town',
                     recommended_lv TEXT NOT NULL DEFAULT '1〜5',
-                    map_x INTEGER NOT NULL DEFAULT 50,
-                    map_y INTEGER NOT NULL DEFAULT 50,
+                    population TEXT NOT NULL DEFAULT '',
+                    ruler TEXT NOT NULL DEFAULT '',
+                    government TEXT NOT NULL DEFAULT '',
+                    has_defense_sword INTEGER NOT NULL DEFAULT 1,
+                    danger_level INTEGER NOT NULL DEFAULT 1,
+                    map_x INTEGER NOT NULL DEFAULT 500,
+                    map_y INTEGER NOT NULL DEFAULT 500,
                     unlocked INTEGER NOT NULL DEFAULT 1,
+                    climate_culture TEXT NOT NULL DEFAULT '',
                     description TEXT NOT NULL DEFAULT '',
+                    tags_json TEXT NOT NULL DEFAULT '[]',
+                    abyss_threat_min INTEGER NOT NULL DEFAULT 3,
+                    abyss_threat_max INTEGER NOT NULL DEFAULT 8,
                     ext_json TEXT NOT NULL DEFAULT '{}'
                 )
             """)
@@ -1441,6 +1587,7 @@ fun loadGeneralSkillNames(): List<String> {
                 CREATE TABLE IF NOT EXISTS world_facilities (
                     id TEXT PRIMARY KEY,
                     pack_id TEXT NOT NULL,
+                    priority INTEGER NOT NULL DEFAULT 50,
                     region_id TEXT NOT NULL,
                     facility_type TEXT NOT NULL,
                     name TEXT NOT NULL,
@@ -1456,6 +1603,86 @@ fun loadGeneralSkillNames(): List<String> {
             """)
         }
 
+        private fun createOrUpgradeV4RaxiaWorldTables(db: SQLiteDatabase) {
+            fun tryAlter(sql: String) {
+                try { db.execSQL(sql) } catch (_: Exception) {}
+            }
+            tryAlter("ALTER TABLE data_packs ADD COLUMN priority INTEGER NOT NULL DEFAULT 50")
+
+            tryAlter("ALTER TABLE world_regions ADD COLUMN priority INTEGER NOT NULL DEFAULT 50")
+            tryAlter("ALTER TABLE world_regions ADD COLUMN macro_region_id TEXT NOT NULL DEFAULT 'bullight'")
+            tryAlter("ALTER TABLE world_regions ADD COLUMN epithet TEXT NOT NULL DEFAULT ''")
+            tryAlter("ALTER TABLE world_regions ADD COLUMN population TEXT NOT NULL DEFAULT ''")
+            tryAlter("ALTER TABLE world_regions ADD COLUMN ruler TEXT NOT NULL DEFAULT ''")
+            tryAlter("ALTER TABLE world_regions ADD COLUMN government TEXT NOT NULL DEFAULT ''")
+            tryAlter("ALTER TABLE world_regions ADD COLUMN has_defense_sword INTEGER NOT NULL DEFAULT 1")
+            tryAlter("ALTER TABLE world_regions ADD COLUMN danger_level INTEGER NOT NULL DEFAULT 1")
+            tryAlter("ALTER TABLE world_regions ADD COLUMN climate_culture TEXT NOT NULL DEFAULT ''")
+            tryAlter("ALTER TABLE world_regions ADD COLUMN tags_json TEXT NOT NULL DEFAULT '[]'")
+            tryAlter("ALTER TABLE world_regions ADD COLUMN abyss_threat_min INTEGER NOT NULL DEFAULT 3")
+            tryAlter("ALTER TABLE world_regions ADD COLUMN abyss_threat_max INTEGER NOT NULL DEFAULT 8")
+
+            tryAlter("ALTER TABLE world_facilities ADD COLUMN priority INTEGER NOT NULL DEFAULT 50")
+
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS world_macro_regions (
+                    id TEXT PRIMARY KEY,
+                    pack_id TEXT NOT NULL,
+                    priority INTEGER NOT NULL DEFAULT 50,
+                    continent TEXT NOT NULL DEFAULT 'アルフレイム大陸',
+                    name TEXT NOT NULL,
+                    subtitle TEXT NOT NULL DEFAULT '',
+                    climate_overview TEXT NOT NULL DEFAULT '',
+                    local_gods_json TEXT NOT NULL DEFAULT '[]',
+                    map_bounds_json TEXT NOT NULL DEFAULT '{}',
+                    sort_order INTEGER NOT NULL DEFAULT 99,
+                    ext_json TEXT NOT NULL DEFAULT '{}'
+                )
+            """)
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS world_routes (
+                    id TEXT PRIMARY KEY,
+                    pack_id TEXT NOT NULL,
+                    priority INTEGER NOT NULL DEFAULT 50,
+                    from_region_id TEXT NOT NULL,
+                    to_region_id TEXT NOT NULL,
+                    bidirectional INTEGER NOT NULL DEFAULT 1,
+                    transport_mode TEXT NOT NULL,
+                    route_name TEXT NOT NULL,
+                    hours INTEGER NOT NULL DEFAULT 6,
+                    cost_per_person INTEGER NOT NULL DEFAULT 0,
+                    charter_cost_group INTEGER NOT NULL DEFAULT 0,
+                    danger_rate INTEGER NOT NULL DEFAULT 15,
+                    encounter_tags_json TEXT NOT NULL DEFAULT '[]',
+                    req_note TEXT NOT NULL DEFAULT '',
+                    description TEXT NOT NULL DEFAULT '',
+                    ext_json TEXT NOT NULL DEFAULT '{}'
+                )
+            """)
+            db.execSQL("""
+                CREATE TABLE IF NOT EXISTS world_npcs (
+                    id TEXT PRIMARY KEY,
+                    pack_id TEXT NOT NULL,
+                    priority INTEGER NOT NULL DEFAULT 50,
+                    region_id TEXT NOT NULL,
+                    macro_region_id TEXT NOT NULL DEFAULT 'bullight',
+                    name TEXT NOT NULL,
+                    epithet TEXT NOT NULL DEFAULT '',
+                    race TEXT NOT NULL DEFAULT '',
+                    gender TEXT NOT NULL DEFAULT '',
+                    age TEXT NOT NULL DEFAULT '',
+                    role_title TEXT NOT NULL DEFAULT '',
+                    alignment TEXT NOT NULL DEFAULT 'friendly',
+                    honor_acquaintance INTEGER,
+                    honor_friend INTEGER,
+                    honor_close_friend INTEGER,
+                    description TEXT NOT NULL DEFAULT '',
+                    specialty_benefit TEXT NOT NULL DEFAULT '',
+                    ext_json TEXT NOT NULL DEFAULT '{}'
+                )
+            """)
+        }
+
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
             if (oldVersion < 2) {
                 db.execSQL("CREATE TABLE IF NOT EXISTS app_kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
@@ -1466,6 +1693,9 @@ fun loadGeneralSkillNames(): List<String> {
             }
             if (oldVersion < 3) {
                 createV3ModAndWorldTables(db)
+            }
+            if (oldVersion < 4) {
+                createOrUpgradeV4RaxiaWorldTables(db)
             }
         }
     }

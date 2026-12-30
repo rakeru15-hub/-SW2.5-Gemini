@@ -1,0 +1,1066 @@
+package com.example.sw25floating.world
+
+import android.content.Context
+import com.example.sw25floating.calc.PresetRepository
+import com.example.sw25floating.character.ArcaneRelicRaceCatalog
+import com.example.sw25floating.character.ArmorEntry
+import com.example.sw25floating.character.CharacterRepository
+import com.example.sw25floating.character.CharacterSheet
+import com.example.sw25floating.character.HonorItemEntry
+import com.example.sw25floating.character.OwnedItemEntry
+import com.example.sw25floating.character.WeaponEntry
+import com.example.sw25floating.data.MasterMonster
+import com.example.sw25floating.data.Sw25Database
+import com.example.sw25floating.data.WorldMacroRegion
+import com.example.sw25floating.data.WorldNpc
+import com.example.sw25floating.data.WorldRegion
+import com.example.sw25floating.data.WorldRoute
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.PriorityQueue
+import java.util.UUID
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+import kotlin.random.Random
+
+/**
+ * ラクシア世界の状態管理・都市間移動計算・神聖魔法勢力圏・シャロウアビス探索・武具＆アビス強化エンジン
+ * - 基本ルールブックDXを土台としつつ、既存サプリメント（ET / ML / MA / AR / OPB）および今後の地域サプリ（priority優先）に完全準拠
+ */
+object RaxiaWorldRepository {
+
+    private const val KV_CALENDAR = "raxia_world_calendar_v1"
+    private const val KV_PARTY_REGION = "raxia_party_region_id_v1"
+    private const val KV_SHRINES = "raxia_built_shrines_v1"
+    private const val KV_SHALLOW_ABYSSES = "raxia_shallow_abysses_v1"
+    private const val KV_GUILD_QUESTS = "raxia_guild_quests_v1"
+    private const val KV_TRAVEL_LOGS = "raxia_travel_logs_v1"
+    private const val KV_SPLIT_FARE = "raxia_travel_split_fare_v1"
+    private const val KV_PENDING_VICTORY = "raxia_pending_combat_victory_v1"
+    const val KV_BARGAIN_BOUGHT_PREFIX = "raxia_bargain_abyss_bought_"
+
+    private val ABYSS_WARP_TABLE = listOf(
+        "空が赤紫のオーロラに覆われ、常に微かな耳鳴りと金属臭が漂う",
+        "重力がわずかに歪み、砕けた石片や水滴が宙に静止している",
+        "周囲の植物や建材が黒曜石のような結晶に侵食されている",
+        "時間の感覚が乱れ、遠くから鈴の音と魔神語の囁きが反響する",
+        "地面に幾何学模様の亀裂が走り、青白い魔力の霧が噴き出している",
+        "昼夜が逆転した闇のドームが広がり、血色の月影が浮かぶ"
+    )
+
+    // =========================================================================
+    // カレンダー ＆ 現在地管理
+    // =========================================================================
+    fun loadCalendar(context: Context): RaxiaCalendarState {
+        val raw = Sw25Database.getInstance(context).getKv(KV_CALENDAR, "")
+        return RaxiaCalendarState.fromJson(raw)
+    }
+
+    fun saveCalendar(context: Context, state: RaxiaCalendarState) {
+        Sw25Database.getInstance(context).setKv(KV_CALENDAR, state.toJson().toString())
+    }
+
+    fun advanceWorldHours(context: Context, hours: Int): RaxiaCalendarState {
+        val updated = loadCalendar(context).advanceHours(hours)
+        saveCalendar(context, updated)
+        return updated
+    }
+
+    fun isSplitFareEnabled(context: Context): Boolean =
+        Sw25Database.getInstance(context).getKv(KV_SPLIT_FARE, "true") != "false"
+
+    fun setSplitFareEnabled(context: Context, split: Boolean) {
+        Sw25Database.getInstance(context).setKv(KV_SPLIT_FARE, if (split) "true" else "false")
+    }
+
+    fun getCurrentPartyRegionId(context: Context): String {
+        val db = Sw25Database.getInstance(context)
+        val saved = db.getKv(KV_PARTY_REGION, "")
+        if (saved.isNotBlank()) return db.resolveCanonicalRegionId(saved)
+        val partyFirst = CharacterRepository.loadAll(context).firstOrNull { it.inParty }
+            ?: CharacterRepository.loadAll(context).firstOrNull()
+        val resolved = db.resolveCanonicalRegionId(partyFirst?.currentRegionId ?: "bullight_harves")
+        db.setKv(KV_PARTY_REGION, resolved)
+        return resolved
+    }
+
+    fun setPartyRegion(context: Context, regionId: String) {
+        val db = Sw25Database.getInstance(context)
+        val canonical = db.resolveCanonicalRegionId(regionId)
+        db.setKv(KV_PARTY_REGION, canonical)
+        val all = CharacterRepository.loadAll(context)
+        val targets = all.filter { it.inParty }.ifEmpty { all.take(1) }
+        for (pc in targets) {
+            if (pc.currentRegionId != canonical) {
+                CharacterRepository.upsert(context, pc.copy(currentRegionId = canonical))
+            }
+        }
+    }
+
+    fun loadTravelLogs(context: Context): List<String> {
+        val raw = Sw25Database.getInstance(context).getKv(KV_TRAVEL_LOGS, "[]")
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    fun appendTravelLog(context: Context, line: String) {
+        val cal = loadCalendar(context)
+        val stamped = "[${cal.month}/${cal.day} ${String.format("%02d:00", cal.hour)}] $line"
+        val updated = (listOf(stamped) + loadTravelLogs(context)).take(40)
+        val arr = JSONArray().apply { updated.forEach { put(it) } }
+        Sw25Database.getInstance(context).setKv(KV_TRAVEL_LOGS, arr.toString())
+    }
+
+    // =========================================================================
+    // 神聖魔法の勢力圏 ＆ ほこら管理（DX p.103-104, 311-314 / メイガスアーツ27神対応）
+    // =========================================================================
+    fun loadBuiltShrines(context: Context): Map<String, Set<String>> {
+        val raw = Sw25Database.getInstance(context).getKv(KV_SHRINES, "{}")
+        val out = mutableMapOf<String, Set<String>>()
+        try {
+            val obj = JSONObject(raw)
+            for (regKey in obj.keys()) {
+                val arr = obj.optJSONArray(regKey) ?: continue
+                val gods = (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }.toSet()
+                out[regKey] = gods
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
+    fun buildShrineInRegion(context: Context, regionId: String, godName: String) {
+        val current = loadBuiltShrines(context).toMutableMap()
+        val updatedSet = (current[regionId] ?: emptySet()) + godName
+        current[regionId] = updatedSet
+        val obj = JSONObject()
+        current.forEach { (rId, set) ->
+            obj.put(rId, JSONArray().apply { set.forEach { put(it) } })
+        }
+        Sw25Database.getInstance(context).setKv(KV_SHRINES, obj.toString())
+    }
+
+    fun evaluatePartyDivineSpheres(
+        context: Context,
+        region: WorldRegion,
+        macro: WorldMacroRegion?
+    ): List<DivineSphereStatus> {
+        val db = Sw25Database.getInstance(context)
+        val godRanks = db.loadGodRanksMap()
+        val shrinesHere = loadBuiltShrines(context)[region.id] ?: emptySet()
+        val party = CharacterRepository.loadPartyMembers(context)
+        val priests = party.filter { it.skillLevel("lvPri") > 0 }
+        if (priests.isEmpty()) return emptyList()
+
+        val continent = macro?.continent ?: "アルフレイム大陸"
+        val macroId = region.macroRegionId
+
+        return priests.map { pc ->
+            val rawFaith = pc.faith.trim().ifBlank { "“始祖神”ライフォス（未設定）" }
+            val matchedEntry = godRanks.entries.firstOrNull { (gName, _) ->
+                gName == rawFaith || gName.contains(rawFaith) || rawFaith.contains(gName.substringAfter("”", gName))
+            }
+            val canonicalGod = matchedEntry?.key ?: rawFaith
+            val rank = matchedEntry?.value ?: when {
+                rawFaith.contains("フルシル") || rawFaith.contains("ストラスフォード") ||
+                    rawFaith.contains("サドゥール") || rawFaith.contains("メイガル") -> "小神"
+                rawFaith.contains("ライフォス") || rawFaith.contains("ティダン") ||
+                    rawFaith.contains("キルヒア") || rawFaith.contains("アステリア") ||
+                    rawFaith.contains("グレンダール") || rawFaith.contains("ダルクレム") ||
+                    rawFaith.contains("ガメル") -> "古代神"
+                else -> "大神"
+            }
+
+            val baseExtra = when (rank) {
+                "古代神" -> 0
+                "大神" -> {
+                    if (continent == "アルフレイム大陸" && region.id != "kolgana_the_abyss") 0 else 1
+                }
+                else -> {
+                    val inMinorSphere = when {
+                        canonicalGod.contains("フルシル") -> macroId == "bullight"
+                        canonicalGod.contains("ストラスフォード") -> macroId == "dorden" || region.id == "bullight_rajaha"
+                        canonicalGod.contains("サドゥール") -> true // 放浪神：旅路にある限り勢力圏扱い
+                        canonicalGod.contains("メイガル") -> region.regionType in setOf("capital", "city") || region.id == "kolgana_vice_city"
+                        macro != null && macro.localGods.any { it.contains(rawFaith) || rawFaith.contains(it) } -> true
+                        else -> false
+                    }
+                    if (inMinorSphere) 0 else 2
+                }
+            }
+
+            val hasPurificationSymbol = pc.accessories.any { it.name.contains("浄化の聖印") } ||
+                pc.ownedInventory.any { it.quantity > 0 && it.name.contains("浄化の聖印") }
+            val hasShrine = shrinesHere.any { it == canonicalGod || it.contains(rawFaith) || rawFaith.contains(it) }
+
+            val mitigation = when {
+                baseExtra == 0 -> ""
+                hasPurificationSymbol -> "〈浄化の聖印〉所持により圏外MP増加を無効化"
+                hasShrine -> "この地に建立した「ほこら(半径1km)」によりMP増加なし"
+                else -> ""
+            }
+            val effectiveExtra = if (mitigation.isNotEmpty()) 0 else baseExtra
+            val desc = when {
+                baseExtra == 0 -> "勢力圏内（神聖魔法の消費MP増加なし）"
+                effectiveExtra == 0 -> "本来は勢力圏外(+${baseExtra})ですが、${mitigation}（MP+0）"
+                else -> "勢力圏外：神聖魔法の消費MP +${effectiveExtra}点（神殿での「ほこら」建立[1,000G/3日]または〈浄化の聖印〉で解消可）"
+            }
+
+            DivineSphereStatus(
+                pcName = pc.characterName,
+                priestLv = pc.skillLevel("lvPri"),
+                godName = canonicalGod,
+                godRank = rank,
+                baseExtraMp = baseExtra,
+                effectiveExtraMp = effectiveExtra,
+                mitigationNote = mitigation,
+                explanation = desc
+            )
+        }
+    }
+
+    // =========================================================================
+    // 多様な移動手段＆マルチホップ最短・最安・最安全経路プランナー
+    // =========================================================================
+    fun findDirectRouteOptions(
+        db: Sw25Database,
+        fromRegionId: String,
+        toRegionId: String,
+        party: List<CharacterSheet>
+    ): List<WorldRoute> {
+        if (fromRegionId == toRegionId) return emptyList()
+        val allRoutes = db.loadWorldRoutes()
+        val direct = allRoutes.filter { rt ->
+            (rt.fromRegionId == fromRegionId && rt.toRegionId == toRegionId) ||
+                (rt.bidirectional && rt.toRegionId == fromRegionId && rt.fromRegionId == toRegionId)
+        }.toMutableList()
+
+        // 陸路がある区間でパーティが契約騎獣または魔動ミニバイクを保有している場合、「騎獣・魔動バイク巡航」を自動追加
+        val hasLandEdge = direct.any { it.transportMode in setOf("walk", "stagecoach", "wagon_charter") }
+        val partyHasMount = party.any { it.mountConfig.enabled && it.mountConfig.mountId.isNotBlank() }
+        if (hasLandEdge && direct.none { it.transportMode == "mount" }) {
+            val baseHours = direct.filter { it.transportMode in setOf("walk", "stagecoach", "wagon_charter") }
+                .maxOfOrNull { it.hours } ?: 16
+            val baseDanger = direct.minOfOrNull { it.dangerRate } ?: 12
+            val mountHours = (baseHours * 0.45).roundToInt().coerceAtLeast(2)
+            val reqHint = if (partyHasMount) "★契約騎獣・魔動バイク同行中（利用可）" else "※契約騎獣または魔動ミニバイク所持時に推奨"
+            direct.add(
+                WorldRoute(
+                    id = "auto_mount_${fromRegionId}_$toRegionId",
+                    fromRegionId = fromRegionId,
+                    toRegionId = toRegionId,
+                    transportMode = "mount",
+                    routeName = "契約騎獣・魔動バイク機動巡航",
+                    hours = mountHours,
+                    costPerPerson = 0,
+                    charterCostGroup = 0,
+                    dangerRate = (baseDanger - 3).coerceAtLeast(5),
+                    encounterTags = direct.first().encounterTags,
+                    reqNote = reqHint,
+                    description = "パーティの騎獣や魔動バイクを駆って街道を高速踏破します（運賃0G）。"
+                )
+            )
+        }
+
+        // 小型飛空船チャーター（DX p.259: 1日20,000G〜 クルー1チーム込）を長距離直行オプションとして算出
+        val regionsById = db.loadWorldRegions().associateBy { it.id }
+        val fromReg = regionsById[fromRegionId]
+        val toReg = regionsById[toRegionId]
+        if (fromReg != null && toReg != null &&
+            toReg.id != "kolgana_the_abyss" && fromReg.id != "kolgana_the_abyss" &&
+            direct.none { it.transportMode == "airship_charter" }
+        ) {
+            val dist = hypot((toReg.mapX - fromReg.mapX).toDouble(), (toReg.mapY - fromReg.mapY).toDouble())
+            val flightHours = (dist / 22.0).roundToInt().coerceIn(4, 48)
+            val charterDays = ((flightHours + 23) / 24).coerceAtLeast(1)
+            direct.add(
+                WorldRoute(
+                    id = "auto_aircharter_${fromRegionId}_$toRegionId",
+                    fromRegionId = fromRegionId,
+                    toRegionId = toRegionId,
+                    transportMode = "airship_charter",
+                    routeName = "小型飛空船チャーター直行便（${charterDays}日貸切）",
+                    hours = flightHours,
+                    costPerPerson = 0,
+                    charterCostGroup = 20000 * charterDays,
+                    dangerRate = 5,
+                    encounterTags = listOf("幻獣"),
+                    reqNote = "クルー1チーム込・パーティ全体貸切（DX p.259: 20,000G/日）",
+                    description = "小型飛空船を丸ごとチャーターして地形や国境戦乱を飛び越え目的地へ直行します。"
+                )
+            )
+        }
+
+        return direct.sortedWith(
+            compareBy<WorldRoute>(
+                { it.transportMode == "airship_charter" },
+                { it.hours },
+                { it.costPerPerson + it.charterCostGroup }
+            )
+        )
+    }
+
+    fun calcRoutePartyCost(route: WorldRoute, partySize: Int): Int {
+        val n = partySize.coerceAtLeast(1)
+        return (route.costPerPerson * n) + route.charterCostGroup
+    }
+
+    /**
+     * 直接隣接していない都市へもワンタップで移動できるよう、Dijkstra法で「最速経路」と「最安陸海経路」を自動探索
+     */
+    fun planMultiHopItineraries(
+        db: Sw25Database,
+        fromRegionId: String,
+        toRegionId: String,
+        partySize: Int
+    ): List<PlannedItinerary> {
+        if (fromRegionId == toRegionId) return emptyList()
+        val regionsById = db.loadWorldRegions().associateBy { it.id }
+        if (fromRegionId !in regionsById || toRegionId !in regionsById) return emptyList()
+
+        val allRoutes = db.loadWorldRoutes()
+        val adj = mutableMapOf<String, MutableList<Pair<String, WorldRoute>>>()
+        for (rt in allRoutes) {
+            if (rt.transportMode == "airship_charter") continue
+            adj.getOrPut(rt.fromRegionId) { mutableListOf() }.add(rt.toRegionId to rt)
+            if (rt.bidirectional) {
+                adj.getOrPut(rt.toRegionId) { mutableListOf() }.add(rt.fromRegionId to rt)
+            }
+        }
+
+        fun runDijkstra(title: String, weightFn: (WorldRoute) -> Long): PlannedItinerary? {
+            val dist = HashMap<String, Long>()
+            val prevNode = HashMap<String, String>()
+            val prevRoute = HashMap<String, WorldRoute>()
+            val pq = PriorityQueue<Pair<String, Long>>(compareBy { it.second })
+
+            dist[fromRegionId] = 0L
+            pq.add(fromRegionId to 0L)
+
+            while (pq.isNotEmpty()) {
+                val (u, d) = pq.poll() ?: break
+                if (d > (dist[u] ?: Long.MAX_VALUE)) continue
+                if (u == toRegionId) break
+                for ((v, rt) in adj[u].orEmpty()) {
+                    val nd = d + weightFn(rt).coerceAtLeast(1L)
+                    if (nd < (dist[v] ?: Long.MAX_VALUE)) {
+                        dist[v] = nd
+                        prevNode[v] = u
+                        prevRoute[v] = rt
+                        pq.add(v to nd)
+                    }
+                }
+            }
+
+            if (toRegionId !in prevNode) return null
+            val legs = mutableListOf<PlannedRouteLeg>()
+            var cur = toRegionId
+            while (cur != fromRegionId) {
+                val p = prevNode[cur] ?: return null
+                val rt = prevRoute[cur] ?: return null
+                legs.add(
+                    PlannedRouteLeg(
+                        fromRegionId = p,
+                        fromRegionName = regionsById[p]?.name ?: p,
+                        toRegionId = cur,
+                        toRegionName = regionsById[cur]?.name ?: cur,
+                        route = rt
+                    )
+                )
+                cur = p
+            }
+            legs.reverse()
+            val totalH = legs.sumOf { it.route.hours }
+            val totalG = legs.sumOf { calcRoutePartyCost(it.route, partySize) }
+            val maxDanger = legs.maxOfOrNull { it.route.dangerRate } ?: 10
+            return PlannedItinerary(
+                title = title,
+                legs = legs,
+                totalHours = totalH,
+                totalCostForParty = totalG,
+                perPersonApprox = (totalG + partySize.coerceAtLeast(1) - 1) / partySize.coerceAtLeast(1),
+                maxDangerRate = maxDanger
+            )
+        }
+
+        val fastest = runDijkstra("⚡ 最短時間ルート") { rt ->
+            rt.hours.toLong() * 100L + (calcRoutePartyCost(rt, partySize) / 50).toLong()
+        }
+        val cheapest = runDijkstra("💰 節約移動ルート") { rt ->
+            calcRoutePartyCost(rt, partySize).toLong() * 10L + rt.hours.toLong()
+        }
+        val safest = runDijkstra("🛡 安全重視ルート") { rt ->
+            rt.dangerRate.toLong() * 100L + rt.hours.toLong()
+        }
+
+        val unique = LinkedHashMap<String, PlannedItinerary>()
+        listOfNotNull(fastest, cheapest, safest).forEach { plan ->
+            val key = plan.legs.joinToString(">") { "${it.fromRegionId}:${it.route.id}:${it.toRegionId}" }
+            if (key !in unique) unique[key] = plan
+        }
+        return unique.values.toList()
+    }
+
+    /**
+     * パーティ全員（割り勘）または代表PCから費用を精算して履歴ログに記録する共通決済ヘルパー
+     */
+    fun settlePartyExpense(
+        context: Context,
+        totalGoldCost: Int,
+        reason: String,
+        sourceTag: String = "自動/旅費・施設",
+        splitAcrossParty: Boolean = true,
+        payerCharId: String = ""
+    ): Pair<Boolean, String> {
+        val all = CharacterRepository.loadAll(context)
+        val party = all.filter { it.inParty }.ifEmpty { all.take(1) }
+        if (party.isEmpty()) return false to "パーティにキャラクターがいません"
+        if (totalGoldCost <= 0) return true to "費用 0 G"
+
+        if (!splitAcrossParty || party.size == 1) {
+            val payer = party.firstOrNull { it.id == payerCharId } ?: party.first()
+            if (payer.money < totalGoldCost) {
+                return false to "「${payer.characterName}」の所持金が不足しています（必要:${totalGoldCost}G / 所持:${payer.money}G）"
+            }
+            val updated = payer.withAppendedAssetLog(
+                timestamp = CharacterRepository.nowTimestamp(),
+                source = sourceTag,
+                moneyDelta = -totalGoldCost,
+                reason = reason,
+                newMoney = payer.money - totalGoldCost
+            )
+            CharacterRepository.upsert(context, updated)
+            PresetRepository.onCharacterSaved(context, updated)
+            return true to "${payer.characterName} が ${totalGoldCost} G を支払いました"
+        }
+
+        val totalPartyGold = party.sumOf { it.money }
+        if (totalPartyGold < totalGoldCost) {
+            return false to "パーティ合計所持金が不足しています（必要:${totalGoldCost}G / 合計:${totalPartyGold}G）"
+        }
+
+        val baseShare = totalGoldCost / party.size
+        var remainder = totalGoldCost - (baseShare * party.size)
+        // 各メンバーの負担額を決定（所持金が少ないメンバーの不足分は余裕のあるメンバーが自動肩代わり）
+        val deductions = IntArray(party.size) { idx ->
+            val want = baseShare + (if (idx < remainder) 1 else 0)
+            minOf(want, party[idx].money)
+        }
+        var short = totalGoldCost - deductions.sum()
+        if (short > 0) {
+            for (idx in party.indices) {
+                val room = party[idx].money - deductions[idx]
+                if (room > 0) {
+                    val add = minOf(room, short)
+                    deductions[idx] += add
+                    short -= add
+                    if (short == 0) break
+                }
+            }
+        }
+        remainder = 0
+        val ts = CharacterRepository.nowTimestamp()
+        for (idx in party.indices) {
+            val cost = deductions[idx]
+            if (cost > 0) {
+                val pc = party[idx]
+                val updated = pc.withAppendedAssetLog(
+                    timestamp = ts,
+                    source = sourceTag,
+                    moneyDelta = -cost,
+                    reason = "$reason（パーティ分担）",
+                    newMoney = pc.money - cost
+                )
+                CharacterRepository.upsert(context, updated)
+                PresetRepository.onCharacterSaved(context, updated)
+            }
+        }
+        return true to "パーティ${party.size}名で合計 ${totalGoldCost} G（1人約${(totalGoldCost + party.size - 1) / party.size}G）を精算しました"
+    }
+
+    // =========================================================================
+    // “奈落の魔域”（シャロウアビス）生成・血盤判別・核破壊・アビスシャード付与
+    // =========================================================================
+    fun loadActiveShallowAbysses(context: Context): MutableMap<String, ShallowAbyssInstance> {
+        val raw = Sw25Database.getInstance(context).getKv(KV_SHALLOW_ABYSSES, "{}")
+        val out = LinkedHashMap<String, ShallowAbyssInstance>()
+        try {
+            val obj = JSONObject(raw)
+            for (k in obj.keys()) {
+                obj.optJSONObject(k)?.let { out[k] = ShallowAbyssInstance.fromJson(it) }
+            }
+        } catch (_: Exception) {
+        }
+        return out
+    }
+
+    fun saveActiveShallowAbysses(context: Context, map: Map<String, ShallowAbyssInstance>) {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v.toJson()) }
+        Sw25Database.getInstance(context).setKv(KV_SHALLOW_ABYSSES, obj.toString())
+    }
+
+    fun getOrSpawnShallowAbyssForRegion(context: Context, region: WorldRegion): ShallowAbyssInstance {
+        val all = loadActiveShallowAbysses(context)
+        val existing = all[region.id]
+        if (existing != null && existing.stage < 3) return existing
+        return spawnNewShallowAbyss(context, region)
+    }
+
+    fun spawnNewShallowAbyss(context: Context, region: WorldRegion): ShallowAbyssInstance {
+        val db = Sw25Database.getInstance(context)
+        val party = CharacterRepository.loadPartyMembers(context)
+        val partyAvgLv = if (party.isNotEmpty()) {
+            party.map { it.adventurerLevel() }.average().roundToInt().coerceIn(2, 15)
+        } else {
+            region.abyssThreatMin.coerceAtLeast(3)
+        }
+        val threat = (partyAvgLv + Random.nextInt(-1, 3)).coerceIn(
+            region.abyssThreatMin.coerceAtLeast(2),
+            region.abyssThreatMax.coerceAtLeast(region.abyssThreatMin + 1)
+        )
+
+        val preferredCat = when (region.id) {
+            "randorl_skull_castle" -> "アンデッド"
+            "bullight_carcass" -> "魔動機"
+            else -> "魔神"
+        }
+        val candidates = db.searchMonsters(
+            category = preferredCat,
+            minLv = (threat - 1).coerceAtLeast(1),
+            maxLv = (threat + 2).coerceAtMost(20)
+        ).ifEmpty {
+            db.searchMonsters(category = "魔神", minLv = 1, maxLv = 20)
+        }
+        val picked = candidates.minByOrNull { kotlin.math.abs(it.level - threat) }
+        val gId = picked?.id ?: "mon_魔神_lv4_アザービースト"
+        val gName = picked?.name ?: "アザービースト"
+        val cnt = if (picked != null && picked.level < threat && picked.parts.size <= 1) 2 else 1
+
+        val titlePrefix = when {
+            region.id == "kolgana_the_abyss" -> "“奈落”深奥魔神群"
+            region.id == "zamsaska_rusea" -> "旧王都ルセア前線魔域"
+            region.id == "bullight_chikatro" -> "“箱庭迷宮”チカトロ外縁歪曲区"
+            region.id == "randorl_skull_castle" -> "髑髏城・不死魔域"
+            region.id == "bullight_mirage" -> "極光（オーロラ）直下の“奈落の魔域”"
+            else -> "${region.name}近郊の“奈落の魔域”"
+        }
+
+        val instance = ShallowAbyssInstance(
+            id = "abyss_${region.id}_${System.currentTimeMillis()}",
+            regionId = region.id,
+            regionName = region.name,
+            title = titlePrefix,
+            threatLevel = threat,
+            isAppraised = false,
+            warpEnvironment = ABYSS_WARP_TABLE.random(),
+            guardianMonsterId = gId,
+            guardianMonsterName = gName,
+            guardianCount = cnt,
+            swordShardCount = (threat / 2).coerceIn(1, 10),
+            stage = 0
+        )
+        val map = loadActiveShallowAbysses(context)
+        map[region.id] = instance
+        saveActiveShallowAbysses(context, map)
+        return instance
+    }
+
+    /**
+     * 血盤3種（悪魔の血盤<=8 / 悪魔の血晶盤<=13 / 大悪魔の血晶盤<=25）を1個消費して魔域の脅威度を判別（DX p.261/271）
+     */
+    fun appraiseAbyssWithBloodDisc(
+        context: Context,
+        abyss: ShallowAbyssInstance,
+        discItemId: String
+    ): Pair<Boolean, String> {
+        val (discName, maxThreat) = when (discItemId) {
+            "gear_dx_blood_disc" -> "悪魔の血盤" to 8
+            "gear_adventuring_gear_demons_blood_scryer" -> "悪魔の血晶盤" to 13
+            "gear_dx_archdemon_blood_crystal_disc" -> "大悪魔の血晶盤" to 25
+            else -> return false to "不明な血盤アイテムです"
+        }
+
+        val all = CharacterRepository.loadAll(context)
+        val holder = all.firstOrNull { pc ->
+            pc.ownedInventory.any { it.quantity > 0 && (it.itemId == discItemId || it.name == discName) }
+        } ?: return false to "パーティ内に「$discName」を所持しているキャラクターがいません（地域ショップで購入できます）。"
+
+        // 血盤は使用すると砕け散って消費される
+        val newInv = holder.ownedInventory.mapNotNull { entry ->
+            if (entry.itemId == discItemId || entry.name == discName) {
+                val rem = entry.quantity - 1
+                if (rem <= 0) null else entry.copy(quantity = rem)
+            } else {
+                entry
+            }
+        }
+        CharacterRepository.upsert(context, holder.copy(ownedInventory = newInv))
+
+        return if (abyss.threatLevel <= maxThreat) {
+            val map = loadActiveShallowAbysses(context)
+            val updated = abyss.copy(isAppraised = true, appraisedBy = discName)
+            map[abyss.regionId] = updated
+            saveActiveShallowAbysses(context, map)
+            true to "「${holder.characterName}」の〈$discName〉が赤く輝き砕け散った！\n→ この“奈落の魔域”の正確な脅威度は【脅威度 ${abyss.threatLevel}】（守護魔神目安: Lv.${abyss.threatLevel} ${abyss.guardianMonsterName}）と判明しました！"
+        } else {
+            false to "「${holder.characterName}」の〈$discName〉は激しく亀裂が入り砕け散った……！\n→ 脅威度が【${maxThreat + 1}以上】であるため〈$discName〉（上限$maxThreat）では測定不能でした！上位の血晶盤が必要です。"
+        }
+    }
+
+    /**
+     * 〈奈落の核〉を破壊し、〈アビスシャード〉と〈奈落のかけら〉（＋剣のかけら）を獲得して魔域を消滅させる
+     */
+    fun destroyAbyssCoreAndClaimShards(
+        context: Context,
+        abyss: ShallowAbyssInstance,
+        recipientCharId: String = ""
+    ): String {
+        val all = CharacterRepository.loadAll(context)
+        val party = all.filter { it.inParty }.ifEmpty { all.take(1) }
+        if (party.isEmpty()) return "パーティメンバーがいません。"
+        val receiver = party.firstOrNull { it.id == recipientCharId } ?: party.first()
+
+        val abyssShardQty = abyss.estimatedAbyssShards(party.size)
+        val swordShardQty = abyss.swordShardCount
+
+        var updatedInv = receiver.ownedInventory.toMutableList()
+        updatedInv = addInventoryItem(updatedInv, "gear_dx_abyss_shard", "アビスシャード", "skill_item", "魔晶石・強化品", 400, abyssShardQty)
+        updatedInv = addInventoryItem(updatedInv, "gear_dx_abyss_fragment", "奈落のかけら", "gear", "冒険道具", 0, 1)
+        if (swordShardQty > 0) {
+            updatedInv = addInventoryItem(updatedInv, "gear_dx_sword_shard", "剣のかけら", "gear", "冒険道具", 400, swordShardQty)
+        }
+
+        CharacterRepository.upsert(context, receiver.copy(ownedInventory = updatedInv))
+
+        val map = loadActiveShallowAbysses(context)
+        map[abyss.regionId] = abyss.copy(stage = 3, isAppraised = true)
+        saveActiveShallowAbysses(context, map)
+
+        appendTravelLog(context, "【魔域消滅】${abyss.title}（脅威度${abyss.threatLevel}）の〈奈落の核〉を破壊！アビスシャード×$abyssShardQty 獲得。")
+
+        val swLine = if (swordShardQty > 0) "・〈剣のかけら〉×$swordShardQty\n" else ""
+        return "💥 〈奈落の核〉を打ち砕き、歪んでいた魔域の空が晴れ渡りました！\n\n" +
+            "【${receiver.characterName} の所持品へ追加】\n" +
+            "・〈アビスシャード〉×$abyssShardQty（アビス強化素材）\n" +
+            "・〈奈落のかけら〉×1（冒険者ギルドで討伐報奨金＆名誉点に精算可）\n" +
+            swLine
+    }
+
+    fun addInventoryItem(
+        list: MutableList<OwnedItemEntry>,
+        itemId: String,
+        name: String,
+        kind: String,
+        subCat: String,
+        unitPrice: Int,
+        addQty: Int
+    ): MutableList<OwnedItemEntry> {
+        if (addQty <= 0) return list
+        val idx = list.indexOfFirst { it.itemId == itemId || it.name == name }
+        if (idx >= 0) {
+            val cur = list[idx]
+            list[idx] = cur.copy(quantity = cur.quantity + addQty)
+        } else {
+            list.add(
+                OwnedItemEntry(
+                    itemId = itemId,
+                    name = name,
+                    kind = kind,
+                    subCategory = subCat,
+                    unitPrice = unitPrice,
+                    quantity = addQty
+                )
+            )
+        }
+        return list
+    }
+
+    fun countPartyItem(party: List<CharacterSheet>, itemId: String, itemName: String): Int =
+        party.sumOf { pc ->
+            pc.ownedInventory
+                .filter { it.itemId == itemId || it.name == itemName || it.name == "〈$itemName〉" }
+                .sumOf { it.quantity }
+        }
+
+    fun consumePartyItem(context: Context, itemId: String, itemName: String, neededQty: Int): Boolean {
+        if (neededQty <= 0) return true
+        val all = CharacterRepository.loadAll(context)
+        val party = all.filter { it.inParty }.ifEmpty { all }
+        if (countPartyItem(party, itemId, itemName) < neededQty) return false
+
+        var remaining = neededQty
+        for (pc in party) {
+            if (remaining <= 0) break
+            var changed = false
+            val newInv = pc.ownedInventory.mapNotNull { entry ->
+                if (remaining > 0 && (entry.itemId == itemId || entry.name == itemName || entry.name == "〈$itemName〉")) {
+                    val take = minOf(entry.quantity, remaining)
+                    remaining -= take
+                    changed = true
+                    val left = entry.quantity - take
+                    if (left <= 0) null else entry.copy(quantity = left)
+                } else {
+                    entry
+                }
+            }
+            if (changed) {
+                CharacterRepository.upsert(context, pc.copy(ownedInventory = newInv))
+            }
+        }
+        return true
+    }
+
+    // =========================================================================
+    // 冒険者ギルド地域依頼ボード ＆ 戦闘勝利フラグ連携
+    // =========================================================================
+    fun recordPendingCombatVictory(context: Context, payload: WorldCombatPayload) {
+        Sw25Database.getInstance(context).setKv(KV_PENDING_VICTORY, payload.toJsonString())
+        when (payload.sourceKind) {
+            "abyss_guardian", "northern_abyss" -> {
+                val map = loadActiveShallowAbysses(context)
+                val ab = map[payload.regionId]
+                if (ab != null && ab.stage < 2) {
+                    map[payload.regionId] = ab.copy(stage = 2, isAppraised = true)
+                    saveActiveShallowAbysses(context, map)
+                }
+            }
+            "guild_quest" -> {
+                val quests = loadGuildQuestsForRegion(context, payload.regionId).toMutableList()
+                val qIdx = quests.indexOfFirst { it.id == payload.referenceId }
+                if (qIdx >= 0) {
+                    quests[qIdx] = quests[qIdx].copy(status = "battle_won")
+                    saveGuildQuestsForRegion(context, payload.regionId, quests)
+                }
+            }
+        }
+    }
+
+    fun consumePendingCombatVictory(context: Context): WorldCombatPayload? {
+        val db = Sw25Database.getInstance(context)
+        val raw = db.getKv(KV_PENDING_VICTORY, "")
+        if (raw.isBlank()) return null
+        db.setKv(KV_PENDING_VICTORY, "")
+        return WorldCombatPayload.fromJsonString(raw)
+    }
+
+    fun loadGuildQuestsForRegion(context: Context, regionId: String): List<RegionalGuildQuest> {
+        val db = Sw25Database.getInstance(context)
+        val raw = db.getKv(KV_GUILD_QUESTS, "{}")
+        try {
+            val root = JSONObject(raw)
+            val arr = root.optJSONArray(regionId)
+            if (arr != null && arr.length() > 0) {
+                return (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let { o -> RegionalGuildQuest.fromJson(o) } }
+            }
+        } catch (_: Exception) {
+        }
+        val region = db.loadWorldRegions().firstOrNull { it.id == regionId } ?: return emptyList()
+        val generated = generateLoreQuestsForRegion(context, region)
+        saveGuildQuestsForRegion(context, regionId, generated)
+        return generated
+    }
+
+    fun saveGuildQuestsForRegion(context: Context, regionId: String, quests: List<RegionalGuildQuest>) {
+        val db = Sw25Database.getInstance(context)
+        val root = try { JSONObject(db.getKv(KV_GUILD_QUESTS, "{}")) } catch (_: Exception) { JSONObject() }
+        root.put(regionId, JSONArray().apply { quests.forEach { put(it.toJson()) } })
+        db.setKv(KV_GUILD_QUESTS, root.toString())
+    }
+
+    fun refreshGuildQuestsForRegion(context: Context, region: WorldRegion): List<RegionalGuildQuest> {
+        val generated = generateLoreQuestsForRegion(context, region)
+        saveGuildQuestsForRegion(context, region.id, generated)
+        return generated
+    }
+
+    private fun generateLoreQuestsForRegion(context: Context, region: WorldRegion): List<RegionalGuildQuest> {
+        val db = Sw25Database.getInstance(context)
+        val party = CharacterRepository.loadPartyMembers(context)
+        val baseLv = if (party.isNotEmpty()) {
+            party.map { it.adventurerLevel() }.average().roundToInt().coerceIn(2, 14)
+        } else {
+            region.abyssThreatMin.coerceIn(2, 8)
+        }
+
+        fun pickMonster(cat: String, targetLv: Int): MasterMonster {
+            val pool = db.searchMonsters(category = cat, minLv = (targetLv - 1).coerceAtLeast(1), maxLv = (targetLv + 2).coerceAtMost(20))
+                .ifEmpty { db.searchMonsters(minLv = 1, maxLv = 15) }
+            return pool.minByOrNull { kotlin.math.abs(it.level - targetLv) } ?: pool.first()
+        }
+
+        val (cat1, title1, client1, desc1) = when (region.macroRegionId) {
+            "dorden" -> Quad(
+                "蛮族",
+                "ドーデン横断鉄道・列車強盗団の先遣隊撃退",
+                "鉄道公社＆鋼の国家同盟警備局",
+                "“悪路魔神”デミアン配下の蛮族強盗団が線路沿いに砦を築いている。貨物列車通過前に討伐せよ。"
+            )
+            "randorl" -> Quad(
+                "アンデッド",
+                "フラドー街道・髑髏城徘徊アンデッド掃討",
+                "ハルシカ商協国・東西隊商組合",
+                "ブリエヴィドザ山脈から下りてきた不死者の群れが交易路を脅かしている。速やかに浄化・撃破されたし。"
+            )
+            "ursila" -> Quad(
+                if (region.id == "ursila_suhbar") "魔神" else "幻獣",
+                if (region.id == "ursila_suhbar") "ザムサスカ国境・斥候魔神の迎撃" else "樹海・平原境界の暴走魔獣鎮圧",
+                if (region.id == "ursila_suhbar") "スフバール聖鉄鎖公国軍司令部" else "ウルシラ諸国共同ギルド",
+                "マナの乱れにより凶暴化した個体が集落へ接近している。被害が出る前に討伐せよ。"
+            )
+            "kolgana_abyss", "zamsaska" -> Quad(
+                "魔神",
+                "“奈落の壁”越境魔神の緊急迎撃作戦",
+                "冒険者ギルド総本部・壁の守人団",
+                "奈落側から流出した魔神群が防衛線を突破しようとしている。直ちに迎撃せよ！"
+            )
+            else -> when (region.id) {
+                "bullight_carcass" -> Quad(
+                    "魔動機",
+                    "巨兵体内・自動製造区画の暴走魔動機破壊",
+                    "死骸区・大規模遺跡ギルド",
+                    "超大型魔動巨兵の胸部区画で自動製造ラインが再稼働し攻撃魔動機が出現した。破壊して部品を回収せよ。"
+                )
+                "bullight_rajaha" -> Quad(
+                    "蛮族",
+                    "カスロット砂漠・オアシス隊商護衛任務",
+                    "ラージャハ帝国“砂鷲団”外郭局",
+                    "“歪みの砂漠”を通過する砂上船隊商を狙う砂漠の襲撃者を撃退せよ。"
+                )
+                else -> Quad(
+                    "蛮族",
+                    "${region.name}街道・蛮族斥候部隊の討伐",
+                    "${region.name}冒険者ギルド支部",
+                    "近隣の街道・水路周辺に潜伏する蛮族の一団を討伐し、旅人の安全を確保せよ。"
+                )
+            }
+        }
+
+        val m1 = pickMonster(cat1, baseLv)
+        val cnt1 = if (m1.parts.size <= 1 && m1.level <= baseLv) 2 else 1
+
+        val m2 = pickMonster("魔神", (baseLv + 1).coerceAtMost(16))
+        val m3 = pickMonster(if (region.macroRegionId == "dorden" || region.id == "bullight_yushiz") "魔動機" else "動物", (baseLv - 1).coerceAtLeast(1))
+
+        return listOf(
+            RegionalGuildQuest(
+                id = "q_${region.id}_1_${UUID.randomUUID().toString().take(6)}",
+                regionId = region.id,
+                category = "街道・防衛任務",
+                title = title1,
+                client = client1,
+                targetLv = m1.level,
+                enemyMonsterId = m1.id,
+                enemyName = m1.name,
+                enemyCount = cnt1,
+                swordShards = (m1.level / 3).coerceAtLeast(1),
+                rewardGoldPerPc = m1.level * 250 + 200,
+                rewardExpPerPc = m1.level * 120 + 100,
+                rewardHonor = m1.level * 3 + 5,
+                description = desc1
+            ),
+            RegionalGuildQuest(
+                id = "q_${region.id}_2_${UUID.randomUUID().toString().take(6)}",
+                regionId = region.id,
+                category = "魔域・魔神警戒",
+                title = "【特務】${region.name}周辺の流出魔神「${m2.name}」討伐",
+                client = "冒険者ギルド対魔域警戒班",
+                targetLv = m2.level,
+                enemyMonsterId = m2.id,
+                enemyName = m2.name,
+                enemyCount = 1,
+                swordShards = (m2.level / 2).coerceAtLeast(2),
+                rewardGoldPerPc = m2.level * 350 + 300,
+                rewardExpPerPc = m2.level * 160 + 150,
+                rewardHonor = m2.level * 5 + 10,
+                description = "小さな魔域の裂け目から出現した魔神「${m2.name}」を早期に撃破する高報酬依頼。"
+            ),
+            RegionalGuildQuest(
+                id = "q_${region.id}_3_${UUID.randomUUID().toString().take(6)}",
+                regionId = region.id,
+                category = "遺跡・素材調査",
+                title = "近隣遺跡の縄張り魔物「${m3.name}」排除と調査",
+                client = "地元商会・学術調査団",
+                targetLv = m3.level,
+                enemyMonsterId = m3.id,
+                enemyName = m3.name,
+                enemyCount = 2,
+                swordShards = 0,
+                rewardGoldPerPc = m3.level * 180 + 150,
+                rewardExpPerPc = m3.level * 100 + 80,
+                rewardHonor = m3.level * 2 + 4,
+                description = "古代遺跡の入口に棲みついた「${m3.name}」を排除し、調査隊の安全を確保する堅実な依頼。"
+            )
+        )
+    }
+
+    private data class Quad(val a: String, val b: String, val c: String, val d: String)
+
+    // =========================================================================
+    // 武具加工工房（DX p.154-165）＆ アビス強化工房（スフバール秘法対応）
+    // =========================================================================
+    fun resolveWeaponRank(db: Sw25Database, weaponName: String): String {
+        val base = weaponName
+            .replace("【銀】", "")
+            .replace("【妖精】", "")
+            .replace("【イグニダイト】", "")
+            .replace("+1", "")
+            .substringBefore("［")
+            .trim()
+        val found = db.searchWeapons(base, limit = 50).firstOrNull { base.contains(it.name) || it.name.contains(base) }
+        return found?.rank?.uppercase()?.takeIf { it in setOf("B", "A", "S", "SS") } ?: "B"
+    }
+
+    fun resolveArmorRank(db: Sw25Database, armorName: String): String {
+        val base = armorName
+            .replace("【防弾】", "")
+            .replace("【マナタイト】", "")
+            .replace("+1", "")
+            .substringBefore("［")
+            .trim()
+        val found = db.searchArmors(base, limit = 50).firstOrNull { base.contains(it.name) || it.name.contains(base) }
+        return found?.rank?.uppercase()?.takeIf { it in setOf("B", "A", "S", "SS") } ?: "B"
+    }
+
+    fun countExistingAbyssEnhancements(note: String): Int =
+        Regex("""\[アビス強化:""").findAll(note).count()
+
+    fun abyssEnhanceCostGold(rank: String): Int = when (rank.uppercase()) {
+        "A" -> 4000
+        "S" -> 8000
+        "SS" -> 12000
+        else -> 2000
+    }
+
+    fun rollAbyssCurseCandidates(
+        sheet: CharacterSheet,
+        isSuhbarSpecialForge: Boolean
+    ): List<ArcaneRelicRaceCatalog.AbyssCurseEntry> {
+        val isAbyssborne = sheet.race.contains("アビスボーン")
+        val count = when {
+            isAbyssborne -> 3
+            isSuhbarSpecialForge -> 2
+            else -> 1
+        }
+        return ArcaneRelicRaceCatalog.ABYSS_CURSES.shuffled(Random(System.nanoTime())).take(count)
+    }
+
+    fun applyAbyssEnhancementToWeapon(
+        weapon: WeaponEntry,
+        enhanceType: String, // "hit" | "db" | "crit" | "magic"
+        chosenCurse: ArcaneRelicRaceCatalog.AbyssCurseEntry
+    ): WeaponEntry {
+        var newHit = weapon.hitMod
+        var newDb = weapon.extraDb
+        var newCrit = weapon.critical
+        var newReq = weapon.reqStr
+        var tagLabel = ""
+        var extraAt = ""
+
+        when (enhanceType) {
+            "hit" -> {
+                newHit += 1
+                tagLabel = "[アビス強化:命中+1]"
+            }
+            "db" -> {
+                newDb += 1
+                tagLabel = "[アビス強化:追加D+1]"
+            }
+            "crit" -> {
+                newCrit = (newCrit - 1).coerceAtLeast(8)
+                tagLabel = "[アビス強化:C値-1]"
+            }
+            "magic" -> {
+                tagLabel = "[アビス強化:魔力+1]"
+                extraAt = " @魔力+1"
+            }
+        }
+        if (chosenCurse.code == "2-1") {
+            newReq += 2
+        }
+        val cleanedPrevNote = weapon.note.trim()
+        val newNote = listOf(cleanedPrevNote, "$tagLabel$extraAt", chosenCurse.formattedTraitTag())
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+        return weapon.copy(
+            hitMod = newHit,
+            extraDb = newDb,
+            critical = newCrit,
+            reqStr = newReq,
+            note = newNote
+        )
+    }
+
+    fun applyAbyssEnhancementToArmor(
+        armor: ArmorEntry,
+        enhanceType: String, // "def" | "eva"
+        chosenCurse: ArcaneRelicRaceCatalog.AbyssCurseEntry
+    ): ArmorEntry {
+        var newDef = armor.defPoint
+        var newEva = armor.evaMod
+        var newReq = armor.reqStr
+        val tagLabel = if (enhanceType == "eva") {
+            newEva += 1
+            "[アビス強化:回避+1]"
+        } else {
+            newDef += 1
+            "[アビス強化:防護+1]"
+        }
+        if (chosenCurse.code == "2-1") {
+            newReq += 2
+        }
+        val newNote = listOf(armor.note.trim(), tagLabel, chosenCurse.formattedTraitTag())
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+        return armor.copy(
+            defPoint = newDef,
+            evaMod = newEva,
+            reqStr = newReq,
+            note = newNote
+        )
+    }
+
+    // =========================================================================
+    // NPCコネクション取得（名誉点消費＆段階アップグレード時は差額のみ消費！）
+    // =========================================================================
+    fun hasDarkDwarfConnection(party: List<CharacterSheet>): Boolean =
+        party.any { pc ->
+            pc.race.contains("ダークドワーフ") ||
+                pc.honorItems.any { it.name.contains("ダークドワーフ") } ||
+                pc.honorItemsText.contains("ダークドワーフ")
+        }
+
+    fun acquireNpcConnection(
+        context: Context,
+        sheet: CharacterSheet,
+        npc: WorldNpc,
+        tierLabel: String, // "顔見知り" | "友人" | "貴重な友人"
+        requiredHonor: Int
+    ): Pair<Boolean, String> {
+        val prefix = "コネクション：${npc.name}"
+        val existingIdx = sheet.honorItems.indexOfFirst { it.name.startsWith(prefix) }
+        val alreadyPaid = if (existingIdx >= 0) sheet.honorItems[existingIdx].points else 0
+        if (alreadyPaid >= requiredHonor) {
+            return false to "「${sheet.characterName}」は既に ${npc.name} と同等以上のコネクションを持っています。"
+        }
+        val deltaCost = requiredHonor - alreadyPaid
+        if (sheet.remainingHonorPoints() < deltaCost) {
+            return false to "残名誉点が不足しています（必要差額:${deltaCost}点 / 残名誉点:${sheet.remainingHonorPoints()}点）。冒険者ギルドで〈剣のかけら〉を奉納するか依頼を達成してください。"
+        }
+
+        val entry = HonorItemEntry(name = "$prefix（$tierLabel）", points = requiredHonor)
+        val newHonors = sheet.honorItems.toMutableList()
+        if (existingIdx >= 0) {
+            newHonors[existingIdx] = entry
+        } else {
+            newHonors.add(entry)
+        }
+        val updated = sheet.copy(honorItems = newHonors)
+        CharacterRepository.upsert(context, updated)
+        return true to "🤝 「${sheet.characterName}」が ${npc.fullDisplayName} と【$tierLabel】（名誉点${requiredHonor}点）のコネクションを結びました！"
+    }
+}

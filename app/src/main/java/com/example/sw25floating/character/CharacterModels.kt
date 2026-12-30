@@ -551,10 +551,13 @@ object Sw25Calc {
         "レイピア" to 50,
         "ブロードソード" to 100,
         "グレートソード" to 200,
-        "フランベルジュ" to 350,
+        "フランベルジュ" to 300,
         "センチネル" to 500,
         "ハイペリオン" to 700,
-        "〈始まりの剣〉級" to 1000
+        "〈始まりの剣〉級" to 1000,
+        "〈始まりの剣〉★1" to 1500,
+        "〈始まりの剣〉★2" to 2000,
+        "〈始まりの剣〉★3" to 2500
     )
 
     val BARBAROS_RANKS = listOf(
@@ -575,8 +578,42 @@ object Sw25Calc {
         "ソレイユ語", "パイカ語", "ミアキス語", "ライカンスロープ語", "ケンタウロス語", "海獣語"
     )
 
-    fun rankCost(rankName: String): Int =
-        ADVENTURER_RANKS.firstOrNull { it.first == rankName }?.second ?: 0
+    fun rankCost(rankName: String): Int = when (rankName.trim()) {
+        "〈始まりの剣〉" -> 1000
+        "★1" -> 1500
+        "★2" -> 2000
+        "★3" -> 2500
+        else -> ADVENTURER_RANKS.firstOrNull { it.first == rankName.trim() }?.second ?: 0
+    }
+
+    fun rankFreeHonorFrame(rankName: String): Int = when (rankName.trim()) {
+        "レイピア" -> 5
+        "ブロードソード" -> 10
+        "グレートソード" -> 20
+        "フランベルジュ" -> 30
+        "センチネル" -> 50
+        "ハイペリオン" -> 70
+        "〈始まりの剣〉級", "〈始まりの剣〉" -> 100
+        "〈始まりの剣〉★1", "★1" -> 150
+        "〈始まりの剣〉★2", "★2" -> 200
+        "〈始まりの剣〉★3", "★3" -> 250
+        else -> 0
+    }
+
+    fun rankAdvanceLoanLimit(rankName: String): Int = when (rankName.trim()) {
+        "ダガー" -> 500
+        "レイピア" -> 1000
+        "ブロードソード" -> 2000
+        "グレートソード" -> 3500
+        "フランベルジュ" -> 5000
+        "センチネル" -> 7500
+        "ハイペリオン" -> 10000
+        "〈始まりの剣〉級", "〈始まりの剣〉" -> 15000
+        "〈始まりの剣〉★1", "★1" -> 20000
+        "〈始まりの剣〉★2", "★2" -> 25000
+        "〈始まりの剣〉★3", "★3" -> 30000
+        else -> 300
+    }
 
     fun barbarosRankCost(rankName: String): Int =
         BARBAROS_RANKS.firstOrNull { it.first == rankName }?.second ?: 0
@@ -873,7 +910,7 @@ data class CharacterSheet(
     val dishonorOffset: Int = 0,
     val ownedInventory: List<OwnedItemEntry> = emptyList(),
     val inventoryInitialized: Boolean = true,
-    val currentRegionId: String = "region_adventurer_city",
+    val currentRegionId: String = "bullight_harves",
     val hasPhysicalFang: Boolean = false,
     val hasPhysicalTail: Boolean = false,
     val initialExp: Int = 3000,
