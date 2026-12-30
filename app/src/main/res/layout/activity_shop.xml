@@ -232,11 +232,27 @@
                 android:id="@+id/cb_shop_affordable"
                 android:layout_width="wrap_content"
                 android:layout_height="32dp"
+                android:layout_marginEnd="4dp"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
-                android:text="買える品のみ"
+                android:text="買える品"
                 android:textColor="@color/text_primary"
-                android:textSize="11sp" />
+                android:textSize="10.5sp" />
+
+            <Button
+                android:id="@+id/btn_shop_recommend_info"
+                android:layout_width="wrap_content"
+                android:layout_height="32dp"
+                android:backgroundTint="@color/surface_input"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="8dp"
+                android:text="★おすすめ診断"
+                android:textColor="@color/accent_amber"
+                android:textSize="10.5sp"
+                android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
 

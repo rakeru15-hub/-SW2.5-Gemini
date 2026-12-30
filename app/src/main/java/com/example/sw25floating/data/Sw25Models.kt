@@ -191,7 +191,108 @@ object Sw25EquipSort {
 
     val BODY_ARMOR_CATEGORIES = listOf("非金属鎧", "金属鎧")
 
+    val ACCESSORY_SUB_CATEGORIES = listOf("頭", "顔", "耳", "首", "背中", "手", "腰", "足", "他", "任意")
+    val POTION_SUB_CATEGORIES = listOf("薬草・薬品", "ポーション類", "修理具")
+    val AMMO_SUB_CATEGORIES = listOf("ボウ用矢", "クロスボウ太矢", "矢／太矢共通", "ガン用弾丸")
+    val SKILL_ITEM_SUB_CATEGORIES = listOf("技能用アイテム", "魔動機術具", "魔晶石・強化品", "賦術カード・素材")
+    val GEAR_SUB_CATEGORIES = listOf(
+        "冒険者セット", "冒険道具", "照明・火起こし", "野営・生活道具",
+        "袋・収納具", "衣服・日用品", "騎獣・動物関連", "食料・一般雑貨"
+    )
+
+    val SHOP_KIND_ORDER = listOf(
+        "weapon", "armor", "shield", "accessory", "potion", "ammo", "skill_item", "gear"
+    )
+
+    val SHOP_KIND_LABELS = mapOf(
+        "weapon" to "武器",
+        "armor" to "鎧",
+        "shield" to "盾",
+        "accessory" to "装飾品",
+        "potion" to "薬草・ポーション",
+        "ammo" to "矢弾",
+        "skill_item" to "技能・魔晶石",
+        "gear" to "冒険道具・一般"
+    )
+
     val INNATE_FREE_WEAPON_NAMES = setOf("パンチ", "キック", "投げ", "尻尾", "牙", "ストーン")
+
+    fun shopKindOrder(kind: String): Int {
+        val idx = SHOP_KIND_ORDER.indexOf(kind)
+        return if (idx >= 0) idx else 99
+    }
+
+    fun shopKindLabel(kind: String): String = SHOP_KIND_LABELS[kind] ?: kind
+
+    fun shopSubCategoriesForKind(kind: String): List<String> = when (kind) {
+        "weapon" -> WEAPON_CATEGORIES
+        "armor" -> BODY_ARMOR_CATEGORIES
+        "shield" -> listOf("盾")
+        "accessory" -> ACCESSORY_SUB_CATEGORIES
+        "potion" -> POTION_SUB_CATEGORIES
+        "ammo" -> AMMO_SUB_CATEGORIES
+        "skill_item" -> SKILL_ITEM_SUB_CATEGORIES
+        "gear" -> GEAR_SUB_CATEGORIES
+        else -> emptyList()
+    }
+
+    fun shopSubCategoryOrder(kind: String, subCategoryJa: String): Int {
+        val list = shopSubCategoriesForKind(kind)
+        val idx = list.indexOf(subCategoryJa)
+        if (idx >= 0) return idx
+        // マルチ部位装飾品（例: 右手/左手）は「手」の位置へ整列
+        if (kind == "accessory") {
+            if (subCategoryJa.contains("手")) return ACCESSORY_SUB_CATEGORIES.indexOf("手")
+            for ((i, part) in ACCESSORY_SUB_CATEGORIES.withIndex()) {
+                if (subCategoryJa.startsWith(part)) return i
+            }
+        }
+        return 999
+    }
+
+    /**
+     * ショップ標準ソート比較器:
+     * - groupByCategoryAndSub == true のとき: 大分類（カテゴリ）順 -> 小分類順 -> 実売価格順 -> 五十音名前順
+     * - groupByCategoryAndSub == false のとき: 実売価格順（全カテゴリ横断） -> 五十音名前順
+     */
+    fun buildShopPriceComparator(
+        priceSelector: (MasterShopItem) -> Int,
+        groupByCategoryAndSub: Boolean = true,
+        priceDescending: Boolean = false
+    ): Comparator<MasterShopItem> = Comparator { a, b ->
+        if (groupByCategoryAndSub) {
+            val kc = shopKindOrder(a.kind).compareTo(shopKindOrder(b.kind))
+            if (kc != 0) return@Comparator kc
+
+            val sa = shopSubCategoryOrder(a.kind, a.subCategoryJa)
+            val sb = shopSubCategoryOrder(b.kind, b.subCategoryJa)
+            val sc = sa.compareTo(sb)
+            if (sc != 0) return@Comparator sc
+            if (sa == 999 && a.subCategoryJa != b.subCategoryJa) {
+                val subNameCmp = jpCollator.compare(a.subCategoryJa, b.subCategoryJa)
+                if (subNameCmp != 0) return@Comparator subNameCmp
+            }
+        }
+
+        val pa = priceSelector(a)
+        val pb = priceSelector(b)
+        val pc = if (priceDescending) pb.compareTo(pa) else pa.compareTo(pb)
+        if (pc != 0) return@Comparator pc
+
+        jpCollator.compare(a.name, b.name)
+    }
+
+    fun buildShopCategoryRankComparator(): Comparator<MasterShopItem> = Comparator { a, b ->
+        val kc = shopKindOrder(a.kind).compareTo(shopKindOrder(b.kind))
+        if (kc != 0) return@Comparator kc
+        val sc = shopSubCategoryOrder(a.kind, a.subCategoryJa).compareTo(shopSubCategoryOrder(b.kind, b.subCategoryJa))
+        if (sc != 0) return@Comparator sc
+        val rc = rankOrder(a.rank).compareTo(rankOrder(b.rank))
+        if (rc != 0) return@Comparator rc
+        val nc = jpCollator.compare(a.name, b.name)
+        if (nc != 0) return@Comparator nc
+        a.basePrice.compareTo(b.basePrice)
+    }
 
     fun rankOrder(rank: String): Int = when (rank.trim().uppercase()) {
         "B" -> 1

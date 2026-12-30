@@ -389,16 +389,42 @@ class Sw25Database private constructor(private val appContext: Context) {
         }
 
         // 3. アイテム（装飾品・矢弾・ポーション・薬品・技能道具・冒険道具・MOD追加アイテム）
+        val skillGearIds = setOf(
+            "gear_other_holy_symbol",
+            "gear_skill_item_holy_symbol_of_purification",
+            "gear_other_magic_catalyst",
+            "gear_other_alchemy_kit",
+            "gear_other_fairy_contract_jewel",
+            "gear_other_instrument",
+            "gear_other_quiver",
+            "gear_other_ammunition_pouch"
+        )
+
         fun classifyItemKindAndSubCat(
             id: String,
+            name: String,
             category: String,
             categoryJa: String,
             subCategory: String,
             slotPart: String
         ): Pair<String, String> {
             if (category == "Accessory" || categoryJa == "装飾品") {
-                val part = inferAccessorySlotPart(id, slotPart)
-                return "accessory" to part
+                val rawPart = inferAccessorySlotPart(id, slotPart)
+                val normalizedPart = when {
+                    rawPart == "右手/左手" || rawPart == "手" -> "手"
+                    rawPart in Sw25EquipSort.ACCESSORY_SUB_CATEGORIES -> rawPart
+                    rawPart.contains("頭") -> "頭"
+                    rawPart.contains("顔") -> "顔"
+                    rawPart.contains("耳") -> "耳"
+                    rawPart.contains("首") -> "首"
+                    rawPart.contains("背中") -> "背中"
+                    rawPart.contains("手") -> "手"
+                    rawPart.contains("腰") -> "腰"
+                    rawPart.contains("足") -> "足"
+                    rawPart.contains("他") -> "他"
+                    else -> "任意"
+                }
+                return "accessory" to normalizedPart
             }
             if (category == "Ammunition" || categoryJa == "矢弾") {
                 val subJa = when (subCategory) {
@@ -406,20 +432,44 @@ class Sw25Database private constructor(private val appContext: Context) {
                     "Crossbow" -> "クロスボウ太矢"
                     "Bow/Crossbow" -> "矢／太矢共通"
                     "Gun" -> "ガン用弾丸"
-                    else -> subCategory.ifBlank { "矢弾" }
+                    else -> subCategory.ifBlank { "矢／太矢共通" }
                 }
                 return "ammo" to subJa
             }
+            if (id in skillGearIds) {
+                return "skill_item" to "技能用アイテム"
+            }
+            if (name.startsWith("魔晶石")) {
+                return "skill_item" to "魔晶石・強化品"
+            }
+            if (name.contains("マテリアルカード")) {
+                return "skill_item" to "賦術カード・素材"
+            }
             return when (subCategory) {
-                "Potion", "Medicine", "RepairKit" -> "potion" to "薬草・ポーション・修理具"
-                "SkillItem", "Magitech", "Enhancement", "CraftingMaterial" -> "skill_item" to "技能アイテム・魔晶石"
+                "Medicine" -> "potion" to "薬草・薬品"
+                "Potion" -> "potion" to "ポーション類"
+                "RepairKit" -> "potion" to "修理具"
+                "SkillItem" -> "skill_item" to "技能用アイテム"
+                "Magitech" -> "skill_item" to "魔動機術具"
+                "Enhancement" -> "skill_item" to "魔晶石・強化品"
+                "CraftingMaterial" -> "skill_item" to "賦術カード・素材"
+                "AdventureSet" -> "gear" to "冒険者セット"
+                "AdventuringGear" -> "gear" to "冒険道具"
+                "Lighting" -> "gear" to "照明・火起こし"
+                "CampingGear" -> "gear" to "野営・生活道具"
+                "Bag" -> "gear" to "袋・収納具"
+                "Clothing" -> "gear" to "衣服・日用品"
+                "MountEquipment", "ServiceAnimal" -> "gear" to "騎獣・動物関連"
                 else -> {
                     when {
-                        category.equals("Potion", ignoreCase = true) || categoryJa.contains("ポーション") || categoryJa.contains("薬") ->
-                            "potion" to "薬草・ポーション・修理具"
+                        id == "gear_other_scabbard" -> "gear" to "袋・収納具"
+                        category.equals("Potion", ignoreCase = true) || categoryJa.contains("ポーション") ->
+                            "potion" to "ポーション類"
+                        categoryJa.contains("薬") ->
+                            "potion" to "薬草・薬品"
                         category.equals("SkillItem", ignoreCase = true) || categoryJa.contains("技能") ->
-                            "skill_item" to "技能アイテム・魔晶石"
-                        else -> "gear" to "冒険道具・一般装備"
+                            "skill_item" to "技能用アイテム"
+                        else -> "gear" to "食料・一般雑貨"
                     }
                 }
             }
@@ -450,7 +500,7 @@ class Sw25Database private constructor(private val appContext: Context) {
                 val desc = c.getString(9)
                 val packId = c.getString(10)
 
-                val (kind, subJa) = classifyItemKindAndSubCat(id, cat, catJa, subCat, slotPart)
+                val (kind, subJa) = classifyItemKindAndSubCat(id, name, cat, catJa, subCat, slotPart)
                 val dedupKey = "$kind::$name"
                 if (!seenGearNames.add(dedupKey)) continue
 
@@ -501,7 +551,7 @@ class Sw25Database private constructor(private val appContext: Context) {
                 val desc = c.getString(11)
                 val packId = c.getString(12)
 
-                val (kind, subJa) = classifyItemKindAndSubCat(id, cat, catJa, subCat, slotPart)
+                val (kind, subJa) = classifyItemKindAndSubCat(id, name, cat, catJa, subCat, slotPart)
                 val atNote = if (atMod.isNotBlank()) " $atMod" else ""
                 val summary = when (kind) {
                     "accessory" -> "装飾品［部位:$subJa］$atNote"
