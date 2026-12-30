@@ -17,7 +17,7 @@ class Sw25Database private constructor(private val appContext: Context) {
 
     companion object {
         private const val MASTER_DB_NAME = "sw25_master.db"
-        private const val MASTER_ASSET_VERSION = 11
+        private const val MASTER_ASSET_VERSION = 12
         private const val PREF_META = "sw25_db_meta"
         private const val PREF_KEY_VER = "master_asset_version"
 
@@ -593,7 +593,7 @@ class Sw25Database private constructor(private val appContext: Context) {
                     else -> if (usage.isNotBlank() && usage != "-") "$subJa（用法:$usage）" else subJa
                 }
                 // core_world_specialty（地域特産品）は標準店舗には並べず、該当地域の special_item_ids 指定店のみに陳列
-                val regionalOnly = packId == "core_world_specialty"
+                val regionalOnly = packId == "core_world_specialty" || packId.startsWith("supp_")
                 catalog[id] = MasterShopItem(
                     id = id,
                     name = name,

@@ -44,6 +44,11 @@
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
 
+        <activity
+            android:name=".scenario.GmScenarioActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <service
             android:name=".calc.FloatingCalcService"
             android:enabled="true"

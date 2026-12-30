@@ -46,6 +46,7 @@ import com.example.sw25floating.combat.CombatActivity
 import com.example.sw25floating.data.DataPackImporter
 import com.example.sw25floating.data.StatModifier
 import com.example.sw25floating.data.Sw25Database
+import com.example.sw25floating.scenario.GmScenarioActivity
 import com.example.sw25floating.shop.ShopActivity
 import com.example.sw25floating.world.RaxiaWorldRepository
 import com.example.sw25floating.world.WorldMapActivity
@@ -267,6 +268,9 @@ class MainActivity : AppCompatActivity() {
     private fun setupPartyAndSampleActions() {
         findViewById<Button>(R.id.btn_open_world_map).setOnClickListener {
             startActivity(Intent(this, WorldMapActivity::class.java))
+        }
+        findViewById<Button>(R.id.btn_open_gm_scenario).setOnClickListener {
+            startActivity(Intent(this, GmScenarioActivity::class.java))
         }
         findViewById<Button>(R.id.btn_open_combat).setOnClickListener {
             startActivity(Intent(this, CombatActivity::class.java))

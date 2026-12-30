@@ -22,6 +22,7 @@ import com.example.sw25floating.character.CharacterRepository
 import com.example.sw25floating.character.CharacterSheet
 import com.example.sw25floating.character.Sw25Calc
 import com.example.sw25floating.combat.CombatActivity
+import com.example.sw25floating.scenario.GmScenarioActivity
 import com.example.sw25floating.data.Sw25Database
 import com.example.sw25floating.data.WorldFacility
 import com.example.sw25floating.data.WorldRegion
@@ -329,6 +330,21 @@ object WorldFacilityDialogs {
                 showRankPromotionDialog(ctx, onStateChanged)
             }
         })
+
+        if (region.id == "bullight_granzale") {
+            root.addView(Button(ctx).apply {
+                text = "🎭 公式シナリオ＆迷宮探索（GM進行・会話＆〈欠片喰らい〉／夜の目を追え）"
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0284C7"))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 40)).apply { bottomMargin = dp(ctx, 8) }
+                setOnClickListener {
+                    dlg?.dismiss()
+                    ctx.startActivity(Intent(ctx, GmScenarioActivity::class.java))
+                }
+            })
+        }
 
         // 地域依頼ボード
         val headerRow = LinearLayout(ctx).apply {

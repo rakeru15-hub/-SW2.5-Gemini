@@ -1299,6 +1299,30 @@ object FellowGenerator {
                         FellowActionOption("森羅魔法【ソーンバッシュ】最大出力", "「大樹の棘よ、敵を穿て！」", "phys_ranged", 16, fixedVal = 19, resistType = "none", costNote = "MP6")
                     ))
                 )
+            ),
+            FellowProfile(
+                id = "granzale_fellow_george_havoc",
+                name = "ジョージ・ハボック（グランゼール公式フェロー）",
+                level = 3,
+                race = "人間",
+                skillsSummary = "ファイター3 / スカウト2（報酬要求あり）",
+                wantsReward = true,
+                preferFrontline = true,
+                bioNote = "『冒険の国グランゼール』p.57収録の27歳人間戦士フェロー。〈欠片喰らい〉の牢獄で救出すると同行する前衛アタッカー。",
+                rows = listOf(
+                    FellowActionRow("1〜2", 7, listOf(
+                        FellowActionOption("スカウト運動（達成11）／前衛援護", "「足場は任せろ、慎重に行くぞ！」", "cover_ally", 11, costNote = "なし")
+                    )),
+                    FellowActionRow("3〜4", 8, listOf(
+                        FellowActionOption("〈バスタードソード〉で攻撃", "「礼代わりに露払いは引き受けた！」", "phys_melee", 13, k = 15, crit = 10, bonusVal = 6, costNote = "なし")
+                    )),
+                    FellowActionRow("5", 9, listOf(
+                        FellowActionOption("スカウト観察（達成13）／急所斬撃", "「見えた、そこの隙間が急所だ！」", "phys_melee", 13, k = 15, crit = 10, bonusVal = 6, costNote = "なし")
+                    )),
+                    FellowActionRow("6", 10, listOf(
+                        FellowActionOption("《全力攻撃Ⅰ》バスタードソード強撃", "「こいつで決めるぜ――全力の一太刀だァッ！」", "phys_melee", 15, k = 15, crit = 10, bonusVal = 10, costNote = "次R回避-2")
+                    ))
+                )
             )
         )
     }

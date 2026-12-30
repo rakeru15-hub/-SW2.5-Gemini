@@ -2,6 +2,8 @@ package com.example.sw25floating.data
 
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
+import com.example.sw25floating.scenario.CustomJsonScenarioDef
+import com.example.sw25floating.scenario.ScenarioSaveRepository
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -26,7 +28,8 @@ object DataPackImporter {
         val regionsAdded: Int = 0,
         val facilitiesAdded: Int = 0,
         val routesAdded: Int = 0,
-        val npcsAdded: Int = 0
+        val npcsAdded: Int = 0,
+        val scenariosAdded: Int = 0
     ) {
         fun toDisplayMessage(): String {
             val parts = mutableListOf<String>()
@@ -39,6 +42,7 @@ object DataPackImporter {
             if (armorsAdded > 0) parts.add("防具:$armorsAdded")
             if (itemsAdded > 0) parts.add("アイテム/特産:$itemsAdded")
             if (monstersAdded > 0) parts.add("魔物:$monstersAdded")
+            if (scenariosAdded > 0) parts.add("シナリオ:$scenariosAdded")
             val detail = if (parts.isEmpty()) "0件" else parts.joinToString(" / ")
             val title = packName.ifBlank { packId }
             val tier = if (priority >= 100) "公式地域サプリ優先" else "MOD拡張"
@@ -82,6 +86,7 @@ object DataPackImporter {
         var fCount = 0
         var rtCount = 0
         var nCount = 0
+        val importedScenarios = mutableListOf<CustomJsonScenarioDef>()
 
         db.beginTransaction()
         try {
@@ -425,9 +430,19 @@ object DataPackImporter {
                 }
             }
 
+            root.optJSONArray("scenarios")?.let { sArr ->
+                for (i in 0 until sArr.length()) {
+                    val so = sArr.optJSONObject(i) ?: continue
+                    CustomJsonScenarioDef.fromJson(so, packId)?.let { importedScenarios.add(it) }
+                }
+            }
+
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
+        }
+        if (importedScenarios.isNotEmpty()) {
+            ScenarioSaveRepository.upsertCustomScenariosFromPack(sw25Db, packId, importedScenarios)
         }
 
         return ImportSummary(
@@ -442,7 +457,8 @@ object DataPackImporter {
             regionsAdded = rCount,
             facilitiesAdded = fCount,
             routesAdded = rtCount,
-            npcsAdded = nCount
+            npcsAdded = nCount,
+            scenariosAdded = importedScenarios.size
         )
     }
 
@@ -455,6 +471,7 @@ object DataPackImporter {
         } finally {
             db.endTransaction()
         }
+        ScenarioSaveRepository.deleteCustomScenariosForPack(sw25Db, packId)
     }
 
     private fun deletePackInternal(db: SQLiteDatabase, packId: String) {

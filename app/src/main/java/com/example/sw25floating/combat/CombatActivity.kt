@@ -44,9 +44,12 @@ class CombatActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_WORLD_ENCOUNTER_JSON = "extra_world_encounter_json"
+        const val EXTRA_SCENARIO_BATTLE_JSON = "extra_scenario_battle_json"
+        const val EXTRA_SCENARIO_RESULT_JSON = "extra_scenario_result_json"
     }
 
     private var activeWorldPayload: WorldCombatPayload? = null
+    private var activeScenarioJson: JSONObject? = null
     private var worldVictoryRecorded: Boolean = false
 
     private lateinit var engine: BasicCombatEngine
@@ -84,6 +87,9 @@ class CombatActivity : AppCompatActivity() {
 
         activeWorldPayload = intent.getStringExtra(EXTRA_WORLD_ENCOUNTER_JSON)
             ?.let { WorldCombatPayload.fromJsonString(it) }
+        activeScenarioJson = intent.getStringExtra(EXTRA_SCENARIO_BATTLE_JSON)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { try { JSONObject(it) } catch (_: Exception) { null } }
 
         bindViews()
         setupListeners()
@@ -142,11 +148,15 @@ class CombatActivity : AppCompatActivity() {
                 engine.log("  出現敵: Lv.${found.level} ${found.name} ×${cnt}体" + (if (shards > 0) "（剣のかけら${shards}個）" else ""))
             }
         }
+        applyScenarioBattleModifiersIfNeeded()
         engine.log("編成フェイズ：味方PC・騎獣・ゴーレム・フェローと敵魔物を確認して「戦闘開始」を押してください。")
     }
 
     private fun setupListeners() {
-        findViewById<Button>(R.id.btn_combat_back).setOnClickListener { finish() }
+        findViewById<Button>(R.id.btn_combat_back).setOnClickListener {
+            deliverScenarioBattleResultIfNeeded()
+            finish()
+        }
         findViewById<Button>(R.id.btn_combat_inspect).setOnClickListener { showBattleInspectDialog() }
 
         btnToggleFixed.setOnClickListener {
@@ -225,13 +235,23 @@ class CombatActivity : AppCompatActivity() {
             showBattleRewardSettlementDialog()
         }
 
-        findViewById<Button>(R.id.btn_new_battle).setOnClickListener {
-            battleRewardAwarded = false
-            engine.units.clear()
-            engine.logs.clear()
-            engine.phase = CombatPhase.SETUP
-            initDefaultRoster()
-            refreshUi()
+        findViewById<Button>(R.id.btn_new_battle).apply {
+            if (activeScenarioJson != null) {
+                text = "🎭 シナリオ画面へ戻る"
+            }
+            setOnClickListener {
+                if (activeScenarioJson != null) {
+                    deliverScenarioBattleResultIfNeeded()
+                    finish()
+                    return@setOnClickListener
+                }
+                battleRewardAwarded = false
+                engine.units.clear()
+                engine.logs.clear()
+                engine.phase = CombatPhase.SETUP
+                initDefaultRoster()
+                refreshUi()
+            }
         }
     }
 
@@ -1821,9 +1841,185 @@ class CombatActivity : AppCompatActivity() {
                     worldVictoryRecorded = true
                     RaxiaWorldRepository.recordPendingCombatVictory(this, payload)
                 }
-                tvTurnPrompt.text = "戦闘終了：ログの戦利品を確認してください"
+                deliverScenarioBattleResultIfNeeded()
+                tvTurnPrompt.text = if (activeScenarioJson != null) {
+                    "戦闘終了：「🎭 シナリオ画面へ戻る」でシナリオが進行します"
+                } else {
+                    "戦闘終了：ログの戦利品を確認してください"
+                }
             }
         }
+    }
+
+    private fun applyScenarioBattleModifiersIfNeeded() {
+        val sc = activeScenarioJson ?: return
+        val pcStatuses = sc.optJSONObject("pcStatuses")
+        if (pcStatuses != null) {
+            for (u in engine.allies()) {
+                if (u.sheetId.isBlank()) continue
+                val st = pcStatuses.optJSONObject(u.sheetId) ?: continue
+                val part = u.parts.firstOrNull()
+                if (part != null) {
+                    part.currentHp = st.optInt("currentHp", part.currentHp).coerceIn(1, part.maxHp)
+                    part.currentMp = st.optInt("currentMp", part.currentMp).coerceIn(0, part.maxMp)
+                }
+                if (st.optBoolean("guideWeaponBuff", false)) {
+                    u.effects.add(
+                        TimedEffect(
+                            sourceKey = "guide_wpn",
+                            label = "⚔魔剣の祝福(魔法武器+1/+1)",
+                            casterId = "guide",
+                            remainingRounds = 999,
+                            isMagic = true,
+                            hitMod = 1,
+                            physDmgMod = 1,
+                            weaponMagical = true
+                        )
+                    )
+                    engine.log("  ✨ ${u.name}: 迷宮の案内人の加護［魔法の武器化・命中+1・物理D+1］適用！")
+                }
+                if (st.optBoolean("guideArmorBuff", false)) {
+                    u.effects.add(
+                        TimedEffect(
+                            sourceKey = "guide_arm",
+                            label = "🛡魔剣の守護(被D-1)",
+                            casterId = "guide",
+                            remainingRounds = 999,
+                            isMagic = true,
+                            physReduce = 1,
+                            magicReduce = 1
+                        )
+                    )
+                }
+                if (st.optBoolean("guideResistBuff", false)) {
+                    u.effects.add(
+                        TimedEffect(
+                            sourceKey = "guide_res",
+                            label = "✨魔剣の抵抗(+1)",
+                            casterId = "guide",
+                            remainingRounds = 999,
+                            isMagic = true,
+                            vitResMod = 1,
+                            mndResMod = 1
+                        )
+                    )
+                }
+                if (st.optBoolean("hasRotLungDisease", false)) {
+                    u.effects.add(
+                        TimedEffect(
+                            sourceKey = "rot_lung",
+                            label = "🍄腐肺病(行使-2)",
+                            casterId = "trap",
+                            remainingRounds = 999,
+                            isHarmful = true,
+                            magicCastMod = -2
+                        )
+                    )
+                }
+                if (st.optBoolean("hasPoisonDebuff", false)) {
+                    u.effects.add(
+                        TimedEffect(
+                            sourceKey = "box_poison",
+                            label = "☠毒ガス(命回-1)",
+                            casterId = "trap",
+                            remainingRounds = 999,
+                            isHarmful = true,
+                            hitMod = -1,
+                            evaMod = -1
+                        )
+                    )
+                }
+                if (st.optBoolean("hasWraithCurse", false)) {
+                    u.effects.add(
+                        TimedEffect(
+                            sourceKey = "wraith_curse",
+                            label = "👻死人の呪い(判定-1)",
+                            casterId = "trap",
+                            remainingRounds = 999,
+                            isHarmful = true,
+                            hitMod = -1,
+                            evaMod = -1,
+                            magicCastMod = -1,
+                            vitResMod = -1,
+                            mndResMod = -1
+                        )
+                    )
+                }
+            }
+        }
+
+        if (sc.optBoolean("phantomWeaknessKnown", false)) {
+            engine.enemies().filter { it.name.contains("ファントム") }.forEach {
+                it.knowledgeKnown = true
+                it.weaknessRevealed = true
+            }
+            engine.log("  💡 拝廊で聞き取った亡霊の助言により、ファントムの弱点（炎属性ダメージ+3・魔法武器有効）を最初から把握しています！")
+        }
+
+        if (sc.optBoolean("useAgedMeatLure", false)) {
+            for (e in engine.enemies().filter { it.name.contains("ディノス") }) {
+                val d1 = kotlin.random.Random.nextInt(1, 7)
+                val d2 = kotlin.random.Random.nextInt(1, 7)
+                val total = 5 + d1 + d2
+                if (total < 14) {
+                    e.effects.add(
+                        TimedEffect(
+                            sourceKey = "aged_meat_lure",
+                            label = "🍖熟成肉に夢中(1R行動不能)",
+                            casterId = "item",
+                            remainingRounds = 1,
+                            isHarmful = true,
+                            actionLocked = true
+                        )
+                    )
+                    engine.log("  🍖 ${e.name}: 〈熟成肉の塊〉の匂いに精神抵抗失敗（5+[$d1,$d2]=$total vs 14）→ 第1ラウンドは肉に夢中で行動不能！")
+                } else {
+                    engine.log("  🍖 ${e.name}: 〈熟成肉の塊〉の誘惑に精神抵抗成功（5+[$d1,$d2]=$total vs 14）")
+                }
+            }
+        }
+
+        if (sc.optBoolean("enemyAmbush", false)) {
+            engine.log("  ⚠ 奇襲警戒：敵側の不意打ち態勢です！")
+        } else if (sc.optBoolean("partyAmbushBonus", false)) {
+            for (u in engine.allies()) {
+                u.effects.add(
+                    TimedEffect(
+                        sourceKey = "party_ambush",
+                        label = "🎯隠密奇襲(1R命中+2)",
+                        casterId = "party",
+                        remainingRounds = 1,
+                        hitMod = 2
+                    )
+                )
+            }
+            engine.log("  🎯 隠密奇襲成功：第1ラウンド、味方全員の命中力に+2ボーナス！")
+        }
+    }
+
+    private fun deliverScenarioBattleResultIfNeeded() {
+        val sc = activeScenarioJson ?: return
+        val victory = engine.enemies().isNotEmpty() && engine.enemies().all { it.isDefeated() }
+        val defeatedLvSum = engine.enemies().filter { it.isDefeated() }.sumOf { it.level }
+        val hpObj = JSONObject()
+        val mpObj = JSONObject()
+        for (u in engine.allies()) {
+            if (u.sheetId.isNotBlank()) {
+                val p = u.parts.firstOrNull()
+                if (p != null) {
+                    hpObj.put(u.sheetId, p.currentHp.coerceAtLeast(1))
+                    mpObj.put(u.sheetId, p.currentMp.coerceAtLeast(0))
+                }
+            }
+        }
+        val resJson = JSONObject().apply {
+            put("battleId", sc.optString("battleId", ""))
+            put("victory", victory)
+            put("defeatedLvSum", defeatedLvSum)
+            put("allyHp", hpObj)
+            put("allyMp", mpObj)
+        }.toString()
+        setResult(RESULT_OK, android.content.Intent().putExtra(EXTRA_SCENARIO_RESULT_JSON, resJson))
     }
 
     private fun fallbackMonsters(): List<MasterMonster> = listOf(

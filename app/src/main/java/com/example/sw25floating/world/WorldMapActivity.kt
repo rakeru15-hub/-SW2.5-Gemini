@@ -30,6 +30,8 @@ import com.example.sw25floating.data.WorldMacroRegion
 import com.example.sw25floating.data.WorldNpc
 import com.example.sw25floating.data.WorldRegion
 import com.example.sw25floating.data.WorldRoute
+import com.example.sw25floating.scenario.GmScenarioActivity
+import com.example.sw25floating.scenario.ScenarioSaveRepository
 import com.example.sw25floating.shop.ShopActivity
 import java.text.NumberFormat
 import java.util.Locale
@@ -462,6 +464,9 @@ class WorldMapActivity : AppCompatActivity() {
         })
         containerTabContent.addView(loreCard)
 
+        // 1.5 グランゼール9街区ガイド ＆ 公式シナリオ・迷宮探索（GM進行）カード
+        renderRegionScenarioAndDistrictSection(region)
+
         // 2. 神聖魔法・勢力圏ステータス（プリースト同行時）
         val spheres = RaxiaWorldRepository.evaluatePartyDivineSpheres(this, region, macro)
         if (spheres.isNotEmpty()) {
@@ -578,6 +583,124 @@ class WorldMapActivity : AppCompatActivity() {
 
             containerTabContent.addView(fCard)
         }
+    }
+
+    private fun renderRegionScenarioAndDistrictSection(region: WorldRegion) {
+        val colPrimary = ContextCompat.getColor(this, R.color.text_primary)
+        val colSecondary = ContextCompat.getColor(this, R.color.text_secondary)
+        val colAmber = ContextCompat.getColor(this, R.color.accent_amber)
+        val colBlue = ContextCompat.getColor(this, R.color.accent_blue)
+        val colGreen = ContextCompat.getColor(this, R.color.accent_green)
+
+        val customForRegion = ScenarioSaveRepository.loadCustomScenarios(db).filter { it.regionId == region.id }
+        val isGranzale = region.id == "bullight_granzale"
+        if (!isGranzale && customForRegion.isEmpty()) return
+
+        val scCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.bg_result_panel)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
+        }
+        scCard.addView(TextView(this).apply {
+            text = if (isGranzale) "🎭 冒険の国グランゼール・シナリオ＆迷宮探索（アプリGM進行）" else "🎭 この地域のシナリオ（アプリGM進行）"
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(colAmber)
+        })
+        scCard.addView(TextView(this).apply {
+            text = "アプリがGMを務め、現代的なチャット会話画面・選択肢・状況別行為判定（代表者／パーティ全体）・ビジュアル迷宮探索マップで冒険を進行します！"
+            textSize = 11f
+            setTextColor(colSecondary)
+            setPadding(0, dp(3), 0, dp(7))
+        })
+
+        fun statusBadge(id: String): String {
+            if (!ScenarioSaveRepository.hasSavedProgress(this, id)) return "［新規］"
+            return if (ScenarioSaveRepository.loadState(this, id).isCompleted) "［🏆クリア済］" else "［▶進行中］"
+        }
+
+        if (isGranzale) {
+            scCard.addView(Button(this).apply {
+                text = "⚔ ${statusBadge(ScenarioSaveRepository.SCENARIO_1_ID)} 公式①『魔剣の迷宮〈欠片喰らい〉の冒険』(推奨Lv.2〜3)"
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0284C7"))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply { bottomMargin = dp(5) }
+                setOnClickListener {
+                    startActivity(
+                        Intent(this@WorldMapActivity, GmScenarioActivity::class.java)
+                            .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, ScenarioSaveRepository.SCENARIO_1_ID)
+                    )
+                }
+            })
+            scCard.addView(Button(this).apply {
+                text = "🌙 ${statusBadge(ScenarioSaveRepository.SCENARIO_2_ID)} 公式②『夜の目を追え』(推奨Lv.4 都市捜査＆枯迷宮)"
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#4F46E5"))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply { bottomMargin = dp(4) }
+                setOnClickListener {
+                    startActivity(
+                        Intent(this@WorldMapActivity, GmScenarioActivity::class.java)
+                            .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, ScenarioSaveRepository.SCENARIO_2_ID)
+                    )
+                }
+            })
+
+            // グランゼール全9街区＆〈守りの剣〉8本の保護範囲ガイド（アコーディオン）
+            try {
+                val extObj = org.json.JSONObject(region.extJson)
+                val dArr = extObj.optJSONArray("districts")
+                if (dArr != null && dArr.length() > 0) {
+                    val bodyTv = TextView(this).apply {
+                        val sb = StringBuilder()
+                        for (i in 0 until dArr.length()) {
+                            sb.append("・").append(dArr.optString(i)).append("\n")
+                        }
+                        text = sb.toString().trimEnd()
+                        textSize = 10.8f
+                        setLineSpacing(dp(2).toFloat(), 1f)
+                        setTextColor(colPrimary)
+                        setPadding(dp(4), dp(6), dp(4), dp(2))
+                        visibility = View.GONE
+                    }
+                    val toggleTv = TextView(this).apply {
+                        text = "▶ グランゼール全9街区・〈守りの剣〉8本の保護範囲を表示"
+                        textSize = 11f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(colGreen)
+                        setPadding(dp(2), dp(6), dp(2), dp(2))
+                        setOnClickListener {
+                            val show = bodyTv.visibility != View.VISIBLE
+                            bodyTv.visibility = if (show) View.VISIBLE else View.GONE
+                            text = if (show) "▼ グランゼール全9街区・〈守りの剣〉8本の保護範囲を隠す" else "▶ グランゼール全9街区・〈守りの剣〉8本の保護範囲を表示"
+                        }
+                    }
+                    scCard.addView(toggleTv)
+                    scCard.addView(bodyTv)
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        for (c in customForRegion) {
+            scCard.addView(Button(this).apply {
+                text = "🎭 ${statusBadge(c.id)} 拡張『${c.title}』(推奨Lv.${c.recommendedLv})"
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(colBlue)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38)).apply { topMargin = dp(4) }
+                setOnClickListener {
+                    startActivity(
+                        Intent(this@WorldMapActivity, GmScenarioActivity::class.java)
+                            .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, c.id)
+                    )
+                }
+            })
+        }
+
+        containerTabContent.addView(scCard)
     }
 
     private fun handleFacilityAction(region: WorldRegion, fac: WorldFacility, isHere: Boolean) {
