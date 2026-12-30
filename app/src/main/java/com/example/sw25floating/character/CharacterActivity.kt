@@ -180,6 +180,12 @@ class CharacterActivity : AppCompatActivity() {
     private val honorItemList = mutableListOf<MutableHonorItem>()
     private val ownedInventoryList = mutableListOf<OwnedItemEntry>()
     private var currentRegionIdState: String = "region_adventurer_city"
+    private var initialExpState: Int = 3000
+    private var earnedExpState: Int = 0
+    private var fumbleExpState: Int = 0
+    private var moneyState: Int = 1200
+    private val assetLogList = mutableListOf<AssetLogEntry>()
+    private var isAssetLogExpanded: Boolean = false
 
     private data class EtPadRowRefs(
         val labelView: TextView,
@@ -280,8 +286,12 @@ class CharacterActivity : AppCompatActivity() {
     private lateinit var etExp: EditText
     private lateinit var tvAdvLevelBig: TextView
 
+    private lateinit var btnGainExpBasic: Button
+
     // Tab 1
     private lateinit var tvSkillsExpHeader: TextView
+    private lateinit var tvSkillsExpBreakdown: TextView
+    private lateinit var btnGainExpSkills: Button
     private lateinit var btnToggleUnlearnedSkills: Button
     private lateinit var tvCatWarriorSummary: TextView
     private lateinit var tvCatMagicSummary: TextView
@@ -338,6 +348,14 @@ class CharacterActivity : AppCompatActivity() {
     private lateinit var containerAccessories: LinearLayout
 
     // Tab 4
+    private lateinit var tvAssetsExpSummary: TextView
+    private lateinit var tvAssetsExpBreakdown: TextView
+    private lateinit var btnGainExpAssets: Button
+    private lateinit var btnAdjustMoneyAssets: Button
+    private lateinit var btnEditInitialReg: Button
+    private lateinit var btnToggleAssetLog: TextView
+    private lateinit var layoutAssetLogAccordion: LinearLayout
+    private lateinit var containerAssetLogs: LinearLayout
     private lateinit var etMoney: EditText
     private lateinit var etDeposit: EditText
     private lateinit var etDebt: EditText
@@ -452,9 +470,39 @@ class CharacterActivity : AppCompatActivity() {
         if (reloaded.isNotEmpty()) {
             characters = reloaded
             refreshSavedCountUi()
-            if (!isDirty && currentId.isNotBlank()) {
+            if (currentId.isNotBlank()) {
                 characters.firstOrNull { it.id == currentId }?.let { latest ->
-                    applySheetToUi(latest, markDirty = false)
+                    if (!isDirty) {
+                        applySheetToUi(latest, markDirty = false)
+                    } else {
+                        // 未保存編集中でも、戦闘ピンゾロ自動反映やショップ売買で更新された経験点・所持金・所持品・ログは即時マージする
+                        val expChanged = latest.initialExp != initialExpState ||
+                            latest.earnedExp != earnedExpState ||
+                            latest.fumbleExp != fumbleExpState
+                        val moneyOrInvChanged = latest.money != moneyState ||
+                            latest.assetLogs.size != assetLogList.size ||
+                            latest.ownedInventory != ownedInventoryList
+                        if (expChanged || moneyOrInvChanged) {
+                            isBindingUi = true
+                            try {
+                                initialExpState = latest.initialExp
+                                earnedExpState = latest.earnedExp
+                                fumbleExpState = latest.fumbleExp
+                                moneyState = latest.money
+                                assetLogList.clear()
+                                assetLogList.addAll(latest.assetLogs)
+                                ownedInventoryList.clear()
+                                ownedInventoryList.addAll(latest.ownedInventory)
+                                etExp.setText(fmtNum(initialExpState + earnedExpState + fumbleExpState))
+                                etMoney.setText(fmtNum(moneyState))
+                            } finally {
+                                isBindingUi = false
+                            }
+                            renderOwnedInventorySection()
+                            renderAssetLogsSection()
+                            recalculateAll()
+                        }
+                    }
                 }
             }
         }
@@ -610,9 +658,12 @@ class CharacterActivity : AppCompatActivity() {
         tvTotalMp = findViewById(R.id.tv_total_mp)
         tvExpRemainSummary = findViewById(R.id.tv_exp_remain_summary)
         etExp = findViewById(R.id.et_char_exp)
+        btnGainExpBasic = findViewById(R.id.btn_gain_exp_basic)
         tvAdvLevelBig = findViewById(R.id.tv_adv_level_big)
 
         tvSkillsExpHeader = findViewById(R.id.tv_skills_exp_header)
+        tvSkillsExpBreakdown = findViewById(R.id.tv_skills_exp_breakdown)
+        btnGainExpSkills = findViewById(R.id.btn_gain_exp_skills)
         btnToggleUnlearnedSkills = findViewById(R.id.btn_toggle_unlearned_skills)
         tvCatWarriorSummary = findViewById(R.id.tv_cat_warrior_summary)
         tvCatMagicSummary = findViewById(R.id.tv_cat_magic_summary)
@@ -666,6 +717,14 @@ class CharacterActivity : AppCompatActivity() {
         containerArmorCombos = findViewById(R.id.container_armor_combos)
         containerAccessories = findViewById(R.id.container_accessories)
 
+        tvAssetsExpSummary = findViewById(R.id.tv_assets_exp_summary)
+        tvAssetsExpBreakdown = findViewById(R.id.tv_assets_exp_breakdown)
+        btnGainExpAssets = findViewById(R.id.btn_gain_exp_assets)
+        btnAdjustMoneyAssets = findViewById(R.id.btn_adjust_money_assets)
+        btnEditInitialReg = findViewById(R.id.btn_edit_initial_reg)
+        btnToggleAssetLog = findViewById(R.id.btn_toggle_asset_log)
+        layoutAssetLogAccordion = findViewById(R.id.layout_asset_log_accordion)
+        containerAssetLogs = findViewById(R.id.container_asset_logs)
         etMoney = findViewById(R.id.et_char_money)
         etDeposit = findViewById(R.id.et_char_deposit)
         etDebt = findViewById(R.id.et_char_debt)
@@ -880,13 +939,33 @@ class CharacterActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams(dp(38), dp(34))
                 setOnClickListener {
+                    val curLv = skillLevels[def.key] ?: 0
+                    val curCost = Sw25Calc.cumulativeExp(def.expTable, curLv)
+                    val rem = buildSheetFromUi().remainingExp()
                     val options = (0..15).map { lv ->
                         val cost = Sw25Calc.cumulativeExp(def.expTable, lv)
-                        "Lv.$lv （累計 ${fmtNum(cost)} 点）"
+                        val diff = cost - curCost
+                        val status = when {
+                            lv == curLv -> " [現在]"
+                            lv < curLv -> " (+${fmtNum(-diff)}返還)"
+                            diff <= rem -> " [▲習得可 / 要+${fmtNum(diff)}]"
+                            else -> " [🔒あと${fmtNum(diff - rem)}点不足]"
+                        }
+                        "Lv.$lv （累計 ${fmtNum(cost)} 点）$status"
                     }.toTypedArray()
                     AlertDialog.Builder(this@CharacterActivity)
-                        .setTitle("${def.name} のレベルを選択")
+                        .setTitle("${def.name} のレベルを選択（残EXP: ${fmtNum(rem)}点）")
                         .setItems(options) { _, which ->
+                            val targetCost = Sw25Calc.cumulativeExp(def.expTable, which)
+                            val needed = targetCost - curCost
+                            if (which > curLv && needed > rem) {
+                                Toast.makeText(
+                                    this@CharacterActivity,
+                                    "経験点が ${fmtNum(needed - rem)} 点不足しています（必要: +${fmtNum(needed)}点 / 残EXP: ${fmtNum(rem)}点）。「＋経験点獲得」から追加してください。",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                                return@setItems
+                            }
                             skillLevels[def.key] = which
                             setDirty(true)
                             renderFeatAndArtSlotsSection()
@@ -907,6 +986,16 @@ class CharacterActivity : AppCompatActivity() {
                 setOnClickListener {
                     val cur = skillLevels[def.key] ?: 0
                     if (cur < 15) {
+                        val needed = Sw25Calc.nextLevelDiffExp(def.expTable, cur) ?: 0
+                        val rem = buildSheetFromUi().remainingExp()
+                        if (needed > rem) {
+                            Toast.makeText(
+                                this@CharacterActivity,
+                                "経験点が ${fmtNum(needed - rem)} 点不足しています（Lv.${cur + 1}に +${fmtNum(needed)}点必要 / 残EXP: ${fmtNum(rem)}点）",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                            return@setOnClickListener
+                        }
                         skillLevels[def.key] = cur + 1
                         setDirty(true)
                         renderFeatAndArtSlotsSection()
@@ -2917,7 +3006,7 @@ class CharacterActivity : AppCompatActivity() {
             etA, etB, etC, etD, etE, etF,
             etGrowA, etGrowB, etGrowC, etGrowD, etGrowE, etGrowF,
             etAddA, etAddB, etAddC, etAddD, etAddE, etAddF,
-            etVitResistAdd, etMndResistAdd, etHpAdd, etMpAdd, etExp,
+            etVitResistAdd, etMndResistAdd, etHpAdd, etMpAdd,
             etMonsterLoreAdd, etInitiativeAdd, etMobilityAdd,
             etPackTecAdd, etPackAgiAdd, etPackObsAdd, etPackKnoAdd,
             etStatusEffects, etItems,
@@ -2936,7 +3025,7 @@ class CharacterActivity : AppCompatActivity() {
 
         val dirtyOnlyInputs = listOf(
             etAka, etAkaRuby, etPlayer, etGroup, etTags, etAge, etGender, etBirth,
-            etMysticArts, etMoney, etDeposit, etDebt,
+            etMysticArts, etDeposit, etDebt,
             etRegNote, etAppearanceMemo, etSessionHistory
         )
         val dirtyWatcher = object : TextWatcher {
@@ -3122,6 +3211,30 @@ class CharacterActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btn_open_autobuild).setOnClickListener {
             showAutoBuildDialog()
+        }
+
+        // 🔒直接編集ロック欄タップ時は案内とともに正規の獲得／入出金ダイアログを開く
+        val openExpAction = View.OnClickListener { showGainExpDialog() }
+        btnGainExpBasic.setOnClickListener(openExpAction)
+        btnGainExpSkills.setOnClickListener(openExpAction)
+        btnGainExpAssets.setOnClickListener(openExpAction)
+        etExp.setOnClickListener {
+            Toast.makeText(this, "総経験点は自動集計ロック中です。「＋経験点を獲得」から追加・記録できます", Toast.LENGTH_SHORT).show()
+            showGainExpDialog()
+        }
+
+        btnAdjustMoneyAssets.setOnClickListener { showAdjustMoneyDialog() }
+        etMoney.setOnClickListener {
+            Toast.makeText(this, "現在所持金は自動集計ロック中です。ショップ売買または「±所持金入出金」から記録できます", Toast.LENGTH_SHORT).show()
+            showAdjustMoneyDialog()
+        }
+
+        btnEditInitialReg.setOnClickListener { showInitialRegulationDialog() }
+
+        btnToggleAssetLog.setOnClickListener {
+            isAssetLogExpanded = !isAssetLogExpanded
+            layoutAssetLogAccordion.visibility = if (isAssetLogExpanded) View.VISIBLE else View.GONE
+            updateAssetLogAccordionTitle()
         }
 
         btnToggleUnlearnedSkills.setOnClickListener {
@@ -3725,7 +3838,25 @@ class CharacterActivity : AppCompatActivity() {
             armorItems.add(MutableArmor(slotRole = "盾", category = "盾"))
         }
 
-        etMoney.setText(remainGold.toString())
+        initialExpState = 3000
+        earnedExpState = 0
+        fumbleExpState = 0
+        moneyState = remainGold
+        assetLogList.add(
+            0,
+            AssetLogEntry(
+                timestamp = CharacterRepository.nowTimestamp(),
+                source = "自動/初期作成",
+                expDelta = 0,
+                expAfter = 3000,
+                moneyDelta = -totalSpent,
+                moneyAfter = remainGold,
+                reason = "おまかせ一括ビルド装備購入（初期${fmtNum(startingGold)}G → 支払${fmtNum(totalSpent)}G）"
+            )
+        )
+        etExp.setText(fmtNum(3000))
+        etMoney.setText(fmtNum(remainGold))
+        renderAssetLogsSection()
         armorComboItems.clear()
         armorComboItems.add(MutableArmorCombo(checkedIndices = armorItems.indices.toMutableSet()))
 
@@ -3800,8 +3931,17 @@ class CharacterActivity : AppCompatActivity() {
             etAka.setText(s.aka)
             etAkaRuby.setText(s.akaRuby)
             etPlayer.setText(s.playerName)
-            etExp.setText(s.exp.toString())
-            etMoney.setText(s.money.toString())
+            initialExpState = s.initialExp
+            earnedExpState = s.earnedExp
+            fumbleExpState = s.fumbleExp
+            moneyState = s.money
+            assetLogList.clear()
+            assetLogList.addAll(s.assetLogs)
+            isAssetLogExpanded = false
+            layoutAssetLogAccordion.visibility = View.GONE
+            etExp.setText(fmtNum(s.initialExp + s.earnedExp + s.fumbleExp))
+            etMoney.setText(fmtNum(s.money))
+            renderAssetLogsSection()
             etDeposit.setText(s.deposit.toString())
             etDebt.setText(s.debt.toString())
             etHonor.setText(s.honor.toString())
@@ -4066,7 +4206,7 @@ class CharacterActivity : AppCompatActivity() {
             .filter { it.name.isNotBlank() || it.points != 0 }
             .map { it.toEntry() }
 
-        val parsedExp = etExp.text.toString().trim().toIntOrNull() ?: 3000
+        val computedTotalExp = initialExpState + earnedExpState + fumbleExpState
         val advRankName = Sw25Calc.ADVENTURER_RANKS.getOrNull(spAdventurerRank.selectedItemPosition)?.first ?: ""
         val barbRankName = Sw25Calc.BARBAROS_RANKS.getOrNull(spBarbarosRank.selectedItemPosition)?.first ?: ""
 
@@ -4078,8 +4218,8 @@ class CharacterActivity : AppCompatActivity() {
             aka = etAka.str(),
             akaRuby = etAkaRuby.str(),
             playerName = etPlayer.str(),
-            exp = parsedExp,
-            money = etMoney.num(),
+            exp = computedTotalExp,
+            money = moneyState,
             deposit = etDeposit.num(),
             debt = etDebt.num(),
             honor = etHonor.num(),
@@ -4158,7 +4298,11 @@ class CharacterActivity : AppCompatActivity() {
             inventoryInitialized = true,
             currentRegionId = currentRegionIdState,
             hasPhysicalFang = cbPhysFang.isChecked,
-            hasPhysicalTail = cbPhysTail.isChecked
+            hasPhysicalTail = cbPhysTail.isChecked,
+            initialExp = initialExpState,
+            earnedExp = earnedExpState,
+            fumbleExp = fumbleExpState,
+            assetLogs = assetLogList.toList()
         )
 
         val syncedFeats = tempSheet.effectiveCombatFeats()
@@ -4304,14 +4448,23 @@ class CharacterActivity : AppCompatActivity() {
             tvTotalMp.text = "= ${s.maxMp()}"
         }
 
+        etExp.setText(fmtNum(s.exp))
+        etMoney.setText(fmtNum(s.money))
         tvExpRemainSummary.text = "${fmtNum(remExp)} ／ "
-        tvExpRemainSummary.setTextColor(if (remExp < 0) colorRed else colorPrimary)
+        tvExpRemainSummary.setTextColor(if (remExp < 0) colorRed else colorGreen)
         tvAdvLevelBig.text = advLv.toString()
 
-        // 4. 技能タブ更新
+        val earnedSign = if (s.earnedExp >= 0) "+${fmtNum(s.earnedExp)}" else fmtNum(s.earnedExp)
+        val breakdownStr = "初期 ${fmtNum(s.initialExp)} ｜ 報酬 $earnedSign ｜ ピンゾロ自動 +${fmtNum(s.fumbleExp)} (${s.fumbleCount()}回)"
+        tvSkillsExpBreakdown.text = "🔒自動集計: $breakdownStr"
+        tvAssetsExpSummary.text = "経験点: 残 ${fmtNum(remExp)} 点 ／ 総獲得 ${fmtNum(s.exp)} 点（使用 ${fmtNum(usedExp)} 点）"
+        tvAssetsExpSummary.setTextColor(if (remExp < 0) colorRed else colorGreen)
+        tvAssetsExpBreakdown.text = "内訳: $breakdownStr"
+
+        // 4. 技能タブ更新（残経験点でレベルアップ可能な技能をリアルタイム強調！）
         val overWarn = if (remExp < 0) " 【経験点超過！】" else ""
         tvSkillsExpHeader.text =
-            "冒険者Lv: $advLv  |  使用: ${fmtNum(usedExp)}  |  残: ${fmtNum(remExp)} / ${fmtNum(s.exp)}$overWarn"
+            "冒険者Lv: $advLv  |  使用: ${fmtNum(usedExp)}  |  残EXP: ${fmtNum(remExp)} / ${fmtNum(s.exp)}$overWarn"
         tvSkillsExpHeader.setTextColor(if (remExp < 0) colorRed else colorPrimary)
 
         var warCount = 0; var warExp = 0
@@ -4323,6 +4476,7 @@ class CharacterActivity : AppCompatActivity() {
             val lv = s.skillLevel(def.key)
             val cum = if (lv > 0) Sw25Calc.cumulativeExp(def.expTable, lv) else 0
             val nextDiff = Sw25Calc.nextLevelDiffExp(def.expTable, lv)
+            val canUpgrade = nextDiff != null && remExp >= nextDiff && def.name !in unselectableSet
 
             when (def.category) {
                 CharacterSheet.CAT_WARRIOR -> { if (lv > 0) warCount++; warExp += cum }
@@ -4338,13 +4492,18 @@ class CharacterActivity : AppCompatActivity() {
                 holder.tvTitle.setTypeface(null, Typeface.BOLD)
                 holder.tvLevel.setTextColor(colorGreen)
                 val magicExtra = if (def.key in CharacterSheet.MAGIC_SKILL_KEYS) " | 魔力 ${s.magicPower(def.key)}" else ""
+                val upBadge = if (canUpgrade) "  ▲Lv.${lv + 1}習得可!" else ""
                 val nextStr = if (nextDiff != null) " (次Lv +${fmtNum(nextDiff)})" else " (上限)"
-                holder.tvSubInfo.text = "累計 ${fmtNum(cum)}点$nextStr$magicExtra"
+                holder.tvSubInfo.text = "累計 ${fmtNum(cum)}点$nextStr$magicExtra$upBadge"
+                holder.tvSubInfo.setTextColor(if (canUpgrade) colorGreen else colorSecondary)
             } else {
                 holder.tvTitle.setTextColor(colorSecondary)
                 holder.tvTitle.setTypeface(null, Typeface.NORMAL)
                 holder.tvLevel.setTextColor(colorSecondary)
-                holder.tvSubInfo.text = "Lv1習得: ${if (def.expTable == "A") "1,000" else "500"}点"
+                val lv1Cost = if (def.expTable == "A") 1000 else 500
+                val upBadge = if (canUpgrade) "  ▲Lv.1習得可!" else ""
+                holder.tvSubInfo.text = "Lv1習得: ${fmtNum(lv1Cost)}点$upBadge"
+                holder.tvSubInfo.setTextColor(if (canUpgrade) colorGreen else colorSecondary)
             }
 
             holder.rootView.visibility = if (hideUnlearnedSkills && lv == 0) View.GONE else View.VISIBLE
@@ -4630,5 +4789,519 @@ class CharacterActivity : AppCompatActivity() {
             setTextColor(colorSecondary)
             setPadding(dp(2), dp(4), dp(2), 0)
         })
+    }
+
+    // =========================================================================
+    // 経験点・所持金の厳密操作ダイアログ ＆ アコーディオン増減履歴ログ描画
+    // =========================================================================
+    private fun updateAssetLogAccordionTitle() {
+        val arrow = if (isAssetLogExpanded) "▼" else "▶"
+        val verb = if (isAssetLogExpanded) "を隠す" else "を表示"
+        btnToggleAssetLog.text = "$arrow 📜 所持金・経験点の増減ログ$verb（全 ${assetLogList.size} 件）"
+    }
+
+    private fun renderAssetLogsSection() {
+        updateAssetLogAccordionTitle()
+        containerAssetLogs.removeAllViews()
+        val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
+        val colorSecondary = ContextCompat.getColor(this, R.color.text_secondary)
+        val colorGreen = ContextCompat.getColor(this, R.color.accent_green)
+        val colorBlue = ContextCompat.getColor(this, R.color.accent_blue)
+        val colorAmber = ContextCompat.getColor(this, R.color.accent_amber)
+        val colorRed = ContextCompat.getColor(this, R.color.accent_red)
+
+        if (assetLogList.isEmpty()) {
+            containerAssetLogs.addView(TextView(this).apply {
+                text = "まだ増減ログはありません（戦闘でのピンゾロ自動反映・ショップ売買・経験点獲得・所持金入出金を行うと自動的に記録されます）"
+                textSize = 10.5f
+                setTextColor(colorSecondary)
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+            })
+            return
+        }
+
+        assetLogList.take(80).forEach { entry ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(R.drawable.bg_input_box)
+                setPadding(dp(8), dp(5), dp(8), dp(5))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(3) }
+            }
+
+            val topLine = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            topLine.addView(TextView(this).apply {
+                text = "[${entry.timestamp}] ${entry.source}"
+                textSize = 10f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(if (entry.source.startsWith("自動")) colorBlue else colorAmber)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+
+            val deltaParts = mutableListOf<String>()
+            if (entry.expDelta != 0) {
+                val sign = if (entry.expDelta > 0) "+" else ""
+                deltaParts.add("EXP ${sign}${fmtNum(entry.expDelta)} (計${fmtNum(entry.expAfter)})")
+            }
+            if (entry.moneyDelta != 0) {
+                val sign = if (entry.moneyDelta > 0) "+" else ""
+                deltaParts.add("${sign}${fmtNum(entry.moneyDelta)}G (残${fmtNum(entry.moneyAfter)}G)")
+            }
+            val deltaPositive = entry.expDelta > 0 || (entry.expDelta == 0 && entry.moneyDelta >= 0)
+            topLine.addView(TextView(this).apply {
+                text = deltaParts.joinToString(" / ")
+                textSize = 10.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(if (deltaPositive) colorGreen else colorRed)
+            })
+            card.addView(topLine)
+
+            if (entry.reason.isNotBlank()) {
+                card.addView(TextView(this).apply {
+                    text = entry.reason
+                    textSize = 11f
+                    setTextColor(colorPrimary)
+                    setPadding(0, dp(2), 0, 0)
+                })
+            }
+            containerAssetLogs.addView(card)
+        }
+    }
+
+    /**
+     * ユーザー側で経験点を獲得（または誤入力訂正）して即座に技能成長へ反映＆ログ保存するダイアログ
+     */
+    private fun showGainExpDialog() {
+        val snap = buildSheetFromUi()
+        val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
+        val colorSecondary = ContextCompat.getColor(this, R.color.text_secondary)
+        val colorBlue = ContextCompat.getColor(this, R.color.accent_blue)
+
+        var isSubtractCorrection = false
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(10), dp(18), dp(6))
+        }
+        root.addView(TextView(this).apply {
+            text = "🔒 現在: 総獲得 ${fmtNum(snap.exp)} 点 ／ 使用 ${fmtNum(snap.usedExp())} 点 ／ 残EXP ${fmtNum(snap.remainingExp())} 点\n" +
+                "（初期 ${fmtNum(initialExpState)} + 報酬 ${fmtNum(earnedExpState)} + ピンゾロ自動 ${fmtNum(fumbleExpState)}）"
+            textSize = 11f
+            setTextColor(colorSecondary)
+        })
+
+        val modeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        val btnModeAdd = TextView(this).apply {
+            text = "＋ 経験点を獲得"
+            textSize = 11.5f
+            gravity = Gravity.CENTER
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) }
+        }
+        val btnModeSub = TextView(this).apply {
+            text = "－ 誤入力の減算訂正"
+            textSize = 11.5f
+            gravity = Gravity.CENTER
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        modeRow.addView(btnModeAdd)
+        modeRow.addView(btnModeSub)
+        root.addView(modeRow)
+
+        val etAmount = EditText(this).apply {
+            hint = "経験点数（例: 1000）"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+            setTextColor(colorPrimary)
+            setHintTextColor(colorSecondary)
+            setBackgroundResource(R.drawable.bg_input_box)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(38)
+            ).apply { topMargin = dp(6) }
+        }
+
+        // ワンタップ入力チップ（+500 / +1000 / +1500 / +2000）
+        val quickRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+        }
+        listOf(500, 1000, 1500, 2000).forEach { preset ->
+            quickRow.addView(TextView(this).apply {
+                text = "+${fmtNum(preset)}"
+                textSize = 11f
+                gravity = Gravity.CENTER
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(colorBlue)
+                setBackgroundResource(R.drawable.bg_stepper_btn)
+                setPadding(dp(6), dp(5), dp(6), dp(5))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(3) }
+                setOnClickListener {
+                    val cur = etAmount.text.toString().trim().toIntOrNull() ?: 0
+                    etAmount.setText((cur + preset).toString())
+                }
+            })
+        }
+        root.addView(quickRow)
+        root.addView(etAmount)
+
+        val etReason = EditText(this).apply {
+            hint = "理由メモ（例: セッション報酬・依頼達成）"
+            setText("セッション獲得経験点")
+            setSingleLine(true)
+            setTextColor(colorPrimary)
+            setHintTextColor(colorSecondary)
+            setBackgroundResource(R.drawable.bg_input_box)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(38)
+            ).apply { topMargin = dp(6) }
+        }
+        root.addView(etReason)
+
+        fun refreshModeButtons() {
+            val inactiveBg = ContextCompat.getColor(this, R.color.surface_input)
+            val redBg = ContextCompat.getColor(this, R.color.accent_red)
+            btnModeAdd.setBackgroundColor(if (!isSubtractCorrection) colorBlue else inactiveBg)
+            btnModeAdd.setTextColor(if (!isSubtractCorrection) android.graphics.Color.WHITE else colorSecondary)
+            btnModeSub.setBackgroundColor(if (isSubtractCorrection) redBg else inactiveBg)
+            btnModeSub.setTextColor(if (isSubtractCorrection) android.graphics.Color.WHITE else colorSecondary)
+            if (isSubtractCorrection && etReason.text.toString() == "セッション獲得経験点") {
+                etReason.setText("経験点の誤入力訂正")
+            } else if (!isSubtractCorrection && etReason.text.toString() == "経験点の誤入力訂正") {
+                etReason.setText("セッション獲得経験点")
+            }
+        }
+        btnModeAdd.setOnClickListener { isSubtractCorrection = false; refreshModeButtons() }
+        btnModeSub.setOnClickListener { isSubtractCorrection = true; refreshModeButtons() }
+        refreshModeButtons()
+
+        AlertDialog.Builder(this)
+            .setTitle("✨ 経験点の獲得・記録")
+            .setView(root)
+            .setPositiveButton("反映して保存") { _, _ ->
+                val rawAmt = etAmount.text.toString().trim().toIntOrNull() ?: 0
+                if (rawAmt <= 0) {
+                    Toast.makeText(this, "1点以上の経験点を入力してください", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                val signed = if (isSubtractCorrection) -rawAmt else rawAmt
+                val newEarned = earnedExpState + signed
+                val newTotal = initialExpState + newEarned + fumbleExpState
+                if (newTotal < snap.usedExp()) {
+                    Toast.makeText(
+                        this,
+                        "現在習得中の技能使用経験点（${fmtNum(snap.usedExp())}点）を下回るため減算できません。先に技能レベルを下げてください。",
+                        Toast.LENGTH_LONG
+                    ).show()
+                    return@setPositiveButton
+                }
+                earnedExpState = newEarned
+                val reason = etReason.text.toString().trim().ifBlank {
+                    if (isSubtractCorrection) "経験点減算訂正" else "セッション獲得経験点"
+                }
+                assetLogList.add(
+                    0,
+                    AssetLogEntry(
+                        timestamp = CharacterRepository.nowTimestamp(),
+                        source = if (isSubtractCorrection) "手動/経験点訂正" else "手動/経験点獲得",
+                        expDelta = signed,
+                        expAfter = newTotal,
+                        moneyDelta = 0,
+                        moneyAfter = moneyState,
+                        reason = reason
+                    )
+                )
+                renderAssetLogsSection()
+                saveCurrentCharacter(silent = true)
+                val newRem = buildSheetFromUi().remainingExp()
+                Toast.makeText(
+                    this,
+                    "経験点 ${if (signed > 0) "+" else ""}${fmtNum(signed)} 点を反映しました！（残EXP: ${fmtNum(newRem)}点 — 技能タブでLvアップ可能です）",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            .setNegativeButton("キャンセル", null)
+            .show()
+    }
+
+    /**
+     * ユーザー側で所持金の収入（報酬・戦利品換金）または支出（宿代・生活費など）を記録・保存するダイアログ
+     */
+    private fun showAdjustMoneyDialog() {
+        val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
+        val colorSecondary = ContextCompat.getColor(this, R.color.text_secondary)
+        val colorGreen = ContextCompat.getColor(this, R.color.accent_green)
+        val colorAmber = ContextCompat.getColor(this, R.color.accent_amber)
+
+        var isExpense = false
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(10), dp(18), dp(6))
+        }
+        root.addView(TextView(this).apply {
+            text = "🔒 現在所持金: ${fmtNum(moneyState)} G\n（装備・アイテムの購入／売却はショップ画面から自動的に連動・記録されます）"
+            textSize = 11f
+            setTextColor(colorSecondary)
+        })
+
+        val modeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(8) }
+        }
+        val btnIncome = TextView(this).apply {
+            text = "＋ 収入（報酬・換金）"
+            textSize = 11.5f
+            gravity = Gravity.CENTER
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(4) }
+        }
+        val btnSpend = TextView(this).apply {
+            text = "－ 支出（宿代・経費）"
+            textSize = 11.5f
+            gravity = Gravity.CENTER
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        modeRow.addView(btnIncome)
+        modeRow.addView(btnSpend)
+        root.addView(modeRow)
+
+        val etAmount = EditText(this).apply {
+            hint = "金額 (G)（例: 500）"
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+            setTextColor(colorPrimary)
+            setHintTextColor(colorSecondary)
+            setBackgroundResource(R.drawable.bg_input_box)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(38)
+            ).apply { topMargin = dp(6) }
+        }
+
+        val quickRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+        }
+        listOf(100, 500, 1000, 2000).forEach { preset ->
+            quickRow.addView(TextView(this).apply {
+                text = "+${fmtNum(preset)}G"
+                textSize = 11f
+                gravity = Gravity.CENTER
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(colorGreen)
+                setBackgroundResource(R.drawable.bg_stepper_btn)
+                setPadding(dp(6), dp(5), dp(6), dp(5))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(3) }
+                setOnClickListener {
+                    val cur = etAmount.text.toString().trim().toIntOrNull() ?: 0
+                    etAmount.setText((cur + preset).toString())
+                }
+            })
+        }
+        root.addView(quickRow)
+        root.addView(etAmount)
+
+        val etReason = EditText(this).apply {
+            hint = "理由メモ（例: 依頼報酬・宿屋代）"
+            setText("依頼報酬・戦利品換金")
+            setSingleLine(true)
+            setTextColor(colorPrimary)
+            setHintTextColor(colorSecondary)
+            setBackgroundResource(R.drawable.bg_input_box)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(38)
+            ).apply { topMargin = dp(6) }
+        }
+        root.addView(etReason)
+
+        fun refreshModeButtons() {
+            val inactiveBg = ContextCompat.getColor(this, R.color.surface_input)
+            btnIncome.setBackgroundColor(if (!isExpense) android.graphics.Color.parseColor("#16A34A") else inactiveBg)
+            btnIncome.setTextColor(if (!isExpense) android.graphics.Color.WHITE else colorSecondary)
+            btnSpend.setBackgroundColor(if (isExpense) colorAmber else inactiveBg)
+            btnSpend.setTextColor(if (isExpense) android.graphics.Color.parseColor("#14171F") else colorSecondary)
+            if (isExpense && etReason.text.toString() == "依頼報酬・戦利品換金") {
+                etReason.setText("宿代・生活費などの支出")
+            } else if (!isExpense && etReason.text.toString() == "宿代・生活費などの支出") {
+                etReason.setText("依頼報酬・戦利品換金")
+            }
+        }
+        btnIncome.setOnClickListener { isExpense = false; refreshModeButtons() }
+        btnSpend.setOnClickListener { isExpense = true; refreshModeButtons() }
+        refreshModeButtons()
+
+        AlertDialog.Builder(this)
+            .setTitle("💰 所持金の入出金・記録")
+            .setView(root)
+            .setPositiveButton("反映して保存") { _, _ ->
+                val rawAmt = etAmount.text.toString().trim().toIntOrNull() ?: 0
+                if (rawAmt <= 0) {
+                    Toast.makeText(this, "1G以上の金額を入力してください", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                val signed = if (isExpense) -rawAmt else rawAmt
+                val newMoney = moneyState + signed
+                if (newMoney < 0) {
+                    Toast.makeText(this, "所持金が不足しています（現在: ${fmtNum(moneyState)} G）", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                moneyState = newMoney
+                val totalExp = initialExpState + earnedExpState + fumbleExpState
+                val reason = etReason.text.toString().trim().ifBlank {
+                    if (isExpense) "所持金支出" else "所持金収入"
+                }
+                assetLogList.add(
+                    0,
+                    AssetLogEntry(
+                        timestamp = CharacterRepository.nowTimestamp(),
+                        source = if (isExpense) "手動/所持金支出" else "手動/所持金収入",
+                        expDelta = 0,
+                        expAfter = totalExp,
+                        moneyDelta = signed,
+                        moneyAfter = newMoney,
+                        reason = reason
+                    )
+                )
+                renderAssetLogsSection()
+                saveCurrentCharacter(silent = true)
+                Toast.makeText(
+                    this,
+                    "所持金 ${if (signed > 0) "+" else ""}${fmtNum(signed)} G を記録しました（現在所持金: ${fmtNum(newMoney)} G）",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            .setNegativeButton("キャンセル", null)
+            .show()
+    }
+
+    /**
+     * 高レベル作成時などの「初期レギュレーション（初期経験点・初期所持金）」専用設定ダイアログ
+     * （通常のプレイ中報酬獲得とは明確に分離し、変更履歴もログへ記録）
+     */
+    private fun showInitialRegulationDialog() {
+        val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
+        val colorSecondary = ContextCompat.getColor(this, R.color.text_secondary)
+
+        val presets = listOf(
+            Triple("初期作成（3,000 EXP / 1,200 G）", 3000, 1200),
+            Triple("Lv3〜4作成（7,000 EXP / 2,400 G）", 7000, 2400),
+            Triple("Lv5〜6作成（13,000 EXP / 6,000 G）", 13000, 6000),
+            Triple("Lv7〜8作成（23,000 EXP / 14,000 G）", 23000, 14000),
+            Triple("Lv9〜10作成（40,000 EXP / 30,000 G）", 40000, 30000)
+        )
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(10), dp(18), dp(6))
+        }
+        root.addView(TextView(this).apply {
+            text = "※キャラクター作成時の初期経験点レギュレーションを変更します（セッションで得た経験点は「＋経験点を獲得」を使用してください）。"
+            textSize = 10.5f
+            setTextColor(colorSecondary)
+        })
+
+        val etInitExp = EditText(this).apply {
+            setText(initialExpState.toString())
+            inputType = InputType.TYPE_CLASS_NUMBER
+            setSingleLine(true)
+            setTextColor(colorPrimary)
+            setBackgroundResource(R.drawable.bg_input_box)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+        }
+        val cbResetMoneyToReg = CheckBox(this).apply {
+            text = "所持金も選択プリセットの初期所持金に合わせる"
+            textSize = 11f
+            setTextColor(colorSecondary)
+            isChecked = false
+        }
+        var selectedPresetGold = moneyState
+
+        val spPresets = Spinner(this).apply {
+            adapter = ArrayAdapter(
+                this@CharacterActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf("プリセットから選択...") + presets.map { it.first }
+            )
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                    if (pos > 0) {
+                        val p = presets[pos - 1]
+                        etInitExp.setText(p.second.toString())
+                        selectedPresetGold = p.third
+                    }
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+        }
+
+        root.addView(spPresets)
+        root.addView(TextView(this).apply { text = "初期経験点 (EXP)"; textSize = 10.5f; setTextColor(colorSecondary); setPadding(0, dp(6), 0, dp(2)) })
+        root.addView(etInitExp)
+        root.addView(cbResetMoneyToReg)
+
+        AlertDialog.Builder(this)
+            .setTitle("⚙ 初期作成レギュレーション変更")
+            .setView(root)
+            .setPositiveButton("変更して記録") { _, _ ->
+                val newInitExp = etInitExp.text.toString().trim().toIntOrNull()?.coerceAtLeast(0) ?: initialExpState
+                val expDiff = newInitExp - initialExpState
+                val newMoney = if (cbResetMoneyToReg.isChecked) selectedPresetGold else moneyState
+                val moneyDiff = newMoney - moneyState
+                if (expDiff == 0 && moneyDiff == 0) return@setPositiveButton
+
+                initialExpState = newInitExp
+                moneyState = newMoney
+                val newTotal = initialExpState + earnedExpState + fumbleExpState
+                assetLogList.add(
+                    0,
+                    AssetLogEntry(
+                        timestamp = CharacterRepository.nowTimestamp(),
+                        source = "設定/初期レギュ",
+                        expDelta = expDiff,
+                        expAfter = newTotal,
+                        moneyDelta = moneyDiff,
+                        moneyAfter = moneyState,
+                        reason = "初期レギュレーション設定（初期EXP:${fmtNum(newInitExp)}）"
+                    )
+                )
+                renderAssetLogsSection()
+                saveCurrentCharacter(silent = true)
+                Toast.makeText(this, "初期レギュレーションを更新しました", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("キャンセル", null)
+            .show()
     }
 }

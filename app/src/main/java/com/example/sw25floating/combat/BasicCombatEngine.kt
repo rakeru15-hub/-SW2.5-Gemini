@@ -159,7 +159,9 @@ data class UnitPart(
 
 data class CombatUnit(
     val id: String,
+    val sheetId: String = "",
     val isAlly: Boolean,
+    var fumbleExpEarnedInBattle: Int = 0,
     val name: String,
     val level: Int,
     var area: BasicArea,
@@ -540,6 +542,16 @@ class BasicCombatEngine(
     var useMonsterFixedValue: Boolean = true
     var bonusExpFromFumble: Int = 0
     var activeUnitId: String? = null
+    var onPcFumbleExp: ((sheetId: String, unitName: String, rollContext: String) -> Unit)? = null
+
+    fun awardPcFumbleExp(unit: CombatUnit, rollContext: String) {
+        if (!unit.isAlly) return
+        bonusExpFromFumble += 50
+        unit.fumbleExpEarnedInBattle += 50
+        if (unit.sheetId.isNotBlank()) {
+            onPcFumbleExp?.invoke(unit.sheetId, unit.name, rollContext)
+        }
+    }
 
     fun log(msg: String) {
         logs.add(msg)
@@ -751,6 +763,7 @@ class BasicCombatEngine(
 
         val unit = CombatUnit(
             id = "ally_${sheet.id}_${units.size}",
+            sheetId = sheet.id,
             isAlly = true,
             name = sheet.characterName,
             level = sheet.adventurerLevel(),
@@ -1003,7 +1016,7 @@ class BasicCombatEngine(
                 val prepBonus = u.effects.filter { it.sourceKey.startsWith("prep_lore") }.sumOf { it.hitMod }
                 val (d1, d2) = roll2d6()
                 val sum = d1 + d2
-                if (sum == 2) bonusExpFromFumble += 50
+                if (sum == 2) awardPcFumbleExp(u, "魔物知識判定")
                 val ach = if (sum == 2) 0 else u.knowledgeBase + prepBonus + sum
                 val modeTag = if (u.canReadWeakness) "セージ" else "ライダー(弱点不可)"
                 log("  ${u.name}[$modeTag]: 基準値${u.knowledgeBase + prepBonus}+($d1,$d2)=$ach" +
@@ -1049,7 +1062,7 @@ class BasicCombatEngine(
             val prepInit = u.effects.filter { it.sourceKey.startsWith("prep_init") }.sumOf { it.hitMod }
             val (d1, d2) = roll2d6()
             val sum = d1 + d2
-            if (sum == 2) bonusExpFromFumble += 50
+            if (sum == 2) awardPcFumbleExp(u, "先制判定")
             val ach = if (sum == 2) -99 else u.initiativeBase + prepInit + sum
             if (sum == 12) anySixZoro = true
             if (ach > bestAchieved) bestAchieved = ach
@@ -1468,6 +1481,7 @@ class BasicCombatEngine(
                 }
                 val extra = if (potionName.contains("+1")) 1 else 0
                 val res = calculator.calculate(k, 13, ranBonus + extra, random)
+                if (res.isFumble) awardPcFumbleExp(unit, "$potionName(威力表)")
                 val heal = (if (res.isFumble) 0 else res.totalDamage) + target.effects.sumOf { it.healBonus }
                 val rollInfo = formatRatingSteps(res, k, 13, ranBonus + extra, "威力表")
                 val before = tPart.currentHp
@@ -1481,6 +1495,7 @@ class BasicCombatEngine(
             }
             "魔香水" -> {
                 val res = calculator.calculate(0, 13, ranBonus, random)
+                if (res.isFumble) awardPcFumbleExp(unit, "魔香水(威力表)")
                 val mpHeal = (if (res.isFumble) 0 else res.totalDamage).coerceAtLeast(1)
                 val before = tPart.currentMp
                 tPart.currentMp = (tPart.currentMp + mpHeal).coerceAtMost(tPart.maxMp)
@@ -1601,7 +1616,7 @@ class BasicCombatEngine(
         val ach = basePower + attacker.totalHitMod(false) + sum
         log("🔥 ${attacker.name} の【ファイアブレス】！(基準値$basePower+($d1,$d2)=$ach)")
         if (sum == 2) {
-            bonusExpFromFumble += 50
+            awardPcFumbleExp(attacker, "練技ファイアブレス判定")
             log("  【1ゾロ自動失敗！】（経験点+50）")
             consumeMainAction(attacker)
             return "FUMBLE"
@@ -1612,7 +1627,7 @@ class BasicCombatEngine(
             val crit = if (resisted) 13 else 10
             val dmgRes = calculator.calculate(10, crit, basePower, random)
             if (dmgRes.isFumble) {
-                if (attacker.isAlly) bonusExpFromFumble += 50
+                awardPcFumbleExp(attacker, "練技ファイアブレス威力")
                 log("  → ${t.name}: 威力表k10 1ゾロ（ダメージ0・経験点+50）")
             } else {
                 val rollInfo = formatRatingSteps(dmgRes, 10, crit, basePower, "威力表")
@@ -1661,7 +1676,7 @@ class BasicCombatEngine(
             val ach = souRyoku + sum
             log("🎵 ${bard.name} は【$clean】を奏でた！(演奏判定:$souRyoku+($d1,$d2)=$ach / 残り楽素 ↑${bard.upbeat}/↓${bard.calm}/♡${bard.charm})")
             if (sum == 2) {
-                bonusExpFromFumble += 50
+                awardPcFumbleExp(bard, "終律演奏判定")
                 log("  【1ゾロ自動失敗！】（経験点+50）")
                 consumeMainAction(bard)
                 return "FUMBLE"
@@ -1708,6 +1723,7 @@ class BasicCombatEngine(
                         continue
                     }
                     val res = calculator.calculate(k, 13, souRyoku, random)
+                    if (res.isFumble) awardPcFumbleExp(bard, "終律威力")
                     val amt = if (res.isFumble) 0 else res.totalDamage
                     val rollInfo = formatRatingSteps(res, k, 13, souRyoku, "威力表")
                     if (isHealHp) {
@@ -1726,7 +1742,7 @@ class BasicCombatEngine(
                     val crit = if (resisted) 13 else 10
                     val dmgRes = calculator.calculate(k, crit, souRyoku, random)
                     if (dmgRes.isFumble) {
-                        if (bard.isAlly) bonusExpFromFumble += 50
+                        awardPcFumbleExp(bard, "終律威力")
                         log("  → ${t.name}: 威力表k$k 1ゾロ（ダメージ0・経験点+50）")
                     } else {
                         val rollInfo = formatRatingSteps(dmgRes, k, crit, souRyoku, "威力表")
@@ -1748,7 +1764,7 @@ class BasicCombatEngine(
         val ach = souRyoku + sum
         log("♪ ${bard.name} は呪歌【$clean】を演奏！(達成値:$souRyoku+($d1,$d2)=$ach)")
         if (sum == 2) {
-            bonusExpFromFumble += 50
+            awardPcFumbleExp(bard, "呪歌演奏判定")
             log("  【1ゾロ自動失敗！】効果・楽素蓄積なし（経験点+50）")
             consumeMainAction(bard)
             return "FUMBLE"
@@ -1911,7 +1927,7 @@ class BasicCombatEngine(
             val (d1, d2) = roll2d6()
             val sum = d1 + d2
             if (sum == 2) {
-                bonusExpFromFumble += 50
+                awardPcFumbleExp(alchemist, "賦術【$clean】判定")
                 log("⚗ ${alchemist.name} の主動作賦術【$clean】($rank): 1ゾロ自動失敗！（カード消費・経験点+50）")
                 consumeMainAction(alchemist)
                 return "FUMBLE"
@@ -2567,7 +2583,7 @@ class BasicCombatEngine(
             } else {
                 val (d1, d2) = roll2d6()
                 val s = d1 + d2
-                if (s == 2 && attacker.isAlly) bonusExpFromFumble += 50
+                if (s == 2 && attacker.isAlly) awardPcFumbleExp(attacker, "命中力判定(${w.name})")
                 Triple(Pair(d1, d2), baseHit + hitMod + s, s == 2)
             }
         }
@@ -2615,7 +2631,7 @@ class BasicCombatEngine(
                 evaRoll = Pair(d1, d2)
                 val s = d1 + d2
                 evaAutoFail = (s == 2); evaAutoSuccess = (s == 12); evaVal = defPart.evaBase + evaMod + s
-                if (evaAutoFail && actualTarget.isAlly) bonusExpFromFumble += 50
+                if (evaAutoFail && actualTarget.isAlly) awardPcFumbleExp(actualTarget, "回避力判定")
             }
 
             isHit = when {
@@ -2645,7 +2661,9 @@ class BasicCombatEngine(
                 log("  ⚡ ${actualTarget.name} の《カウンター》発動！ ${attacker.name} に反撃ダメージ！")
                 val cw = actualTarget.currentWeapon()
                 val cRes = calculator.calculate(cw.k, cw.crit.coerceAtLeast(8), cw.db + actualTarget.totalPhysDmgMod(), random)
-                if (!cRes.isFumble) {
+                if (cRes.isFumble) {
+                    awardPcFumbleExp(actualTarget, "カウンター威力")
+                } else {
                     val cApplied = (cRes.totalDamage - atkPart.defPoint).coerceAtLeast(0)
                     atkPart.currentHp -= cApplied
                     log("  → カウンター適用ダメージ【$cApplied 点】(残HP ${atkPart.currentHp}/${atkPart.maxHp})")
@@ -2693,7 +2711,7 @@ class BasicCombatEngine(
                 calculator.calculate(useK, critVal, w.db + extraDmgMod, random)
             }
             if (res.isFumble) {
-                bonusExpFromFumble += 50
+                awardPcFumbleExp(attacker, "武器威力(${w.name})")
                 log("  威力表 k$useK@$critVal: 1回目(1,1) 【1ゾロ！ダメージ0・経験点+50】")
                 attacker.consumeOneShotOffense()
                 if (bullet != null) attacker.loadedBullet = null
@@ -2820,7 +2838,7 @@ class BasicCombatEngine(
             val s = d1 + d2
             hitAutoFail = s == 2; hitAutoSuccess = s == 12
             hitVal = baseHit + hitMod + s
-            if (hitAutoFail && attacker.isAlly) bonusExpFromFumble += 50
+            if (hitAutoFail && attacker.isAlly) awardPcFumbleExp(attacker, "範囲命中力判定")
             log("⚔ ${attacker.name} の $declFeat！（対象${targets.size}体 / 命中一括:${baseHit + hitMod}+($d1,$d2)=$hitVal）")
         }
         if (hitAutoFail) {
@@ -2834,13 +2852,13 @@ class BasicCombatEngine(
             val evaMod = t.totalEvaMod(true, defPart)
             val evaVal = if (!t.isAlly && useMonsterFixedValue) defPart.evaFixed + evaMod else {
                 val (e1, e2) = roll2d6()
-                if (e1 + e2 == 2 && t.isAlly) bonusExpFromFumble += 50
+                if (e1 + e2 == 2 && t.isAlly) awardPcFumbleExp(t, "回避力判定")
                 defPart.evaBase + evaMod + e1 + e2
             }
             if (hitAutoSuccess || hitVal > evaVal) {
                 val rawDmg = if (attacker.isAlly) {
                     val res = calculator.calculate(w.k, w.crit.coerceAtLeast(8), w.db + attacker.totalPhysDmgMod(), random)
-                    if (res.isFumble) 0 else res.totalDamage
+                    if (res.isFumble) { awardPcFumbleExp(attacker, "なぎ払い威力"); 0 } else res.totalDamage
                 } else {
                     val (b, _) = parseMonsterDmgExpr(atkPart.damageExpr ?: "2d")
                     val (r1, r2) = roll2d6()
@@ -2870,7 +2888,7 @@ class BasicCombatEngine(
     ): String {
         val (d1, d2) = roll2d6()
         if (d1 + d2 == 2) {
-            bonusExpFromFumble += 50
+            awardPcFumbleExp(attacker, "回復弾命中判定")
             log("🔫 ${attacker.name} の回復弾【${bullet.magicName}】: 命中判定1ゾロ失敗！（経験点+50）")
             attacker.loadedBullet = null
             if (consumeTurnAction) consumeMainAction(attacker)
@@ -2883,6 +2901,7 @@ class BasicCombatEngine(
             if (t.category in setOf("アンデッド", "魔法生物", "魔動機")) continue
             val p = t.parts.getOrNull(targetPartIdx) ?: t.primaryPart()
             val res = calculator.calculate(bullet.k, 13, magPwr, random)
+            if (res.isFumble) awardPcFumbleExp(attacker, "回復弾威力")
             val heal = (if (res.isFumble) 0 else res.totalDamage) + t.effects.sumOf { it.healBonus }
             val b = p.currentHp
             p.currentHp = (p.currentHp + heal).coerceAtMost(p.maxHp)
@@ -3218,7 +3237,7 @@ class BasicCombatEngine(
         caster.consumeOneShotCast()
 
         if (isFumble) {
-            if (caster.isAlly) bonusExpFromFumble += 50
+            if (caster.isAlly) awardPcFumbleExp(caster, "魔法行使(${magic.name})")
             log("  【1ゾロ自動失敗！】（経験点+50）")
             consumeMainAction(caster)
             return "FUMBLE"
@@ -3228,6 +3247,7 @@ class BasicCombatEngine(
         if (cleanSpellName in setOf("ナチュラルパワー", "ナチュラルパワーII", "ナチュラルパワーⅡ")) {
             val npK = effK ?: if (cleanSpellName.contains("II") || cleanSpellName.contains("Ⅱ")) 30 else 10
             val npRes = calculator.calculate(npK, 13, 0, random) // MA p.181: クリティカルなし、魔力追加なし
+            if (npRes.isFumble) awardPcFumbleExp(caster, "ナチュラルパワー威力")
             val gainMp = if (npRes.isFumble) 0 else npRes.totalDamage
             val rollInfo = formatRatingSteps(npRes, npK, 13, 0, "威力表")
             val cp = caster.primaryPart()
@@ -3523,7 +3543,7 @@ class BasicCombatEngine(
                     val k = effK ?: 10
                     val runeBonus = if (cleanSpellName == "メディカルキット" && actualTarget.category.contains("魔動機")) 5 else 0
                     val res = calculator.calculate(k, 13, magPwr + runeBonus, random)
-                    if (res.isFumble && caster.isAlly) bonusExpFromFumble += 50
+                    if (res.isFumble && caster.isAlly) awardPcFumbleExp(caster, "回復魔法威力(${magic.name})")
                     val v = if (res.isFumble) 0 else res.totalDamage
                     v to formatRatingSteps(res, k, 13, magPwr + runeBonus, "威力表")
                 }
@@ -3688,7 +3708,7 @@ class BasicCombatEngine(
                 val crit = if (resisted) 13 else critBase
                 val dmgRes = calculator.calculate(useK, crit, magPwr, random)
                 if (dmgRes.isFumble) {
-                    if (caster.isAlly) bonusExpFromFumble += 50
+                    if (caster.isAlly) awardPcFumbleExp(caster, "魔法威力(${magic.name})")
                     log("  → ${actualTarget.name}: [威力表k$useK (1,1)→1ゾロ] ダメージ0（経験点+50）")
                     continue
                 }
@@ -3968,7 +3988,7 @@ class BasicCombatEngine(
             (if (isMind) target.mndResFixed else target.vitResFixed) + mod
         } else {
             val (d1, d2) = roll2d6()
-            if (d1 + d2 == 2 && target.isAlly) bonusExpFromFumble += 50
+            if (d1 + d2 == 2 && target.isAlly) awardPcFumbleExp(target, if (isMind) "精神抵抗力判定" else "生命抵抗力判定")
             (if (isMind) target.mndResBase else target.vitResBase) + mod + d1 + d2
         }
     }

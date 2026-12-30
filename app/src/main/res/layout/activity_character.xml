@@ -943,11 +943,12 @@
                     </LinearLayout>
 
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:orientation="horizontal">
-                        <LinearLayout android:layout_width="0dp" android:layout_height="62dp" android:layout_marginEnd="4dp" android:layout_weight="1.85" android:background="@drawable/bg_stat_cell" android:gravity="center_vertical" android:orientation="vertical" android:paddingHorizontal="10dp" android:paddingVertical="6dp">
-                            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="経験点（残 ／ 総獲得経験点）" android:textColor="@color/text_secondary" android:textSize="10sp" android:textStyle="bold" />
+                        <LinearLayout android:layout_width="0dp" android:layout_height="64dp" android:layout_marginEnd="4dp" android:layout_weight="2.05" android:background="@drawable/bg_stat_cell" android:gravity="center_vertical" android:orientation="vertical" android:paddingHorizontal="8dp" android:paddingVertical="5dp">
+                            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🔒 経験点（残 ／ 総獲得・自動集計）" android:textColor="@color/text_secondary" android:textSize="9.5sp" android:textStyle="bold" />
                             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:gravity="center_vertical" android:orientation="horizontal">
-                                <TextView android:id="@+id/tv_exp_remain_summary" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="3,000 ／ " android:textColor="@color/text_primary" android:textSize="15sp" android:textStyle="bold" />
-                                <EditText android:id="@+id/et_char_exp" android:layout_width="0dp" android:layout_height="32dp" android:layout_weight="1" android:background="@drawable/bg_input_box" android:gravity="center" android:inputType="number" android:paddingHorizontal="6dp" android:singleLine="true" android:textColor="@color/text_primary" android:textSize="13.5sp" android:textStyle="bold" />
+                                <TextView android:id="@+id/tv_exp_remain_summary" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="3,000 ／ " android:textColor="@color/text_primary" android:textSize="13.5sp" android:textStyle="bold" />
+                                <EditText android:id="@+id/et_char_exp" android:layout_width="0dp" android:layout_height="30dp" android:layout_weight="1" android:background="@drawable/bg_stat_cell" android:clickable="true" android:cursorVisible="false" android:focusable="false" android:gravity="center" android:inputType="none" android:longClickable="false" android:paddingHorizontal="4dp" android:singleLine="true" android:textColor="@color/text_secondary" android:textSize="12.5sp" android:textStyle="bold" />
+                                <Button android:id="@+id/btn_gain_exp_basic" android:layout_width="wrap_content" android:layout_height="28dp" android:layout_marginStart="4dp" android:backgroundTint="@color/accent_blue" android:insetTop="0dp" android:insetBottom="0dp" android:minWidth="0dp" android:minHeight="0dp" android:paddingHorizontal="8dp" android:paddingVertical="0dp" android:text="＋獲得" android:textColor="#FFFFFF" android:textSize="10.5sp" android:textStyle="bold" />
                             </LinearLayout>
                         </LinearLayout>
 
@@ -970,7 +971,13 @@
                 android:visibility="gone">
 
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:background="@drawable/bg_result_panel" android:orientation="vertical" android:padding="10dp">
-                    <TextView android:id="@+id/tv_skills_exp_header" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="冒険者Lv: 0  |  使用経験点: 0  |  残経験点: 3,000 / 3,000" android:textColor="@color/text_primary" android:textSize="12.5sp" android:textStyle="bold" />
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
+                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+                            <TextView android:id="@+id/tv_skills_exp_header" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="冒険者Lv: 0  |  使用: 0  |  残: 3,000 / 3,000" android:textColor="@color/text_primary" android:textSize="12.5sp" android:textStyle="bold" />
+                            <TextView android:id="@+id/tv_skills_exp_breakdown" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="2dp" android:text="🔒自動集計: 初期 3,000 + 報酬 0 + ピンゾロ自動 0 (0回)" android:textColor="@color/text_secondary" android:textSize="10.5sp" />
+                        </LinearLayout>
+                        <Button android:id="@+id/btn_gain_exp_skills" android:layout_width="wrap_content" android:layout_height="32dp" android:layout_marginStart="6dp" android:backgroundTint="@color/accent_blue" android:insetTop="0dp" android:insetBottom="0dp" android:minWidth="0dp" android:minHeight="0dp" android:paddingHorizontal="10dp" android:paddingVertical="0dp" android:text="＋経験点獲得" android:textColor="#FFFFFF" android:textSize="10.5sp" android:textStyle="bold" />
+                    </LinearLayout>
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:gravity="center_vertical" android:orientation="horizontal">
                         <Button android:id="@+id/btn_toggle_unlearned_skills" android:layout_width="0dp" android:layout_height="32dp" android:layout_marginEnd="6dp" android:layout_weight="1" android:backgroundTint="@color/surface_input" android:insetTop="0dp" android:insetBottom="0dp" android:minWidth="0dp" android:minHeight="0dp" android:paddingHorizontal="8dp" android:text="未習得(Lv0)を折りたたむ: OFF" android:textColor="@color/text_primary" android:textSize="11sp" />
                         <Button android:id="@+id/btn_reset_all_skills" android:layout_width="wrap_content" android:layout_height="32dp" android:backgroundTint="@color/surface_input" android:insetTop="0dp" android:insetBottom="0dp" android:minWidth="0dp" android:minHeight="0dp" android:paddingHorizontal="10dp" android:text="全技能Lv0" android:textColor="@color/accent_red" android:textSize="10.5sp" />
@@ -1665,26 +1672,161 @@
                             android:textStyle="bold" />
                     </LinearLayout>
 
+                    <!-- 🔒 システム自動集計領域（ユーザー直接編集不可） -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_stat_cell"
+                        android:orientation="vertical"
+                        android:padding="8dp">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="🔒 自動集計ステータス（直接編集不可・下のボタンから獲得／入出金を記録）"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="9.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tv_assets_exp_summary"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:text="経験点: 残 3,000 点 ／ 総獲得 3,000 点（使用 0 点）"
+                            android:textColor="@color/accent_green"
+                            android:textSize="12.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tv_assets_exp_breakdown"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="内訳: 初期 3,000 ｜ 報酬獲得 +0 ｜ 戦闘ピンゾロ自動 +0 (0回)"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="10.5sp" />
+                    </LinearLayout>
+
+                    <!-- 所持金（🔒自動集計残高）＋預金・借金 -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
                         android:orientation="horizontal">
 
-                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginEnd="3dp" android:layout_weight="1" android:orientation="vertical">
-                            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="所持金 (G)" android:textColor="@color/text_secondary" android:textSize="10sp" />
-                            <EditText android:id="@+id/et_char_money" android:layout_width="match_parent" android:layout_height="34dp" android:background="@drawable/bg_input_box" android:gravity="center" android:inputType="numberSigned" android:singleLine="true" android:textColor="@color/text_primary" android:textSize="12.5sp" />
+                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginEnd="3dp" android:layout_weight="1.15" android:orientation="vertical">
+                            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🔒 現在所持金 (G・自動残高)" android:textColor="@color/text_secondary" android:textSize="9.5sp" android:textStyle="bold" />
+                            <EditText android:id="@+id/et_char_money" android:layout_width="match_parent" android:layout_height="34dp" android:background="@drawable/bg_stat_cell" android:clickable="true" android:cursorVisible="false" android:focusable="false" android:gravity="center" android:inputType="none" android:longClickable="false" android:singleLine="true" android:textColor="@color/accent_amber" android:textSize="13sp" android:textStyle="bold" />
                         </LinearLayout>
 
-                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginHorizontal="3dp" android:layout_weight="1" android:orientation="vertical">
-                            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="預金 (G)" android:textColor="@color/text_secondary" android:textSize="10sp" />
-                            <EditText android:id="@+id/et_char_deposit" android:layout_width="match_parent" android:layout_height="34dp" android:background="@drawable/bg_input_box" android:gravity="center" android:inputType="numberSigned" android:singleLine="true" android:textColor="@color/text_primary" android:textSize="12.5sp" />
+                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginHorizontal="3dp" android:layout_weight="0.92" android:orientation="vertical">
+                            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="✏️ 預金 (G)" android:textColor="@color/text_secondary" android:textSize="9.5sp" />
+                            <EditText android:id="@+id/et_char_deposit" android:layout_width="match_parent" android:layout_height="34dp" android:background="@drawable/bg_input_box" android:gravity="center" android:inputType="numberSigned" android:singleLine="true" android:textColor="@color/text_primary" android:textSize="12sp" />
                         </LinearLayout>
 
-                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="3dp" android:layout_weight="1" android:orientation="vertical">
-                            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="借金 (G)" android:textColor="@color/text_secondary" android:textSize="10sp" />
-                            <EditText android:id="@+id/et_char_debt" android:layout_width="match_parent" android:layout_height="34dp" android:background="@drawable/bg_input_box" android:gravity="center" android:inputType="numberSigned" android:singleLine="true" android:textColor="@color/text_primary" android:textSize="12.5sp" />
+                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginStart="3dp" android:layout_weight="0.92" android:orientation="vertical">
+                            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="✏️ 借金 (G)" android:textColor="@color/text_secondary" android:textSize="9.5sp" />
+                            <EditText android:id="@+id/et_char_debt" android:layout_width="match_parent" android:layout_height="34dp" android:background="@drawable/bg_input_box" android:gravity="center" android:inputType="numberSigned" android:singleLine="true" android:textColor="@color/text_primary" android:textSize="12sp" />
                         </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- ✏️ ユーザー操作ボタン群（獲得・入出金・初期レギュレーション変更） -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="7dp"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btn_gain_exp_assets"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_marginEnd="3dp"
+                            android:layout_weight="1.15"
+                            android:backgroundTint="@color/accent_blue"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="6dp"
+                            android:paddingVertical="0dp"
+                            android:text="＋ 経験点を獲得"
+                            android:textColor="#FFFFFF"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <Button
+                            android:id="@+id/btn_adjust_money_assets"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_marginHorizontal="3dp"
+                            android:layout_weight="1.15"
+                            android:backgroundTint="#0D9488"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="6dp"
+                            android:paddingVertical="0dp"
+                            android:text="± 所持金入出金"
+                            android:textColor="#FFFFFF"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+
+                        <Button
+                            android:id="@+id/btn_edit_initial_reg"
+                            android:layout_width="0dp"
+                            android:layout_height="34dp"
+                            android:layout_marginStart="3dp"
+                            android:layout_weight="0.85"
+                            android:backgroundTint="@color/surface_input"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:paddingHorizontal="4dp"
+                            android:paddingVertical="0dp"
+                            android:text="⚙ 初期レギュ"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="10.5sp" />
+                    </LinearLayout>
+
+                    <!-- 📂 アコーディオン：所持金・経験点の増減ログ（普段は隠しておく：visibility=gone） -->
+                    <TextView
+                        android:id="@+id/btn_toggle_asset_log"
+                        android:layout_width="match_parent"
+                        android:layout_height="32dp"
+                        android:layout_marginTop="7dp"
+                        android:background="@drawable/bg_stat_cell"
+                        android:gravity="center_vertical"
+                        android:paddingHorizontal="10dp"
+                        android:text="▶ 📜 所持金・経験点の増減ログを表示（0 件）"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:id="@+id/layout_asset_log_accordion"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:background="@drawable/bg_stat_cell"
+                        android:orientation="vertical"
+                        android:padding="8dp"
+                        android:visibility="gone">
+
+                        <TextView
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="🔒 自動保管ログ（新しい順・直接編集不可）"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="9.5sp" />
+
+                        <LinearLayout
+                            android:id="@+id/container_asset_logs"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:orientation="vertical" />
                     </LinearLayout>
 
                     <TextView

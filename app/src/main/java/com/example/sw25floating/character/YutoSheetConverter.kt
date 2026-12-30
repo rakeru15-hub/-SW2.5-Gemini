@@ -45,9 +45,17 @@ object YutoSheetConverter {
         put("aka", s.aka)
         put("akaRuby", s.akaRuby)
         put("playerName", s.playerName)
-        put("history0Exp", s.exp)
-        put("expTotal", s.exp)
-        put("expRest", s.remainingExp())
+        val authoritativeExp = s.initialExp + s.earnedExp + s.fumbleExp
+        val finalExp = if (s.initialExp == 3000 && s.earnedExp == 0 && s.fumbleExp == 0 && s.exp != 3000) s.exp else authoritativeExp
+        put("history0Exp", s.initialExp)
+        put("expTotal", finalExp)
+        put("expRest", finalExp - s.usedExp())
+        put("sw25InitialExp", s.initialExp)
+        put("sw25EarnedExp", s.earnedExp)
+        put("sw25FumbleExp", s.fumbleExp)
+        put("history1Exp", s.earnedExp + s.fumbleExp)
+        put("historyNum", if (s.earnedExp + s.fumbleExp != 0) 1 else 0)
+        put("sw25AssetLogs", JSONArray().apply { s.assetLogs.take(200).forEach { put(it.toJson()) } })
         put("level", s.adventurerLevel())
         put("history0Money", s.money)
         put("money", s.money)
@@ -660,10 +668,45 @@ object YutoSheetConverter {
         }
         val regionId = obj.optString("currentRegionId", "region_adventurer_city").ifBlank { "region_adventurer_city" }
 
-        val hasExpKey = obj.has("history0Exp") || obj.has("expTotal")
-        val parsedExp = if (hasExpKey) intVal("history0Exp", "expTotal") else 3000
-        val hasMoneyKey = obj.has("history0Money") || obj.has("money")
-        val parsedMoney = if (hasMoneyKey) intVal("history0Money", "money") else 1200
+        val hasBreakdown = obj.has("sw25InitialExp") || obj.has("sw25EarnedExp") || obj.has("sw25FumbleExp")
+        val parsedTotalExp = when {
+            obj.has("expTotal") -> intVal("expTotal")
+            obj.has("history0Exp") -> {
+                var sum = intVal("history0Exp")
+                val hNum = intVal("historyNum").coerceIn(0, 50)
+                for (i in 1..hNum) sum += intVal("history${i}Exp")
+                sum + intVal("historyGrowAuto") * 50
+            }
+            else -> 3000
+        }
+        val parsedInitialExp = if (hasBreakdown) {
+            obj.optInt("sw25InitialExp", 3000)
+        } else {
+            if (obj.has("history0Exp") && obj.has("expTotal") && intVal("expTotal") >= intVal("history0Exp")) {
+                intVal("history0Exp").let { if (it > 0) it else 3000 }
+            } else if (parsedTotalExp >= 3000) 3000 else parsedTotalExp
+        }
+        val parsedFumbleExp = if (hasBreakdown) {
+            obj.optInt("sw25FumbleExp", 0)
+        } else {
+            intVal("historyGrowAuto") * 50
+        }
+        val parsedEarnedExp = if (hasBreakdown) {
+            obj.optInt("sw25EarnedExp", 0)
+        } else {
+            (parsedTotalExp - parsedInitialExp - parsedFumbleExp).coerceAtLeast(0)
+        }
+        val parsedExp = parsedInitialExp + parsedEarnedExp + parsedFumbleExp
+
+        val assetLogsList = mutableListOf<AssetLogEntry>()
+        obj.optJSONArray("sw25AssetLogs")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                arr.optJSONObject(i)?.let { assetLogsList.add(AssetLogEntry.fromJson(it)) }
+            }
+        }
+
+        val hasMoneyKey = obj.has("money") || obj.has("history0Money")
+        val parsedMoney = if (obj.has("money")) intVal("money") else if (hasMoneyKey) intVal("history0Money") else 1200
 
         return CharacterSheet(
             id = obj.optString("id", "").ifBlank { UUID.randomUUID().toString() },
@@ -754,7 +797,11 @@ object YutoSheetConverter {
             inventoryInitialized = invInit,
             currentRegionId = regionId,
             hasPhysicalFang = obj.optBoolean("sw25HasPhysicalFang", false),
-            hasPhysicalTail = obj.optBoolean("sw25HasPhysicalTail", false)
+            hasPhysicalTail = obj.optBoolean("sw25HasPhysicalTail", false),
+            initialExp = parsedInitialExp,
+            earnedExp = parsedEarnedExp,
+            fumbleExp = parsedFumbleExp,
+            assetLogs = assetLogsList
         )
     }
 }

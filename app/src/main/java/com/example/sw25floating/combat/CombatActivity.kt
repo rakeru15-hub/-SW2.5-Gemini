@@ -1,6 +1,15 @@
 package com.example.sw25floating.combat
 
 import android.os.Bundle
+import android.graphics.Color
+import android.graphics.Typeface
+import android.text.Editable
+import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.ViewGroup
+import android.widget.HorizontalScrollView
+import org.json.JSONArray
 import android.text.InputType
 import android.view.View
 import android.widget.Button
@@ -48,7 +57,14 @@ class CombatActivity : AppCompatActivity() {
         setContentView(R.layout.activity_combat)
 
         db = Sw25Database.getInstance(this)
-        engine = BasicCombatEngine(RatingCalculator(this), db = db)
+        engine = BasicCombatEngine(RatingCalculator(this), db = db).apply {
+            onPcFumbleExp = { sheetId, unitName, rollContext ->
+                val updated = CharacterRepository.recordCombatFumbleExp(this@CombatActivity, sheetId, rollContext)
+                if (updated != null) {
+                    log("  🎯 [経験点自動反映] $unitName のシートへピンゾロ +50 EXP を自動保存！(総EXP:${updated.exp} / 残EXP:${updated.remainingExp()})")
+                }
+            }
+        }
 
         bindViews()
         setupListeners()
@@ -93,6 +109,7 @@ class CombatActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btn_add_ally).setOnClickListener { showAddAllyDialog() }
         findViewById<Button>(R.id.btn_add_enemy).setOnClickListener { showAddEnemyDialog() }
         findViewById<Button>(R.id.btn_clear_roster).setOnClickListener {
+            battleRewardAwarded = false
             engine.units.clear()
             engine.logs.clear()
             engine.phase = CombatPhase.SETUP
@@ -156,7 +173,12 @@ class CombatActivity : AppCompatActivity() {
             refreshUi()
         }
 
+        findViewById<Button>(R.id.btn_award_battle_reward).setOnClickListener {
+            showBattleRewardSettlementDialog()
+        }
+
         findViewById<Button>(R.id.btn_new_battle).setOnClickListener {
+            battleRewardAwarded = false
             engine.units.clear()
             engine.logs.clear()
             engine.phase = CombatPhase.SETUP
@@ -501,12 +523,119 @@ class CombatActivity : AppCompatActivity() {
         builder.show()
     }
 
+    private var battleRewardAwarded: Boolean = false
+    private val lastTargetIdByCaster = mutableMapOf<String, String>()
+
+    private fun dp(v: Int): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
+
     // =========================================================================
-    // 魔法コマンド（習得している魔法系統・レベル・信仰神の特殊神聖・妖精契約ランクを厳密反映）
+    // キャラクター別の魔法使用履歴ストア（前ターン・前の戦闘を跨いで永続記憶）
+    // =========================================================================
+    private fun magicHistoryPrefs() = getSharedPreferences("sw25_magic_history", MODE_PRIVATE)
+
+    private fun casterHistoryKey(u: CombatUnit): String =
+        u.sheetId.ifBlank { "name_${u.name}" }
+
+    private fun loadRecentMagicIds(u: CombatUnit): List<String> {
+        val raw = magicHistoryPrefs().getString("recent_${casterHistoryKey(u)}", null) ?: return emptyList()
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun recordRecentMagicUse(u: CombatUnit, magic: MasterMagic, targetUnitId: String? = null) {
+        val key = casterHistoryKey(u)
+        val current = loadRecentMagicIds(u).toMutableList()
+        current.remove(magic.id)
+        current.add(0, magic.id)
+        val arr = JSONArray()
+        current.take(6).forEach { arr.put(it) }
+        magicHistoryPrefs().edit().putString("recent_$key", arr.toString()).apply()
+        if (!targetUnitId.isNullOrBlank()) {
+            lastTargetIdByCaster[key] = targetUnitId
+        }
+    }
+
+    private enum class MagicRoleTab(val label: String) {
+        MAIN("★主力"),
+        ATTACK("🔥攻撃"),
+        BUFF("🛡補助"),
+        HEAL("💚回復"),
+        ALL("すべて")
+    }
+
+    private fun classifyMagicRole(m: MasterMagic): MagicRoleTab {
+        val clean = m.name.removePrefix("△").removeSuffix("†").removeSuffix("‡").trim()
+        return when {
+            engine.isPureHealingMagic(m) || clean in setOf(
+                "アウェイクン", "サニティ", "キュア・ポイズン", "キュア・ディジーズ", "リフレッシュ",
+                "トランスファー・マナポイント", "ナチュラルパワー", "ナチュラルパワーII", "ナチュラルパワーⅡ", "ソウルイーター"
+            ) -> MagicRoleTab.HEAL
+            engine.isOffensiveCombatMagic(m) || clean in setOf("スティール・マインド", "マナ・シンク") -> MagicRoleTab.ATTACK
+            m.isAuxiliaryMagic || m.target.contains("弾丸") || m.target == "術者" || m.resistance == "任意" -> MagicRoleTab.BUFF
+            else -> MagicRoleTab.ALL
+        }
+    }
+
+    private fun shortSchoolGroupLabel(m: MasterMagic): String = when {
+        m.skillCategory.contains("真語") -> "真語"
+        m.skillCategory.contains("操霊") -> "操霊"
+        m.skillCategory.contains("深智") -> "深智"
+        m.skillCategory.contains("神聖") -> "神聖"
+        m.skillCategory.contains("魔動機") -> "魔動機"
+        m.skillCategory.contains("妖精") -> "妖精"
+        m.skillCategory.contains("森羅") -> "森羅"
+        m.skillCategory.contains("召異") -> "召異"
+        else -> m.skillCategory.take(3)
+    }
+
+    /**
+     * 戦闘向け「★主力」タブ抽出：
+     * 各系統の上位ランク攻撃魔法（単体＋範囲）＋▶▶補助動作魔法＋上位バフ／回復魔法を高ランク優先で自動厳選
+     */
+    private fun filterMainBattleMagics(allUsable: List<MasterMagic>): List<MasterMagic> {
+        val selected = LinkedHashSet<String>()
+        val bySchool = allUsable.groupBy { shortSchoolGroupLabel(it) }
+
+        for ((_, list) in bySchool) {
+            val attacks = list.filter { classifyMagicRole(it) == MagicRoleTab.ATTACK }
+                .sortedWith(compareByDescending<MasterMagic> { it.level }.thenByDescending { it.k ?: 0 })
+            val singleAttacks = attacks.filter { !it.target.contains("エリア") && !it.target.contains("すべて") && !it.rangeShape.contains("貫通") }
+            val areaAttacks = attacks.filter { it.target.contains("エリア") || it.target.contains("すべて") || it.rangeShape.contains("貫通") }
+            singleAttacks.take(3).forEach { selected.add(it.id) }
+            areaAttacks.take(2).forEach { selected.add(it.id) }
+
+            val auxBuffs = list.filter { it.isAuxiliaryMagic || it.target.contains("弾丸") }
+                .sortedByDescending { it.level }
+            auxBuffs.take(4).forEach { selected.add(it.id) }
+
+            val mainBuffs = list.filter { !it.isAuxiliaryMagic && classifyMagicRole(it) == MagicRoleTab.BUFF }
+                .sortedByDescending { it.level }
+            mainBuffs.take(3).forEach { selected.add(it.id) }
+
+            val heals = list.filter { classifyMagicRole(it) == MagicRoleTab.HEAL }
+                .sortedByDescending { it.level }
+            heals.take(2).forEach { selected.add(it.id) }
+        }
+
+        val out = allUsable.filter { it.id in selected }
+        return out.ifEmpty { allUsable }.sortedWith(
+            compareByDescending<MasterMagic> { it.level }
+                .thenBy { if (classifyMagicRole(it) == MagicRoleTab.ATTACK) 0 else if (it.isAuxiliaryMagic) 1 else 2 }
+                .thenBy { it.name }
+        )
+    }
+
+    // =========================================================================
+    // 魔法コマンド（文字入力不要・高ランク優先・前ターン/前戦闘リピート記憶・用途タブ式UI）
     // =========================================================================
     private fun showMagicDialog(fromMultiAction: Boolean = false, isPrep: Boolean = false) {
         val u = engine.activeUnit() ?: return
-        val usableAll = engine.getUsableMagicsForUnit(u, query = "", onlyPrep = isPrep)
+        var usableAll = engine.getUsableMagicsForUnit(u, query = "", onlyPrep = isPrep)
         if (usableAll.isEmpty()) {
             val msg = if (isPrep) "${u.name} が戦闘準備(△)で行使可能な習得魔法はありません"
             else "${u.name} が習得している魔法はありません"
@@ -519,60 +648,456 @@ class CombatActivity : AppCompatActivity() {
             return
         }
 
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(40, 16, 40, 8)
-        }
-        val et = EditText(this).apply { hint = "魔法名・効果・系統で絞り込み（空欄で習得魔法一覧）" }
-        box.addView(et)
+        val colorBgCard = Color.parseColor("#1E2433")
+        val colorBgRepeat = Color.parseColor("#172B3A")
+        val colorTabActive = ContextCompat.getColor(this, R.color.accent_blue)
+        val colorTabInactive = ContextCompat.getColor(this, R.color.surface_input)
+        val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
+        val colorSecondary = ContextCompat.getColor(this, R.color.text_secondary)
+        val colorGreen = ContextCompat.getColor(this, R.color.accent_green)
+        val colorAmber = ContextCompat.getColor(this, R.color.accent_amber)
+        val colorRed = ContextCompat.getColor(this, R.color.accent_red)
 
-        // フェアリーテイマーLv3以上なら妖精契約パターン（4系統/3系統/全系統：メイガスアーツ p.128）をワンタップ切替可能
+        var currentTab = if (isPrep) MagicRoleTab.ALL else MagicRoleTab.MAIN
+        var selectedSchool = "全系統"
+        var searchQuery = ""
+        var activeDialog: AlertDialog? = null
+
+        val availMpPlusCrystal = u.primaryPart().currentMp + u.manaCrystals.sum()
+        val crystalText = if (u.manaCrystals.isNotEmpty()) " + 石(${u.manaCrystals.joinToString("+")})" else ""
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(6))
+        }
+
+        // ヘッダー行：残MP表示 ＋ 任意タップ検索トグル（デフォルト非表示でキーボード誤起動防止）
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val tvMpInfo = TextView(this).apply {
+            text = "残MP: ${u.primaryPart().currentMp}/${u.primaryPart().maxMp}$crystalText"
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(colorGreen)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val etSearch = EditText(this).apply {
+            hint = "魔法名・効果で絞り込み"
+            textSize = 12f
+            setSingleLine(true)
+            setTextColor(colorPrimary)
+            setHintTextColor(colorSecondary)
+            setBackgroundResource(R.drawable.bg_input_box)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(34)
+            ).apply { topMargin = dp(4) }
+        }
+        val btnToggleSearch = TextView(this).apply {
+            text = "🔍絞り込み"
+            textSize = 10.5f
+            setTextColor(colorSecondary)
+            setBackgroundResource(R.drawable.bg_stepper_btn)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setOnClickListener {
+                val show = etSearch.visibility != View.VISIBLE
+                etSearch.visibility = if (show) View.VISIBLE else View.GONE
+                if (!show && etSearch.text.isNotEmpty()) {
+                    etSearch.setText("")
+                }
+            }
+        }
+        headerRow.addView(tvMpInfo)
+        headerRow.addView(btnToggleSearch)
+        root.addView(headerRow)
+        root.addView(etSearch)
+
+        var renderSpellCards: () -> Unit = {}
+
+        // フェアリーテイマーLv3以上：妖精契約パターン（4系統/3系統/全系統）をその場で切替＆即リスト更新
         if (u.skillLv("lvFai") >= 3) {
             val modes = listOf("4系統", "3系統", "全系統")
-            val btnContract = Button(this).apply {
-                val (eR, sR) = engine.fairyContractMaxRanks(u.skillLv("lvFai"), u.fairyContractMode)
-                text = "妖精契約: ${u.fairyContractMode}（属性${eR}ランク${if (sR > 0) " / 特殊${sR}ランク" else ""}）タップで切替"
+            val btnContract = TextView(this).apply {
+                fun updateLabel(): String {
+                    val (eR, sR) = engine.fairyContractMaxRanks(u.skillLv("lvFai"), u.fairyContractMode)
+                    return "🧚 妖精契約: ${u.fairyContractMode}（属性${eR}ランク${if (sR > 0) " / 特殊${sR}ランク" else ""}）タップで切替"
+                }
+                text = updateLabel()
                 textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(colorAmber)
+                gravity = Gravity.CENTER
+                setBackgroundResource(R.drawable.bg_stat_cell)
+                setPadding(dp(8), dp(5), dp(8), dp(5))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(5) }
                 setOnClickListener {
                     val nextIdx = (modes.indexOf(u.fairyContractMode) + 1) % modes.size
                     u.fairyContractMode = modes[nextIdx]
-                    val (ne, ns) = engine.fairyContractMaxRanks(u.skillLv("lvFai"), u.fairyContractMode)
-                    text = "妖精契約: ${u.fairyContractMode}（属性${ne}ランク${if (ns > 0) " / 特殊${ns}ランク" else ""}）タップで切替"
+                    text = updateLabel()
+                    usableAll = engine.getUsableMagicsForUnit(u, query = "", onlyPrep = isPrep)
+                    renderSpellCards()
                 }
             }
-            box.addView(btnContract)
+            root.addView(btnContract)
         }
 
-        val crystalInfo = if (u.manaCrystals.isNotEmpty()) " + 魔晶石(${u.manaCrystals.joinToString("+")}点)" else ""
-        AlertDialog.Builder(this)
-            .setTitle("${u.name} の魔法（残MP:${u.primaryPart().currentMp}$crystalInfo）")
-            .setView(box)
-            .setPositiveButton("一覧表示") { _, _ ->
-                val q = et.text.toString().trim()
-                val magics = engine.getUsableMagicsForUnit(u, query = q, onlyPrep = isPrep)
-                if (magics.isEmpty()) {
-                    Toast.makeText(this, "条件に一致する習得魔法がありません", Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
+        // ==================== 1. 前回・最近使った魔法リピート枠（ターン・戦闘を跨いで記憶） ====================
+        val repeatContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+        }
+        root.addView(repeatContainer)
+
+        fun rebuildRepeatSection() {
+            repeatContainer.removeAllViews()
+            val byId = usableAll.associateBy { it.id }
+            val recents = loadRecentMagicIds(u).mapNotNull { byId[it] }
+            if (recents.isEmpty()) {
+                repeatContainer.visibility = View.GONE
+                return
+            }
+            repeatContainer.visibility = View.VISIBLE
+
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundColor(colorBgRepeat)
+                setPadding(dp(8), dp(6), dp(8), dp(6))
+            }
+            box.addView(TextView(this).apply {
+                text = "🔁 前回・最近使った魔法（ワンタップ再行使）"
+                textSize = 10.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(colorAmber)
+            })
+
+            val primarySpell = recents.first()
+            val pSk = engine.magicSkillKeyFor(primarySpell)
+            val pMp = engine.calcAdjustedMpCost(u, primarySpell.mpCost ?: 0, pSk)
+            val pBadge = engine.describeMagicFormulaBadge(primarySpell, u)
+
+            val topActionRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(4) }
+            }
+
+            val btnRepeatMain = TextView(this).apply {
+                text = "▶ 【${primarySpell.name}】 (MP$pMp) $pBadge"
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                setBackgroundColor(colorTabActive)
+                setPadding(dp(10), dp(7), dp(10), dp(7))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    activeDialog?.dismiss()
+                    promptMagicTargetAndCast(u, primarySpell, isPrep = isPrep)
                 }
-                val shown = magics.take(60)
-                val mLabels = shown.map { m ->
+            }
+            topActionRow.addView(btnRepeatMain)
+
+            // 直前の対象（または唯一の有効敵）が生存していれば「⚡同対象へ即行使」1タップボタンを表示
+            val savedTargetId = lastTargetIdByCaster[casterHistoryKey(u)]
+            val wantAllies = primarySpell.summary.contains("回復") || primarySpell.resistance == "任意" || primarySpell.name == "アウェイクン"
+            val validPool = if (wantAllies) engine.allies() else engine.activeEnemies()
+            val quickTarget = when {
+                primarySpell.target.contains("弾丸") || primarySpell.target == "術者" || primarySpell.rangeShape.startsWith("術者") -> u
+                savedTargetId != null -> validPool.firstOrNull { it.id == savedTargetId && it.isActiveOnField() }
+                validPool.size == 1 -> validPool.first()
+                else -> null
+            }
+            if (quickTarget != null && quickTarget != u && !isPrep) {
+                val btnQuickSame = TextView(this).apply {
+                    text = "⚡${quickTarget.name.take(5)}へ即"
+                    textSize = 11f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.WHITE)
+                    setBackgroundColor(Color.parseColor("#16A34A"))
+                    setPadding(dp(8), dp(7), dp(8), dp(7))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginStart = dp(4) }
+                    setOnClickListener {
+                        activeDialog?.dismiss()
+                        recordRecentMagicUse(u, primarySpell, quickTarget.id)
+                        val res = engine.castMagic(u, primarySpell, quickTarget, isPrep = false)
+                        if (res !in listOf("OK", "FUMBLE")) Toast.makeText(this@CombatActivity, res, Toast.LENGTH_LONG).show()
+                        else if (u.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
+                        refreshUi()
+                    }
+                }
+                topActionRow.addView(btnQuickSame)
+            }
+            box.addView(topActionRow)
+
+            // 履歴2〜4件目のクイックチップ行
+            val subRecents = recents.drop(1).take(3)
+            if (subRecents.isNotEmpty()) {
+                val subScroll = HorizontalScrollView(this).apply {
+                    isHorizontalScrollBarEnabled = false
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(4) }
+                }
+                val subRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                for (rm in subRecents) {
+                    val rMp = engine.calcAdjustedMpCost(u, rm.mpCost ?: 0, engine.magicSkillKeyFor(rm))
+                    subRow.addView(TextView(this).apply {
+                        text = "↺ ${rm.name} (MP$rMp)"
+                        textSize = 11f
+                        setTextColor(colorPrimary)
+                        setBackgroundResource(R.drawable.bg_stepper_btn)
+                        setPadding(dp(8), dp(4), dp(8), dp(4))
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { marginEnd = dp(4) }
+                        setOnClickListener {
+                            activeDialog?.dismiss()
+                            promptMagicTargetAndCast(u, rm, isPrep = isPrep)
+                        }
+                    })
+                }
+                subScroll.addView(subRow)
+                box.addView(subScroll)
+            }
+
+            repeatContainer.addView(box)
+        }
+
+        // ==================== 2. 用途タブ（★主力 / 🔥攻撃 / 🛡補助 / 💚回復 / すべて） ====================
+        val tabBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6) }
+        }
+        val tabViews = mutableMapOf<MagicRoleTab, TextView>()
+        val shownTabs = if (isPrep) listOf(MagicRoleTab.ALL) else MagicRoleTab.values().toList()
+        for (tab in shownTabs) {
+            val tv = TextView(this).apply {
+                text = tab.label
+                textSize = 11f
+                gravity = Gravity.CENTER
+                setTypeface(null, Typeface.BOLD)
+                setPadding(dp(4), dp(6), dp(4), dp(6))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(2)
+                }
+                setOnClickListener {
+                    currentTab = tab
+                    renderSpellCards()
+                }
+            }
+            tabViews[tab] = tv
+            tabBar.addView(tv)
+        }
+        if (!isPrep) root.addView(tabBar)
+
+        // ==================== 3. 系統チップ（2系統以上習得時のみ表示） ====================
+        val schoolScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(4) }
+        }
+        val schoolRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        schoolScroll.addView(schoolRow)
+        root.addView(schoolScroll)
+
+        val tvCountHint = TextView(this).apply {
+            textSize = 10.5f
+            setTextColor(colorSecondary)
+            setPadding(dp(2), dp(4), dp(2), dp(2))
+        }
+        root.addView(tvCountHint)
+
+        // ==================== 4. 高ランク順・カード型魔法リスト ====================
+        val listScroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(330)
+            ).apply { topMargin = dp(2) }
+        }
+        val cardListContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        listScroll.addView(cardListContainer)
+        root.addView(listScroll)
+
+        renderSpellCards = {
+            rebuildRepeatSection()
+
+            for ((tab, tv) in tabViews) {
+                val active = tab == currentTab
+                tv.setBackgroundColor(if (active) colorTabActive else colorTabInactive)
+                tv.setTextColor(if (active) Color.WHITE else colorSecondary)
+            }
+
+            val schools = usableAll.map { shortSchoolGroupLabel(it) }.distinct()
+            if (schools.size >= 2) {
+                schoolScroll.visibility = View.VISIBLE
+                schoolRow.removeAllViews()
+                for (sc in (listOf("全系統") + schools)) {
+                    val active = sc == selectedSchool
+                    schoolRow.addView(TextView(this).apply {
+                        text = sc
+                        textSize = 10.5f
+                        setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+                        setTextColor(if (active) Color.WHITE else colorSecondary)
+                        setBackgroundColor(if (active) Color.parseColor("#2563EB") else colorTabInactive)
+                        setPadding(dp(9), dp(4), dp(9), dp(4))
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { marginEnd = dp(4) }
+                        setOnClickListener {
+                            selectedSchool = sc
+                            renderSpellCards()
+                        }
+                    })
+                }
+            } else {
+                schoolScroll.visibility = View.GONE
+                selectedSchool = "全系統"
+            }
+
+            val schoolFiltered = if (selectedSchool == "全系統") usableAll
+            else usableAll.filter { shortSchoolGroupLabel(it) == selectedSchool }
+
+            val roleFiltered = when (currentTab) {
+                MagicRoleTab.MAIN -> filterMainBattleMagics(schoolFiltered)
+                MagicRoleTab.ATTACK -> schoolFiltered.filter { classifyMagicRole(it) == MagicRoleTab.ATTACK }
+                    .sortedWith(compareByDescending<MasterMagic> { it.level }.thenByDescending { it.k ?: 0 })
+                MagicRoleTab.BUFF -> schoolFiltered.filter { classifyMagicRole(it) == MagicRoleTab.BUFF }
+                    .sortedWith(compareByDescending<MasterMagic> { it.isAuxiliaryMagic }.thenByDescending { it.level })
+                MagicRoleTab.HEAL -> schoolFiltered.filter { classifyMagicRole(it) == MagicRoleTab.HEAL }
+                    .sortedByDescending { it.level }
+                MagicRoleTab.ALL -> schoolFiltered.sortedWith(
+                    compareByDescending<MasterMagic> { it.level }.thenBy { it.skillCategory }.thenBy { it.name }
+                )
+            }
+
+            val finalSpells = if (searchQuery.isBlank()) roleFiltered else {
+                val q = searchQuery.lowercase()
+                roleFiltered.filter {
+                    it.name.lowercase().contains(q) || it.summary.lowercase().contains(q) || it.skillCategory.lowercase().contains(q)
+                }
+            }
+
+            tvCountHint.text = "${currentTab.label}：${finalSpells.size}種（高ランク順・タップで選択）"
+            cardListContainer.removeAllViews()
+
+            if (finalSpells.isEmpty()) {
+                cardListContainer.addView(TextView(this).apply {
+                    text = "該当する魔法がありません（他のタブをタップしてください）"
+                    textSize = 12f
+                    setTextColor(colorSecondary)
+                    setPadding(dp(8), dp(16), dp(8), dp(16))
+                })
+            } else {
+                for (m in finalSpells) {
                     val sk = engine.magicSkillKeyFor(m)
                     val pwr = engine.magicPowerForSkill(u, sk)
                     val mp = engine.calcAdjustedMpCost(u, m.mpCost ?: 0, sk)
-                    val auxTag = if (m.isAuxiliaryMagic) "[▶▶補助] " else ""
-                    val formulaBadge = engine.describeMagicFormulaBadge(m, u).let { if (it.isNotEmpty()) " $it" else "" }
-                    "$auxTag[${m.skillCategory} Lv.${m.level}] ${m.name} (MP$mp / 魔力$pwr)$formulaBadge\n  ${m.summary}"
-                }.toTypedArray()
+                    val canAfford = mp <= availMpPlusCrystal
+                    val formulaBadge = engine.describeMagicFormulaBadge(m, u)
+                    val auxPrefix = if (m.isAuxiliaryMagic) "▶▶補助 " else if (m.isPrepMagic && isPrep) "△準備 " else ""
 
-                AlertDialog.Builder(this)
-                    .setTitle("行使する魔法を選択（習得済み ${magics.size}種）")
-                    .setItems(mLabels) { _, mIdx ->
-                        val magic = shown[mIdx]
-                        promptMagicTargetAndCast(u, magic, isPrep = isPrep)
+                    val card = LinearLayout(this).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setBackgroundColor(colorBgCard)
+                        setPadding(dp(10), dp(7), dp(10), dp(7))
+                        alpha = if (canAfford) 1.0f else 0.55f
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { bottomMargin = dp(5) }
+                        setOnClickListener {
+                            activeDialog?.dismiss()
+                            promptMagicTargetAndCast(u, m, isPrep = isPrep)
+                        }
                     }
-                    .setNegativeButton("戻る", null)
-                    .show()
+
+                    val line1 = LinearLayout(this).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                    }
+                    line1.addView(TextView(this).apply {
+                        text = "[Lv.${m.level}] "
+                        textSize = 12f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(colorAmber)
+                    })
+                    line1.addView(TextView(this).apply {
+                        text = "$auxPrefix${m.name}"
+                        textSize = 13f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(colorPrimary)
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    line1.addView(TextView(this).apply {
+                        text = if (canAfford) "MP $mp" else "MP $mp (不足)"
+                        textSize = 12f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(if (canAfford) colorGreen else colorRed)
+                    })
+                    card.addView(line1)
+
+                    val metaParts = mutableListOf("${m.skillCategory}(魔力$pwr)")
+                    if (formulaBadge.isNotEmpty()) metaParts.add(formulaBadge)
+                    if (m.target.isNotBlank()) metaParts.add("対象:${m.target}")
+                    if (m.resistance.isNotBlank() && m.resistance != "なし") metaParts.add("抵抗:${m.resistance}")
+                    card.addView(TextView(this).apply {
+                        text = metaParts.joinToString("  ")
+                        textSize = 10.5f
+                        setTextColor(Color.parseColor("#93C5FD"))
+                        setPadding(0, dp(2), 0, 0)
+                    })
+
+                    card.addView(TextView(this).apply {
+                        text = m.summary
+                        textSize = 11f
+                        setTextColor(colorSecondary)
+                        setPadding(0, dp(1), 0, 0)
+                    })
+
+                    cardListContainer.addView(card)
+                }
             }
+        }
+
+        etSearch.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                searchQuery = s?.toString()?.trim().orEmpty()
+                renderSpellCards()
+            }
+        })
+
+        renderSpellCards()
+
+        activeDialog = AlertDialog.Builder(this)
+            .setTitle("✨ ${u.name} の魔法を選択")
+            .setView(root)
             .setNegativeButton("キャンセル") { _, _ ->
                 if (fromMultiAction) {
                     engine.consumeMainAction(u)
@@ -580,12 +1105,14 @@ class CombatActivity : AppCompatActivity() {
                     refreshUi()
                 }
             }
-            .show()
+            .create()
+        activeDialog?.show()
     }
 
     private fun promptMagicTargetAndCast(caster: CombatUnit, magic: MasterMagic, isPrep: Boolean) {
         // 術者自身・弾丸装填は対象選択不要で即時発動！
         if (magic.target.contains("弾丸") || magic.target == "術者" || magic.rangeShape.startsWith("術者")) {
+            recordRecentMagicUse(caster, magic, caster.id)
             val res = engine.castMagic(caster, magic, caster, isPrep = isPrep)
             if (res !in listOf("OK", "FUMBLE")) Toast.makeText(this, res, Toast.LENGTH_LONG).show()
             else if (!isPrep && caster.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
@@ -594,8 +1121,14 @@ class CombatActivity : AppCompatActivity() {
         }
 
         val wantAllies = magic.summary.contains("回復") || magic.resistance == "任意" || magic.name == "アウェイクン"
-        val candidates = if (wantAllies) engine.allies() else engine.activeEnemies()
-        if (candidates.isEmpty()) return
+        val rawCandidates = if (wantAllies) engine.allies() else engine.activeEnemies()
+        if (rawCandidates.isEmpty()) return
+
+        // 前回狙った対象が生存していれば先頭に並べて連続選択しやすくする
+        val lastTid = lastTargetIdByCaster[casterHistoryKey(caster)]
+        val candidates = if (lastTid != null) {
+            rawCandidates.sortedByDescending { it.id == lastTid }
+        } else rawCandidates
 
         val canExpandCount = !isPrep && !magic.isAuxiliaryMagic &&
             !magic.target.contains("エリア") && !magic.target.contains("すべて") &&
@@ -604,13 +1137,17 @@ class CombatActivity : AppCompatActivity() {
 
         if (canExpandCount) {
             val checked = BooleanArray(candidates.size) { it == 0 }
-            val names = candidates.map { "${it.name} [${it.area.label}] ${it.hpSummary()}" }.toTypedArray()
+            val names = candidates.map {
+                val mark = if (it.id == lastTid) "★前回 " else ""
+                "$mark${it.name} [${it.area.label}] ${it.hpSummary()}"
+            }.toTypedArray()
             AlertDialog.Builder(this)
                 .setTitle("【${magic.name}】対象選択（《魔法拡大/数》複数選択可）")
                 .setMultiChoiceItems(names, checked) { _, which, isChecked -> checked[which] = isChecked }
                 .setPositiveButton("行使") { _, _ ->
                     val picked = candidates.filterIndexed { idx, _ -> checked[idx] }
                     if (picked.isEmpty()) return@setPositiveButton
+                    recordRecentMagicUse(caster, magic, picked.first().id)
                     val res = engine.castMagic(
                         caster = caster,
                         magic = magic,
@@ -625,15 +1162,96 @@ class CombatActivity : AppCompatActivity() {
                 .setNegativeButton("キャンセル", null)
                 .show()
         } else {
+            val labels = candidates.map {
+                val mark = if (it.id == lastTid) "★前回対象 " else ""
+                "$mark${it.name} [${it.area.label}] ${it.hpSummary()}"
+            }.toTypedArray()
             AlertDialog.Builder(this)
                 .setTitle("【${magic.name}】の対象を選択")
-                .setItems(candidates.map { "${it.name} [${it.area.label}] ${it.hpSummary()}" }.toTypedArray()) { _, tIdx ->
-                    val res = engine.castMagic(caster, magic, candidates[tIdx], isPrep = isPrep)
+                .setItems(labels) { _, tIdx ->
+                    val chosenTarget = candidates[tIdx]
+                    recordRecentMagicUse(caster, magic, chosenTarget.id)
+                    val res = engine.castMagic(caster, magic, chosenTarget, isPrep = isPrep)
                     if (res !in listOf("OK", "FUMBLE")) Toast.makeText(this, res, Toast.LENGTH_LONG).show()
                     else if (!isPrep && caster.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
                     refreshUi()
                 }.show()
         }
+    }
+
+    /**
+     * 戦闘終了後の獲得経験点（魔物撃破分）・戦利品換金Gを参加PCへ一括付与＆増減ログ記帳するダイアログ
+     * （※ピンゾロ経験点 +50 EXP は発生時点で既に各PCへ自動反映済み）
+     */
+    private fun showBattleRewardSettlementDialog() {
+        if (battleRewardAwarded) {
+            Toast.makeText(this, "この戦闘の報酬は既に反映済みです", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val validPcs = engine.allies().filter { it.sheetId.isNotBlank() }
+        if (validPcs.isEmpty()) {
+            Toast.makeText(this, "保存済みキャラクターシートと連動した味方PCがいません", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val defeated = engine.enemies().filter { it.isDefeated() }
+        val monsterExpHint = defeated.sumOf { it.level * 10 * it.parts.size.coerceAtLeast(1) }
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(10), dp(18), dp(6))
+        }
+        box.addView(TextView(this).apply {
+            text = "※ピンゾロ(1ゾロ)ボーナス（今回の戦闘計 +${engine.bonusExpFromFumble} 点）は発生時に各PCへ自動反映・ログ記録済みです。\n撃破魔物(${defeated.size}体)分の獲得EXPや戦利品売却Gを各PCへ加算できます。"
+            textSize = 11.5f
+            setTextColor(ContextCompat.getColor(this@CombatActivity, R.color.text_secondary))
+        })
+        val etAddExp = EditText(this).apply {
+            hint = "1人あたり追加獲得EXP（例: $monsterExpHint）"
+            setText(monsterExpHint.toString())
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        val etAddGold = EditText(this).apply {
+            hint = "1人あたり戦利品分配G（例: 200）"
+            setText("0")
+            inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        val etMemo = EditText(this).apply {
+            hint = "ログ理由メモ"
+            val enemySummary = defeated.groupBy { it.name.trimEnd { c -> c in 'A'..'Z' } }
+                .entries.joinToString("・") { "${it.key}×${it.value.size}" }.ifBlank { "戦闘報酬" }
+            setText("戦闘勝利（$enemySummary）")
+        }
+        box.addView(TextView(this).apply { text = "追加獲得経験点 (EXP / 1人あたり)"; textSize = 11f; setPadding(0, dp(8), 0, 0) })
+        box.addView(etAddExp)
+        box.addView(TextView(this).apply { text = "戦利品・報酬金 (G / 1人あたり)"; textSize = 11f; setPadding(0, dp(6), 0, 0) })
+        box.addView(etAddGold)
+        box.addView(TextView(this).apply { text = "履歴ログ記載メモ"; textSize = 11f; setPadding(0, dp(6), 0, 0) })
+        box.addView(etMemo)
+
+        AlertDialog.Builder(this)
+            .setTitle("🏆 戦闘報酬をキャラクターへ反映")
+            .setView(box)
+            .setPositiveButton("反映して記録") { _, _ ->
+                val addExp = etAddExp.text.toString().trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
+                val addGold = etAddGold.text.toString().trim().toIntOrNull()?.coerceAtLeast(0) ?: 0
+                val memo = etMemo.text.toString().trim().ifBlank { "戦闘報酬" }
+                if (addExp == 0 && addGold == 0) {
+                    Toast.makeText(this, "加算するEXPまたはGを入力してください", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                var updatedCount = 0
+                for (pc in validPcs) {
+                    if (CharacterRepository.recordBattleReward(this, pc.sheetId, addExp, addGold, memo) != null) {
+                        updatedCount++
+                    }
+                }
+                battleRewardAwarded = true
+                engine.log("🏆 参加PC ${updatedCount}名へ戦闘報酬（EXP +$addExp / 所持金 +${addGold}G）を反映し履歴ログへ保存しました！")
+                Toast.makeText(this, "${updatedCount}名のシートへ報酬を保存しました", Toast.LENGTH_SHORT).show()
+                refreshUi()
+            }
+            .setNegativeButton("閉じる", null)
+            .show()
     }
 
     // =========================================================================

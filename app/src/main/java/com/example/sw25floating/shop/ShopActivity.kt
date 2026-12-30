@@ -769,8 +769,15 @@ class ShopActivity : AppCompatActivity() {
             )
         }
 
-        var updated = sheet.copy(
-            money = sheet.money - totalCost,
+        val shopLabelBuy = currentShopFacility()?.name ?: "ショップ"
+        var updated = sheet.withAppendedAssetLog(
+            timestamp = CharacterRepository.nowTimestamp(),
+            source = "自動/ショップ購入",
+            expDelta = 0,
+            moneyDelta = -totalCost,
+            reason = "「${item.name}」×$qty 購入（$shopLabelBuy）",
+            newMoney = sheet.money - totalCost
+        ).copy(
             ownedInventory = inv,
             inventoryInitialized = true
         )
@@ -1070,7 +1077,18 @@ class ShopActivity : AppCompatActivity() {
             }
         }.toMutableList()
 
-        val updated = sheet.copy(
+        val shopLabelSell = currentShopFacility()?.name ?: "ショップ"
+        val baseUpdated = if (gainGold != 0) {
+            sheet.withAppendedAssetLog(
+                timestamp = CharacterRepository.nowTimestamp(),
+                source = "自動/ショップ売却",
+                expDelta = 0,
+                moneyDelta = gainGold,
+                reason = "「${entry.name}」×$removeQty 売却（$shopLabelSell）",
+                newMoney = sheet.money + gainGold
+            )
+        } else sheet
+        val updated = baseUpdated.copy(
             money = sheet.money + gainGold,
             ownedInventory = inv,
             weapons = weapons,

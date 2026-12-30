@@ -864,7 +864,7 @@ object MonsterAiEngine {
                 "auto" -> false
                 "eva" -> {
                     val (d1, d2) = engine.roll2d6()
-                    if (d1 + d2 == 2) engine.bonusExpFromFumble += 50
+                    if (d1 + d2 == 2) engine.awardPcFumbleExp(t, "特殊攻撃回避判定")
                     val eva = tp.evaBase + t.totalEvaMod(chosen.rangeAreas == 0, tp) + d1 + d2
                     d1 + d2 == 12 || eva >= ach
                 }
@@ -1093,7 +1093,7 @@ object MonsterAiEngine {
         for (pc in targets) {
             val tp = pc.primaryPart()
             val (e1, e2) = engine.roll2d6()
-            if (e1 + e2 == 2) engine.bonusExpFromFumble += 50
+            if (e1 + e2 == 2) engine.awardPcFumbleExp(pc, "範囲攻撃回避判定")
             val evaVal = tp.evaBase + pc.totalEvaMod(true, tp) + e1 + e2
             if (e1 + e2 != 12 && (e1 + e2 == 2 || hitVal > evaVal)) {
                 val (baseB, _) = engine.parseMonsterDmgExpr(part.damageExpr ?: "2d")

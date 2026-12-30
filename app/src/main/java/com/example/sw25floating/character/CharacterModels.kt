@@ -1,6 +1,10 @@
 package com.example.sw25floating.character
 
 import android.content.Context
+import com.example.sw25floating.calc.PresetRepository
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.example.sw25floating.data.MasterAccessory
 import com.example.sw25floating.data.MasterArmor
 import com.example.sw25floating.data.MasterArt
@@ -196,6 +200,41 @@ data class HonorItemEntry(
         fun fromJson(obj: JSONObject): HonorItemEntry = HonorItemEntry(
             name = obj.optString("name", ""),
             points = obj.optInt("points", 0)
+        )
+    }
+}
+
+/**
+ * 所持金・経験点の増減履歴ログエントリ（システム自動記帳・改ざん防止の読み取り専用レコード）
+ */
+data class AssetLogEntry(
+    val timestamp: String,
+    val source: String, // "自動/戦闘" | "自動/ショップ購入" | "自動/ショップ売却" | "自動/初期作成" | "手動/経験点獲得" | "手動/所持金入出金" | "設定/初期レギュ"
+    val expDelta: Int = 0,
+    val expAfter: Int = 0,
+    val moneyDelta: Int = 0,
+    val moneyAfter: Int = 0,
+    val reason: String = ""
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("timestamp", timestamp)
+        put("source", source)
+        put("expDelta", expDelta)
+        put("expAfter", expAfter)
+        put("moneyDelta", moneyDelta)
+        put("moneyAfter", moneyAfter)
+        put("reason", reason)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject): AssetLogEntry = AssetLogEntry(
+            timestamp = obj.optString("timestamp", ""),
+            source = obj.optString("source", "履歴"),
+            expDelta = obj.optInt("expDelta", 0),
+            expAfter = obj.optInt("expAfter", 0),
+            moneyDelta = obj.optInt("moneyDelta", 0),
+            moneyAfter = obj.optInt("moneyAfter", 0),
+            reason = obj.optString("reason", "")
         )
     }
 }
@@ -819,7 +858,11 @@ data class CharacterSheet(
     val inventoryInitialized: Boolean = true,
     val currentRegionId: String = "region_adventurer_city",
     val hasPhysicalFang: Boolean = false,
-    val hasPhysicalTail: Boolean = false
+    val hasPhysicalTail: Boolean = false,
+    val initialExp: Int = 3000,
+    val earnedExp: Int = 0,
+    val fumbleExp: Int = 0,
+    val assetLogs: List<AssetLogEntry> = emptyList()
 ) {
     /**
      * 武器・防具・装飾品・所持品・影響表の備考欄から `@` 常時補正を集計
@@ -873,7 +916,41 @@ data class CharacterSheet(
         if (lv > 0) Sw25Calc.cumulativeExp(def.expTable, lv) else 0
     }
 
+    fun totalExpComputed(): Int = initialExp + earnedExp + fumbleExp
+    fun fumbleCount(): Int = (fumbleExp / 50).coerceAtLeast(0)
     fun remainingExp(): Int = exp - usedExp()
+
+    fun withAppendedAssetLog(
+        timestamp: String,
+        source: String,
+        expDelta: Int = 0,
+        moneyDelta: Int = 0,
+        reason: String,
+        newInitialExp: Int = initialExp,
+        newEarnedExp: Int = earnedExp,
+        newFumbleExp: Int = fumbleExp,
+        newMoney: Int = money + moneyDelta
+    ): CharacterSheet {
+        val newTotalExp = newInitialExp + newEarnedExp + newFumbleExp
+        val entry = AssetLogEntry(
+            timestamp = timestamp,
+            source = source,
+            expDelta = expDelta,
+            expAfter = newTotalExp,
+            moneyDelta = moneyDelta,
+            moneyAfter = newMoney,
+            reason = reason
+        )
+        val updatedLogs = (listOf(entry) + assetLogs).take(200)
+        return copy(
+            exp = newTotalExp,
+            initialExp = newInitialExp,
+            earnedExp = newEarnedExp,
+            fumbleExp = newFumbleExp,
+            money = newMoney,
+            assetLogs = updatedLogs
+        )
+    }
 
     /**
      * 技能レベルから自動習得される戦闘特技リスト
@@ -1543,6 +1620,54 @@ object CharacterRepository {
             json = YutoSheetConverter.toJson(ready).toString()
         )
         return loadAll(context)
+    }
+
+    fun nowTimestamp(): String =
+        SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.JAPAN).format(Date())
+
+    /**
+     * 戦闘中のピンゾロ（1ゾロ）発生時に該当PCへ自動的に +50 EXP を加算し、増減ログへ記帳して永続化
+     */
+    fun recordCombatFumbleExp(context: Context, sheetId: String, rollContext: String): CharacterSheet? {
+        if (sheetId.isBlank()) return null
+        val target = loadAll(context).firstOrNull { it.id == sheetId } ?: return null
+        val updated = target.withAppendedAssetLog(
+            timestamp = nowTimestamp(),
+            source = "自動/戦闘",
+            expDelta = 50,
+            moneyDelta = 0,
+            reason = "ピンゾロ(1ゾロ)自動失敗ボーナス [$rollContext]",
+            newFumbleExp = target.fumbleExp + 50
+        )
+        upsert(context, updated)
+        PresetRepository.onCharacterSaved(context, updated)
+        return updated
+    }
+
+    /**
+     * 戦闘勝利時の報酬経験点・戦利品売却Gを該当PCへ加算し、増減ログへ記帳して永続化
+     */
+    fun recordBattleReward(
+        context: Context,
+        sheetId: String,
+        addExp: Int,
+        addMoney: Int,
+        reason: String
+    ): CharacterSheet? {
+        if (sheetId.isBlank() || (addExp == 0 && addMoney == 0)) return null
+        val target = loadAll(context).firstOrNull { it.id == sheetId } ?: return null
+        val updated = target.withAppendedAssetLog(
+            timestamp = nowTimestamp(),
+            source = "自動/戦闘報酬",
+            expDelta = addExp,
+            moneyDelta = addMoney,
+            reason = reason,
+            newEarnedExp = target.earnedExp + addExp,
+            newMoney = target.money + addMoney
+        )
+        upsert(context, updated)
+        PresetRepository.onCharacterSaved(context, updated)
+        return updated
     }
 
     fun delete(context: Context, id: String): List<CharacterSheet> {
