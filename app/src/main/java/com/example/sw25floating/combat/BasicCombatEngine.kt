@@ -147,7 +147,7 @@ data class UnitPart(
     val evaBase: Int,
     val evaFixed: Int,
     val defPoint: Int,
-    val maxHp: Int,
+    var maxHp: Int,
     var currentHp: Int,
     val maxMp: Int,
     var currentMp: Int,
@@ -199,7 +199,7 @@ data class CombatUnit(
     val weaponDb: Int = 0,
     val attackKind: String = "melee",
     val weaponRange: Int = 0,
-    val weaponOptions: List<CombatWeaponOption> = emptyList(),
+    var weaponOptions: List<CombatWeaponOption> = emptyList(),
     var selectedWeaponIndex: Int = 0,
     val learnedFeats: Set<String> = emptySet(),
     val learnedEnhancerArts: List<MasterArt> = emptyList(),
@@ -1469,9 +1469,10 @@ class BasicCombatEngine(
                 val extra = if (potionName.contains("+1")) 1 else 0
                 val res = calculator.calculate(k, 13, ranBonus + extra, random)
                 val heal = (if (res.isFumble) 0 else res.totalDamage) + target.effects.sumOf { it.healBonus }
+                val rollInfo = formatRatingSteps(res, k, 13, ranBonus + extra, "威力表")
                 val before = tPart.currentHp
                 tPart.currentHp = (tPart.currentHp + heal).coerceAtMost(tPart.maxHp)
-                log("  🧪 [${if (isAux) "補助" else "主動作"}] ${unit.name} → ${target.name} に〈$potionName〉使用！ HP+$heal ($before→${tPart.currentHp}/${tPart.maxHp})")
+                log("  🧪 [${if (isAux) "補助" else "主動作"}] ${unit.name} → ${target.name} に〈$potionName〉($rollInfo) → HP+$heal ($before→${tPart.currentHp}/${tPart.maxHp})")
             }
             "アウェイクポーション" -> {
                 if (tPart.currentHp <= 0) tPart.currentHp = 1
@@ -1610,12 +1611,16 @@ class BasicCombatEngine(
             val resisted = sum != 12 && resVal >= ach
             val crit = if (resisted) 13 else 10
             val dmgRes = calculator.calculate(10, crit, basePower, random)
-            if (!dmgRes.isFumble) {
+            if (dmgRes.isFumble) {
+                if (attacker.isAlly) bonusExpFromFumble += 50
+                log("  → ${t.name}: 威力表k10 1ゾロ（ダメージ0・経験点+50）")
+            } else {
+                val rollInfo = formatRatingSteps(dmgRes, 10, crit, basePower, "威力表")
                 var dmg = if (resisted) ceil(dmgRes.totalDamage / 2.0).toInt() else dmgRes.totalDamage
                 dmg = applyMonsterElementalModifiers(t, dmg, "炎", isMagic = true)
                 val p = t.primaryPart()
                 p.currentHp -= dmg
-                log("  → ${t.name}(${p.name}): ${if (resisted) "抵抗半減" else "直撃"} 炎魔法ダメージ【$dmg 点】(残HP ${p.currentHp}/${p.maxHp})")
+                log("  → ${t.name}(${p.name}): ${if (resisted) "抵抗半減" else "直撃"} [$rollInfo] → 炎魔法D【$dmg 点】(残HP ${p.currentHp}/${p.maxHp})")
                 handlePostDamage(t, p, attacker)
             }
         }
@@ -1704,25 +1709,31 @@ class BasicCombatEngine(
                     }
                     val res = calculator.calculate(k, 13, souRyoku, random)
                     val amt = if (res.isFumble) 0 else res.totalDamage
+                    val rollInfo = formatRatingSteps(res, k, 13, souRyoku, "威力表")
                     if (isHealHp) {
+                        val totalHeal = amt + t.effects.sumOf { it.healBonus }
                         val b = p.currentHp
-                        p.currentHp = (p.currentHp + amt + t.effects.sumOf { it.healBonus }).coerceAtMost(p.maxHp)
-                        log("  → ${t.name}: HP回復 +$amt ($b→${p.currentHp}/${p.maxHp})")
+                        p.currentHp = (p.currentHp + totalHeal).coerceAtMost(p.maxHp)
+                        log("  → ${t.name}: [$rollInfo] → HP回復 +$totalHeal ($b→${p.currentHp}/${p.maxHp})")
                     } else {
                         val b = p.currentMp
                         p.currentMp = (p.currentMp + amt).coerceAtMost(p.maxMp)
-                        log("  → ${t.name}: MP回復 +$amt ($b→${p.currentMp}/${p.maxMp})")
+                        log("  → ${t.name}: [$rollInfo] → MP回復 +$amt ($b→${p.currentMp}/${p.maxMp})")
                     }
                 } else {
                     val resVal = resolveResistance(t, isMind = true)
                     val resisted = sum != 12 && resVal >= ach
                     val crit = if (resisted) 13 else 10
                     val dmgRes = calculator.calculate(k, crit, souRyoku, random)
-                    if (!dmgRes.isFumble) {
+                    if (dmgRes.isFumble) {
+                        if (bard.isAlly) bonusExpFromFumble += 50
+                        log("  → ${t.name}: 威力表k$k 1ゾロ（ダメージ0・経験点+50）")
+                    } else {
+                        val rollInfo = formatRatingSteps(dmgRes, k, crit, souRyoku, "威力表")
                         var dmg = if (resisted) ceil(dmgRes.totalDamage / 2.0).toInt() else dmgRes.totalDamage
                         dmg = applyMonsterElementalModifiers(t, dmg, elem, isMagic = true)
                         p.currentHp -= dmg
-                        log("  → ${t.name}(${p.name}): ${if (resisted) "抵抗半減" else "抵抗失敗"} 魔法D【$dmg 点】(残HP ${p.currentHp}/${p.maxHp})")
+                        log("  → ${t.name}(${p.name}): ${if (resisted) "抵抗半減($resVal)" else "抵抗失敗($resVal)"} [$rollInfo] → 魔法D【$dmg 点】(残HP ${p.currentHp}/${p.maxHp})")
                         handlePostDamage(t, p, bard)
                     }
                 }
@@ -3125,17 +3136,26 @@ class BasicCombatEngine(
             }
         }
 
-        // 【ゴッド・フィスト】の神格別データ切替（メイガスアーツ p.97）
+        // 【ゴッド・フィスト】（MA p.97: 古代神 MP12/k40@10, 大神 MP10/k30@11, 小神 MP8/k20@12）＆【スリーショット・ライトニング】（基本戦闘3本束ね=k30@10）
+        val cleanSpellName = magic.name.removePrefix("△").removeSuffix("†").removeSuffix("‡").trim()
         val deityRank = deityRankTier(normalizeDeityName(caster.faith))
-        val baseMp = if (magic.name.contains("ゴッド・フィスト")) {
+        val baseMp = if (cleanSpellName == "ゴッド・フィスト") {
             when (deityRank) { "古代神" -> 12; "小神" -> 8; else -> 10 }
         } else (magic.mpCost ?: 0)
-        val effK = if (magic.name.contains("ゴッド・フィスト")) {
-            when (deityRank) { "古代神" -> 40; "小神" -> 20; else -> 30 }
-        } else magic.k
-        val effC = if (magic.name.contains("ゴッド・フィスト")) {
-            when (deityRank) { "古代神" -> 11; "小神" -> 9; else -> 10 }
-        } else magic.c
+        val effK: Int? = when {
+            cleanSpellName == "ゴッド・フィスト" -> when (deityRank) { "古代神" -> 40; "小神" -> 20; else -> 30 }
+            cleanSpellName == "スリーショット・ライトニング" -> 30
+            else -> magic.k
+        }
+        val effC: Int? = when {
+            cleanSpellName == "ゴッド・フィスト" -> when (deityRank) { "古代神" -> 10; "小神" -> 12; else -> 11 }
+            cleanSpellName == "ジャイアントキック" || cleanSpellName == "シュートアロー" -> 11
+            cleanSpellName == "アースハンマー" -> 12
+            magic.c != null -> magic.c
+            effK != null && !isNoCritRatingMagic(cleanSpellName, magic) -> 10 // MA p.63: ダメージ威力魔法の標準C値は10
+            effK != null -> 13 // 回復魔法・C値なし明記魔法はクリティカルなし
+            else -> null
+        }
 
         // 対象リスト構築（範囲魔法 vs 《魔法拡大／数》）
         val isAreaSpell = magic.target.contains("エリア") || magic.target.contains("すべて") || magic.rangeShape.contains("貫通")
@@ -3145,16 +3165,20 @@ class BasicCombatEngine(
                 val wantAllies = isHealingOrBuffMagic(magic)
                 pool.filter { it.isAlly == (if (wantAllies) caster.isAlly else !caster.isAlly) }
             } else pool
+        } else if (cleanSpellName == "ダブルストンプ") {
+            // MA p.192: ダブルストンプは同エリア2体を同時対象
+            val sameAreaEnemies = units.filter { it.isActiveOnField() && it.isAlly != caster.isAlly && it.area == target.area }
+            (listOf(target) + sameAreaEnemies.filter { it.id != target.id }).take(2)
         } else {
             (listOf(target) + extraTargets).distinctBy { it.id }
         }
-        val expandMultiplier = if (!isAreaSpell && allTargets.size > 1) allTargets.size else 1
+        val expandMultiplier = if (!isAreaSpell && cleanSpellName != "ダブルストンプ" && allTargets.size > 1) allTargets.size else 1
         val totalMpCost = calcAdjustedMpCost(
             caster,
             baseMp,
             skKey,
             targetMultiplier = expandMultiplier,
-            allowReduction = !magic.name.contains("トランスファー・マナポイント")
+            allowReduction = !cleanSpellName.contains("トランスファー・マナポイント")
         )
 
         val dist = abs(caster.area.ordinal - target.area.ordinal)
@@ -3163,7 +3187,7 @@ class BasicCombatEngine(
             magic.rangeShape.contains("1(") || magic.rangeShape.startsWith("1") -> 1
             else -> 0
         }
-        if (dist > magicRange && !magic.rangeShape.contains("術者")) {
+        if (dist > magicRange && !magic.rangeShape.contains("術者") && magic.target != "術者") {
             return "射程外です（${magic.rangeShape} / 距離:$dist）。"
         }
 
@@ -3189,7 +3213,8 @@ class BasicCombatEngine(
         val castVal = magPwr + castMod + sum
 
         val penNote = if (armorPen != 0) "(鎧修正$armorPen)" else ""
-        log("✨ ${caster.name} は${magic.skillCategory}【${magic.name}】を行使！(MP-$totalMpCost / 魔力$magPwr$penNote+($d1,$d2)=$castVal)")
+        val formulaTag = describeMagicFormulaBadge(magic, caster)
+        log("✨ ${caster.name} は${magic.skillCategory}【${magic.name}】$formulaTag を行使！(MP-$totalMpCost / 魔力$magPwr$penNote+($d1,$d2)=$castVal)")
         caster.consumeOneShotCast()
 
         if (isFumble) {
@@ -3199,9 +3224,248 @@ class BasicCombatEngine(
             return "FUMBLE"
         }
 
+        // 術者自身への特殊生成・MP獲得魔法（攻撃ダメージ魔法として誤爆しないよう専用処理！）
+        if (cleanSpellName in setOf("ナチュラルパワー", "ナチュラルパワーII", "ナチュラルパワーⅡ")) {
+            val npK = effK ?: if (cleanSpellName.contains("II") || cleanSpellName.contains("Ⅱ")) 30 else 10
+            val npRes = calculator.calculate(npK, 13, 0, random) // MA p.181: クリティカルなし、魔力追加なし
+            val gainMp = if (npRes.isFumble) 0 else npRes.totalDamage
+            val rollInfo = formatRatingSteps(npRes, npK, 13, 0, "威力表")
+            val cp = caster.primaryPart()
+            val before = cp.currentMp
+            cp.currentMp = (cp.currentMp + gainMp).coerceAtMost(cp.maxMp + gainMp)
+            log("  → ${caster.name}: [$rollInfo] → 一時MP +$gainMp 獲得 ($before→${cp.currentMp})")
+            consumeMainAction(caster)
+            return "OK"
+        }
+        if (cleanSpellName == "ソウルイーター") {
+            val gainMp = caster.skillLv("lvDem").coerceAtLeast(1)
+            val cp = caster.primaryPart()
+            val before = cp.currentMp
+            cp.currentMp = (cp.currentMp + gainMp).coerceAtMost(cp.maxMp)
+            log("  → ${caster.name}: [固定式(召異Lv$gainMp)] → MP +$gainMp 回復 ($before→${cp.currentMp}/${cp.maxMp})")
+            consumeMainAction(caster)
+            return "OK"
+        }
+        if (cleanSpellName in setOf("デモンズブレード", "パイルシューター", "オメガシューター")) {
+            val wK = effK ?: 50
+            val wC = (effC ?: 10).coerceIn(8, 12)
+            val hitSkill = if (cleanSpellName == "デモンズブレード") "lvDem" else "lvFig"
+            val hitScore = if (cleanSpellName == "デモンズブレード") (caster.skillLv("lvDem") + caster.dexB)
+            else (maxOf(caster.skillLv("lvFig"), caster.skillLv("lvGra"), caster.skillLv("lvFen"), caster.skillLv("lvSho")) + caster.dexB)
+            val created = CombatWeaponOption(
+                name = cleanSpellName,
+                category = "魔法生成武器",
+                usage = "1H",
+                hitBase = hitScore,
+                k = wK,
+                crit = wC,
+                db = magPwr,
+                attackKind = "melee",
+                range = 0,
+                isMagical = true,
+                isBladed = cleanSpellName != "オメガシューター",
+                skillKey = hitSkill,
+                reqStr = 1
+            )
+            caster.weaponOptions = caster.weaponOptions.filterNot { it.name == cleanSpellName } + created
+            caster.selectedWeaponIndex = caster.weaponOptions.lastIndex
+            log("  🗡 ${caster.name} は魔法武器〈$cleanSpellName〉(命中+$hitScore / 威力表k$wK@$wC / 追加D+$magPwr)を具現化して装備した！")
+            consumeMainAction(caster)
+            return "OK"
+        }
+        if (cleanSpellName == "アヴェンジャー") {
+            // MA p.148: 術者自身に5点の確定ダメージ（拡大/数でも5点のまま）
+            val cp = caster.primaryPart()
+            cp.currentHp -= 5
+            log("  🩸 【アヴェンジャー】代償：${caster.name} に確定ダメージ 5 点 (残HP ${cp.currentHp}/${cp.maxHp})")
+        }
+
+        resolveMagicEffectOnTargets(
+            caster = caster,
+            magic = magic,
+            cleanSpellName = cleanSpellName,
+            skKey = skKey,
+            magPwr = magPwr,
+            castVal = castVal,
+            isSixZoro = isSixZoro,
+            isAreaSpell = isAreaSpell,
+            allTargets = allTargets,
+            preferredPartIdx = targetPartIdx,
+            effK = effK,
+            effC = effC
+        )
+
+        caster.consumeOneShotMagicBoost()
+        consumeMainAction(caster)
+        return "OK"
+    }
+
+    /**
+     * 魔法ごとの算出方式（①威力表 ②森羅2d三段階表 ③2d/1dダイス目合算 ④固定式）の判別ラベル
+     */
+    fun describeMagicFormulaBadge(magic: MasterMagic, caster: CombatUnit? = null): String {
+        val clean = magic.name.removePrefix("△").removeSuffix("†").removeSuffix("‡").trim()
+        getDruidTieredTable(clean)?.let { t ->
+            return "[2d段階表(${t.low}/${t.mid}/${t.high})+魔力・物理]"
+        }
+        getFixedDamageOrHealSpec(clean)?.let { f ->
+            return "[${f.badge}]"
+        }
+        parseModDiceMagicSpec(magic)?.let { d ->
+            return "[ダイス目(${d.diceCount}d${if (d.flatBonus >= 0) "+${d.flatBonus}" else "${d.flatBonus}"}${if (d.addMagicPower) "+魔力" else ""})]"
+        }
+        if (magic.k != null || clean == "ゴッド・フィスト" || clean == "スリーショット・ライトニング") {
+            val deityRank = deityRankTier(normalizeDeityName(caster?.faith.orEmpty()))
+            val k = when (clean) {
+                "ゴッド・フィスト" -> when (deityRank) { "古代神" -> 40; "小神" -> 20; else -> 30 }
+                "スリーショット・ライトニング" -> 30
+                else -> magic.k ?: 10
+            }
+            val c = when {
+                clean == "ゴッド・フィスト" -> when (deityRank) { "古代神" -> 10; "小神" -> 12; else -> 11 }
+                clean == "ジャイアントキック" || clean == "シュートアロー" -> 11
+                clean == "アースハンマー" -> 12
+                magic.c != null -> magic.c
+                isNoCritRatingMagic(clean, magic) -> 13
+                else -> 10
+            }
+            val cText = when {
+                c < 0 -> "銃C$c"
+                c >= 13 -> "Cなし"
+                else -> "@$c"
+            }
+            val physTag = if (isPhysicalRatingMagic(clean, magic)) "・物理" else ""
+            return "[威力表 k$k$cText$physTag]"
+        }
+        return ""
+    }
+
+    fun formatRatingSteps(
+        res: com.example.sw25floating.calc.CalculationResult,
+        k: Int,
+        crit: Int,
+        addBonus: Int,
+        prefix: String = "威力表"
+    ): String {
+        val cStr = if (crit >= 13) "Cなし" else "@$crit"
+        if (res.isFumble) return "${prefix}k$k($cStr)[(1,1)→1ゾロ自動失敗]"
+        val rolls = res.steps.joinToString("+") { "(${it.die1},${it.die2})=${it.sum}→${it.damage}" }
+        val bonusStr = if (addBonus != 0) "+魔力$addBonus" else ""
+        return "${prefix}k$k($cStr)[$rolls]$bonusStr=${res.totalDamage}"
+    }
+
+    private data class DruidTierTable(val low: Int, val mid: Int, val high: Int)
+
+    /**
+     * 森羅魔法の2d三段階ダメージ表（メイガスアーツ p.180-192 完全準拠：2~6 / 7~9 / 10~12 の表参照＋魔力）
+     */
+    private fun getDruidTieredTable(cleanName: String): DruidTierTable? = when (cleanName) {
+        "ウルフバイト" -> DruidTierTable(0, 3, 6)
+        "ソーンバッシュ" -> DruidTierTable(4, 7, 13)
+        "コングスマッシュ" -> DruidTierTable(12, 15, 18)
+        "ボアラッシュ" -> DruidTierTable(13, 16, 19)
+        "マルサーヴラプレス" -> DruidTierTable(18, 21, 24)
+        "ルナアタック" -> DruidTierTable(18, 21, 36)
+        "ダブルストンプ" -> DruidTierTable(24, 27, 30)
+        else -> null
+    }
+
+    private data class FixedMagicFormulaSpec(
+        val kind: String, // "heal_hp" | "phys_dmg" | "mag_dmg" | "instant_undead" | "discriminate"
+        val flatAmount: Int,
+        val powerMultiplier: Int, // 0, 1, or 5
+        val drainHp: Boolean = false,
+        val inflictsProne: Boolean = false,
+        val badge: String
+    )
+
+    /**
+     * ダイスも威力表も使わない固定式（固定値 / 魔力+N / 魔力×N）の魔法一覧
+     */
+    private fun getFixedDamageOrHealSpec(cleanName: String): FixedMagicFormulaSpec? = when (cleanName) {
+        // 妖精魔法(光) ＆ 神聖魔法の固定式HP回復
+        "ウィスパーヒール" -> FixedMagicFormulaSpec("heal_hp", 0, 1, badge = "固定式:魔力")
+        "プライマリィヒーリング", "ヒールウォーター" -> FixedMagicFormulaSpec("heal_hp", 4, 1, badge = "固定式:魔力+4")
+        "リッチヒール" -> FixedMagicFormulaSpec("heal_hp", 6, 1, badge = "固定式:魔力+6")
+        "アドバンストヒーリング" -> FixedMagicFormulaSpec("heal_hp", 8, 1, badge = "固定式:魔力+8")
+        "エクステンドヒーリング" -> FixedMagicFormulaSpec("heal_hp", 12, 1, badge = "固定式:魔力+12")
+        "アルティメットヒーリング" -> FixedMagicFormulaSpec("heal_hp", 100, 0, badge = "固定式:100点")
+        "シャッター・シンボル" -> FixedMagicFormulaSpec("heal_hp", 30, 0, badge = "固定式:30点")
+        "レストレーション" -> FixedMagicFormulaSpec("heal_hp", 0, 5, badge = "固定式:魔力×5")
+        // 森羅魔法の固定値＋魔力の物理ダメージ魔法（MA p.185, 190, 191）
+        "クリムゾンファング" -> FixedMagicFormulaSpec("phys_dmg", 11, 1, drainHp = true, badge = "固定式:11+魔力・物理")
+        "イグゾースティヴサック" -> FixedMagicFormulaSpec("phys_dmg", 18, 1, drainHp = true, badge = "固定式:18+魔力・物理")
+        "バイオレントストーム" -> FixedMagicFormulaSpec("phys_dmg", 12, 1, inflictsProne = true, badge = "固定式:12+魔力・物理")
+        // 固定値魔法ダメージ
+        "アースクェイク" -> FixedMagicFormulaSpec("mag_dmg", 50, 0, inflictsProne = true, badge = "固定式:50点")
+        "ブラッドブランデッド" -> FixedMagicFormulaSpec("mag_dmg", 2, 0, drainHp = true, badge = "固定式:2点吸収")
+        "ディスクリミネイト" -> FixedMagicFormulaSpec("discriminate", 5, 0, badge = "固定式:5点")
+        "イクソシズム", "ピュリファイ・ソウル" -> FixedMagicFormulaSpec("instant_undead", 0, 0, badge = "対アンデッド消滅")
+        else -> null
+    }
+
+    private data class ModDiceMagicSpec(
+        val diceCount: Int,
+        val flatBonus: Int,
+        val addMagicPower: Boolean,
+        val isPhysical: Boolean
+    )
+
+    /**
+     * MODパック追加魔法などで「2d+6点の魔法ダメージ」「2d+魔力点の物理ダメージ」のようにダイス目合算が指定された場合のパーサ
+     */
+    private fun parseModDiceMagicSpec(magic: MasterMagic): ModDiceMagicSpec? {
+        if (magic.k != null) return null
+        val clean = magic.name.removePrefix("△").removeSuffix("†").removeSuffix("‡").trim()
+        if (getDruidTieredTable(clean) != null || getFixedDamageOrHealSpec(clean) != null) return null
+        val rx = Regex("「?([123])d([+-]\\d+)?(\\+魔力)?」?点の(魔法|物理)ダメージ", RegexOption.IGNORE_CASE)
+        val m = rx.find(magic.description) ?: rx.find(magic.summary) ?: return null
+        val cnt = m.groupValues[1].toIntOrNull() ?: return null
+        val flat = m.groupValues[2].toIntOrNull() ?: 0
+        val addPwr = m.groupValues[3].isNotEmpty()
+        val isPhys = m.groupValues[4] == "物理"
+        return ModDiceMagicSpec(cnt, flat, addPwr, isPhys)
+    }
+
+    private fun isNoCritRatingMagic(cleanName: String, magic: MasterMagic): Boolean {
+        if (isPureHealingMagic(magic)) return true
+        if (cleanName in setOf(
+                "ナチュラルパワー", "ナチュラルパワーII", "ナチュラルパワーⅡ",
+                "ヒーリング・バレット", "メディカルキット", "トリート・バレット", "ヒーリングシャワー・バレット",
+                "リーサルディメンジョン", "フレイムガイザー", "サモン・インセクト", "ブレード・ネット", "ライトニング・バインド"
+            )
+        ) return true
+        return magic.description.contains("クリティカルしません") || magic.description.contains("クリティカルは起こりません")
+    }
+
+    private fun isPhysicalRatingMagic(cleanName: String, magic: MasterMagic): Boolean {
+        return cleanName in setOf("ショック", "アースハンマー", "シュートアロー", "ジャイアントキック") ||
+            magic.summary.contains("物理ダメージ")
+    }
+
+    /**
+     * PC・魔物双方から共通利用する4方式完全対応の魔法効果適用エンジン
+     */
+    fun resolveMagicEffectOnTargets(
+        caster: CombatUnit,
+        magic: MasterMagic,
+        cleanSpellName: String,
+        skKey: String,
+        magPwr: Int,
+        castVal: Int,
+        isSixZoro: Boolean,
+        isAreaSpell: Boolean,
+        allTargets: List<CombatUnit>,
+        preferredPartIdx: Int,
+        effK: Int?,
+        effC: Int?
+    ) {
         val elem = parseFirstAttribute(magic.attributesJson)
         val magicDmgBonus = caster.totalMagicDmgMod()
         val healExtra = caster.effects.filter { it.oneShotMagicBoost }.sumOf { it.healBonus }
+        val druidTable = getDruidTieredTable(cleanSpellName)
+        val fixedSpec = getFixedDamageOrHealSpec(cleanSpellName)
+        val modDiceSpec = parseModDiceMagicSpec(magic)
 
         for (rawT in allTargets) {
             var actualTarget = rawT
@@ -3212,49 +3476,198 @@ class BasicCombatEngine(
                     log("  ⚠ 射撃魔法が誤射！ → ${actualTarget.name} へ！")
                 }
             }
-            val tPart = actualTarget.parts.getOrNull(if (allTargets.size == 1) targetPartIdx else 0)?.takeIf { !it.isDefeated }
+            val tPart = actualTarget.parts.getOrNull(if (allTargets.size == 1) preferredPartIdx else 0)?.takeIf { !it.isDefeated }
                 ?: actualTarget.primaryPart()
 
-            val isUndeadReverse = actualTarget.category.contains("アンデッド") &&
-                magic.name in setOf("キュア・ウーンズ", "キュア・ハート", "キュア・インジャリー", "キュア・モータリー")
-            val isHeal = !isUndeadReverse && isPureHealingMagic(magic)
-            val druidPhysRange = parseDruidPhysicalSpellRange(magic.name)
+            // 分類限定チェック（ホーリー・ライト / ホーリー・ライトⅡ / デーモン・バスター）
+            if (cleanSpellName in setOf("ホーリー・ライト", "ホーリー・ライトⅡ", "ホーリー・ライトII") && !actualTarget.category.contains("アンデッド")) {
+                log("  → ${actualTarget.name}: [分類:${actualTarget.category}]のため【$cleanSpellName】効果なし（アンデッド専用）")
+                continue
+            }
+            if (cleanSpellName == "デーモン・バスター" && !actualTarget.category.contains("魔神")) {
+                log("  → ${actualTarget.name}: [分類:${actualTarget.category}]のため【デーモン・バスター】効果なし（魔神専用）")
+                continue
+            }
+            val targetFlying = (actualTarget.flightBonus > 0 && actualTarget.parts.none { it.isDefeated && (it.basePartName.contains("翼") || it.basePartName.contains("羽")) }) || actualTarget.effects.any { it.sourceKey == "art:ワイドウィング" || it.sourceKey == "mag:ウイングフライヤー" }
+            if (cleanSpellName in setOf("クラック", "アースクェイク") && targetFlying) {
+                log("  → ${actualTarget.name}: 飛行中のため【$cleanSpellName】無効")
+                continue
+            }
 
+            val isUndeadReverse = actualTarget.category.contains("アンデッド") &&
+                cleanSpellName in setOf("キュア・ウーンズ", "キュア・ハート", "キュア・インジャリー", "キュア・モータリー")
+            val isHeal = !isUndeadReverse && isPureHealingMagic(magic)
+
+            // -----------------------------------------------------------------
+            // 分岐A: HP回復魔法（固定式 vs 威力表［クリティカルなし］を厳密分岐！）
+            // -----------------------------------------------------------------
             if (isHeal) {
                 if (actualTarget.category in setOf("魔法生物", "魔動機", "アンデッド") && skKey == "lvPri") {
                     log("  → ${actualTarget.name}: [${actualTarget.category}]には神聖回復無効")
                     continue
                 }
-                val healAmt = when {
-                    magic.name == "アルティメットヒーリング" -> 100
-                    magic.name == "レストレーション" -> magPwr * 5
-                    magic.name.startsWith("プライマリィ") || magic.name == "ヒールウォーター" -> magPwr + 4
-                    magic.name == "ウィスパーヒール" -> magPwr
-                    magic.name == "アドバンストヒーリング" -> magPwr + 8
-                    magic.name == "エクステンドヒーリング" -> magPwr + 12
-                    magic.name == "リッチヒール" -> magPwr + 6
-                    else -> {
-                        val k = effK ?: 10
-                        val res = calculator.calculate(k, 13, magPwr, random)
-                        if (res.isFumble) 0 else res.totalDamage
+                if (cleanSpellName == "レストレーション") {
+                    actualTarget.effects.removeAll { it.isHarmful }
+                }
+                val (baseHeal, calcDesc) = if (fixedSpec != null && fixedSpec.kind == "heal_hp") {
+                    val v = fixedSpec.flatAmount + magPwr * fixedSpec.powerMultiplier
+                    val expr = when {
+                        fixedSpec.powerMultiplier > 1 -> "固定式(魔力$magPwr×${fixedSpec.powerMultiplier})=$v"
+                        fixedSpec.powerMultiplier == 1 && fixedSpec.flatAmount > 0 -> "固定式(魔力$magPwr+${fixedSpec.flatAmount})=$v"
+                        fixedSpec.powerMultiplier == 1 -> "固定式(魔力$magPwr)=$v"
+                        else -> "固定式(${fixedSpec.flatAmount})=$v"
                     }
-                } + healExtra + actualTarget.effects.sumOf { it.healBonus }
+                    v to expr
+                } else {
+                    // キュア・ウーンズ/ハート/インジャリー/モータリー、アース・ヒール/II、メディカルキットは威力表(Cなし)を使用！
+                    val k = effK ?: 10
+                    val runeBonus = if (cleanSpellName == "メディカルキット" && actualTarget.category.contains("魔動機")) 5 else 0
+                    val res = calculator.calculate(k, 13, magPwr + runeBonus, random)
+                    if (res.isFumble && caster.isAlly) bonusExpFromFumble += 50
+                    val v = if (res.isFumble) 0 else res.totalDamage
+                    v to formatRatingSteps(res, k, 13, magPwr + runeBonus, "威力表")
+                }
+                var healAmt = baseHeal + healExtra + actualTarget.effects.sumOf { it.healBonus }
+                if (actualTarget.effects.any { it.sourceKey == "mag:ハーベスト" }) healAmt *= 2
                 val before = tPart.currentHp
                 tPart.currentHp = (tPart.currentHp + healAmt).coerceAtMost(tPart.maxHp)
-                log("  → ${actualTarget.name}(${tPart.name}): HP回復 +$healAmt ($before→${tPart.currentHp}/${tPart.maxHp})")
-            } else if (druidPhysRange != null) {
-                // 森羅魔法の必中物理ダメージ魔法（メイガスアーツ p.43, p.180-181: 防護点で軽減、1ゾロ自動失敗なし）
-                val rollPart = druidPhysRange.invoke()
-                var combined = rollPart + magPwr + caster.totalPhysDmgMod()
+                log("  → ${actualTarget.name}(${tPart.name}): [$calcDesc] → HP回復 +$healAmt ($before→${tPart.currentHp}/${tPart.maxHp})")
+                continue
+            }
+
+            // -----------------------------------------------------------------
+            // 分岐B: 森羅魔法の「2d三段階ダメージ表（2~6 / 7~9 / 10~12）＋魔力」（物理D）
+            // -----------------------------------------------------------------
+            if (druidTable != null) {
+                if (magic.resistance.contains("消滅")) {
+                    val useVit = magic.resistance.contains("生命")
+                    val resVal = resolveResistance(actualTarget, isMind = !useVit)
+                    if (!isSixZoro && resVal >= castVal) {
+                        log("  → ${actualTarget.name}: 抵抗成功($resVal ≥ $castVal) → 消滅（ダメージ0）")
+                        continue
+                    }
+                }
+                val (r1, r2) = roll2d6()
+                val rSum = r1 + r2
+                val (tierLabel, tableBase) = when {
+                    rSum <= 6 -> "2~6欄" to druidTable.low
+                    rSum <= 9 -> "7~9欄" to druidTable.mid
+                    else -> "10~12欄" to druidTable.high
+                }
+                var combined = tableBase + magPwr + caster.totalPhysDmgMod()
                 if (!actualTarget.isAlly && actualTarget.weaknessRevealed) {
                     combined += calcWeaknessBonus(actualTarget.weaknessText, isMagic = false, elem = elem, doubled = actualTarget.weaknessDoubled)
                 }
+                combined = applyMonsterElementalModifiers(actualTarget, combined, elem, isMagic = false)
                 val defTot = tPart.defPoint + actualTarget.totalDefMod()
-                val applied = absorbWithBarrier(actualTarget, (combined - defTot - actualTarget.effects.sumOf { it.physReduce }).coerceAtLeast(0))
+                val physRed = actualTarget.effects.sumOf { it.physReduce }
+                val applied = absorbWithBarrier(actualTarget, (combined - defTot - physRed).coerceAtLeast(0))
                 tPart.currentHp -= applied
-                log("  → ${actualTarget.name}(${tPart.name}): 森羅物理D 合算$combined - 防護$defTot = 【$applied 点】(残HP ${tPart.currentHp}/${tPart.maxHp})")
+                log("  → ${actualTarget.name}(${tPart.name}): [森羅2d表($r1,$r2)=$rSum→$tierLabel:$tableBase + 魔力$magPwr = 合算$combined] - 防護$defTot = 物理D【$applied 点】(残HP ${tPart.currentHp}/${tPart.maxHp})")
                 handlePostDamage(actualTarget, tPart, caster)
-            } else if (effK != null || isUndeadReverse) {
+                continue
+            }
+
+            // -----------------------------------------------------------------
+            // 分岐C: 固定式ダメージ／特殊審判魔法（クリムゾンファング・アースクェイク等）
+            // -----------------------------------------------------------------
+            if (fixedSpec != null && fixedSpec.kind != "heal_hp") {
+                if (fixedSpec.kind == "discriminate" && actualTarget.isAlly == caster.isAlly) {
+                    tPart.maxHp += 5
+                    tPart.currentHp = (tPart.currentHp + 5).coerceAtMost(tPart.maxHp)
+                    log("  → ${actualTarget.name}: 【ディスクリミネイト(味方)】最大HP+5 ＆ HP+5回復 (${tPart.currentHp}/${tPart.maxHp})")
+                    continue
+                }
+                if (fixedSpec.kind == "instant_undead") {
+                    if (!actualTarget.category.contains("アンデッド") || (cleanSpellName == "イクソシズム" && actualTarget.level > 8)) {
+                        log("  → ${actualTarget.name}: 【$cleanSpellName】対象外")
+                        continue
+                    }
+                    val resVal = resolveResistance(actualTarget, isMind = true)
+                    if (!isSixZoro && resVal >= castVal) {
+                        log("  → ${actualTarget.name}: 抵抗成功($resVal ≥ $castVal) → 消滅")
+                    } else {
+                        actualTarget.parts.forEach { it.currentHp = 0; it.currentMp = 0 }
+                        log("  → ${actualTarget.name}: 抵抗失敗($resVal) → 【$cleanSpellName】によりアンデッド浄化消滅！")
+                        handlePostDamage(actualTarget, tPart, caster)
+                    }
+                    continue
+                }
+
+                val useVit = magic.resistance.contains("生命")
+                val resVal = resolveResistance(actualTarget, isMind = !useVit)
+                val resisted = when {
+                    magic.resistance.contains("必中") || magic.resistance == "なし" -> false
+                    else -> !isSixZoro && (resVal >= castVal)
+                }
+                if (resisted && magic.resistance.contains("消滅")) {
+                    log("  → ${actualTarget.name}: 抵抗成功($resVal ≥ $castVal) → 消滅（ダメージ0）")
+                    continue
+                }
+
+                val isPhys = fixedSpec.kind == "phys_dmg"
+                var raw = fixedSpec.flatAmount + magPwr * fixedSpec.powerMultiplier
+                if (resisted && magic.resistance.contains("半減")) raw = ceil(raw / 2.0).toInt()
+                raw += if (isPhys) caster.totalPhysDmgMod() else magicDmgBonus
+                if (!actualTarget.isAlly && actualTarget.weaknessRevealed) {
+                    raw += calcWeaknessBonus(actualTarget.weaknessText, isMagic = !isPhys, elem = elem, doubled = actualTarget.weaknessDoubled)
+                }
+                raw = applyMonsterElementalModifiers(actualTarget, raw, elem, isMagic = !isPhys)
+                val mitigation = if (isPhys) (tPart.defPoint + actualTarget.totalDefMod() + actualTarget.effects.sumOf { it.physReduce })
+                else (actualTarget.effects.sumOf { it.magicReduce } + (if (elem.isNotEmpty()) actualTarget.effects.sumOf { it.elementReduce[elem] ?: 0 } else 0))
+                val finalDmg = absorbWithBarrier(actualTarget, (raw - mitigation).coerceAtLeast(0))
+                tPart.currentHp -= finalDmg
+                if (fixedSpec.drainHp && finalDmg > 0 && !(isPhys && actualTarget.immunePoisonDisease)) {
+                    val cp = caster.primaryPart()
+                    cp.currentHp = (cp.currentHp + finalDmg).coerceAtMost(cp.maxHp)
+                }
+                if (!resisted && fixedSpec.inflictsProne && actualTarget.parts.size <= 1) {
+                    actualTarget.isProne = true
+                }
+                val exprDesc = if (fixedSpec.powerMultiplier > 0) "固定式(${fixedSpec.flatAmount}+魔力$magPwr)" else "固定式(${fixedSpec.flatAmount})"
+                log("  → ${actualTarget.name}(${tPart.name}): [$exprDesc] ${if (isPhys) "- 防護$mitigation = 物理" else "→ 魔法"}D【$finalDmg 点】(残HP ${tPart.currentHp}/${tPart.maxHp})")
+                handlePostDamage(actualTarget, tPart, caster)
+                continue
+            }
+
+            // -----------------------------------------------------------------
+            // 分岐D: ダイス目合算（2d / 1d + 固定値 [+ 魔力]）を採用するカスタム/特殊魔法
+            // -----------------------------------------------------------------
+            if (modDiceSpec != null) {
+                val useVit = magic.resistance.contains("生命")
+                val resVal = resolveResistance(actualTarget, isMind = !useVit)
+                val resisted = when {
+                    magic.resistance.contains("必中") || magic.resistance == "なし" -> false
+                    else -> !isSixZoro && (resVal >= castVal)
+                }
+                if (resisted && magic.resistance.contains("消滅")) {
+                    log("  → ${actualTarget.name}: 抵抗成功($resVal ≥ $castVal) → 消滅（ダメージ0）")
+                    continue
+                }
+                val rolls = (1..modDiceSpec.diceCount).map { roll1d6() }
+                val diceSum = rolls.sum()
+                val baseAdd = modDiceSpec.flatBonus + (if (modDiceSpec.addMagicPower) magPwr else 0)
+                var raw = diceSum + baseAdd
+                if (resisted && magic.resistance.contains("半減")) raw = ceil(raw / 2.0).toInt()
+                val isPhys = modDiceSpec.isPhysical
+                raw += if (isPhys) caster.totalPhysDmgMod() else magicDmgBonus
+                if (!actualTarget.isAlly && actualTarget.weaknessRevealed) {
+                    raw += calcWeaknessBonus(actualTarget.weaknessText, isMagic = !isPhys, elem = elem, doubled = actualTarget.weaknessDoubled)
+                }
+                raw = applyMonsterElementalModifiers(actualTarget, raw, elem, isMagic = !isPhys)
+                val mitigation = if (isPhys) (tPart.defPoint + actualTarget.totalDefMod() + actualTarget.effects.sumOf { it.physReduce })
+                else actualTarget.effects.sumOf { it.magicReduce }
+                val finalDmg = absorbWithBarrier(actualTarget, (raw - mitigation).coerceAtLeast(0))
+                tPart.currentHp -= finalDmg
+                log("  → ${actualTarget.name}(${tPart.name}): [ダイス目(${rolls.joinToString(",")})=$diceSum+$baseAdd] → ${if (isPhys) "物理" else "魔法"}D【$finalDmg 点】(残HP ${tPart.currentHp}/${tPart.maxHp})")
+                handlePostDamage(actualTarget, tPart, caster)
+                continue
+            }
+
+            // -----------------------------------------------------------------
+            // 分岐E: 威力表（k[威力]@C値 + 魔力）を用いる攻撃・MP奪取・物理威力魔法
+            // -----------------------------------------------------------------
+            if ((effK != null && magic.target != "任意の地点") || isUndeadReverse) {
                 val useK = effK ?: 10
                 val useVitRes = magic.resistance.contains("生命")
                 val resVal = resolveResistance(actualTarget, isMind = !useVitRes)
@@ -3270,48 +3683,105 @@ class BasicCombatEngine(
                 }
 
                 // メイガスアーツ p.63: 「抵抗:半減」で抵抗成功時はクリティカル発生なし！
-                val critBase = if (isUndeadReverse || effC == null) 13 else (effC + (if (caster.hasFeat("クリティカルキャスト")) -1 else 0)).coerceAtLeast(8)
+                val isNoCrit = isUndeadReverse || isNoCritRatingMagic(cleanSpellName, magic)
+                val critBase = if (isNoCrit) 13 else ((effC ?: 10) + (if (caster.hasFeat("クリティカルキャスト")) -1 else 0)).coerceAtLeast(8)
                 val crit = if (resisted) 13 else critBase
                 val dmgRes = calculator.calculate(useK, crit, magPwr, random)
                 if (dmgRes.isFumble) {
                     if (caster.isAlly) bonusExpFromFumble += 50
-                    log("  → ${actualTarget.name}: 威力表 k$useK 1ゾロ（ダメージ0・経験点+50）")
-                } else {
-                    // メイガスアーツ p.63: 算出ダメージを半減（端数切り上げ）した「後」にダメージ上昇効果（弱点・バフ等）を加算！
-                    val rawCalc = dmgRes.totalDamage
-                    var afterHalf = if (resisted && (magic.resistance.contains("半減") || isUndeadReverse)) {
-                        ceil(rawCalc / 2.0).toInt()
-                    } else rawCalc
-
-                    afterHalf += magicDmgBonus
-                    if (actualTarget.category.contains("アンデッド") && magic.name == "レイ") afterHalf += 3
-                    if (actualTarget.category in setOf("アンデッド", "魔法生物", "魔動機") && magic.name == "クリメイション") afterHalf += 5
-                    if (!actualTarget.isAlly && actualTarget.weaknessRevealed) {
-                        afterHalf += calcWeaknessBonus(actualTarget.weaknessText, isMagic = true, elem = elem, doubled = actualTarget.weaknessDoubled)
-                    }
-                    afterHalf = applyMonsterElementalModifiers(actualTarget, afterHalf, elem, isMagic = true)
-                    val mRed = actualTarget.effects.sumOf { it.magicReduce } + (if (elem.isNotEmpty()) actualTarget.effects.sumOf { it.elementReduce[elem] ?: 0 } else 0)
-                    val finalDmg = absorbWithBarrier(actualTarget, (afterHalf - mRed).coerceAtLeast(0))
-
-                    if (magic.name == "ショック") {
-                        tPart.currentMp = (tPart.currentMp - finalDmg).coerceAtLeast(0)
-                    }
-                    tPart.currentHp -= finalDmg
-                    if (magic.name in setOf("ドレイン・タッチ", "ドロー・アウト", "ライフ・デリバー")) {
-                        val cPart = caster.primaryPart()
-                        cPart.currentHp = (cPart.currentHp + finalDmg).coerceAtMost(cPart.maxHp)
-                    }
-                    log("  → ${actualTarget.name}(${tPart.name}): ${if (resisted) "抵抗半減($resVal)" else "抵抗失敗($resVal)"} → 魔法D【$finalDmg 点】(残HP ${tPart.currentHp}/${tPart.maxHp})")
-                    handlePostDamage(actualTarget, tPart, caster)
+                    log("  → ${actualTarget.name}: [威力表k$useK (1,1)→1ゾロ] ダメージ0（経験点+50）")
+                    continue
                 }
+
+                val rollInfo = formatRatingSteps(dmgRes, useK, crit, magPwr, "威力表")
+                val rawCalc = dmgRes.totalDamage
+                val isHalfApplied = resisted && (magic.resistance.contains("半減") || isUndeadReverse)
+                var afterHalf = if (isHalfApplied) ceil(rawCalc / 2.0).toInt() else rawCalc
+                val halfNote = if (isHalfApplied) "→半減$afterHalf" else ""
+
+                // MP専用ダメージ魔法（スティール・マインド / マナ・シンク）
+                if (cleanSpellName in setOf("スティール・マインド", "マナ・シンク")) {
+                    val mpDmg = afterHalf.coerceAtLeast(0)
+                    val beforeMp = tPart.currentMp
+                    tPart.currentMp = (tPart.currentMp - mpDmg).coerceAtLeast(0)
+                    val actualLost = beforeMp - tPart.currentMp
+                    if (cleanSpellName == "スティール・マインド" && actualLost > 0) {
+                        val cap = ceil(tPart.maxMp / 10.0).toInt().coerceAtLeast(1)
+                        val gain = minOf(actualLost, cap)
+                        val cp = caster.primaryPart()
+                        cp.currentMp = (cp.currentMp + gain).coerceAtMost(cp.maxMp)
+                        log("  → ${actualTarget.name}(${tPart.name}): [$rollInfo$halfNote] → MPダメージ【$mpDmg 点】(残MP ${tPart.currentMp}) / ${caster.name} MP+$gain")
+                    } else {
+                        log("  → ${actualTarget.name}(${tPart.name}): [$rollInfo$halfNote] → MPダメージ【$mpDmg 点】(残MP ${tPart.currentMp})")
+                    }
+                    continue
+                }
+
+                val isPhysRating = isPhysicalRatingMagic(cleanSpellName, magic)
+                afterHalf += if (isPhysRating) caster.totalPhysDmgMod() else magicDmgBonus
+                if (actualTarget.category.contains("アンデッド") && cleanSpellName == "レイ") afterHalf += 3
+                if (actualTarget.category in setOf("アンデッド", "魔法生物", "魔動機") && cleanSpellName == "クリメイション") afterHalf += 5
+                if (cleanSpellName == "ミルストーム" && actualTarget.parts.size > 1) afterHalf += (actualTarget.parts.size - 1) * 2
+                if (!actualTarget.isAlly && actualTarget.weaknessRevealed) {
+                    afterHalf += calcWeaknessBonus(actualTarget.weaknessText, isMagic = !isPhysRating, elem = elem, doubled = actualTarget.weaknessDoubled)
+                }
+                afterHalf = applyMonsterElementalModifiers(actualTarget, afterHalf, elem, isMagic = !isPhysRating)
+
+                val defSub = if (isPhysRating) (tPart.defPoint + actualTarget.totalDefMod()) else 0
+                val flatRed = if (isPhysRating) actualTarget.effects.sumOf { it.physReduce }
+                else (actualTarget.effects.sumOf { it.magicReduce } + (if (elem.isNotEmpty()) actualTarget.effects.sumOf { it.elementReduce[elem] ?: 0 } else 0))
+                val finalDmg = absorbWithBarrier(actualTarget, (afterHalf - defSub - flatRed).coerceAtLeast(0))
+
+                if (cleanSpellName in setOf("ショック", "ドロー・アウト", "ソウルドレイン")) {
+                    tPart.currentMp = (tPart.currentMp - finalDmg).coerceAtLeast(0)
+                }
+                tPart.currentHp -= finalDmg
+
+                if (cleanSpellName in setOf("ドレイン・タッチ", "ドロー・アウト", "ライフ・デリバー") && finalDmg > 0) {
+                    val cPart = caster.primaryPart()
+                    cPart.currentHp = (cPart.currentHp + finalDmg).coerceAtMost(cPart.maxHp)
+                    if (cleanSpellName == "ドロー・アウト") {
+                        val mpCap = ceil(tPart.maxMp / 10.0).toInt().coerceAtLeast(1)
+                        cPart.currentMp = (cPart.currentMp + minOf(finalDmg, mpCap)).coerceAtMost(cPart.maxMp)
+                    }
+                }
+                if (cleanSpellName == "ソウルドレイン" && !resisted) {
+                    val cPart = caster.primaryPart()
+                    cPart.currentHp = (cPart.currentHp + 10).coerceAtMost(cPart.maxHp)
+                    cPart.currentMp = (cPart.currentMp + 10).coerceAtMost(cPart.maxMp)
+                }
+                if (!resisted && !actualTarget.isDefeated()) {
+                    if (cleanSpellName in setOf("クラック", "ウィンドストーム", "トルネード", "マキーナー・ハンマー", "ファントム・フラッド") && actualTarget.parts.size <= 1) {
+                        actualTarget.isProne = true
+                    } else if (cleanSpellName == "ジャイアントキック" && actualTarget.parts.size <= 1 && roll1d6() <= 3) {
+                        actualTarget.isProne = true
+                    }
+                    if (cleanSpellName in setOf("ホーリー・ライトⅡ", "ホーリー・ライトII")) {
+                        actualTarget.upsertEffect(TimedEffect("mag:ホーリーライト2", "精神抵抗-2", caster.id, 18, isMagic = true, isHarmful = true, mndResMod = -2))
+                    } else if (cleanSpellName == "チリングブレス") {
+                        actualTarget.upsertEffect(TimedEffect("mag:チリング", "凍え(命回-2)", caster.id, 1, isMagic = true, isHarmful = true, hitMod = -2, evaMod = -2))
+                    } else if (cleanSpellName == "コールドレイン") {
+                        actualTarget.upsertEffect(TimedEffect("mag:コールドレイン", "回避-1", caster.id, 1, isMagic = true, isHarmful = true, evaMod = -1))
+                    } else if (cleanSpellName == "フリーズ") {
+                        actualTarget.upsertEffect(TimedEffect("mag:フリーズ", "全判定-4", caster.id, 1, isMagic = true, isHarmful = true, hitMod = -4, evaMod = -4, magicCastMod = -4))
+                    } else if (cleanSpellName == "デーモン・バスター") {
+                        actualTarget.upsertEffect(TimedEffect("mag:デーモンバスター", "与D-5", caster.id, 1, isMagic = true, isHarmful = true, physDmgMod = -5, magicDmgMod = -5))
+                    }
+                }
+
+                val resTag = when {
+                    magic.resistance.contains("必中") || magic.resistance == "なし" -> "必中"
+                    resisted -> "抵抗半減($resVal)"
+                    else -> "抵抗失敗($resVal)"
+                }
+                val defNote = if (isPhysRating) " - 防護$defSub" else ""
+                val kindLabel = if (isPhysRating) "物理D" else "魔法D"
+                log("  → ${actualTarget.name}(${tPart.name}): $resTag [$rollInfo$halfNote]$defNote → $kindLabel【$finalDmg 点】(残HP ${tPart.currentHp}/${tPart.maxHp})")
+                handlePostDamage(actualTarget, tPart, caster)
             } else {
                 applySupportOrDebuffMagic(caster, magic, actualTarget, castVal, isSixZoro)
             }
         }
-
-        caster.consumeOneShotMagicBoost()
-        consumeMainAction(caster)
-        return "OK"
     }
 
     private fun applyAuxiliaryOrBuffMagic(
@@ -3328,7 +3798,7 @@ class BasicCombatEngine(
                 clean.contains("クリティカル・バレット") -> LoadedBullet(clean, 20, critDelta = -1)
                 clean.contains("レーザー・バレット") -> LoadedBullet(clean, 30, critDelta = -1, element = "純エネルギー")
                 clean.contains("ヒーリングシャワー") -> LoadedBullet(clean, 30, isHeal = true, isArea = true)
-                clean.contains("ヒーリング・バレット") -> LoadedBullet(clean, 0, isHeal = true)
+                clean.contains("ヒーリング・バレット") -> LoadedBullet(clean, 10, isHeal = true)
                 clean.contains("トリート・バレット") -> LoadedBullet(clean, 30, isHeal = true)
                 clean.contains("バースト・ショット") -> LoadedBullet(clean, 30, hitBonus = 2)
                 clean.contains("エフェクト・バレット") -> LoadedBullet(clean, 20, element = "炎")
@@ -3339,7 +3809,7 @@ class BasicCombatEngine(
                 else -> LoadedBullet(clean, effK ?: 20)
             }
             caster.loadedBullet = bullet
-            log("  🔫 ${caster.name} の〈ガン〉に【$clean】(k${bullet.k})を装填！")
+            log("  🔫 ${caster.name} の〈ガン〉に【$clean】(威力表k${bullet.k})を装填！")
             return
         }
 
@@ -3349,9 +3819,7 @@ class BasicCombatEngine(
                 clean == "オートガード" -> t.upsertEffect(TimedEffect("mag:オートガード", "オートガード(回+1/防+1)", caster.id, 1, isMagic = true, evaMod = 1, defMod = 1))
                 clean == "オートガードⅡ" -> t.upsertEffect(TimedEffect("mag:オートガード", "オートガードⅡ(回+1/防+2)", caster.id, 1, isMagic = true, evaMod = 1, defMod = 2))
                 clean == "ブリンク" -> t.upsertEffect(TimedEffect("mag:ブリンク", "ブリンク(1回自動回避)", caster.id, 18, isMagic = true, blinkActive = true))
-                clean == "ロックオン" -> t.hasTargeting.let {
-                    caster.upsertEffect(TimedEffect("mag:ロックオン", "ロックオン(誤射なし)", caster.id, 18, isMagic = true, hitMod = 1))
-                }
+                clean == "ロックオン" -> caster.upsertEffect(TimedEffect("mag:ロックオン", "ロックオン(誤射なし)", caster.id, 18, isMagic = true, hitMod = 1))
                 clean == "マナ・コンバージェンス" -> t.upsertEffect(TimedEffect("mag:マナコンバージェンス", "魔力+1", caster.id, 1, isMagic = true, magicPowerMod = 1, magicCastMod = 1))
                 clean == "ヒート・ウェポン" -> t.upsertEffect(TimedEffect("mag:ヒートウェポン", "ヒート・ウェポン(炎物理D+2)", caster.id, 18, isMagic = true, physDmgMod = 2, weaponMagical = true, weaponElement = "炎"))
                 clean == "エフェクトウェポン" -> t.upsertEffect(TimedEffect("mag:エフェクトウェポン", "エフェクトウェポン(属性物理D+1)", caster.id, 18, isMagic = true, physDmgMod = 1, weaponMagical = true, weaponElement = "炎"))
@@ -3363,7 +3831,7 @@ class BasicCombatEngine(
                 clean == "シャープアタッカー" -> t.upsertEffect(TimedEffect("mag:シャープアタッカー", "牽制付与(命+1)", caster.id, 1, isMagic = true, hitMod = 1))
                 clean.startsWith("ビッグディフェンダー") -> t.upsertEffect(TimedEffect("mag:ビッグディフェンダー", "ビッグディフェンダー(回避+4)", caster.id, 1, isMagic = true, evaMod = 4))
                 clean == "フォトニックバリア" -> t.upsertEffect(TimedEffect("mag:フォトニックバリア", "光障壁(50点)", caster.id, 18, isMagic = true, barrierHp = 50))
-                clean == "ハーベスト・フィールド" -> t.upsertEffect(TimedEffect("mag:ハーベスト", "回復量+5", caster.id, 1, isMagic = true, healBonus = 5))
+                clean == "ハーベスト・フィールド" -> t.upsertEffect(TimedEffect("mag:ハーベスト", "回復量2倍", caster.id, 1, isMagic = true))
                 clean == "ウォークライ" -> if (t.category == "蛮族") t.upsertEffect(TimedEffect("mag:ウォークライ", "ウォークライ(D+2)", caster.id, 1, isMagic = true, physDmgMod = 2))
                 clean == "バーサーク" -> t.upsertEffect(TimedEffect("mag:バーサーク", "バーサーク(命抵+3/D+6/回-3)", caster.id, 18, isMagic = true, hitMod = 3, physDmgMod = 6, evaMod = -3, vitResMod = 3, mndResMod = 3))
                 clean == "ハイパー・アクセラレーション" -> t.upsertEffect(TimedEffect("mag:ハイパー", "器用敏捷+12(命回+2)", caster.id, 1, isMagic = true, hitMod = 2, evaMod = 2))
@@ -3425,6 +3893,15 @@ class BasicCombatEngine(
             "パラライズ" -> target.upsertEffect(TimedEffect("mag:パラライズ", "パラライズ(回避-2)", caster.id, 18, isMagic = true, isHarmful = true, evaMod = -2))
             "ダーク・ミスト" -> target.upsertEffect(TimedEffect("mag:ダークミスト", "ダーク・ミスト(回避-2)", caster.id, 1, isMagic = true, isHarmful = true, evaMod = -2))
             "ナップ", "スリープ・クラウド" -> target.upsertEffect(TimedEffect("mag:睡眠", "睡眠(行動不可/回避-4)", caster.id, 3, isMagic = true, isHarmful = true, evaMod = -4, actionLocked = true))
+            "バニッシュ", "フィアー" -> {
+                val (b1, b2) = roll2d6()
+                val bSum = b1 + b2
+                when {
+                    bSum <= 5 -> target.upsertEffect(TimedEffect("mag:バニッシュ", "$clean(2d=$bSum:全判定-1)", caster.id, 3, isMagic = true, isHarmful = true, hitMod = -1, evaMod = -1, magicCastMod = -1))
+                    bSum <= 9 -> target.upsertEffect(TimedEffect("mag:バニッシュ", "$clean(2d=$bSum:全判定-2)", caster.id, 3, isMagic = true, isHarmful = true, hitMod = -2, evaMod = -2, magicCastMod = -2))
+                    else -> target.upsertEffect(TimedEffect("mag:バニッシュ", "$clean(2d=$bSum:怯え行動不能)", caster.id, 1, isMagic = true, isHarmful = true, actionLocked = true))
+                }
+            }
             "スネア", "グレートスネア" -> {
                 target.isProne = true
                 log("  → ${target.name} は転倒した！")
@@ -3449,22 +3926,27 @@ class BasicCombatEngine(
         log("  → ${target.name}: 【$clean】効果適用（${magic.summary}）")
     }
 
+    fun isOffensiveCombatMagic(m: MasterMagic): Boolean {
+        val clean = m.name.removePrefix("△").removeSuffix("†").removeSuffix("‡").trim()
+        if (m.isAuxiliaryMagic || isPureHealingMagic(m)) return false
+        if (m.target == "術者" || m.target == "任意の地点" || m.target.contains("弾丸")) return false
+        if (clean in setOf("ナチュラルパワー", "ナチュラルパワーII", "ナチュラルパワーⅡ", "デモンズブレード", "パイルシューター", "オメガシューター")) return false
+        return m.k != null || getDruidTieredTable(clean) != null ||
+            clean in setOf("クリムゾンファング", "イグゾースティヴサック", "バイオレントストーム", "アースクェイク", "ブラッドブランデッド")
+    }
+
     private fun isHealingOrBuffMagic(m: MasterMagic): Boolean =
         isPureHealingMagic(m) || m.resistance == "任意"
 
-    private fun isPureHealingMagic(m: MasterMagic): Boolean =
-        (m.summary.contains("回復") && !m.summary.contains("吸収") && !m.summary.contains("奪")) ||
-            m.name in setOf("キュア・ウーンズ", "キュア・ハート", "キュア・インジャリー", "キュア・モータリー", "アース・ヒール", "アース・ヒールII", "ウィスパーヒール", "プライマリィヒーリング", "アドバンストヒーリング", "エクステンドヒーリング", "リッチヒール", "アルティメットヒーリング", "レストレーション")
-
-    private fun parseDruidPhysicalSpellRange(name: String): (() -> Int)? = when (name) {
-        "ウルフバイト" -> { { listOf(0, 0, 2, 3, 4, 6)[roll1d6() - 1] } }
-        "ソーンバッシュ" -> { { val (a, b) = roll2d6(); (a + b + 1).coerceIn(4, 13) } }
-        "コングスマッシュ" -> { { 11 + roll1d6() } }
-        "ボアラッシュ" -> { { 12 + roll1d6() } }
-        "マルサーヴラプレス" -> { { 17 + roll1d6() } }
-        "ルナアタック" -> { { 15 + roll1d6() + roll1d6() + roll1d6() } }
-        "ダブルストンプ" -> { { 23 + roll1d6() } }
-        else -> null
+    fun isPureHealingMagic(m: MasterMagic): Boolean {
+        val clean = m.name.removePrefix("△").removeSuffix("†").removeSuffix("‡").trim()
+        return clean in setOf(
+            "キュア・ウーンズ", "キュア・ハート", "キュア・インジャリー", "キュア・モータリー",
+            "アース・ヒール", "アース・ヒールII", "アース・ヒールⅡ", "メディカルキット",
+            "ウィスパーヒール", "プライマリィヒーリング", "ヒールウォーター",
+            "アドバンストヒーリング", "エクステンドヒーリング", "リッチヒール",
+            "アルティメットヒーリング", "シャッター・シンボル", "レストレーション"
+        )
     }
 
     private fun parseFirstAttribute(attributesJson: String): String {

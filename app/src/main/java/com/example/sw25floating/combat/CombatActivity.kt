@@ -560,7 +560,8 @@ class CombatActivity : AppCompatActivity() {
                     val pwr = engine.magicPowerForSkill(u, sk)
                     val mp = engine.calcAdjustedMpCost(u, m.mpCost ?: 0, sk)
                     val auxTag = if (m.isAuxiliaryMagic) "[▶▶補助] " else ""
-                    "$auxTag[${m.skillCategory} Lv.${m.level}] ${m.name} (MP$mp / 魔力$pwr)\n  ${m.summary}"
+                    val formulaBadge = engine.describeMagicFormulaBadge(m, u).let { if (it.isNotEmpty()) " $it" else "" }
+                    "$auxTag[${m.skillCategory} Lv.${m.level}] ${m.name} (MP$mp / 魔力$pwr)$formulaBadge\n  ${m.summary}"
                 }.toTypedArray()
 
                 AlertDialog.Builder(this)

@@ -636,16 +636,36 @@ object MonsterAiEngine {
         val mpCost = (magic.mpCost ?: 3) * targetsToHeal.size
         part.currentMp -= mpCost
 
+        val ach = if (engine.useMonsterFixedValue) (spec.power + 7) else {
+            val (d1, d2) = engine.roll2d6()
+            if (d1 + d2 == 2) {
+                engine.log("  ✨ [敵回復魔法/知能:${profile.label}] ${enemy.name}(${part.name}) の【${magic.name}】: 1ゾロ自動失敗！")
+                return true
+            }
+            spec.power + d1 + d2
+        }
         val castDesc = if (targetsToHeal.size > 1) "《魔法拡大/数×${targetsToHeal.size}》" else ""
-        engine.log("  ✨ [敵回復魔法/知能:${profile.label}] ${enemy.name}(${part.name}) は${castDesc}【${magic.name}】を行使！(MP-$mpCost)")
+        val badge = engine.describeMagicFormulaBadge(magic, enemy)
+        engine.log("  ✨ [敵回復魔法/知能:${profile.label}] ${enemy.name}(${part.name}) は${castDesc}【${magic.name}】$badge を行使！(MP-$mpCost / 達成値:$ach)")
         for ((tU, tPIdx) in targetsToHeal) {
             val tp = tU.parts[tPIdx]
-            val k = magic.k ?: 10
-            val res = engine.calculator.calculate(k, 13, spec.power, engine.random)
-            val heal = if (res.isFumble) spec.power else res.totalDamage
+            val clean = magic.name.trim()
+            val (heal, calcDesc) = when (clean) {
+                "ウィスパーヒール" -> spec.power to "固定式(魔力${spec.power})=${spec.power}"
+                "プライマリィヒーリング", "ヒールウォーター" -> (spec.power + 4) to "固定式(魔力${spec.power}+4)=${spec.power + 4}"
+                "リッチヒール" -> (spec.power + 6) to "固定式(魔力${spec.power}+6)=${spec.power + 6}"
+                "アドバンストヒーリング" -> (spec.power + 8) to "固定式(魔力${spec.power}+8)=${spec.power + 8}"
+                "エクステンドヒーリング" -> (spec.power + 12) to "固定式(魔力${spec.power}+12)=${spec.power + 12}"
+                else -> {
+                    val k = magic.k ?: 10
+                    val res = engine.calculator.calculate(k, 13, spec.power, engine.random)
+                    val v = if (res.isFumble) 0 else res.totalDamage
+                    v to engine.formatRatingSteps(res, k, 13, spec.power, "威力表")
+                }
+            }
             val b = tp.currentHp
             tp.currentHp = (tp.currentHp + heal).coerceAtMost(tp.maxHp)
-            engine.log("    → ${tU.name}(${tp.name}): HP +$heal 回復 ($b→${tp.currentHp}/${tp.maxHp})")
+            engine.log("    → ${tU.name}(${tp.name}): [$calcDesc] → HP +$heal 回復 ($b→${tp.currentHp}/${tp.maxHp})")
         }
         return true
     }
@@ -858,16 +878,23 @@ object MonsterAiEngine {
             }
 
             var rawDmg = chosen.flatDmg
+            var calcInfo = "固定式(${chosen.flatDmg})"
             if (chosen.diceCount == 2) {
                 val (r1, r2) = engine.roll2d6()
-                rawDmg += r1 + r2
+                val dSum = r1 + r2
+                rawDmg += dSum
+                val signFlat = if (chosen.flatDmg >= 0) "+${chosen.flatDmg}" else "${chosen.flatDmg}"
+                calcInfo = "ダイス目(2d$signFlat)[($r1,$r2)=$dSum]$signFlat=$rawDmg"
             }
             if (rawDmg > 0) {
-                if (resisted && chosen.halfOnResist) rawDmg = ceil(rawDmg / 2.0).toInt()
+                if (resisted && chosen.halfOnResist) {
+                    rawDmg = ceil(rawDmg / 2.0).toInt()
+                    calcInfo += "→半減$rawDmg"
+                }
                 val defSub = if (chosen.isMagicDmg) t.effects.sumOf { it.magicReduce } else (tp.defPoint + t.totalDefMod() + t.effects.sumOf { it.physReduce })
                 val finalDmg = engine.absorbWithBarrier(t, (rawDmg - defSub).coerceAtLeast(0))
                 tp.currentHp -= finalDmg
-                engine.log("    → ${t.name}: ${if (resisted) "抵抗半減 " else ""}${if (chosen.isMagicDmg) "魔法" else "物理"}D【$finalDmg 点】(残HP ${tp.currentHp}/${tp.maxHp})")
+                engine.log("    → ${t.name}: ${if (resisted) "抵抗半減 " else ""}[$calcInfo] → ${if (chosen.isMagicDmg) "魔法" else "物理"}D【$finalDmg 点】(残HP ${tp.currentHp}/${tp.maxHp})")
                 engine.handlePostDamage(t, tp, enemy)
             }
             if (!resisted && !t.isDefeated()) {
@@ -924,9 +951,9 @@ object MonsterAiEngine {
         val enemiesInFront = engine.activeEnemies().filter { it.area == BasicArea.FRONTLINE }
 
         // (1) 知能:人間並み/高い は複数PCが固まっており味方巻き込みがない（または魔法制御あり）なら範囲攻撃魔法を選択
-        val aoeSpells = allSysSpells.filter { it.k != null && (it.target.contains("エリア") || it.rangeShape.contains("貫通")) }
+        val aoeSpells = allSysSpells.filter { engine.isOffensiveCombatMagic(it) && (it.target.contains("エリア") || it.target.contains("すべて") || it.rangeShape.contains("貫通")) }
         if (profile in setOf(IntelProfile.HUMAN, IntelProfile.HIGH) && alliesInFront.size >= 2 && (hasMagicControl || enemiesInFront.isEmpty())) {
-            val bestAoe = aoeSpells.maxByOrNull { (it.k ?: 0) + it.level * 2 }
+            val bestAoe = aoeSpells.maxByOrNull { (it.k ?: (it.level * 3)) + it.level * 2 }
             if (bestAoe != null) {
                 return castMonsterOffensiveSpell(engine, enemy, part, bestSpec, bestAoe, alliesInFront, profile, isAoe = true)
             }
@@ -955,14 +982,17 @@ object MonsterAiEngine {
             }
         }
 
-        // (3) 単体攻撃魔法（《魔法拡大/数》対応）
-        val singleNukes = allSysSpells.filter {
-            it.k != null && !it.target.contains("エリア") && !it.summary.contains("回復") &&
-                abs(enemy.area.ordinal - BasicArea.FRONTLINE.ordinal) <= (if (it.rangeShape.startsWith("2")) 2 else 1)
+        // (3) 単体攻撃魔法（威力表魔法・森羅2d段階表魔法・固定式魔法すべて対応、《魔法拡大/数》対応）
+        val singleNukes = allSysSpells.filter { m ->
+            engine.isOffensiveCombatMagic(m) && !m.target.contains("エリア") && !m.target.contains("すべて") &&
+                engine.activeAllies().any { pc ->
+                    val r = if (m.rangeShape.startsWith("2") || m.rangeShape.contains("2(")) 2 else if (m.rangeShape.startsWith("1") || m.rangeShape.contains("1(")) 1 else 0
+                    abs(pc.area.ordinal - enemy.area.ordinal) <= r
+                }
         }
-        val bestNuke = singleNukes.maxByOrNull { (it.k ?: 0) + it.level } ?: return false
+        val bestNuke = singleNukes.maxByOrNull { (it.k ?: (it.level * 3)) + it.level } ?: return false
         val reachablePcs = engine.activeAllies().filter { pc ->
-            val r = if (bestNuke.rangeShape.startsWith("2")) 2 else if (bestNuke.rangeShape.startsWith("1")) 1 else 0
+            val r = if (bestNuke.rangeShape.startsWith("2") || bestNuke.rangeShape.contains("2(")) 2 else if (bestNuke.rangeShape.startsWith("1") || bestNuke.rangeShape.contains("1(")) 1 else 0
             abs(pc.area.ordinal - enemy.area.ordinal) <= r
         }
         if (reachablePcs.isEmpty()) return false
@@ -986,10 +1016,12 @@ object MonsterAiEngine {
         profile: IntelProfile,
         isAoe: Boolean
     ): Boolean {
-        val mpCost = (magic.mpCost ?: 4) * (if (isAoe) 1 else targets.size)
+        val clean = magic.name.removePrefix("△").removeSuffix("†").removeSuffix("‡").trim()
+        val mpCost = (magic.mpCost ?: 4) * (if (isAoe || clean == "ダブルストンプ") 1 else targets.size)
         if (part.currentMp < mpCost) return false
         part.currentMp -= mpCost
 
+        var isSixZoro = false
         val ach = if (engine.useMonsterFixedValue) (spec.power + 7)
         else {
             val (d1, d2) = engine.roll2d6()
@@ -997,37 +1029,29 @@ object MonsterAiEngine {
                 engine.log("  ✨ ${enemy.name} の【${magic.name}】: 1ゾロ自動失敗！")
                 return true
             }
+            if (d1 + d2 == 12) isSixZoro = true
             spec.power + d1 + d2
         }
         val expandTag = if (!isAoe && targets.size > 1) "《魔法拡大/数×${targets.size}》" else ""
-        engine.log("  ✨ [敵攻撃魔法/知能:${profile.label}] ${enemy.name}(${part.name}): $expandTag【${magic.name}】！(MP-$mpCost / 達成値:$ach)")
+        val badge = engine.describeMagicFormulaBadge(magic, enemy)
+        engine.log("  ✨ [敵攻撃魔法/知能:${profile.label}] ${enemy.name}(${part.name}): $expandTag【${magic.name}】$badge！(MP-$mpCost / 達成値:$ach)")
 
-        for (rawT in targets) {
-            var t = rawT
-            if (!isAoe && magic.rangeShape.contains("射撃") && enemy.area != rawT.area && engine.isMeleeArea(rawT.area) && !enemy.hasTargeting) {
-                val pool = engine.units.filter { it.isActiveOnField() && it.area == rawT.area }
-                if (pool.isNotEmpty()) {
-                    t = pool[engine.random.nextInt(pool.size)]
-                    engine.log("    ⚠ 射撃魔法が誤射！ → ${t.name} へ！")
-                }
-            }
-            val resVal = engine.resolveResistance(t, isMind = true)
-            val resisted = resVal >= ach
-            if (resisted && magic.resistance.contains("消滅")) {
-                engine.log("    → ${t.name}: 抵抗成功($resVal ≥ $ach) → 消滅")
-                continue
-            }
-            val crit = if (resisted) 13 else (magic.c ?: 10).coerceAtLeast(8)
-            val dmgRes = engine.calculator.calculate(magic.k ?: 10, crit, spec.power, engine.random)
-            if (!dmgRes.isFumble) {
-                val raw = if (resisted && magic.resistance.contains("半減")) ceil(dmgRes.totalDamage / 2.0).toInt() else dmgRes.totalDamage
-                val finalDmg = engine.absorbWithBarrier(t, (raw - t.effects.sumOf { it.magicReduce }).coerceAtLeast(0))
-                val tp = t.primaryPart()
-                tp.currentHp -= finalDmg
-                engine.log("    → ${t.name}: ${if (resisted) "抵抗半減($resVal)" else "抵抗失敗($resVal)"} → 魔法D【$finalDmg 点】(残HP ${tp.currentHp}/${tp.maxHp})")
-                engine.handlePostDamage(t, tp, enemy)
-            }
-        }
+        val effK = if (clean == "スリーショット・ライトニング") 30 else magic.k
+        val effC = magic.c ?: if (effK != null) 10 else null
+        engine.resolveMagicEffectOnTargets(
+            caster = enemy,
+            magic = magic,
+            cleanSpellName = clean,
+            skKey = engine.magicSkillKeyFor(magic),
+            magPwr = spec.power,
+            castVal = ach,
+            isSixZoro = isSixZoro,
+            isAreaSpell = isAoe,
+            allTargets = targets,
+            preferredPartIdx = 0,
+            effK = effK,
+            effC = effC
+        )
         return true
     }
 

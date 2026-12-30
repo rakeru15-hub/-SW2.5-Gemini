@@ -262,8 +262,18 @@ object PresetRepository {
         val gunCrit = equippedGun?.let { sheet.calcWeaponEffectiveCrit(it) } ?: 10
         val gunExtraDb = equippedGun?.extraDb ?: 0
 
-        val baseK = (m.k ?: 0).coerceIn(0, 100)
+        val deityTier = when {
+            listOf("ライフォス", "ティダン", "アステリア", "グレンダール", "ガメル", "キルヒア", "ダルクレム").any { sheet.faith.contains(it) } -> "古代神"
+            listOf("フルシル", "ストラスフォード", "サドゥール", "メイガル").any { sheet.faith.contains(it) } -> "小神"
+            else -> "大神"
+        }
+        val baseK = when {
+            m.name.contains("ゴッド・フィスト") -> when (deityTier) { "古代神" -> 40; "小神" -> 20; else -> 30 }
+            m.name.contains("スリーショット・ライトニング") -> 30
+            else -> (m.k ?: 0).coerceIn(0, 100)
+        }
         val baseC = when {
+            m.name.contains("ゴッド・フィスト") -> when (deityTier) { "古代神" -> 10; "小神" -> 12; else -> 11 }
             m.c != null && m.c < 0 -> (gunCrit + m.c).coerceIn(3, 13)
             m.c != null -> m.c.coerceIn(3, 13)
             m.summary.contains("回復") || m.summary.contains("癒す") -> 13
@@ -271,8 +281,10 @@ object PresetRepository {
         }
 
         val magPower = if (skKey == "wizard") {
-            val wizLv = minOf(sheet.skillLevel("lvSor"), sheet.skillLevel("lvCon"))
-            if (wizLv <= 0) 0 else wizLv + sheet.intB() + sheet.raceMagicPowerBonus() + sheet.globalAtMods().magicPowerMod
+            // メイガスアーツ p.86: 深智魔法の使用可能Lvは低い方、魔力は高い方の技能Lv＋知力B
+            val canUse = sheet.skillLevel("lvSor") >= 1 && sheet.skillLevel("lvCon") >= 1
+            val highLv = maxOf(sheet.skillLevel("lvSor"), sheet.skillLevel("lvCon"))
+            if (!canUse || highLv <= 0) 0 else highLv + sheet.intB() + sheet.raceMagicPowerBonus() + sheet.globalAtMods().magicPowerMod
         } else {
             sheet.magicPower(skKey)
         }

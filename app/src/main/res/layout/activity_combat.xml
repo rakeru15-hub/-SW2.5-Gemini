@@ -259,6 +259,12 @@
                 android:layout_marginEnd="3dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/accent_red"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:maxLines="1"
+                android:minWidth="0dp"
+                android:paddingHorizontal="2dp"
+                android:paddingVertical="0dp"
                 android:text="たたかう"
                 android:textColor="#FFFFFF"
                 android:textSize="12sp"
@@ -271,6 +277,12 @@
                 android:layout_marginHorizontal="3dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/accent_blue"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:maxLines="1"
+                android:minWidth="0dp"
+                android:paddingHorizontal="2dp"
+                android:paddingVertical="0dp"
                 android:text="まほう"
                 android:textColor="#FFFFFF"
                 android:textSize="12sp"
@@ -283,6 +295,12 @@
                 android:layout_marginHorizontal="3dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/surface_input"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:maxLines="1"
+                android:minWidth="0dp"
+                android:paddingHorizontal="2dp"
+                android:paddingVertical="0dp"
                 android:text="いどう"
                 android:textColor="@color/text_primary"
                 android:textSize="12sp" />
@@ -294,9 +312,15 @@
                 android:layout_marginStart="3dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/surface_input"
-                android:text="練技・技/補助"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:maxLines="1"
+                android:minWidth="0dp"
+                android:paddingHorizontal="2dp"
+                android:paddingVertical="0dp"
+                android:text="練技・補助"
                 android:textColor="@color/text_primary"
-                android:textSize="10.5sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <LinearLayout
@@ -312,6 +336,12 @@
                 android:layout_marginEnd="3dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/surface_input"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:maxLines="1"
+                android:minWidth="0dp"
+                android:paddingHorizontal="2dp"
+                android:paddingVertical="0dp"
                 android:text="味方切替"
                 android:textColor="@color/text_primary"
                 android:textSize="11sp" />
@@ -323,6 +353,12 @@
                 android:layout_marginHorizontal="3dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/surface_input"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:maxLines="1"
+                android:minWidth="0dp"
+                android:paddingHorizontal="2dp"
+                android:paddingVertical="0dp"
                 android:text="離脱準備"
                 android:textColor="@color/text_primary"
                 android:textSize="11sp" />
@@ -334,6 +370,12 @@
                 android:layout_marginHorizontal="3dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/surface_input"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:maxLines="1"
+                android:minWidth="0dp"
+                android:paddingHorizontal="2dp"
+                android:paddingVertical="0dp"
                 android:text="たいき"
                 android:textColor="@color/text_primary"
                 android:textSize="11sp" />
@@ -345,9 +387,15 @@
                 android:layout_marginStart="3dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/surface_input"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:maxLines="1"
+                android:minWidth="0dp"
+                android:paddingHorizontal="2dp"
+                android:paddingVertical="0dp"
                 android:text="にげる/終了"
                 android:textColor="@color/accent_amber"
-                android:textSize="11sp" />
+                android:textSize="10.5sp" />
         </LinearLayout>
     </LinearLayout>
 
