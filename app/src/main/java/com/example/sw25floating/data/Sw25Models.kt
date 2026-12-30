@@ -215,7 +215,7 @@ object Sw25EquipSort {
         "gear" to "冒険道具・一般"
     )
 
-    val INNATE_FREE_WEAPON_NAMES = setOf("パンチ", "キック", "投げ", "尻尾", "牙", "ストーン")
+    val INNATE_FREE_WEAPON_NAMES = setOf("パンチ", "キック", "投げ", "尻尾", "牙", "ストーン", "甲殻爪", "甲殻鋭爪", "甲殻剛爪")
 
     fun shopKindOrder(kind: String): Int {
         val idx = SHOP_KIND_ORDER.indexOf(kind)

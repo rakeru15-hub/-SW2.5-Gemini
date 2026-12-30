@@ -344,49 +344,131 @@
                         android:textColorHint="@color/text_secondary"
                         android:textSize="13.5sp" />
 
+                    <!-- アーケインレリック完全対応・種族＆希少種＆生まれビジュアル選択バー -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:gravity="bottom"
-                        android:orientation="horizontal">
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_stat_cell"
+                        android:orientation="vertical"
+                        android:padding="8dp">
 
                         <LinearLayout
-                            android:layout_width="0dp"
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginEnd="6dp"
-                            android:layout_weight="1"
-                            android:orientation="vertical">
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
 
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="マスタ種族選択（全21種・ダイス式＆初期言語連動）"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="10sp" />
+                            <Button
+                                android:id="@+id/btn_open_ar_race_picker"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginEnd="5dp"
+                                android:layout_weight="1.35"
+                                android:backgroundTint="@color/accent_blue"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:minWidth="0dp"
+                                android:minHeight="0dp"
+                                android:paddingHorizontal="8dp"
+                                android:singleLine="true"
+                                android:text="🧬 種族・希少種を選択 (AR対応)"
+                                android:textColor="#FFFFFF"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/btn_open_birth_picker"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="@color/surface_input"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:minWidth="0dp"
+                                android:minHeight="0dp"
+                                android:paddingHorizontal="8dp"
+                                android:singleLine="true"
+                                android:text="🎲 生まれ表を選択"
+                                android:textColor="@color/accent_green"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="5dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btn_open_abyss_curse_picker"
+                                android:layout_width="0dp"
+                                android:layout_height="32dp"
+                                android:layout_marginEnd="5dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="@color/surface_input"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:minWidth="0dp"
+                                android:minHeight="0dp"
+                                android:paddingHorizontal="8dp"
+                                android:singleLine="true"
+                                android:text="🔮 アビスカース選択 (3回振り)"
+                                android:textColor="@color/accent_amber"
+                                android:textSize="10.5sp"
+                                android:textStyle="bold"
+                                android:visibility="gone" />
+
+                            <Button
+                                android:id="@+id/btn_toggle_racial_form"
+                                android:layout_width="0dp"
+                                android:layout_height="32dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="@color/surface_input"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:minWidth="0dp"
+                                android:minHeight="0dp"
+                                android:paddingHorizontal="8dp"
+                                android:singleLine="true"
+                                android:text="🔥 種族変身・開眼: OFF"
+                                android:textColor="@color/accent_amber"
+                                android:textSize="10.5sp"
+                                android:textStyle="bold"
+                                android:visibility="gone" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tv_ar_race_summary_card"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="5dp"
+                            android:lineSpacingExtra="2dp"
+                            android:text="種族詳細ガイド"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="10.5sp" />
+
+                        <!-- 後方互換の簡易親種族スピナー（普段は非表示で内部連動） -->
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:visibility="gone"
+                            android:orientation="horizontal">
 
                             <Spinner
                                 android:id="@+id/sp_race_picker"
-                                android:layout_width="match_parent"
-                                android:layout_height="36dp"
-                                android:layout_marginTop="2dp"
-                                android:background="@drawable/bg_input_box" />
-                        </LinearLayout>
+                                android:layout_width="0dp"
+                                android:layout_height="32dp"
+                                android:layout_weight="1" />
 
-                        <Button
-                            android:id="@+id/btn_apply_race"
-                            android:layout_width="wrap_content"
-                            android:layout_height="36dp"
-                            android:backgroundTint="@color/surface_input"
-                            android:insetTop="0dp"
-                            android:insetBottom="0dp"
-                            android:minWidth="0dp"
-                            android:minHeight="0dp"
-                            android:paddingHorizontal="10dp"
-                            android:text="基礎・特徴を反映"
-                            android:textColor="@color/accent_blue"
-                            android:textSize="10.5sp"
-                            android:textStyle="bold" />
+                            <Button
+                                android:id="@+id/btn_apply_race"
+                                android:layout_width="wrap_content"
+                                android:layout_height="32dp"
+                                android:text="反映" />
+                        </LinearLayout>
                     </LinearLayout>
 
                     <LinearLayout

@@ -3,6 +3,8 @@ package com.example.sw25floating.character
 import android.content.Intent
 import android.graphics.Typeface
 import android.net.Uri
+import android.graphics.Color
+import android.widget.HorizontalScrollView
 import android.os.Bundle
 import android.text.Editable
 import android.text.InputType
@@ -43,6 +45,12 @@ import java.util.UUID
 import kotlin.random.Random
 
 class CharacterActivity : AppCompatActivity() {
+
+    companion object {
+        const val EXTRA_CHAR_ID = "extra_char_id"
+        const val EXTRA_CREATE_NEW = "extra_create_new"
+        const val EXTRA_OPEN_RACE_PICKER = "extra_open_race_picker"
+    }
 
     private lateinit var db: Sw25Database
     private var races: List<MasterRace> = emptyList()
@@ -207,8 +215,15 @@ class CharacterActivity : AppCompatActivity() {
     // Tab 0
     private lateinit var etName: EditText
     private lateinit var spRacePicker: Spinner
+    private lateinit var btnOpenArRacePicker: Button
+    private lateinit var btnOpenBirthPicker: Button
+    private lateinit var btnOpenAbyssCursePicker: Button
+    private lateinit var btnToggleRacialForm: Button
+    private lateinit var tvArRaceSummaryCard: TextView
     private lateinit var etRace: EditText
     private lateinit var etRaceAbility: EditText
+    private var inPartyState: Boolean = true
+    private var sampleOriginIdState: String = ""
     private lateinit var btnToggleProfileMore: TextView
     private lateinit var layoutProfileMore: LinearLayout
     private lateinit var etAka: EditText
@@ -453,12 +468,31 @@ class CharacterActivity : AppCompatActivity() {
         setupBackNavigationGuard()
 
         characters = CharacterRepository.loadAll(this)
-        if (characters.isNotEmpty()) {
-            applySheetToUi(characters.first(), markDirty = false)
-        } else {
-            applySheetToUi(CharacterSheet(), markDirty = false)
+        val reqCreateNew = intent.getBooleanExtra(EXTRA_CREATE_NEW, false)
+        val reqCharId = intent.getStringExtra(EXTRA_CHAR_ID).orEmpty()
+        val reqOpenRace = intent.getBooleanExtra(EXTRA_OPEN_RACE_PICKER, false)
+
+        when {
+            reqCreateNew -> {
+                applySheetToUi(CharacterSheet(characterName = "新規冒険者", inParty = true), markDirty = true)
+            }
+            reqCharId.isNotBlank() -> {
+                val target = characters.firstOrNull { it.id == reqCharId } ?: characters.firstOrNull()
+                if (target != null) applySheetToUi(target, markDirty = false)
+                else applySheetToUi(CharacterSheet(characterName = "新規冒険者", inParty = true), markDirty = false)
+            }
+            characters.isNotEmpty() -> {
+                val partyFirst = characters.firstOrNull { it.inParty } ?: characters.first()
+                applySheetToUi(partyFirst, markDirty = false)
+            }
+            else -> {
+                applySheetToUi(CharacterSheet(characterName = "新規冒険者", inParty = true), markDirty = false)
+            }
         }
         refreshSavedCountUi()
+        if (reqCreateNew || reqOpenRace) {
+            window.decorView.post { showArcaneRelicRacePickerDialog() }
+        }
     }
 
     override fun onResume() {
@@ -581,6 +615,11 @@ class CharacterActivity : AppCompatActivity() {
 
         etName = findViewById(R.id.et_char_name)
         spRacePicker = findViewById(R.id.sp_race_picker)
+        btnOpenArRacePicker = findViewById(R.id.btn_open_ar_race_picker)
+        btnOpenBirthPicker = findViewById(R.id.btn_open_birth_picker)
+        btnOpenAbyssCursePicker = findViewById(R.id.btn_open_abyss_curse_picker)
+        btnToggleRacialForm = findViewById(R.id.btn_toggle_racial_form)
+        tvArRaceSummaryCard = findViewById(R.id.tv_ar_race_summary_card)
         etRace = findViewById(R.id.et_char_race)
         etRaceAbility = findViewById(R.id.et_char_race_ability)
         btnToggleProfileMore = findViewById(R.id.btn_toggle_profile_more)
@@ -763,8 +802,14 @@ class CharacterActivity : AppCompatActivity() {
         scrollCharBody.post { scrollCharBody.scrollTo(0, 0) }
     }
 
+    private fun currentMatchedVariant(): ArcaneRelicRaceCatalog.PlayableRaceVariant? =
+        ArcaneRelicRaceCatalog.findVariant(etRace.text.toString(), etRaceAbility.text.toString())
+
     private fun currentMatchedMasterRace(): MasterRace? {
         val typedRace = etRace.text.toString().trim()
+        currentMatchedVariant()?.let { v ->
+            races.firstOrNull { it.id == v.parentRaceId }?.let { return it }
+        }
         races.firstOrNull { it.name == typedRace }?.let { return it }
         races.firstOrNull { typedRace.contains(it.name) }?.let { return it }
         return races.getOrNull(spRacePicker.selectedItemPosition)
@@ -939,6 +984,17 @@ class CharacterActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER
                 layoutParams = LinearLayout.LayoutParams(dp(38), dp(34))
                 setOnClickListener {
+                    val blockedKeys = ArcaneRelicRaceCatalog.unselectableSkillKeysForRace(
+                        etRace.text.toString(), etRaceAbility.text.toString()
+                    )
+                    if (def.key in blockedKeys && (skillLevels[def.key] ?: 0) == 0) {
+                        Toast.makeText(
+                            this@CharacterActivity,
+                            "「${etRace.text}」は種族制限により「${def.name}」技能を選択・習得できません",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@setOnClickListener
+                    }
                     val curLv = skillLevels[def.key] ?: 0
                     val curCost = Sw25Calc.cumulativeExp(def.expTable, curLv)
                     val rem = buildSheetFromUi().remainingExp()
@@ -984,6 +1040,17 @@ class CharacterActivity : AppCompatActivity() {
                 setBackgroundResource(R.drawable.bg_stepper_btn)
                 layoutParams = LinearLayout.LayoutParams(dp(36), dp(34))
                 setOnClickListener {
+                    val blockedKeys = ArcaneRelicRaceCatalog.unselectableSkillKeysForRace(
+                        etRace.text.toString(), etRaceAbility.text.toString()
+                    )
+                    if (def.key in blockedKeys) {
+                        Toast.makeText(
+                            this@CharacterActivity,
+                            "「${etRace.text}」は種族制限により「${def.name}」技能を選択・習得できません",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@setOnClickListener
+                    }
                     val cur = skillLevels[def.key] ?: 0
                     if (cur < 15) {
                         val needed = Sw25Calc.nextLevelDiffExp(def.expTable, cur) ?: 0
@@ -1414,8 +1481,11 @@ class CharacterActivity : AppCompatActivity() {
             return
         }
         containerRaceLanguages.visibility = View.VISIBLE
+        val variant = currentMatchedVariant()
         val race = currentMatchedMasterRace()
-        val initLangs = race?.let { Sw25Calc.parseRaceInitialLanguages(it.languagesJson) } ?: emptyList()
+        val initLangs = variant?.initialLanguages?.takeIf { it.isNotEmpty() }
+            ?: race?.let { Sw25Calc.parseRaceInitialLanguages(it.languagesJson) }
+            ?: emptyList()
         if (initLangs.isEmpty()) return
 
         val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
@@ -3146,6 +3216,19 @@ class CharacterActivity : AppCompatActivity() {
             }
         }
 
+        btnOpenArRacePicker.setOnClickListener {
+            showArcaneRelicRacePickerDialog()
+        }
+        btnOpenBirthPicker.setOnClickListener {
+            showBirthTablePickerDialog()
+        }
+        btnOpenAbyssCursePicker.setOnClickListener {
+            showAbyssCursePickerDialog()
+        }
+        btnToggleRacialForm.setOnClickListener {
+            toggleRacialFormState()
+        }
+
         findViewById<Button>(R.id.btn_apply_race).setOnClickListener {
             val race = races.getOrNull(spRacePicker.selectedItemPosition) ?: return@setOnClickListener
             etRace.setText(race.name)
@@ -3416,9 +3499,17 @@ class CharacterActivity : AppCompatActivity() {
             )
             setSelection(2)
         }
+        val arVariants = ArcaneRelicRaceCatalog.ALL_VARIANTS
+        val currentVarIdx = currentMatchedVariant()?.let { cur ->
+            arVariants.indexOfFirst { it.id == cur.id }.takeIf { it >= 0 }
+        } ?: 0
         val spRace = Spinner(this).apply {
-            adapter = ArrayAdapter(this@CharacterActivity, android.R.layout.simple_spinner_dropdown_item, races.map { it.name })
-            setSelection(spRacePicker.selectedItemPosition.coerceIn(0, races.lastIndex))
+            adapter = ArrayAdapter(
+                this@CharacterActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                arVariants.map { v -> "${v.displayName} [${v.sourceTag}]" }
+            )
+            setSelection(currentVarIdx)
         }
         val spRole = Spinner(this).apply {
             adapter = ArrayAdapter(
@@ -3446,37 +3537,38 @@ class CharacterActivity : AppCompatActivity() {
             container.addView(v)
         }
         addLabeled("ビルド範囲", spMode)
-        addLabeled("種族（全21種）", spRace)
+        addLabeled("種族・希少種（AR全45種対応）", spRace)
         addLabeled("役割テンプレート（③選択時）", spRole)
 
         AlertDialog.Builder(this)
-            .setTitle("おまかせ一括ビルド")
+            .setTitle("おまかせ一括ビルド（アーケインレリック対応）")
             .setView(container)
             .setPositiveButton("実行") { _, _ ->
                 val mode = spMode.selectedItemPosition
-                val race = races[spRace.selectedItemPosition]
-                spRacePicker.setSelection(spRace.selectedItemPosition)
+                val variant = arVariants[spRace.selectedItemPosition]
+                val parentIdx = races.indexOfFirst { it.id == variant.parentRaceId }.coerceAtLeast(0)
+                spRacePicker.setSelection(parentIdx)
 
-                etTec.setText(race.baseTec.toString())
-                etPhy.setText(race.basePhy.toString())
-                etSpi.setText(race.baseSpi.toString())
-                etA.setText(rollDiceExpr(race.diceA).toString())
-                etB.setText(rollDiceExpr(race.diceB).toString())
-                etC.setText(rollDiceExpr(race.diceC).toString())
-                etD.setText(rollDiceExpr(race.diceD).toString())
-                etE.setText(rollDiceExpr(race.diceE).toString())
-                etF.setText(rollDiceExpr(race.diceF).toString())
+                etTec.setText(variant.baseTec.toString())
+                etPhy.setText(variant.basePhy.toString())
+                etSpi.setText(variant.baseSpi.toString())
+                etA.setText(rollDiceExpr(variant.diceA).toString())
+                etB.setText(rollDiceExpr(variant.diceB).toString())
+                etC.setText(rollDiceExpr(variant.diceC).toString())
+                etD.setText(rollDiceExpr(variant.diceD).toString())
+                etE.setText(rollDiceExpr(variant.diceE).toString())
+                etF.setText(rollDiceExpr(variant.diceF).toString())
 
                 if (mode >= 1) {
-                    etRace.setText(race.name)
-                    etRaceAbility.setText(formatJsonNameList(race.featuresJson, "name"))
-                    etSin.setText(race.taint.toString())
-                    renderRaceLanguagesSection()
+                    applyRaceVariantToFields(variant, applyBaseStats = false, rollDice = false)
                 }
 
-                var purchaseSummaryMsg = "「${race.name}」で自動ビルドしました"
+                var purchaseSummaryMsg = "「${variant.displayName}」で自動ビルドしました"
                 if (mode >= 2) {
-                    val role = spRole.selectedItem.toString()
+                    var role = spRole.selectedItem.toString()
+                    if (role.contains("プリースト") && "lvPri" in variant.unselectableSkillKeys) {
+                        role = "魔法使い（ソーサラー2 / セージ1）"
+                    }
                     skillLevels.keys.toList().forEach { skillLevels[it] = 0 }
                     val (skillMap, feat) = when {
                         role.contains("ファイター") -> mapOf("lvFig" to 2, "lvSco" to 1) to "《全力攻撃Ⅰ》"
@@ -3488,7 +3580,9 @@ class CharacterActivity : AppCompatActivity() {
                         role.contains("プリースト") -> mapOf("lvPri" to 2, "lvSag" to 1) to "《魔法拡大/数》"
                         else -> mapOf("lvSor" to 2, "lvSag" to 1) to "《ターゲッティング》"
                     }
-                    skillMap.forEach { (k, v) -> skillLevels[k] = v }
+                    skillMap.forEach { (k, v) ->
+                        if (k !in variant.unselectableSkillKeys) skillLevels[k] = v
+                    }
                     featSlotValues.clear()
                     featSlotValues["1"] = feat
                     if (role.contains("バトルダンサー")) {
@@ -3496,13 +3590,13 @@ class CharacterActivity : AppCompatActivity() {
                     }
                     renderFeatAndArtSlotsSection()
 
-                    val rolledStr = (etPhy.text.toString().toIntOrNull() ?: race.basePhy) +
-                        (etC.text.toString().toIntOrNull() ?: 7)
+                    val rolledStr = (
+                        (etPhy.text.toString().toIntOrNull() ?: variant.basePhy) +
+                            (etC.text.toString().toIntOrNull() ?: 7) +
+                            variant.statModC
+                        ).coerceAtLeast(1)
                     purchaseSummaryMsg = applyAutoBuildEquipmentPurchase(role, rolledStr, startingGold = 1200)
-                }
-                if (mode >= 1 && race.name.contains("レプラカーン") && !accessoryItems.any { it.slot == "他" && it.isSubSlot }) {
-                    accessoryItems.add(MutableAccessory(slot = "他", isSubSlot = true))
-                    renderAccessoriesSection()
+                    ensureVariantSpecialEquipment(variant)
                 }
                 setDirty(true)
                 recalculateAll()
@@ -3924,6 +4018,8 @@ class CharacterActivity : AppCompatActivity() {
         isBindingUi = true
         try {
             currentId = s.id
+            inPartyState = s.inParty
+            sampleOriginIdState = s.sampleOriginId
 
             etName.setText(s.characterName)
             etGroup.setText(s.group)
@@ -4302,7 +4398,9 @@ class CharacterActivity : AppCompatActivity() {
             initialExp = initialExpState,
             earnedExp = earnedExpState,
             fumbleExp = fumbleExpState,
-            assetLogs = assetLogList.toList()
+            assetLogs = assetLogList.toList(),
+            inParty = inPartyState,
+            sampleOriginId = sampleOriginIdState
         )
 
         val syncedFeats = tempSheet.effectiveCombatFeats()
@@ -4321,8 +4419,12 @@ class CharacterActivity : AppCompatActivity() {
     private fun recalculateAll() {
         val s = buildSheetFromUi()
         val at = s.globalAtMods()
+        val matchedVariant = currentMatchedVariant()
         val matchedRace = currentMatchedMasterRace()
-        val unselectableSet = matchedRace?.let { parseStringSetFromJson(it.unselectableSkillsJson) } ?: emptySet()
+        val unselectableSet = matchedVariant?.unselectableSkillNames()?.toSet()
+            ?: matchedRace?.let { parseStringSetFromJson(it.unselectableSkillsJson) }
+            ?: emptySet()
+        updateArcaneRelicRaceCardUi(s, matchedVariant)
 
         val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
         val colorSecondary = ContextCompat.getColor(this, R.color.text_secondary)
@@ -5304,4 +5406,661 @@ class CharacterActivity : AppCompatActivity() {
             .setNegativeButton("キャンセル", null)
             .show()
     }
+
+    // =========================================================================
+    // アーケインレリック完全対応：種族・希少種ピッカー／生まれ表／アビスカース3回振り／種族変身切替
+    // =========================================================================
+    private fun updateArcaneRelicRaceCardUi(s: CharacterSheet, variant: ArcaneRelicRaceCatalog.PlayableRaceVariant?) {
+        val colorAmber = ContextCompat.getColor(this, R.color.accent_amber)
+        val colorGreen = ContextCompat.getColor(this, R.color.accent_green)
+
+        val isAbyssborne = s.race.contains("アビスボーン") || s.raceAbility.contains("奈落の落とし子")
+        btnOpenAbyssCursePicker.visibility = if (isAbyssborne) View.VISIBLE else View.GONE
+
+        // 変身・開眼トグルボタン（スプリガン／リカント系／アビスアイ）
+        val formConfig: Pair<String, String>? = when {
+            s.race.contains("スプリガン") || s.raceAbility.contains("巨人化") ->
+                "[巨人化ON]" to "🔥［巨人化］(敏-6/筋+12/生+12)"
+            s.race.contains("大型草食獣") || s.raceAbility.contains("大型草食獣") ->
+                "[獣変貌:大型草食獣ON]" to "🐾［獣変貌:大型草食獣］(HP+10)"
+            s.race.contains("小型草食獣") || s.raceAbility.contains("小型草食獣") ->
+                "[獣変貌:小型草食獣ON]" to "🐾［獣変貌:小型草食獣］(敏B+1)"
+            s.race.contains("リカント") || s.raceAbility.contains("獣変貌") ->
+                "[獣変貌:通常ON]" to "🐾［獣変貌］(筋B+2)"
+            (s.race.contains("アビスアイ") || s.raceAbility.contains("アビスアイ")) && s.adventurerLevel() < 11 ->
+                "[アビスアイ開眼ON]" to "👁［アビスアイ開眼］(命中+${if (s.adventurerLevel() >= 6) 2 else 1})"
+            else -> null
+        }
+
+        if (formConfig == null) {
+            btnToggleRacialForm.visibility = View.GONE
+        } else {
+            btnToggleRacialForm.visibility = View.VISIBLE
+            val (token, label) = formConfig
+            val active = s.statusEffectNote.contains(token)
+            btnToggleRacialForm.text = if (active) "$label: ON" else "$label: OFF"
+            btnToggleRacialForm.setTextColor(if (active) colorGreen else colorAmber)
+        }
+
+        if (variant == null) {
+            tvArRaceSummaryCard.text = "現在の種族: ${s.race.ifBlank { "未設定" }} ｜ 「🧬 種族・希少種を選択」から全45種（希少種・新種族含む）を選べます"
+            return
+        }
+
+        val modStr = variant.statModSummary().let { if (it.isNotEmpty()) " ｜ 能力修正: $it" else "" }
+        val unsel = variant.unselectableSkillNames().let {
+            if (it.isNotEmpty()) " ｜ 🚫習得不可: ${it.joinToString("・")}" else ""
+        }
+        val weakStr = if (variant.weaknessText.isNotBlank()) "\n⚠ 弱点: ${variant.weaknessText}" else ""
+        val lvEnhance = when {
+            s.adventurerLevel() >= 11 -> "\n★Lv11強化適用中: ${variant.lv11Enhancement}"
+            s.adventurerLevel() >= 6 -> "\n★Lv6強化適用中: ${variant.lv6Enhancement}"
+            else -> "\nLv6強化: ${variant.lv6Enhancement}"
+        }
+        tvArRaceSummaryCard.text =
+            "【${variant.sourceTag}】${variant.displayName}（穢れ:${variant.taint} / 寿命:${variant.lifespan}）\n" +
+                "ダイス: ${variant.diceFormulaSummary()}$modStr$unsel\n" +
+                "特徴: ${variant.traitBracketSummary}$weakStr$lvEnhance"
+    }
+
+    private fun toggleRacialFormState() {
+        val raceText = etRace.text.toString()
+        val abilText = etRaceAbility.text.toString()
+        val token = when {
+            raceText.contains("スプリガン") || abilText.contains("巨人化") -> "[巨人化ON]"
+            raceText.contains("大型草食獣") || abilText.contains("大型草食獣") -> "[獣変貌:大型草食獣ON]"
+            raceText.contains("小型草食獣") || abilText.contains("小型草食獣") -> "[獣変貌:小型草食獣ON]"
+            raceText.contains("リカント") || abilText.contains("獣変貌") -> "[獣変貌:通常ON]"
+            raceText.contains("アビスアイ") || abilText.contains("アビスアイ") -> "[アビスアイ開眼ON]"
+            else -> return
+        }
+        val cur = etStatusEffects.text.toString()
+        val next = if (cur.contains(token)) {
+            cur.replace(token, "").trim()
+        } else {
+            if (cur.isBlank()) token else "$cur $token"
+        }
+        etStatusEffects.setText(next)
+        setDirty(true)
+        recalculateAll()
+    }
+
+    private fun ensureVariantSpecialEquipment(variant: ArcaneRelicRaceCatalog.PlayableRaceVariant) {
+        if (variant.parentRaceId == "leprechaun" && !accessoryItems.any { it.slot == "他" && it.isSubSlot }) {
+            accessoryItems.add(MutableAccessory(slot = "他", isSubSlot = true))
+            renderAccessoriesSection()
+        }
+        if (variant.id == "weakling_tannoz" && weaponItems.none { it.name.startsWith("甲殻") }) {
+            val bestSk = listOf("lvGra", "lvFig", "lvBat", "lvFen")
+                .firstOrNull { (skillLevels[it] ?: 0) > 0 } ?: "lvGra"
+            weaponItems.add(
+                0,
+                MutableWeapon(
+                    name = "甲殻爪",
+                    usage = "1H拳",
+                    reqStr = 0,
+                    hitMod = 1,
+                    k = 10,
+                    critical = 10,
+                    category = "格闘",
+                    skillKey = bestSk,
+                    note = "[甲殻の手]"
+                )
+            )
+            renderWeaponsSection()
+        }
+        cbPhysFang.isChecked = variant.parentRaceId == "lycanthrope"
+        cbPhysTail.isChecked = variant.parentRaceId == "lildraken" && variant.id != "hairy_lildraken"
+    }
+
+    private fun applyRaceVariantToFields(
+        variant: ArcaneRelicRaceCatalog.PlayableRaceVariant,
+        applyBaseStats: Boolean,
+        rollDice: Boolean
+    ) {
+        val parentIdx = races.indexOfFirst { it.id == variant.parentRaceId }.coerceAtLeast(0)
+        isBindingUi = true
+        try {
+            spRacePicker.setSelection(parentIdx)
+            etRace.setText(variant.displayName)
+            etRaceAbility.setText(variant.traitBracketSummary)
+            etSin.setText(variant.taint.toString())
+            // 種族固有の能力値修正（パイカ種・リパス種・ウィークリング4出自）を能力値補正欄へ自動セット
+            etAddA.setText(variant.statModA.toString())
+            etAddB.setText(variant.statModB.toString())
+            etAddC.setText(variant.statModC.toString())
+            etAddD.setText(variant.statModD.toString())
+            etAddE.setText(variant.statModE.toString())
+            etAddF.setText(variant.statModF.toString())
+
+            if (applyBaseStats) {
+                etTec.setText(variant.baseTec.toString())
+                etPhy.setText(variant.basePhy.toString())
+                etSpi.setText(variant.baseSpi.toString())
+            }
+            if (rollDice) {
+                etA.setText(rollDiceExpr(variant.diceA).toString())
+                etB.setText(rollDiceExpr(variant.diceB).toString())
+                etC.setText(rollDiceExpr(variant.diceC).toString())
+                etD.setText(rollDiceExpr(variant.diceD).toString())
+                etE.setText(rollDiceExpr(variant.diceE).toString())
+                etF.setText(rollDiceExpr(variant.diceF).toString())
+            }
+            // 選択不可技能が既に習得されていた場合は0へリセットして警告
+            variant.unselectableSkillKeys.forEach { sk ->
+                if ((skillLevels[sk] ?: 0) > 0) {
+                    skillLevels[sk] = 0
+                }
+            }
+            // 以前の種族変身トークンをクリア
+            val cleanedStatus = etStatusEffects.text.toString()
+                .replace("[巨人化ON]", "")
+                .replace("[獣変貌:通常ON]", "")
+                .replace("[獣変貌:大型草食獣ON]", "")
+                .replace("[獣変貌:小型草食獣ON]", "")
+                .replace("[アビスアイ開眼ON]", "")
+                .trim()
+            etStatusEffects.setText(cleanedStatus)
+        } finally {
+            isBindingUi = false
+        }
+        ensureVariantSpecialEquipment(variant)
+        setDirty(true)
+        renderFeatAndArtSlotsSection()
+        renderRaceLanguagesSection()
+        recalculateAll()
+    }
+
+    private fun showArcaneRelicRacePickerDialog() {
+        val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
+        val colorSecondary = ContextCompat.getColor(this, R.color.text_secondary)
+        val colorBlue = ContextCompat.getColor(this, R.color.accent_blue)
+        val colorGreen = ContextCompat.getColor(this, R.color.accent_green)
+        val colorAmber = ContextCompat.getColor(this, R.color.accent_amber)
+        val colorRed = ContextCompat.getColor(this, R.color.accent_red)
+        val colorSurface = ContextCompat.getColor(this, R.color.surface_input)
+
+        var activeGroup = ArcaneRelicRaceCatalog.RaceGroup.ALL
+        var searchQuery = ""
+        lateinit var dialog: AlertDialog
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(8))
+        }
+
+        // 1. カテゴリタブバー
+        val chipScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+        }
+        val chipRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+        chipScroll.addView(chipRow)
+        root.addView(chipScroll)
+
+        // 2. 検索バー
+        val etSearch = EditText(this).apply {
+            hint = "🔍 種族名・希少種・種族特徴・適性ロールで検索..."
+            textSize = 12f
+            setSingleLine(true)
+            setTextColor(colorPrimary)
+            setHintTextColor(colorSecondary)
+            setBackgroundResource(R.drawable.bg_input_box)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6); bottomMargin = dp(6) }
+        }
+        root.addView(etSearch)
+
+        // 3. 種族カード一覧
+        val listScroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                dp(430)
+            )
+        }
+        val listContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        listScroll.addView(listContainer)
+        root.addView(listScroll)
+
+        val currentVarId = currentMatchedVariant()?.id ?: ""
+
+        fun renderList() {
+            chipRow.removeAllViews()
+            ArcaneRelicRaceCatalog.RaceGroup.values().forEach { grp ->
+                val cnt = ArcaneRelicRaceCatalog.variantsForFilter(grp, "").size
+                val selected = grp == activeGroup
+                val chip = TextView(this).apply {
+                    text = "${grp.label}($cnt)"
+                    textSize = 11f
+                    setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+                    setTextColor(if (selected) Color.WHITE else colorSecondary)
+                    setBackgroundResource(if (selected) R.drawable.bg_tab_active else R.drawable.bg_tab_inactive)
+                    if (selected) setBackgroundColor(colorBlue)
+                    setPadding(dp(10), dp(6), dp(10), dp(6))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = dp(5) }
+                    setOnClickListener {
+                        activeGroup = grp
+                        renderList()
+                    }
+                }
+                chipRow.addView(chip)
+            }
+
+            listContainer.removeAllViews()
+            val items = ArcaneRelicRaceCatalog.variantsForFilter(activeGroup, searchQuery)
+            if (items.isEmpty()) {
+                listContainer.addView(TextView(this).apply {
+                    text = "該当する種族・希少種がありません"
+                    textSize = 12f
+                    setTextColor(colorSecondary)
+                    setPadding(dp(8), dp(16), dp(8), dp(16))
+                })
+                return
+            }
+
+            items.forEach { v ->
+                val isCur = v.id == currentVarId
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setBackgroundResource(R.drawable.bg_stat_cell)
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(6) }
+                    setOnClickListener {
+                        dialog.dismiss()
+                        showRaceVariantConfirmDialog(v)
+                    }
+                }
+
+                // ヘッダー行：種族名 ＋ 出典タグ ＋ 穢れ
+                val header = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                val curMark = if (isCur) "★選択中 " else ""
+                header.addView(TextView(this).apply {
+                    text = "$curMark${v.displayName}"
+                    textSize = 14f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(if (isCur) colorGreen else colorPrimary)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                val badgeColor = when {
+                    v.isRareSpecies -> colorAmber
+                    v.categoryGroup == ArcaneRelicRaceCatalog.RaceGroup.AR_NEW -> colorBlue
+                    v.categoryGroup == ArcaneRelicRaceCatalog.RaceGroup.OPB -> colorGreen
+                    else -> colorSecondary
+                }
+                header.addView(TextView(this).apply {
+                    val taintTag = if (v.taint > 0) " / 穢れ${v.taint}" else ""
+                    text = "[${v.sourceTag}$taintTag]"
+                    textSize = 10.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(badgeColor)
+                })
+                card.addView(header)
+
+                // ダイス＆能力値変更＆習得不可技能
+                val diceLine = buildString {
+                    append("標準基礎 技${v.baseTec}/体${v.basePhy}/心${v.baseSpi} ｜ ${v.diceFormulaSummary()}")
+                    val mod = v.statModSummary()
+                    if (mod.isNotEmpty()) append("\n✨能力値変更: $mod")
+                }
+                card.addView(TextView(this).apply {
+                    text = diceLine
+                    textSize = 10.5f
+                    setTextColor(if (v.statModSummary().isNotEmpty()) colorGreen else colorSecondary)
+                    setPadding(0, dp(2), 0, 0)
+                })
+
+                if (v.unselectableSkillKeys.isNotEmpty()) {
+                    card.addView(TextView(this).apply {
+                        text = "🚫 選択不可技能: ${v.unselectableSkillNames().joinToString("・")}"
+                        textSize = 10.5f
+                        setTextColor(colorRed)
+                        setPadding(0, dp(1), 0, 0)
+                    })
+                }
+
+                // 特徴＆おすすめロール
+                card.addView(TextView(this).apply {
+                    text = "${v.traitBracketSummary}\n💡 ${v.roleHint}"
+                    textSize = 11f
+                    setTextColor(colorPrimary)
+                    setPadding(0, dp(3), 0, 0)
+                })
+
+                listContainer.addView(card)
+            }
+        }
+
+        etSearch.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                searchQuery = s?.toString().orEmpty()
+                renderList()
+            }
+        })
+
+        renderList()
+
+        dialog = AlertDialog.Builder(this)
+            .setTitle("🧬 種族・希少種を選択（アーケインレリック準拠）")
+            .setView(root)
+            .setNegativeButton("閉じる", null)
+            .create()
+        dialog.show()
+    }
+
+    private fun showRaceVariantConfirmDialog(variant: ArcaneRelicRaceCatalog.PlayableRaceVariant) {
+        val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
+        val colorSecondary = ContextCompat.getColor(this, R.color.text_secondary)
+        val colorGreen = ContextCompat.getColor(this, R.color.accent_green)
+        val colorAmber = ContextCompat.getColor(this, R.color.accent_amber)
+
+        val detailText = buildString {
+            append("区分: ${variant.sourceTag}  ｜  親種族: ${variant.parentRaceName}  ｜  穢れ: ${variant.taint}  ｜  寿命: ${variant.lifespan}\n")
+            append("能力ダイス: ${variant.diceFormulaSummary()}\n")
+            val mod = variant.statModSummary()
+            if (mod.isNotEmpty()) append("能力値の変更: $mod（最低1）\n")
+            val unsel = variant.unselectableSkillNames()
+            if (unsel.isNotEmpty()) append("選択不可の技能: ${unsel.joinToString("、")}\n")
+            if (variant.weaknessText.isNotBlank()) append("弱点: ${variant.weaknessText}\n")
+            append("\n【種族特徴】\n")
+            variant.traitDetails.forEach { (tName, tDesc) ->
+                append("■ [$tName]\n$tDesc\n")
+            }
+            append("\n【レベル強化】\n")
+            append("・6レベル: ${variant.lv6Enhancement}\n")
+            append("・11レベル: ${variant.lv11Enhancement}")
+        }
+
+        val scroll = ScrollView(this)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(10), dp(18), dp(8))
+        }
+        box.addView(TextView(this).apply {
+            text = detailText
+            textSize = 11.5f
+            setLineSpacing(dp(2).toFloat(), 1f)
+            setTextColor(colorPrimary)
+        })
+        scroll.addView(box)
+
+        val builder = AlertDialog.Builder(this)
+            .setTitle("🧬 ${variant.displayName}")
+            .setView(scroll)
+            .setPositiveButton("✨ 反映して「生まれ表」へ進む") { _, _ ->
+                applyRaceVariantToFields(variant, applyBaseStats = true, rollDice = false)
+                if (variant.parentRaceId == "abyssborne") {
+                    showAbyssCursePickerDialog(onFinished = { showBirthTablePickerDialog(variant) })
+                } else {
+                    showBirthTablePickerDialog(variant)
+                }
+            }
+            .setNeutralButton("種族特徴のみ反映") { _, _ ->
+                applyRaceVariantToFields(variant, applyBaseStats = false, rollDice = false)
+                Toast.makeText(this, "「${variant.displayName}」の特徴・能力値変更を反映しました", Toast.LENGTH_SHORT).show()
+                if (variant.parentRaceId == "abyssborne") {
+                    showAbyssCursePickerDialog()
+                }
+            }
+            .setNegativeButton("戻る") { _, _ ->
+                showArcaneRelicRacePickerDialog()
+            }
+        builder.show()
+    }
+
+    private fun showBirthTablePickerDialog(explicitVariant: ArcaneRelicRaceCatalog.PlayableRaceVariant? = null) {
+        val variant = explicitVariant ?: currentMatchedVariant() ?: ArcaneRelicRaceCatalog.ALL_VARIANTS.first()
+        val births = ArcaneRelicRaceCatalog.birthsForParentRace(variant.parentRaceId)
+        if (births.isEmpty()) {
+            Toast.makeText(this, "該当種族の生まれ表がありません", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val options = mutableListOf("🎲 ランダムに生まれを決定（ダイス自動振り）")
+        options.addAll(births.map { "[${it.rollLabel}] ${it.summaryLabel()}" })
+
+        AlertDialog.Builder(this)
+            .setTitle("🎲 ${variant.displayName} の生まれ表を選択")
+            .setItems(options.toTypedArray()) { _, which ->
+                val chosen = if (which == 0) births.random() else births[which - 1]
+                applyBirthSelection(variant, chosen)
+            }
+            .setNegativeButton("スキップ / 閉じる", null)
+            .show()
+    }
+
+    private fun applyBirthSelection(
+        variant: ArcaneRelicRaceCatalog.PlayableRaceVariant,
+        birth: ArcaneRelicRaceCatalog.RaceBirthEntry
+    ) {
+        // 選択不可技能と生まれ初期所有技能の衝突チェック（例：フロウライトのエンハンサー不可等）
+        val candidateSkillGroups = ArcaneRelicRaceCatalog.skillKeysFromSpec(birth.initialSkillsSpec)
+            .map { group -> group.filter { it !in variant.unselectableSkillKeys } }
+            .filter { it.isNotEmpty() }
+
+        fun commitWithSkills(chosenSkills: List<String>, alsoRollAf: Boolean) {
+            isBindingUi = true
+            try {
+                etBirth.setText(birth.birthName)
+                etTec.setText(birth.tec.toString())
+                etPhy.setText(birth.phy.toString())
+                etSpi.setText(birth.spi.toString())
+                if (chosenSkills.isNotEmpty()) {
+                    // 新規作成中（全技能Lv0または初期作成状態）なら初期所有技能Lv1を自動セット
+                    val currentMaxLv = skillLevels.values.maxOrNull() ?: 0
+                    if (currentMaxLv <= 2) {
+                        skillLevels.keys.toList().forEach { skillLevels[it] = 0 }
+                        chosenSkills.forEach { sk -> skillLevels[sk] = 1 }
+                    } else {
+                        chosenSkills.forEach { sk ->
+                            if ((skillLevels[sk] ?: 0) == 0) skillLevels[sk] = 1
+                        }
+                    }
+                }
+                if (alsoRollAf) {
+                    etA.setText(rollDiceExpr(variant.diceA).toString())
+                    etB.setText(rollDiceExpr(variant.diceB).toString())
+                    etC.setText(rollDiceExpr(variant.diceC).toString())
+                    etD.setText(rollDiceExpr(variant.diceD).toString())
+                    etE.setText(rollDiceExpr(variant.diceE).toString())
+                    etF.setText(rollDiceExpr(variant.diceF).toString())
+                }
+            } finally {
+                isBindingUi = false
+            }
+            setDirty(true)
+            renderFeatAndArtSlotsSection()
+            recalculateAll()
+            val skLabel = chosenSkills.mapNotNull { CharacterSheet.SKILL_DEF_MAP[it]?.name }.joinToString("＆")
+            val skMsg = if (skLabel.isNotEmpty()) "（初期技能: ${skLabel}Lv1）" else ""
+            Toast.makeText(
+                this,
+                "生まれ「${birth.birthName}」(技${birth.tec}/体${birth.phy}/心${birth.spi})を反映しました$skMsg",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+
+        fun promptRollMode(chosenSkills: List<String>) {
+            AlertDialog.Builder(this)
+                .setTitle("能力値（A〜F）の決定方法")
+                .setItems(
+                    arrayOf(
+                        "🎲 ダイスでA〜Fを今すぐ自動振りする",
+                        "📊 ETポイント割り振り初期値（平均値）をセット",
+                        "現在のA〜F数値をそのまま維持"
+                    )
+                ) { _, modeIdx ->
+                    when (modeIdx) {
+                        0 -> commitWithSkills(chosenSkills, alsoRollAf = true)
+                        1 -> {
+                            commitWithSkills(chosenSkills, alsoRollAf = false)
+                            val masterRace = currentMatchedMasterRace()
+                            val initVals = Sw25Calc.defaultEtInitialValues(masterRace)
+                            val afInputs = listOf(etA, etB, etC, etD, etE, etF)
+                            initVals.forEachIndexed { i, v -> afInputs[i].setText(v.toString()) }
+                            layoutEtPad.visibility = View.VISIBLE
+                            recalculateAll()
+                        }
+                        else -> commitWithSkills(chosenSkills, alsoRollAf = false)
+                    }
+                }
+                .show()
+        }
+
+        if (candidateSkillGroups.size >= 2) {
+            // アビスボーン「傭兵（ファイターorグラップラー）」「魔法使い（ソーサラーorコンジャラー）」対応
+            val labels = candidateSkillGroups.map { grp ->
+                grp.mapNotNull { CharacterSheet.SKILL_DEF_MAP[it]?.name }.joinToString("＆") + " Lv.1"
+            }.toTypedArray()
+            AlertDialog.Builder(this)
+                .setTitle("「${birth.birthName}」の初期所有技能を選択")
+                .setItems(labels) { _, idx -> promptRollMode(candidateSkillGroups[idx]) }
+                .show()
+        } else {
+            promptRollMode(candidateSkillGroups.firstOrNull() ?: emptyList())
+        }
+    }
+
+    private fun showAbyssCursePickerDialog(onFinished: (() -> Unit)? = null) {
+        val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
+        val colorSecondary = ContextCompat.getColor(this, R.color.text_secondary)
+        val colorAmber = ContextCompat.getColor(this, R.color.accent_amber)
+        val colorBlue = ContextCompat.getColor(this, R.color.accent_blue)
+
+        var rolledThree = ArcaneRelicRaceCatalog.rollThreeAbyssCurses()
+        var showAll36 = false
+        lateinit var dialog: AlertDialog
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(8))
+        }
+        root.addView(TextView(this).apply {
+            text = "アビスボーン公式作成ルール（AR p.8 / p.44）：\n「アビスカース表」を無作為に3回振り、その中から1つを選んで採用します（※奈落の魔域内では無効）。"
+            textSize = 11f
+            setTextColor(colorSecondary)
+        })
+
+        val btnBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(6); bottomMargin = dp(6) }
+        }
+        val btnReroll3 = Button(this).apply {
+            text = "🎲 3回振り直す"
+            textSize = 11f
+            setTextColor(Color.WHITE)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(colorBlue)
+            layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(4) }
+        }
+        val btnToggleAll = Button(this).apply {
+            text = "全36種一覧を表示"
+            textSize = 11f
+            setTextColor(colorAmber)
+            backgroundTintList = android.content.res.ColorStateList.valueOf(
+                ContextCompat.getColor(this@CharacterActivity, R.color.surface_input)
+            )
+            layoutParams = LinearLayout.LayoutParams(0, dp(36), 1f)
+        }
+        btnBar.addView(btnReroll3)
+        btnBar.addView(btnToggleAll)
+        root.addView(btnBar)
+
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(360))
+        }
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(listBox)
+        root.addView(scroll)
+
+        fun applyCurse(entry: ArcaneRelicRaceCatalog.AbyssCurseEntry) {
+            val cleanedAbility = etRaceAbility.text.toString()
+                .replace(Regex("""［アビスカース\([^］]+］(\([^)]+\))?(\s*@\S+)?"""), "")
+                .trim()
+            val newAbility = if (cleanedAbility.isEmpty()) entry.formattedTraitTag()
+            else "$cleanedAbility ${entry.formattedTraitTag()}"
+            etRaceAbility.setText(newAbility)
+
+            if (entry.autoAtMod.isNotBlank() && !etStatusEffects.text.toString().contains(entry.autoAtMod)) {
+                val curSt = etStatusEffects.text.toString().trim()
+                etStatusEffects.setText(if (curSt.isEmpty()) entry.autoAtMod else "$curSt ${entry.autoAtMod}")
+            }
+            setDirty(true)
+            recalculateAll()
+            Toast.makeText(this, "アビスカース ${entry.code}${entry.title} を採用しました", Toast.LENGTH_SHORT).show()
+            dialog.dismiss()
+            onFinished?.invoke()
+        }
+
+        fun renderCurses() {
+            listBox.removeAllViews()
+            btnToggleAll.text = if (showAll36) "🎲 3回振り候補に戻す" else "全36種一覧を表示"
+            val targetList = if (showAll36) ArcaneRelicRaceCatalog.ABYSS_CURSES else rolledThree
+            targetList.forEachIndexed { idx, c ->
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setBackgroundResource(R.drawable.bg_stat_cell)
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(6) }
+                    setOnClickListener { applyCurse(c) }
+                }
+                val prefix = if (!showAll36) "候補#${idx + 1}  " else ""
+                val atBadge = if (c.autoAtMod.isNotBlank()) "  [${c.autoAtMod} 自動反映]" else ""
+                card.addView(TextView(this).apply {
+                    text = "$prefix[${c.code}] ${c.title} （${c.timing}）$atBadge"
+                    textSize = 13f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(colorAmber)
+                })
+                card.addView(TextView(this).apply {
+                    text = c.effect
+                    textSize = 11.5f
+                    setTextColor(colorPrimary)
+                    setPadding(0, dp(3), 0, 0)
+                })
+                listBox.addView(card)
+            }
+        }
+
+        btnReroll3.setOnClickListener {
+            showAll36 = false
+            rolledThree = ArcaneRelicRaceCatalog.rollThreeAbyssCurses()
+            renderCurses()
+        }
+        btnToggleAll.setOnClickListener {
+            showAll36 = !showAll36
+            renderCurses()
+        }
+
+        renderCurses()
+
+        dialog = AlertDialog.Builder(this)
+            .setTitle("🔮 アビスカース選択（アビスボーン）")
+            .setView(root)
+            .setNegativeButton("後で選ぶ") { _, _ -> onFinished?.invoke() }
+            .create()
+        dialog.show()
+    }
 }
+

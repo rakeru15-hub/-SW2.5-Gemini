@@ -3,15 +3,25 @@ package com.example.sw25floating
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.text.Editable
+import android.text.TextWatcher
+import android.util.TypedValue
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
@@ -26,17 +36,47 @@ import com.example.sw25floating.calc.RatingCalculator
 import com.example.sw25floating.character.CharacterActivity
 import com.example.sw25floating.character.CharacterRepository
 import com.example.sw25floating.character.CharacterSheet
+import com.example.sw25floating.character.SampleCharacterCatalog
+import com.example.sw25floating.character.Sw25Calc
 import com.example.sw25floating.combat.CombatActivity
-import com.example.sw25floating.shop.ShopActivity
 import com.example.sw25floating.data.DataPackImporter
 import com.example.sw25floating.data.StatModifier
 import com.example.sw25floating.data.Sw25Database
+import com.example.sw25floating.shop.ShopActivity
+import java.text.NumberFormat
+import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var db: Sw25Database
     private lateinit var calculator: RatingCalculator
 
+    // 上部タブ＆ナビゲーション
+    private lateinit var tvHomeHeaderSub: TextView
+    private lateinit var tvFloatingQuickBadge: TextView
+    private lateinit var scrollHomeBody: ScrollView
+    private lateinit var tabHomeParty: TextView
+    private lateinit var tabHomeSamples: TextView
+    private lateinit var tabHomeTools: TextView
+    private lateinit var panelHomeParty: LinearLayout
+    private lateinit var panelHomeSamples: LinearLayout
+    private lateinit var panelHomeTools: LinearLayout
+
+    // Tab 0: パーティ・冒険
+    private lateinit var tvPartySectionTitle: TextView
+    private lateinit var tvPartySummaryBanner: TextView
+    private lateinit var containerPartyMembers: LinearLayout
+    private lateinit var layoutStandbyWrapper: LinearLayout
+    private lateinit var btnToggleStandby: TextView
+    private lateinit var containerStandbyMembers: LinearLayout
+
+    // Tab 1: サンプル群カタログ
+    private lateinit var containerSampleSeriesChips: LinearLayout
+    private lateinit var containerSampleRoleChips: LinearLayout
+    private lateinit var etSampleSearch: EditText
+    private lateinit var containerSampleCatalog: LinearLayout
+
+    // Tab 2: ツール・設定（フロート権限・プリセット6枠・テスト計算・MOD管理）
     private lateinit var tvPermissionStatus: TextView
     private lateinit var btnOverlayPermission: Button
     private lateinit var btnStartFloating: Button
@@ -47,7 +87,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnCalc: Button
     private lateinit var tvResult: TextView
     private lateinit var tvDetail: TextView
-
     private lateinit var spLinkedCharacter: Spinner
     private lateinit var btnSyncCharPresets: Button
     private lateinit var tvSelectedPreset: TextView
@@ -61,6 +100,12 @@ class MainActivity : AppCompatActivity() {
     private var presets: List<CalcPreset> = emptyList()
     private var activeSlot: Int = 0
     private var isUpdatingCharSpinner: Boolean = false
+    private var activeHomeTab: Int = 0
+    private var isStandbyExpanded: Boolean = false
+
+    private var selectedSampleSeries: SampleCharacterCatalog.SeriesFilter = SampleCharacterCatalog.SeriesFilter.ALL
+    private var selectedSampleRole: SampleCharacterCatalog.RoleFilter = SampleCharacterCatalog.RoleFilter.ALL
+    private var sampleSearchQuery: String = ""
 
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -102,6 +147,48 @@ class MainActivity : AppCompatActivity() {
         db = Sw25Database.getInstance(this)
         calculator = RatingCalculator(this)
 
+        bindViews()
+        setupHomeTabs()
+        setupPartyAndSampleActions()
+        setupToolsAndPresetsActions()
+
+        reloadCharactersAndPresets()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updatePermissionStatus()
+        reloadCharactersAndPresets()
+    }
+
+    private fun dp(value: Int): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), resources.displayMetrics).toInt()
+
+    private fun fmtNum(v: Int): String = NumberFormat.getNumberInstance(Locale.JAPAN).format(v)
+
+    private fun bindViews() {
+        tvHomeHeaderSub = findViewById(R.id.tv_home_header_sub)
+        tvFloatingQuickBadge = findViewById(R.id.tv_floating_quick_badge)
+        scrollHomeBody = findViewById(R.id.scroll_home_body)
+        tabHomeParty = findViewById(R.id.tab_home_party)
+        tabHomeSamples = findViewById(R.id.tab_home_samples)
+        tabHomeTools = findViewById(R.id.tab_home_tools)
+        panelHomeParty = findViewById(R.id.panel_home_party)
+        panelHomeSamples = findViewById(R.id.panel_home_samples)
+        panelHomeTools = findViewById(R.id.panel_home_tools)
+
+        tvPartySectionTitle = findViewById(R.id.tv_party_section_title)
+        tvPartySummaryBanner = findViewById(R.id.tv_party_summary_banner)
+        containerPartyMembers = findViewById(R.id.container_party_members)
+        layoutStandbyWrapper = findViewById(R.id.layout_standby_wrapper)
+        btnToggleStandby = findViewById(R.id.btn_toggle_standby)
+        containerStandbyMembers = findViewById(R.id.container_standby_members)
+
+        containerSampleSeriesChips = findViewById(R.id.container_sample_series_chips)
+        containerSampleRoleChips = findViewById(R.id.container_sample_role_chips)
+        etSampleSearch = findViewById(R.id.et_sample_search)
+        containerSampleCatalog = findViewById(R.id.container_sample_catalog)
+
         tvPermissionStatus = findViewById(R.id.tv_permission_status)
         btnOverlayPermission = findViewById(R.id.btn_overlay_permission)
         btnStartFloating = findViewById(R.id.btn_start_floating)
@@ -128,7 +215,692 @@ class MainActivity : AppCompatActivity() {
         btnPresetBuff = findViewById(R.id.btn_preset_buff)
         btnPresetRename = findViewById(R.id.btn_preset_rename)
         btnPresetDelete = findViewById(R.id.btn_preset_delete)
+    }
 
+    private fun setupHomeTabs() {
+        val tabs = listOf(tabHomeParty, tabHomeSamples, tabHomeTools)
+        val panels = listOf(panelHomeParty, panelHomeSamples, panelHomeTools)
+        val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
+        val colorSecondary = ContextCompat.getColor(this, R.color.text_secondary)
+
+        fun switchHomeTab(index: Int) {
+            activeHomeTab = index
+            tabs.forEachIndexed { i, tv ->
+                val active = i == index
+                tv.setBackgroundResource(if (active) R.drawable.bg_tab_active else R.drawable.bg_tab_inactive)
+                tv.setTextColor(if (active) colorPrimary else colorSecondary)
+                tv.setTypeface(null, if (active) Typeface.BOLD else Typeface.NORMAL)
+            }
+            panels.forEachIndexed { i, panel ->
+                panel.visibility = if (i == index) View.VISIBLE else View.GONE
+            }
+            scrollHomeBody.post { scrollHomeBody.scrollTo(0, 0) }
+            if (index == 1) renderSampleCatalogSection()
+        }
+
+        tabHomeParty.setOnClickListener { switchHomeTab(0) }
+        tabHomeSamples.setOnClickListener { switchHomeTab(1) }
+        tabHomeTools.setOnClickListener { switchHomeTab(2) }
+        tvFloatingQuickBadge.setOnClickListener { switchHomeTab(2) }
+        findViewById<Button>(R.id.btn_go_sample_tab).setOnClickListener { switchHomeTab(1) }
+    }
+
+    private fun switchToHomeTab(index: Int) {
+        when (index) {
+            0 -> tabHomeParty.performClick()
+            1 -> tabHomeSamples.performClick()
+            2 -> tabHomeTools.performClick()
+        }
+    }
+
+    private fun setupPartyAndSampleActions() {
+        findViewById<Button>(R.id.btn_open_combat).setOnClickListener {
+            startActivity(Intent(this, CombatActivity::class.java))
+        }
+        findViewById<Button>(R.id.btn_open_shop).setOnClickListener {
+            val partyFirst = savedCharacters.firstOrNull { it.inParty }
+            val linkedId = partyFirst?.id ?: currentLinkedSheet()?.id ?: ""
+            startActivity(Intent(this, ShopActivity::class.java).putExtra(ShopActivity.EXTRA_CHAR_ID, linkedId))
+        }
+        findViewById<Button>(R.id.btn_create_new_pc).setOnClickListener {
+            startActivity(
+                Intent(this, CharacterActivity::class.java)
+                    .putExtra(CharacterActivity.EXTRA_CREATE_NEW, true)
+            )
+        }
+        findViewById<Button>(R.id.btn_open_characters).setOnClickListener {
+            val targetId = savedCharacters.firstOrNull { it.inParty }?.id ?: currentLinkedSheet()?.id ?: ""
+            startActivity(
+                Intent(this, CharacterActivity::class.java)
+                    .putExtra(CharacterActivity.EXTRA_CHAR_ID, targetId)
+            )
+        }
+        btnToggleStandby.setOnClickListener {
+            isStandbyExpanded = !isStandbyExpanded
+            containerStandbyMembers.visibility = if (isStandbyExpanded) View.VISIBLE else View.GONE
+            val standbyCount = savedCharacters.count { !it.inParty }
+            btnToggleStandby.text = if (isStandbyExpanded) {
+                "▼ 待機メンバー（${standbyCount}名）を隠す"
+            } else {
+                "▶ 待機メンバー（${standbyCount}名）を表示"
+            }
+        }
+
+        findViewById<Button>(R.id.btn_recruit_ar_party).setOnClickListener {
+            recruitRecommendedParty(
+                ids = SampleCharacterCatalog.RECOMMENDED_AR_PARTY_IDS,
+                partyTitle = "AR新種族4人パーティ"
+            )
+        }
+        findViewById<Button>(R.id.btn_recruit_core_party).setOnClickListener {
+            recruitRecommendedParty(
+                ids = SampleCharacterCatalog.RECOMMENDED_CORE_PARTY_IDS,
+                partyTitle = "王道4人パーティ"
+            )
+        }
+
+        etSampleSearch.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: Editable?) {
+                sampleSearchQuery = s?.toString().orEmpty()
+                renderSampleCatalogSection()
+            }
+        })
+    }
+
+    private fun recruitRecommendedParty(ids: List<String>, partyTitle: String) {
+        val templates = ids.mapNotNull { id ->
+            SampleCharacterCatalog.ALL_SAMPLES.firstOrNull { it.sampleId == id }
+        }
+        if (templates.isEmpty()) return
+        val names = templates.joinToString("\n") { "・${it.title}（${it.sheet.race}）" }
+        AlertDialog.Builder(this)
+            .setTitle("⚡ $partyTitle を編成")
+            .setMessage("以下のサンプルキャラクター4名を複製して現在のパーティへ追加しますか？\n\n$names")
+            .setPositiveButton("一括加入してパーティ表示") { _, _ ->
+                templates.forEach { t -> SampleCharacterCatalog.instantiateToParty(this, t) }
+                reloadCharactersAndPresets()
+                switchToHomeTab(0)
+                Toast.makeText(this, "$partyTitle（4名）をパーティへ追加しました！", Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("キャンセル", null)
+            .show()
+    }
+
+    // =========================================================================
+    // Tab 0: パーティ編成＆簡易ステータスカード描画
+    // =========================================================================
+    private fun renderPartyDashboardSection() {
+        containerPartyMembers.removeAllViews()
+        containerStandbyMembers.removeAllViews()
+
+        val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
+        val colorSecondary = ContextCompat.getColor(this, R.color.text_secondary)
+        val colorBlue = ContextCompat.getColor(this, R.color.accent_blue)
+        val colorGreen = ContextCompat.getColor(this, R.color.accent_green)
+        val colorAmber = ContextCompat.getColor(this, R.color.accent_amber)
+        val colorRed = ContextCompat.getColor(this, R.color.accent_red)
+        val colorSurface = ContextCompat.getColor(this, R.color.surface_input)
+
+        val partyList = savedCharacters.filter { it.inParty }
+        val standbyList = savedCharacters.filter { !it.inParty }
+        val linkedId = PresetRepository.getLinkedCharacterId(this)
+
+        tvPartySectionTitle.text = "🛡 現在のパーティ（${partyList.size}名）"
+        tvHomeHeaderSub.text = if (partyList.isEmpty()) {
+            "パーティ未編成 ｜ サンプル群（全${SampleCharacterCatalog.ALL_SAMPLES.size}種）収録"
+        } else {
+            val avgLv = String.format(Locale.JAPAN, "%.1f", partyList.map { it.adventurerLevel() }.average())
+            "パーティ ${partyList.size}名（平均Lv.$avgLv） ｜ 待機 ${standbyList.size}名"
+        }
+
+        if (partyList.isEmpty()) {
+            tvPartySummaryBanner.text = "まだパーティにメンバーがいません。新規作成するか、サンプル群（全32種）から任意のキャラクターを加入させてください。"
+            val emptyCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(R.drawable.bg_result_panel)
+                setPadding(dp(14), dp(14), dp(14), dp(14))
+            }
+            emptyCard.addView(TextView(this).apply {
+                text = "✨ はじめてのパーティ編成"
+                textSize = 14.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(colorPrimary)
+            })
+            emptyCard.addView(TextView(this).apply {
+                text = "『アーケインレリック』の新種族・希少種を含むサンプルキャラクター32種から、好きなメンバーを選んで即座に冒険や戦闘を試せます。"
+                textSize = 11.5f
+                setTextColor(colorSecondary)
+                setPadding(0, dp(4), 0, dp(10))
+            })
+            val rowBtns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            rowBtns.addView(Button(this).apply {
+                text = "📚 サンプル群を見る"
+                textSize = 11.5f
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(colorBlue)
+                layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(5) }
+                setOnClickListener { switchToHomeTab(1) }
+            })
+            rowBtns.addView(Button(this).apply {
+                text = "⚡ おすすめ4人即編成"
+                textSize = 11.5f
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(colorGreen)
+                layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f)
+                setOnClickListener {
+                    recruitRecommendedParty(
+                        SampleCharacterCatalog.RECOMMENDED_AR_PARTY_IDS,
+                        "AR新種族4人パーティ"
+                    )
+                }
+            })
+            emptyCard.addView(rowBtns)
+            containerPartyMembers.addView(emptyCard)
+        } else {
+            val frontCount = partyList.count { it.isFrontlinePreferred() }
+            val backCount = partyList.size - frontCount
+            val totalGold = partyList.sumOf { it.money }
+            val bestInit = partyList.maxOf { it.initiative() }
+            val bestLore = partyList.maxOf { it.monsterKnowledge() }
+            val avgLv = String.format(Locale.JAPAN, "%.1f", partyList.map { it.adventurerLevel() }.average())
+            tvPartySummaryBanner.text =
+                "平均Lv.$avgLv ｜ 前衛目安:${frontCount}名・後衛目安:${backCount}名 ｜ 総所持金 ${fmtNum(totalGold)} G\n" +
+                    "パーティ最高先制: +$bestInit ／ 最高魔物知識: +$bestLore"
+
+            partyList.forEachIndexed { idx, pc ->
+                containerPartyMembers.addView(buildCharacterStatusCard(pc, idx + 1, isPartyMember = true, isLinked = pc.id == linkedId))
+            }
+        }
+
+        // 待機メンバーセクション
+        if (standbyList.isEmpty()) {
+            layoutStandbyWrapper.visibility = View.GONE
+        } else {
+            layoutStandbyWrapper.visibility = View.VISIBLE
+            btnToggleStandby.text = if (isStandbyExpanded) {
+                "▼ 待機メンバー（${standbyList.size}名）を隠す"
+            } else {
+                "▶ 待機メンバー（${standbyList.size}名）を表示"
+            }
+            containerStandbyMembers.visibility = if (isStandbyExpanded) View.VISIBLE else View.GONE
+            standbyList.forEachIndexed { idx, pc ->
+                containerStandbyMembers.addView(buildCharacterStatusCard(pc, idx + 1, isPartyMember = false, isLinked = pc.id == linkedId))
+            }
+        }
+    }
+
+    private fun buildCharacterStatusCard(
+        pc: CharacterSheet,
+        orderNumber: Int,
+        isPartyMember: Boolean,
+        isLinked: Boolean
+    ): View {
+        val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
+        val colorSecondary = ContextCompat.getColor(this, R.color.text_secondary)
+        val colorBlue = ContextCompat.getColor(this, R.color.accent_blue)
+        val colorGreen = ContextCompat.getColor(this, R.color.accent_green)
+        val colorAmber = ContextCompat.getColor(this, R.color.accent_amber)
+        val colorRed = ContextCompat.getColor(this, R.color.accent_red)
+        val colorSurface = ContextCompat.getColor(this, R.color.surface_input)
+
+        val (eva, def) = pc.primaryDefensePair()
+        val remExp = pc.remainingExp()
+        val canLevelAnySkill = CharacterSheet.SKILL_DEFS.any { sk ->
+            val cur = pc.skillLevel(sk.key)
+            val diff = Sw25Calc.nextLevelDiffExp(sk.expTable, cur)
+            diff != null && remExp >= diff
+        }
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.bg_result_panel)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        }
+
+        // 1段目：ロールバッジ ＋ 名前 ＋ フロート連動バッジ ＋ Lv・種族
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val roleColor = if (pc.isFrontlinePreferred()) colorRed else colorBlue
+        headerRow.addView(TextView(this).apply {
+            text = pc.partyRoleBadge()
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setBackgroundResource(R.drawable.bg_stat_cell)
+            backgroundTintList = ColorStateList.valueOf(roleColor)
+            setPadding(dp(7), dp(2), dp(7), dp(2))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(6) }
+        })
+        headerRow.addView(TextView(this).apply {
+            val prefix = if (isPartyMember) "#$orderNumber " else "[待機] "
+            text = "$prefix${pc.characterName}"
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(colorPrimary)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        if (isLinked) {
+            headerRow.addView(TextView(this).apply {
+                text = "★フロート連動"
+                textSize = 9.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(colorAmber)
+                setPadding(dp(4), 0, dp(4), 0)
+            })
+        }
+        card.addView(headerRow)
+
+        // サブタイトル行：Lv・種族・所持金・残EXP
+        val subRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(3), 0, dp(5))
+        }
+        subRow.addView(TextView(this).apply {
+            text = "Lv.${pc.adventurerLevel()} ／ ${pc.race}"
+            textSize = 11.5f
+            setTextColor(colorSecondary)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        val levelUpHint = if (canLevelAnySkill) " ▲成長可" else ""
+        subRow.addView(TextView(this).apply {
+            text = "💰 ${fmtNum(pc.money)}G ｜ 残EXP ${fmtNum(remExp)}$levelUpHint"
+            textSize = 11f
+            setTypeface(null, if (canLevelAnySkill) Typeface.BOLD else Typeface.NORMAL)
+            setTextColor(
+                when {
+                    remExp < 0 -> colorRed
+                    canLevelAnySkill -> colorGreen
+                    else -> colorSecondary
+                }
+            )
+        })
+        card.addView(subRow)
+
+        // 2段目：簡易ステータスグリッド（HP / MP / 回避・防護 / 抵抗・先制）
+        val statStrip = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setBackgroundResource(R.drawable.bg_stat_cell)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+        }
+
+        fun makeStatCell(label: String, valueText: String, accentColor: Int): LinearLayout {
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                addView(TextView(this@MainActivity).apply {
+                    text = label
+                    textSize = 9.5f
+                    setTextColor(colorSecondary)
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = valueText
+                    textSize = 12.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(accentColor)
+                })
+            }
+        }
+
+        val mpLabelVal = if (pc.hasNoMp()) "なし" else "${pc.maxMp()}"
+        statStrip.addView(makeStatCell("HP", "${pc.maxHp()}", colorGreen))
+        statStrip.addView(makeStatCell("MP", mpLabelVal, colorBlue))
+        statStrip.addView(makeStatCell("回避 / 防護", "$eva / $def", colorPrimary))
+        statStrip.addView(makeStatCell("生抵 / 精抵", "${pc.vitResist()} / ${pc.mndResist()}", colorAmber))
+        card.addView(statStrip)
+
+        // 3段目：習得技能 ＆ 主力武器／魔力サマリー
+        card.addView(TextView(this).apply {
+            text = "技能: ${pc.learnedSkillsCompactSummary()}\n${pc.primaryActionSummary()}"
+            textSize = 11f
+            setLineSpacing(dp(2).toFloat(), 1f)
+            setTextColor(colorPrimary)
+            setPadding(0, dp(6), 0, dp(6))
+        })
+
+        // 4段目：ワンタップ操作ボタン列
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+
+        fun makeActionBtn(label: String, textCol: Int, bgCol: Int, weight: Float = 1f, onClick: () -> Unit): Button {
+            return Button(this).apply {
+                text = label
+                textSize = 10.5f
+                isSingleLine = true
+                setTextColor(textCol)
+                backgroundTintList = ColorStateList.valueOf(bgCol)
+                minWidth = 0
+                minHeight = 0
+                setPadding(dp(4), 0, dp(4), 0)
+                layoutParams = LinearLayout.LayoutParams(0, dp(32), weight).apply { marginEnd = dp(4) }
+                setOnClickListener { onClick() }
+            }
+        }
+
+        actionRow.addView(
+            makeActionBtn("✏️ 編集", Color.WHITE, colorBlue, 1.05f) {
+                startActivity(
+                    Intent(this, CharacterActivity::class.java)
+                        .putExtra(CharacterActivity.EXTRA_CHAR_ID, pc.id)
+                )
+            }
+        )
+        actionRow.addView(
+            makeActionBtn("🛒 ショップ", Color.WHITE, colorGreen, 1.1f) {
+                startActivity(
+                    Intent(this, ShopActivity::class.java)
+                        .putExtra(ShopActivity.EXTRA_CHAR_ID, pc.id)
+                )
+            }
+        )
+        actionRow.addView(
+            makeActionBtn(if (isLinked) "★連動中" else "🎯 フロート連動", if (isLinked) colorAmber else colorPrimary, colorSurface, 1.25f) {
+                presets = PresetRepository.switchLinkedCharacter(this, pc.id)
+                activeSlot = PresetRepository.getActiveSlot(this)
+                applyPresetToTestInputs(presets.getOrNull(activeSlot))
+                reloadCharactersAndPresets()
+                Toast.makeText(this, "フロート計算機を「${pc.characterName}」に連動しました", Toast.LENGTH_SHORT).show()
+            }
+        )
+        if (isPartyMember) {
+            actionRow.addView(
+                makeActionBtn("待機へ", colorSecondary, colorSurface, 0.85f) {
+                    CharacterRepository.setPartyMembership(this, pc.id, false)
+                    reloadCharactersAndPresets()
+                    Toast.makeText(this, "「${pc.characterName}」を待機メンバーへ移しました", Toast.LENGTH_SHORT).show()
+                }.apply {
+                    (layoutParams as LinearLayout.LayoutParams).marginEnd = 0
+                }
+            )
+        } else {
+            actionRow.addView(
+                makeActionBtn("＋参加", colorGreen, colorSurface, 0.85f) {
+                    CharacterRepository.setPartyMembership(this, pc.id, true)
+                    reloadCharactersAndPresets()
+                    Toast.makeText(this, "「${pc.characterName}」をパーティへ復帰させました", Toast.LENGTH_SHORT).show()
+                }
+            )
+            actionRow.addView(
+                makeActionBtn("削除", colorRed, colorSurface, 0.7f) {
+                    confirmDeleteCharacter(pc)
+                }.apply {
+                    (layoutParams as LinearLayout.LayoutParams).marginEnd = 0
+                }
+            )
+        }
+        card.addView(actionRow)
+        return card
+    }
+
+    private fun confirmDeleteCharacter(pc: CharacterSheet) {
+        AlertDialog.Builder(this)
+            .setTitle("キャラクター削除")
+            .setMessage("「${pc.characterName}」（Lv.${pc.adventurerLevel()} / ${pc.race}）を削除しますか？")
+            .setPositiveButton("削除") { _, _ ->
+                CharacterRepository.delete(this, pc.id)
+                PresetRepository.onCharacterDeleted(this, pc.id)
+                reloadCharactersAndPresets()
+                Toast.makeText(this, "「${pc.characterName}」を削除しました", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("キャンセル", null)
+            .show()
+    }
+
+    // =========================================================================
+    // Tab 1: サンプルキャラクター群カタログ描画 ＆ 詳細確認 ＆ パーティ加入
+    // =========================================================================
+    private fun renderSampleCatalogSection() {
+        val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
+        val colorSecondary = ContextCompat.getColor(this, R.color.text_secondary)
+        val colorBlue = ContextCompat.getColor(this, R.color.accent_blue)
+        val colorGreen = ContextCompat.getColor(this, R.color.accent_green)
+        val colorAmber = ContextCompat.getColor(this, R.color.accent_amber)
+        val colorSurface = ContextCompat.getColor(this, R.color.surface_input)
+
+        containerSampleSeriesChips.removeAllViews()
+        SampleCharacterCatalog.SeriesFilter.values().forEach { sf ->
+            val cnt = SampleCharacterCatalog.filterSamples(SampleCharacterCatalog.RoleFilter.ALL, sf, "").size
+            val selected = sf == selectedSampleSeries
+            containerSampleSeriesChips.addView(TextView(this).apply {
+                text = "${sf.label}($cnt)"
+                textSize = 11f
+                setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(if (selected) Color.WHITE else colorSecondary)
+                setBackgroundResource(if (selected) R.drawable.bg_tab_active else R.drawable.bg_tab_inactive)
+                if (selected) setBackgroundColor(colorBlue)
+                setPadding(dp(10), dp(5), dp(10), dp(5))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(5) }
+                setOnClickListener {
+                    selectedSampleSeries = sf
+                    renderSampleCatalogSection()
+                }
+            })
+        }
+
+        containerSampleRoleChips.removeAllViews()
+        SampleCharacterCatalog.RoleFilter.values().forEach { rf ->
+            val selected = rf == selectedSampleRole
+            containerSampleRoleChips.addView(TextView(this).apply {
+                text = rf.label
+                textSize = 10.5f
+                setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(if (selected) Color.WHITE else colorSecondary)
+                setBackgroundResource(if (selected) R.drawable.bg_tab_active else R.drawable.bg_tab_inactive)
+                if (selected) setBackgroundColor(colorGreen)
+                setPadding(dp(9), dp(4), dp(9), dp(4))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(5) }
+                setOnClickListener {
+                    selectedSampleRole = rf
+                    renderSampleCatalogSection()
+                }
+            })
+        }
+
+        containerSampleCatalog.removeAllViews()
+        val matchedSamples = SampleCharacterCatalog.filterSamples(selectedSampleRole, selectedSampleSeries, sampleSearchQuery)
+        val recruitedCounts = savedCharacters.filter { it.inParty && it.sampleOriginId.isNotBlank() }
+            .groupingBy { it.sampleOriginId }
+            .eachCount()
+
+        if (matchedSamples.isEmpty()) {
+            containerSampleCatalog.addView(TextView(this).apply {
+                text = "条件に一致するサンプルキャラクターがありません"
+                textSize = 12f
+                setTextColor(colorSecondary)
+                setPadding(dp(8), dp(16), dp(8), dp(16))
+            })
+            return
+        }
+
+        matchedSamples.forEach { tpl ->
+            val s = tpl.sheet
+            val (eva, def) = s.primaryDefensePair()
+            val mpVal = if (s.hasNoMp()) "なし" else "${s.maxMp()}"
+            val joinedCount = recruitedCounts[tpl.sampleId] ?: 0
+
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(R.drawable.bg_result_panel)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(8) }
+            }
+
+            // ヘッダー：タイトル ＋ シリーズ区分 ＋ 加入済みバッジ
+            val hRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            hRow.addView(TextView(this).apply {
+                text = tpl.title
+                textSize = 14.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(colorPrimary)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            val seriesColor = when (tpl.seriesFilter) {
+                SampleCharacterCatalog.SeriesFilter.AR_RARE -> colorAmber
+                SampleCharacterCatalog.SeriesFilter.AR_NEW_OPB -> colorBlue
+                else -> colorGreen
+            }
+            val joinedTag = if (joinedCount > 0) " [パーティ参加中×$joinedCount]" else ""
+            hRow.addView(TextView(this).apply {
+                text = "[${tpl.seriesFilter.label}]$joinedTag"
+                textSize = 10f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(if (joinedCount > 0) colorGreen else seriesColor)
+            })
+            card.addView(hRow)
+
+            // キャッチコピー
+            card.addView(TextView(this).apply {
+                text = tpl.catchphrase
+                textSize = 11f
+                setTextColor(colorAmber)
+                setPadding(0, dp(2), 0, dp(4))
+            })
+
+            // 簡易ステータス行
+            card.addView(TextView(this).apply {
+                text = "Lv.${s.adventurerLevel()} ${s.race} ｜ HP ${s.maxHp()} / MP $mpVal / 回避 $eva / 防護 $def / 生抵${s.vitResist()}・精抵${s.mndResist()}\n" +
+                    "技能: ${s.learnedSkillsCompactSummary()} ｜ ${s.primaryActionSummary()}"
+                textSize = 11f
+                setLineSpacing(dp(2).toFloat(), 1f)
+                setTextColor(colorSecondary)
+                setPadding(0, 0, 0, dp(7))
+            })
+
+            // ボタン行（詳細確認 ／ パーティに加える）
+            val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            btnRow.addView(Button(this).apply {
+                text = "🔍 詳細ステータス"
+                textSize = 11f
+                setTextColor(colorPrimary)
+                backgroundTintList = ColorStateList.valueOf(colorSurface)
+                layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginEnd = dp(6) }
+                setOnClickListener { showSampleDetailDialog(tpl) }
+            })
+            btnRow.addView(Button(this).apply {
+                text = "＋ パーティに加える"
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(colorGreen)
+                layoutParams = LinearLayout.LayoutParams(0, dp(34), 1.25f)
+                setOnClickListener { promptAddSampleToParty(tpl) }
+            })
+            card.addView(btnRow)
+
+            containerSampleCatalog.addView(card)
+        }
+    }
+
+    private fun showSampleDetailDialog(tpl: SampleCharacterCatalog.SampleCharacterTemplate) {
+        val s = tpl.sheet
+        val (eva, def) = s.primaryDefensePair()
+        val mpVal = if (s.hasNoMp()) "なし（マナ不干渉）" else "${s.maxMp()}"
+        val feats = s.effectiveCombatFeats().joinToString("、").ifBlank { "なし" }
+        val arts = s.artSlots.entries.flatMap { (k, list) -> list.map { "[$k] $it" } }.joinToString("、").ifBlank { "なし" }
+        val armors = s.armors.filter { it.name.isNotBlank() }.joinToString(" / ") { "${it.name}(防${it.defPoint})" }.ifBlank { "なし" }
+        val accs = s.accessories.filter { it.name.isNotBlank() }.joinToString(" / ") { "${it.slot}:${it.name}" }.ifBlank { "なし" }
+
+        val detail = buildString {
+            append("種族: ${s.race} （生まれ:${s.birth} / 穢れ:${s.sin}）\n")
+            if (s.faith.isNotBlank()) append("信仰: ${s.faith}\n")
+            append("種族特徴: ${s.raceAbility}\n\n")
+            append("【能力値】\n")
+            append("器用:${s.dex()}(+${s.dexB()}) / 敏捷:${s.agi()}(+${s.agiB()}) / 筋力:${s.str()}(+${s.strB()})\n")
+            append("生命:${s.vit()}(+${s.vitB()}) / 知力:${s.intel()}(+${s.intB()}) / 精神:${s.mnd()}(+${s.mndB()})\n\n")
+            append("【戦闘値】\n")
+            append("HP: ${s.maxHp()}  ｜  MP: $mpVal\n")
+            append("回避: $eva  ｜  防護点: $def  ｜  生命抵抗: ${s.vitResist()}  ｜  精神抵抗: ${s.mndResist()}\n")
+            append("先制力: +${s.initiative()}  ｜  魔物知識: +${s.monsterKnowledge()}  ｜  通常移動: ${s.moveSpeed()}m\n\n")
+            append("【技能】 ${s.learnedSkillsCompactSummary(10)}\n")
+            append("【戦闘特技】 $feats\n")
+            if (arts != "なし") append("【練技・呪歌・賦術・騎芸・鼓咆】 $arts\n")
+            append("\n【装備・所持品】\n")
+            append("武器: ${s.primaryActionSummary()}\n")
+            append("防具: $armors\n")
+            append("装飾品: $accs\n")
+            append("所持品: ${s.itemsText} （残所持金: ${s.money}G）")
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("📚 ${tpl.title}")
+            .setMessage(detail)
+            .setPositiveButton("＋ パーティに加える") { _, _ ->
+                promptAddSampleToParty(tpl)
+            }
+            .setNegativeButton("閉じる", null)
+            .show()
+    }
+
+    private fun promptAddSampleToParty(tpl: SampleCharacterCatalog.SampleCharacterTemplate) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(10), dp(18), dp(4))
+        }
+        box.addView(TextView(this).apply {
+            text = "キャラクター名を自由に変更してパーティへ追加できます（空欄またはそのままなら標準名で加入します）。"
+            textSize = 11.5f
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.text_secondary))
+        })
+        val etCustomName = EditText(this).apply {
+            setText(tpl.title)
+            hint = tpl.title
+            setSingleLine(true)
+        }
+        box.addView(etCustomName)
+
+        AlertDialog.Builder(this)
+            .setTitle("「${tpl.title}」をパーティに追加")
+            .setView(box)
+            .setPositiveButton("パーティに加入") { _, _ ->
+                val typed = etCustomName.text.toString().trim().takeIf { it.isNotEmpty() && it != tpl.title }
+                val created = SampleCharacterCatalog.instantiateToParty(this, tpl, typed)
+                reloadCharactersAndPresets()
+                Toast.makeText(
+                    this,
+                    "「${created.characterName}」をパーティに加えました！（現在パーティ ${savedCharacters.count { it.inParty }}名）",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            .setNeutralButton("加入してパーティ画面へ") { _, _ ->
+                val typed = etCustomName.text.toString().trim().takeIf { it.isNotEmpty() && it != tpl.title }
+                val created = SampleCharacterCatalog.instantiateToParty(this, tpl, typed)
+                reloadCharactersAndPresets()
+                switchToHomeTab(0)
+                Toast.makeText(this, "「${created.characterName}」がパーティに参加しました！", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("キャンセル", null)
+            .show()
+    }
+
+    // =========================================================================
+    // Tab 2: ツール・設定（フロート権限・6枠プリセット・テスト計算・MOD管理）
+    // =========================================================================
+    private fun setupToolsAndPresetsActions() {
         etRating.setText(db.getKv(PresetRepository.KEY_LAST_K, "20"))
         etCrit.setText(db.getKv(PresetRepository.KEY_LAST_C, "10"))
         etDb.setText(db.getKv(PresetRepository.KEY_LAST_DB, "0"))
@@ -142,6 +914,7 @@ class MainActivity : AppCompatActivity() {
                     activeSlot = PresetRepository.getActiveSlot(this@MainActivity)
                     applyPresetToTestInputs(presets.getOrNull(activeSlot))
                     refreshPresetUi()
+                    renderPartyDashboardSection()
                     Toast.makeText(
                         this@MainActivity,
                         "プリセット連動先を「${picked.characterName}」に切り替えました",
@@ -156,8 +929,8 @@ class MainActivity : AppCompatActivity() {
         btnSyncCharPresets.setOnClickListener {
             val sheet = currentLinkedSheet()
             if (sheet == null) {
-                Toast.makeText(this, "先にキャラクターを作成してください", Toast.LENGTH_SHORT).show()
-                startActivity(Intent(this, CharacterActivity::class.java))
+                Toast.makeText(this, "先にキャラクターを作成またはサンプル群から加入させてください", Toast.LENGTH_SHORT).show()
+                switchToHomeTab(1)
                 return@setOnClickListener
             }
             presets = PresetRepository.syncAllSlotsFromCharacter(this, sheet, notify = true)
@@ -178,11 +951,8 @@ class MainActivity : AppCompatActivity() {
                 val preset = presets[index]
                 if (!preset.isEmpty) {
                     applyPresetToTestInputs(preset)
-                    PresetRepository.notifyPresetsChanged(this)
-                } else {
-                    // 空き枠をタップしたときも連動キャラがいれば直ちに装備割当ダイアログを案内可能
-                    PresetRepository.notifyPresetsChanged(this)
                 }
+                PresetRepository.notifyPresetsChanged(this)
                 refreshPresetUi()
             }
         }
@@ -229,33 +999,17 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "フロート表示を終了しました", Toast.LENGTH_SHORT).show()
         }
 
-        findViewById<Button>(R.id.btn_open_characters).setOnClickListener {
-            startActivity(Intent(this, CharacterActivity::class.java))
-        }
-        findViewById<Button>(R.id.btn_open_shop).setOnClickListener {
-            val linkedId = currentLinkedSheet()?.id ?: ""
-            startActivity(Intent(this, ShopActivity::class.java).putExtra(ShopActivity.EXTRA_CHAR_ID, linkedId))
-        }
-        findViewById<Button>(R.id.btn_open_combat).setOnClickListener {
-            startActivity(Intent(this, CombatActivity::class.java))
-        }
         findViewById<Button>(R.id.btn_manage_packs).setOnClickListener {
             showDataPackDialog()
         }
         btnCalc.setOnClickListener { runCalculation() }
-
-        reloadCharactersAndPresets()
-    }
-
-    override fun onResume() {
-        super.onResume()
-        updatePermissionStatus()
-        reloadCharactersAndPresets()
     }
 
     private fun currentLinkedSheet(): CharacterSheet? {
         val linkedId = PresetRepository.getLinkedCharacterId(this)
-        return savedCharacters.firstOrNull { it.id == linkedId } ?: savedCharacters.firstOrNull()
+        return savedCharacters.firstOrNull { it.id == linkedId }
+            ?: savedCharacters.firstOrNull { it.inParty }
+            ?: savedCharacters.firstOrNull()
     }
 
     private fun reloadCharactersAndPresets() {
@@ -273,7 +1027,8 @@ class MainActivity : AppCompatActivity() {
                 )
             } else {
                 val labels = savedCharacters.map { c ->
-                    "${c.characterName}（Lv.${c.adventurerLevel()} / ${c.race}）"
+                    val tag = if (c.inParty) "[PT]" else "[待機]"
+                    "$tag ${c.characterName}（Lv.${c.adventurerLevel()} / ${c.race}）"
                 }
                 spLinkedCharacter.adapter = ArrayAdapter(
                     this,
@@ -293,6 +1048,10 @@ class MainActivity : AppCompatActivity() {
             applyPresetToTestInputs(current)
         }
         refreshPresetUi()
+        renderPartyDashboardSection()
+        if (activeHomeTab == 1) {
+            renderSampleCatalogSection()
+        }
     }
 
     private fun applyPresetToTestInputs(preset: CalcPreset?) {
@@ -340,21 +1099,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * 連動キャラクターの武器・習得済み威力魔法から選択中の枠へ割り当てるダイアログ
-     */
     private fun showAssignFromCharacterDialog() {
         val sheet = currentLinkedSheet()
         if (sheet == null) {
             AlertDialog.Builder(this)
                 .setTitle("連動キャラクターが未作成です")
-                .setMessage("キャラクター作成画面でPCを作成・保存すると、装備武器や攻撃魔法がプリセットと自動連動します。テスト計算欄の数値を手動登録することもできます。")
-                .setPositiveButton("キャラ作成画面を開く") { _, _ ->
-                    startActivity(Intent(this, CharacterActivity::class.java))
-                }
-                .setNeutralButton("手動数値を登録") { _, _ ->
-                    saveManualTestValuesToActiveSlot()
-                }
+                .setMessage("パーティにキャラクターを作成またはサンプル群から追加すると、装備武器や攻撃魔法がプリセットと自動連動します。テスト計算欄の数値を手動登録することもできます。")
+                .setPositiveButton("サンプル群を見る") { _, _ -> switchToHomeTab(1) }
+                .setNeutralButton("手動数値を登録") { _, _ -> saveManualTestValuesToActiveSlot() }
                 .setNegativeButton("キャンセル", null)
                 .show()
             return
@@ -366,11 +1118,12 @@ class MainActivity : AppCompatActivity() {
                 .setTitle("「${sheet.characterName}」の割当候補がありません")
                 .setMessage("キャラクターシートに武器または威力のある魔法が登録されていません。")
                 .setPositiveButton("キャラ編集を開く") { _, _ ->
-                    startActivity(Intent(this, CharacterActivity::class.java))
+                    startActivity(
+                        Intent(this, CharacterActivity::class.java)
+                            .putExtra(CharacterActivity.EXTRA_CHAR_ID, sheet.id)
+                    )
                 }
-                .setNeutralButton("手動数値を登録") { _, _ ->
-                    saveManualTestValuesToActiveSlot()
-                }
+                .setNeutralButton("手動数値を登録") { _, _ -> saveManualTestValuesToActiveSlot() }
                 .setNegativeButton("キャンセル", null)
                 .show()
             return
@@ -390,9 +1143,7 @@ class MainActivity : AppCompatActivity() {
                     Toast.LENGTH_SHORT
                 ).show()
             }
-            .setNeutralButton("手動数値(下欄)で登録") { _, _ ->
-                saveManualTestValuesToActiveSlot()
-            }
+            .setNeutralButton("手動数値(下欄)で登録") { _, _ -> saveManualTestValuesToActiveSlot() }
             .setNegativeButton("キャンセル", null)
             .show()
     }
@@ -446,6 +1197,7 @@ class MainActivity : AppCompatActivity() {
         }
         candidates.addAll(
             listOf(
+                StatModifier("黒炎の遣い手 (db+3)", "db", 3),
                 StatModifier("マッスルベアー (db+2)", "db", 2),
                 StatModifier("エンチャント・ウェポン (db+1)", "db", 1),
                 StatModifier("バークメイル／鼓咆攻撃+2 (db+2)", "db", 2),
@@ -536,10 +1288,14 @@ class MainActivity : AppCompatActivity() {
             tvPermissionStatus.text = "他のアプリの上に表示：許可済み"
             tvPermissionStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_green))
             btnOverlayPermission.text = "権限設定を開く"
+            tvFloatingQuickBadge.text = "🧮 フロート可"
+            tvFloatingQuickBadge.setTextColor(ContextCompat.getColor(this, R.color.accent_green))
         } else {
             tvPermissionStatus.text = "他のアプリの上に表示：未許可"
             tvPermissionStatus.setTextColor(ContextCompat.getColor(this, R.color.accent_amber))
             btnOverlayPermission.text = "オーバーレイ権限を許可する"
+            tvFloatingQuickBadge.text = "🧮 ツール"
+            tvFloatingQuickBadge.setTextColor(ContextCompat.getColor(this, R.color.accent_blue))
         }
     }
 

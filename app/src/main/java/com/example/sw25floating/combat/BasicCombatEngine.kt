@@ -44,6 +44,14 @@ enum class CombatPhase(val label: String) {
     FINISHED("戦闘終了・戦利品")
 }
 
+data class RacialCombatAction(
+    val key: String,
+    val label: String,
+    val needsEnemyTarget: Boolean = false,
+    val sameAreaEnemyOnly: Boolean = false,
+    val isMainAction: Boolean = false
+)
+
 data class CombatWeaponOption(
     val name: String,
     val category: String,
@@ -169,6 +177,7 @@ data class CombatUnit(
     var posY: Int = 0,
     val category: String = "人族",
     val race: String = "人間",
+    val raceAbility: String = "",
     val faith: String = "",
     val intelligence: String = "人間並み",
     val perception: String = "五感",
@@ -770,6 +779,7 @@ class BasicCombatEngine(
             area = if (mainW.attackKind == "melee") BasicArea.FRONTLINE else BasicArea.ALLY_BACK,
             category = "人族",
             race = sheet.race,
+            raceAbility = sheet.raceAbility,
             faith = sheet.faith,
             intelligence = "人間並み",
             skillLevels = sheet.skills.filterValues { it > 0 },
@@ -827,7 +837,7 @@ class BasicCombatEngine(
             manaCrystals = crystals,
             materialCards = matCards,
             combatPotions = potions,
-            fateFlipAvailable = sheet.race.contains("人間"),
+            fateFlipAvailable = sheet.raceAbility.contains("運命変転") || sheet.race.trim() == "人間",
             parts = mutableListOf(
                 UnitPart(
                     name = "本体",
@@ -846,6 +856,12 @@ class BasicCombatEngine(
                 )
             )
         )
+        if (sheet.statusEffectNote.contains("[獣変貌:")) {
+            unit.upsertEffect(TimedEffect("race:beast_form", "獣変貌(シート維持中・魔法不可)", unit.id, 999))
+        }
+        if (sheet.statusEffectNote.contains("[巨人化ON]")) {
+            unit.upsertEffect(TimedEffect("race:giant_sheet", "巨人化(シート維持中)", unit.id, 999))
+        }
         units.add(unit)
         return unit
     }
@@ -1348,6 +1364,13 @@ class BasicCombatEngine(
         }
         // メイガスアーツ p.64: MP消費倍加時は先に減算してから倍加計算を行う
         return single * targetMultiplier.coerceAtLeast(1)
+    }
+
+    fun canAffordMpWithCrystal(unit: CombatUnit, requiredMp: Int, useCrystal: Boolean = true, partIdx: Int = 0): Boolean {
+        if (requiredMp <= 0) return true
+        val part = unit.parts.getOrNull(partIdx) ?: unit.primaryPart()
+        val crystalMax = if (useCrystal && unit.manaCrystals.isNotEmpty()) unit.manaCrystals.maxOrNull() ?: 0 else 0
+        return part.currentMp + crystalMax >= requiredMp
     }
 
     fun spendMpWithCrystal(unit: CombatUnit, requiredMp: Int, useCrystal: Boolean = true, partIdx: Int = 0): Boolean {
@@ -3128,6 +3151,9 @@ class BasicCombatEngine(
         isPrep: Boolean = false
     ): String {
         if (caster.isActionLocked()) return "行動不能状態のため魔法を行使できません。"
+        if (caster.effects.any { it.sourceKey == "race:beast_form" }) {
+            return "［獣変貌］中は発声できないため魔法を行使できません（補助動作で獣変貌を解除してください）。"
+        }
         val skKey = magicSkillKeyFor(magic)
         val isAux = magic.isAuxiliaryMagic
 
@@ -3210,18 +3236,19 @@ class BasicCombatEngine(
             return "射程外です（${magic.rangeShape} / 距離:$dist）。"
         }
 
-        if (!spendMpWithCrystal(caster, totalMpCost, useCrystal)) {
+        if (!canAffordMpWithCrystal(caster, totalMpCost, useCrystal)) {
             return "MPが不足しています（消費:$totalMpCost / 残:${caster.primaryPart().currentMp}）。"
         }
 
         // 1. 補助動作・戦闘準備での行使（メイガスアーツ p.65: サイコロを振らず達成値0で自動成功！）
         if (isAux || isPrep) {
+            spendMpWithCrystal(caster, totalMpCost, useCrystal)
             log("✨ [${if (isPrep) "戦闘準備" else "補助魔法"}] ${caster.name}: 【${magic.name}】発動！(MP-$totalMpCost / 自動成功)")
             applyAuxiliaryOrBuffMagic(caster, magic, allTargets, effK, effC)
             return "OK"
         }
 
-        // 2. 主動作での魔法行使判定
+        // 2. 主動作での魔法行使判定（ハイマン［魔法の申し子］AR p.10: 6ゾロで消費MP0、Lv6以上は1ゾロでも消費MP0・魔晶石消費も免除）
         val magPwr = magicPowerForSkill(caster, skKey)
         val armorPen = armorCastPenaltyFor(caster, skKey)
         val castMod = caster.totalMagicCastMod() + armorPen
@@ -3229,11 +3256,18 @@ class BasicCombatEngine(
         val sum = d1 + d2
         val isFumble = (caster.isAlly || !useMonsterFixedValue) && sum == 2
         val isSixZoro = (caster.isAlly || !useMonsterFixedValue) && sum == 12
+        val isHighmanZeroMp = caster.race.contains("ハイマン") &&
+            (isSixZoro || (isFumble && caster.level >= 6))
+        val actualMpSpent = if (isHighmanZeroMp) 0 else totalMpCost
+        if (!isHighmanZeroMp) {
+            spendMpWithCrystal(caster, totalMpCost, useCrystal)
+        }
         val castVal = magPwr + castMod + sum
 
         val penNote = if (armorPen != 0) "(鎧修正$armorPen)" else ""
         val formulaTag = describeMagicFormulaBadge(magic, caster)
-        log("✨ ${caster.name} は${magic.skillCategory}【${magic.name}】$formulaTag を行使！(MP-$totalMpCost / 魔力$magPwr$penNote+($d1,$d2)=$castVal)")
+        val mpTag = if (isHighmanZeroMp) "MP-0［魔法の申し子発動!］" else "MP-$actualMpSpent"
+        log("✨ ${caster.name} は${magic.skillCategory}【${magic.name}】$formulaTag を行使！($mpTag / 魔力$magPwr$penNote+($d1,$d2)=$castVal)")
         caster.consumeOneShotCast()
 
         if (isFumble) {
@@ -4093,6 +4127,482 @@ class BasicCombatEngine(
             }
         }
         checkCombatEnd()
+    }
+
+
+    // =========================================================================
+    // アーケインレリック準拠：種族特徴アクティブ能力（補助動作・主動作）
+    // =========================================================================
+    fun availableRacialCombatActions(unit: CombatUnit, isPrep: Boolean): List<RacialCombatAction> {
+        if (!unit.isAlly) return emptyList()
+        val out = mutableListOf<RacialCombatAction>()
+        val r = unit.race
+        val ab = unit.raceAbility
+        val lv = unit.level
+
+        // 1. スプリガン［巨人化］（補助・戦闘準備可）
+        if (r.contains("スプリガン") || ab.contains("巨人化")) {
+            val active = unit.effects.any { it.sourceKey == "race:giant" }
+            val sheetLocked = unit.effects.any { it.sourceKey == "race:giant_sheet" }
+            if (!sheetLocked) {
+                if (active) {
+                    out.add(RacialCombatAction("spriggan_off", "🗿 [補助:種族] ［巨人化］を解除"))
+                } else {
+                    val strGain = when { lv >= 11 -> 12; lv >= 6 -> 9; else -> 6 }
+                    val dmgGain = if (lv >= 6) 2 else 1
+                    out.add(RacialCombatAction("spriggan_on", "🗿 [補助:種族] ［巨人化］（器敏-6・筋生+$strGain / 命中-1・回避-1・物理D+$dmgGain）"))
+                }
+            }
+        }
+
+        // 2. リカント系［獣変貌］（補助・戦闘準備可）
+        if (r.contains("リカント") || ab.contains("獣変貌")) {
+            val active = unit.effects.any { it.sourceKey == "race:beast_form" }
+            if (active) {
+                out.add(RacialCombatAction("beast_off", "🐾 [補助:種族] ［獣変貌］を解除（魔法行使可能に戻る）"))
+            } else {
+                val desc = when {
+                    r.contains("クーシー") || ab.contains("大型草食獣") -> {
+                        val d = when { lv >= 11 -> 4; lv >= 6 -> 3; else -> 2 }
+                        "防護点+$d・魔法不可"
+                    }
+                    r.contains("ダスキー") || ab.contains("小型草食獣") -> {
+                        val e = when { lv >= 11 -> 3; lv >= 6 -> 2; else -> 1 }
+                        "回避+$e・魔法不可"
+                    }
+                    else -> {
+                        val h = if (lv >= 6) 2 else 1
+                        val dStr = if (lv >= 11) "・物理D+2" else ""
+                        "頭部系命中+$h$dStr・魔法不可"
+                    }
+                }
+                out.add(RacialCombatAction("beast_on", "🐾 [補助:種族] ［獣変貌］（$desc）"))
+            }
+        }
+
+        // 3. アビスボーン［アビスアイ］（補助・戦闘準備可）
+        if (ab.contains("アビスアイ")) {
+            val active = unit.effects.any { it.sourceKey == "race:abyss_eye" }
+            if (active) {
+                out.add(RacialCombatAction("abyss_eye_off", "👁 [補助:種族] ［アビスアイ］を閉じる"))
+            } else {
+                val h = if (lv >= 6) 2 else 1
+                out.add(RacialCombatAction("abyss_eye_on", "👁 [補助:種族] ［アビスアイ］開眼（近接・射撃命中+$h）"))
+            }
+        }
+
+        // 4. ソレイユ［輝く肉体］（補助・MP3・戦闘準備可）
+        if ((r.contains("ソレイユ") && !r.contains("ノクターナル")) || ab.contains("輝く肉体")) {
+            out.add(RacialCombatAction("soleil_shine", "☀️ [補助:種族] ［輝く肉体］（MP3 / 18R発光・暗闇無効）"))
+        }
+
+        if (isPrep) return out
+
+        // 5. ダークドワーフ［黒炎の遣い手］（補助・MP3/5/7）
+        if (r.contains("ダークドワーフ") || ab.contains("黒炎の遣い手")) {
+            out.add(RacialCombatAction("dark_flame_1", "🔥 [補助:種族] ［黒炎の遣い手］（MP3 / 1R物理D+1＆魔法の炎属性化）"))
+            if (lv >= 6) {
+                out.add(RacialCombatAction("dark_flame_2", "🔥 [補助:種族] ［黒炎の遣い手・強］（MP5 / 1R物理D+2＆魔法の炎属性化）"))
+            }
+            if (lv >= 11) {
+                out.add(RacialCombatAction("dark_flame_3", "🔥 [補助:種族] ［黒炎の遣い手・極］（MP7 / 1R物理D+3＆魔法の炎属性化）"))
+            }
+        }
+
+        // 6. ミストエルフ［剣の加護／惑いの霧］（補助・1日1回）
+        if ((r.contains("ミストエルフ") || ab.contains("惑いの霧")) && (unit.abilityUsesCount["mist_fog"] ?: 0) == 0) {
+            val ev = if (lv >= 6) 2 else 1
+            val targetNote = if (lv >= 11) "同エリア味方の回避+$ev" else "同エリア全員の回避+$ev"
+            out.add(RacialCombatAction("mist_fog", "🌫 [補助:種族/1日1回] ［剣の加護／惑いの霧］（3R $targetNote）"))
+        }
+
+        // 7. スノウエルフ［剣の加護／厳つき氷］（主動作・1日1回・敵単体）
+        if ((r.contains("スノウエルフ") || ab.contains("厳つき氷")) && (unit.abilityUsesCount["snow_ice"] ?: 0) == 0) {
+            val k = if (lv >= 11) 30 else 20
+            val c = if (lv >= 11) 9 else 10
+            out.add(
+                RacialCombatAction(
+                    key = "snow_ice",
+                    label = "❄️ [主動作:種族/1日1回] ［剣の加護／厳つき氷］（敵単体 k$k@$c 水・氷魔法D）",
+                    needsEnemyTarget = true,
+                    isMainAction = true
+                )
+            )
+        }
+
+        // 8. 小翼種リルドラケン［剣の加護／竜の咆哮］（主動作・1日1回・同エリア敵全体）
+        if ((r.contains("小翼種") || ab.contains("竜の咆哮")) && (unit.abilityUsesCount["dragon_roar"] ?: 0) == 0) {
+            val pen = if (lv >= 11) 2 else 1
+            out.add(
+                RacialCombatAction(
+                    key = "dragon_roar",
+                    label = "🐉 [主動作:種族/1日1回] ［剣の加護／竜の咆哮］（同エリア敵全体 精神抵抗消滅→命中・回避-$pen）",
+                    isMainAction = true
+                )
+            )
+        }
+
+        // 9. ファンギーメリア［胞子散布］（主動作・MP4・同エリア敵単体）
+        if (r.contains("ファンギーメリア") || ab.contains("胞子散布")) {
+            val dot = when { lv >= 11 -> 8; lv >= 6 -> 5; else -> 3 }
+            out.add(
+                RacialCombatAction(
+                    key = "fungi_spore",
+                    label = "🍄 [主動作:種族] ［胞子散布］（MP4 / 同エリア敵単体 生命抵抗消滅→3R毒継続D$dot）",
+                    needsEnemyTarget = true,
+                    sameAreaEnemyOnly = true,
+                    isMainAction = true
+                )
+            )
+        }
+
+        // 10. ウィークリング（ガルーダ）［切り裂く風］（主動作・MP3・敵単体）
+        if (r.contains("ガルーダ") || ab.contains("切り裂く風")) {
+            val k = if (lv >= 6) 20 else 10
+            out.add(
+                RacialCombatAction(
+                    key = "garuda_wind",
+                    label = "🌪 [主動作:種族] ［切り裂く風］（MP3 / 敵単体 k$k@10 風魔法D）",
+                    needsEnemyTarget = true,
+                    isMainAction = true
+                )
+            )
+        }
+
+        // 11. ウィークリング（バジリスク）［石化の視線］（主動作・MP4・敵単体）
+        if (r.contains("バジリスク") || ab.contains("石化の視線")) {
+            val pen = if (lv >= 6) 2 else 1
+            out.add(
+                RacialCombatAction(
+                    key = "basilisk_gaze",
+                    label = "🐍 [主動作:種族] ［石化の視線］（MP4 / 敵単体 生命抵抗消滅→3R命中・回避-$pen）",
+                    needsEnemyTarget = true,
+                    isMainAction = true
+                )
+            )
+        }
+
+        // 12. アルヴ［吸精］（主動作・1日1回・同エリア敵単体）
+        if ((r.contains("アルヴ") || ab.contains("吸精")) && (unit.abilityUsesCount["alv_drain"] ?: 0) == 0) {
+            out.add(
+                RacialCombatAction(
+                    key = "alv_drain",
+                    label = "🦇 [主動作:種族/1日1回] ［吸精］（同エリア敵単体 生命抵抗消滅→HP＆MP吸収）",
+                    needsEnemyTarget = true,
+                    sameAreaEnemyOnly = true,
+                    isMainAction = true
+                )
+            )
+        }
+
+        return out
+    }
+
+    fun executeRacialCombatAction(
+        unit: CombatUnit,
+        actionKey: String,
+        target: CombatUnit? = null,
+        isPrep: Boolean = false
+    ): String {
+        val lv = unit.level
+        val p = unit.primaryPart()
+
+        when (actionKey) {
+            "spriggan_on" -> {
+                val dmgGain = if (lv >= 6) 2 else 1
+                val vitGain = if (lv >= 6) 2 else 1
+                val hpGain = when { lv >= 11 -> 6; lv >= 6 -> 5; else -> 3 }
+                unit.upsertEffect(
+                    TimedEffect(
+                        sourceKey = "race:giant",
+                        label = "巨人化(命-1/回-1/D+$dmgGain)",
+                        casterId = unit.id,
+                        remainingRounds = 18,
+                        hitMod = -1,
+                        evaMod = -1,
+                        physDmgMod = dmgGain,
+                        vitResMod = vitGain
+                    )
+                )
+                p.maxHp += hpGain
+                p.currentHp += hpGain
+                log("  🗿 [補助:種族] ${unit.name}: ［巨人化］発動！（18R 命中-1・回避-1・物理D+$dmgGain・最大/現在HP+$hpGain）")
+                return "OK"
+            }
+            "spriggan_off" -> {
+                val removed = unit.effects.removeAll { it.sourceKey == "race:giant" }
+                if (removed) {
+                    val hpGain = when { lv >= 11 -> 6; lv >= 6 -> 5; else -> 3 }
+                    p.maxHp = (p.maxHp - hpGain).coerceAtLeast(1)
+                    p.currentHp = p.currentHp.coerceAtMost(p.maxHp)
+                }
+                log("  🗿 [補助:種族] ${unit.name}: ［巨人化］を解除")
+                return "OK"
+            }
+            "beast_on" -> {
+                val r = unit.race
+                val ab = unit.raceAbility
+                val ef = when {
+                    r.contains("クーシー") || ab.contains("大型草食獣") -> {
+                        val d = when { lv >= 11 -> 4; lv >= 6 -> 3; else -> 2 }
+                        TimedEffect("race:beast_form", "獣変貌:大型草食獣(防護+$d/魔法不可)", unit.id, 999, defMod = d)
+                    }
+                    r.contains("ダスキー") || ab.contains("小型草食獣") -> {
+                        val e = when { lv >= 11 -> 3; lv >= 6 -> 2; else -> 1 }
+                        TimedEffect("race:beast_form", "獣変貌:小型草食獣(回避+$e/魔法不可)", unit.id, 999, evaMod = e)
+                    }
+                    else -> {
+                        val h = if (lv >= 6) 2 else 1
+                        val dmg = if (lv >= 11) 2 else 0
+                        TimedEffect("race:beast_form", "獣変貌(命中+$h/魔法不可)", unit.id, 999, hitMod = h, physDmgMod = dmg)
+                    }
+                }
+                unit.upsertEffect(ef)
+                log("  🐾 [補助:種族] ${unit.name}: ［${ef.label}］へ変貌！")
+                return "OK"
+            }
+            "beast_off" -> {
+                unit.effects.removeAll { it.sourceKey == "race:beast_form" }
+                log("  🐾 [補助:種族] ${unit.name}: ［獣変貌］を解除（魔法行使が可能になりました）")
+                return "OK"
+            }
+            "abyss_eye_on" -> {
+                val h = if (lv >= 6) 2 else 1
+                unit.upsertEffect(TimedEffect("race:abyss_eye", "アビスアイ開眼(命中+$h)", unit.id, 999, hitMod = h, rangedHitMod = h))
+                log("  👁 [補助:種族] ${unit.name}: ［アビスアイ］を開眼！（命中+$h）")
+                return "OK"
+            }
+            "abyss_eye_off" -> {
+                unit.effects.removeAll { it.sourceKey == "race:abyss_eye" }
+                log("  👁 [補助:種族] ${unit.name}: ［アビスアイ］を閉じた")
+                return "OK"
+            }
+            "soleil_shine" -> {
+                if (!spendMpWithCrystal(unit, 3)) return "MPが不足しています（必要:3）。"
+                unit.upsertEffect(TimedEffect("race:soleil_shine", "輝く肉体(発光)", unit.id, 18))
+                if (lv >= 6) {
+                    activeEnemies().filter { it.area == unit.area && it.category.contains("アンデッド") }.forEach { e ->
+                        e.upsertEffect(TimedEffect("race:soleil_dazzle", "陽光眩惑(命-1/回-1)", unit.id, 18, isHarmful = true, hitMod = -1, evaMod = -1))
+                    }
+                }
+                log("  ☀️ [補助:種族] ${unit.name}: ［輝く肉体］発動！（MP-3 / 18R発光）")
+                return "OK"
+            }
+            "dark_flame_1", "dark_flame_2", "dark_flame_3" -> {
+                val tier = actionKey.substringAfterLast("_").toIntOrNull() ?: 1
+                val cost = 1 + tier * 2 // 3, 5, 7
+                if (!spendMpWithCrystal(unit, cost)) return "MPが不足しています（必要:$cost）。"
+                unit.upsertEffect(
+                    TimedEffect(
+                        sourceKey = "race:dark_flame",
+                        label = "黒炎(物理D+$tier/炎魔法武器化)",
+                        casterId = unit.id,
+                        remainingRounds = 1,
+                        physDmgMod = tier,
+                        weaponMagical = true,
+                        weaponElement = "炎"
+                    )
+                )
+                log("  🔥 [補助:種族] ${unit.name}: ［黒炎の遣い手］発動！（MP-$cost / 1R 物理D+$tier・魔法の炎属性化）")
+                return "OK"
+            }
+            "mist_fog" -> {
+                unit.abilityUsesCount["mist_fog"] = 1
+                val ev = if (lv >= 6) 2 else 1
+                val targets = if (lv >= 11) {
+                    activeAllies().filter { it.area == unit.area }
+                } else {
+                    units.filter { it.isActiveOnField() && it.area == unit.area }
+                }
+                targets.forEach { t ->
+                    t.upsertEffect(TimedEffect("race:mist_fog", "惑いの霧(回避+$ev)", unit.id, 3, evaMod = ev))
+                }
+                log("  🌫 [補助:種族] ${unit.name}: ［剣の加護／惑いの霧］展開！（3R 同エリア${if (lv >= 11) "味方" else "全員"}の回避+$ev）")
+                return "OK"
+            }
+        }
+
+        // 以下は主動作の種族特徴
+        if (!isPrep && unit.remainingMainActions <= 0) return "主動作が残っていません。"
+
+        when (actionKey) {
+            "snow_ice" -> {
+                val tgt = target ?: return "対象を選択してください。"
+                unit.abilityUsesCount["snow_ice"] = 1
+                val base = lv + unit.intB
+                val (d1, d2) = roll2d6()
+                if (d1 + d2 == 2) {
+                    awardPcFumbleExp(unit, "厳つき氷判定")
+                    log("  ❄️ [主動作:種族] ${unit.name} → ${tgt.name}: ［剣の加護／厳つき氷］ 2d6=($d1,$d2) → 自動失敗！")
+                    consumeMainAction(unit)
+                    return "OK"
+                }
+                val ach = base + d1 + d2
+                val res = resolveResistance(tgt, isMind = false)
+                val resisted = (d1 + d2 != 12) && (res >= ach)
+                val k = if (lv >= 11) 30 else 20
+                val c = if (lv >= 11) 9 else 10
+                val critUsed = if (resisted) 13 else c
+                val calc = calculator.calculate(k, critUsed, base, random)
+                if (calc.isFumble) awardPcFumbleExp(unit, "厳つき氷威力")
+                var dmg = if (calc.isFumble) 0 else calc.totalDamage
+                if (resisted && dmg > 0) dmg = (dmg + 1) / 2
+                dmg = applyMonsterElementalModifiers(tgt, dmg, "水・氷", isMagic = true)
+                val red = tgt.effects.sumOf { it.magicReduce } + (tgt.effects.sumOf { it.elementReduce["水・氷"] ?: 0 })
+                val finalDmg = absorbWithBarrier(tgt, (dmg - red).coerceAtLeast(0))
+                val tp = tgt.primaryPart()
+                tp.currentHp -= finalDmg
+                val resLabel = if (resisted) "抵抗半減($res≥$ach)" else "抵抗突破($ach>$res)"
+                log("  ❄️ [主動作:種族] ${unit.name} → ${tgt.name}: ［厳つき氷］ 達成値$ach / $resLabel → 水・氷魔法D【$finalDmg 点】(残HP ${tp.currentHp}/${tp.maxHp})")
+                handlePostDamage(tgt, tp, unit)
+                consumeMainAction(unit)
+                return "OK"
+            }
+            "dragon_roar" -> {
+                val targets = activeEnemies().filter { it.area == unit.area }
+                if (targets.isEmpty()) return "同じエリアに敵がいません。"
+                unit.abilityUsesCount["dragon_roar"] = 1
+                val base = lv + unit.vitB
+                val (d1, d2) = roll2d6()
+                if (d1 + d2 == 2) {
+                    awardPcFumbleExp(unit, "竜の咆哮判定")
+                    log("  🐉 [主動作:種族] ${unit.name}: ［剣の加護／竜の咆哮］ 2d6=($d1,$d2) → 自動失敗！")
+                    consumeMainAction(unit)
+                    return "OK"
+                }
+                val ach = base + d1 + d2
+                val pen = if (lv >= 11) 2 else 1
+                val dur = if (lv >= 6) 18 else 3
+                log("  🐉 [主動作:種族] ${unit.name}: ［剣の加護／竜の咆哮］！（基準値$base+($d1,$d2)=$ach）")
+                for (e in targets) {
+                    if (e.immuneMindEffect) {
+                        log("    → ${e.name}: 精神効果無効")
+                        continue
+                    }
+                    val res = resolveResistance(e, isMind = true)
+                    if (d1 + d2 == 12 || ach > res) {
+                        e.upsertEffect(TimedEffect("race:dragon_roar", "竜の咆哮(命-$pen/回-$pen)", unit.id, dur, isHarmful = true, hitMod = -pen, evaMod = -pen))
+                        log("    → ${e.name}: 抵抗失敗($res<$ach) → ${dur}R 命中-$pen・回避-$pen！")
+                    } else {
+                        log("    → ${e.name}: 抵抗消滅($res≥$ach)")
+                    }
+                }
+                consumeMainAction(unit)
+                return "OK"
+            }
+            "fungi_spore" -> {
+                val tgt = target ?: return "対象を選択してください。"
+                if (tgt.area != unit.area) return "同じエリア内の敵にしか使用できません。"
+                if (!spendMpWithCrystal(unit, 4)) return "MPが不足しています（必要:4）。"
+                val base = lv + unit.vitB
+                val (d1, d2) = roll2d6()
+                if (d1 + d2 == 2) {
+                    awardPcFumbleExp(unit, "胞子散布判定")
+                    log("  🍄 [主動作:種族] ${unit.name} → ${tgt.name}: ［胞子散布］(MP-4) 2d6=($d1,$d2) → 自動失敗！")
+                    consumeMainAction(unit)
+                    return "OK"
+                }
+                val ach = base + d1 + d2
+                val res = resolveResistance(tgt, isMind = false)
+                val dot = when { lv >= 11 -> 8; lv >= 6 -> 5; else -> 3 }
+                if (tgt.immunePoisonDisease) {
+                    log("  🍄 [主動作:種族] ${unit.name} → ${tgt.name}: ［胞子散布］(MP-4) → 対象は毒属性無効！")
+                } else if (d1 + d2 == 12 || ach > res) {
+                    tgt.upsertEffect(TimedEffect("race:fungi_spore", "胞子毒(継続D$dot)", unit.id, 3, isHarmful = true, attribute = "毒", dotDmg = dot, dotAttribute = "毒"))
+                    log("  🍄 [主動作:種族] ${unit.name} → ${tgt.name}: ［胞子散布］(MP-4) 抵抗突破($ach>$res) → 3R 手番終了時に毒D${dot}点！")
+                } else {
+                    log("  🍄 [主動作:種族] ${unit.name} → ${tgt.name}: ［胞子散布］(MP-4) 抵抗消滅($res≥$ach)")
+                }
+                consumeMainAction(unit)
+                return "OK"
+            }
+            "garuda_wind" -> {
+                val tgt = target ?: return "対象を選択してください。"
+                if (!spendMpWithCrystal(unit, 3)) return "MPが不足しています（必要:3）。"
+                val base = lv + unit.intB
+                val (d1, d2) = roll2d6()
+                if (d1 + d2 == 2) {
+                    awardPcFumbleExp(unit, "切り裂く風判定")
+                    log("  🌪 [主動作:種族] ${unit.name} → ${tgt.name}: ［切り裂く風］(MP-3) 2d6=($d1,$d2) → 自動失敗！")
+                    consumeMainAction(unit)
+                    return "OK"
+                }
+                val ach = base + d1 + d2
+                val res = resolveResistance(tgt, isMind = true)
+                val resisted = (d1 + d2 != 12) && (res >= ach)
+                val k = if (lv >= 6) 20 else 10
+                val critUsed = if (resisted) 13 else 10
+                val calc = calculator.calculate(k, critUsed, base, random)
+                if (calc.isFumble) awardPcFumbleExp(unit, "切り裂く風威力")
+                var dmg = if (calc.isFumble) 0 else calc.totalDamage
+                if (resisted && dmg > 0) dmg = (dmg + 1) / 2
+                dmg = applyMonsterElementalModifiers(tgt, dmg, "風", isMagic = true)
+                val red = tgt.effects.sumOf { it.magicReduce } + (tgt.effects.sumOf { it.elementReduce["風"] ?: 0 })
+                val finalDmg = absorbWithBarrier(tgt, (dmg - red).coerceAtLeast(0))
+                val tp = tgt.primaryPart()
+                tp.currentHp -= finalDmg
+                val resLabel = if (resisted) "抵抗半減($res≥$ach)" else "抵抗突破($ach>$res)"
+                log("  🌪 [主動作:種族] ${unit.name} → ${tgt.name}: ［切り裂く風］(MP-3) $resLabel → 風魔法D【$finalDmg 点】(残HP ${tp.currentHp}/${tp.maxHp})")
+                handlePostDamage(tgt, tp, unit)
+                consumeMainAction(unit)
+                return "OK"
+            }
+            "basilisk_gaze" -> {
+                val tgt = target ?: return "対象を選択してください。"
+                if (!spendMpWithCrystal(unit, 4)) return "MPが不足しています（必要:4）。"
+                val base = lv + unit.mndB
+                val (d1, d2) = roll2d6()
+                if (d1 + d2 == 2) {
+                    awardPcFumbleExp(unit, "石化の視線判定")
+                    log("  🐍 [主動作:種族] ${unit.name} → ${tgt.name}: ［石化の視線］(MP-4) 2d6=($d1,$d2) → 自動失敗！")
+                    consumeMainAction(unit)
+                    return "OK"
+                }
+                val ach = base + d1 + d2
+                val res = resolveResistance(tgt, isMind = false)
+                val pen = if (lv >= 6) 2 else 1
+                if (d1 + d2 == 12 || ach > res) {
+                    tgt.upsertEffect(TimedEffect("race:basilisk_gaze", "石化進行(命-$pen/回-$pen)", unit.id, 3, isHarmful = true, hitMod = -pen, evaMod = -pen))
+                    log("  🐍 [主動作:種族] ${unit.name} → ${tgt.name}: ［石化の視線］(MP-4) 抵抗突破($ach>$res) → 3R 命中-$pen・回避-$pen！")
+                } else {
+                    log("  🐍 [主動作:種族] ${unit.name} → ${tgt.name}: ［石化の視線］(MP-4) 抵抗消滅($res≥$ach)")
+                }
+                consumeMainAction(unit)
+                return "OK"
+            }
+            "alv_drain" -> {
+                val tgt = target ?: return "対象を選択してください。"
+                if (tgt.area != unit.area) return "同じエリア内の敵にしか使用できません。"
+                unit.abilityUsesCount["alv_drain"] = 1
+                val base = lv + unit.mndB
+                val (d1, d2) = roll2d6()
+                if (d1 + d2 == 2) {
+                    awardPcFumbleExp(unit, "吸精判定")
+                    log("  🦇 [主動作:種族] ${unit.name} → ${tgt.name}: ［吸精］ 2d6=($d1,$d2) → 自動失敗！")
+                    consumeMainAction(unit)
+                    return "OK"
+                }
+                val ach = base + d1 + d2
+                val res = resolveResistance(tgt, isMind = false)
+                if (d1 + d2 == 12 || ach > res) {
+                    val amt = roll1d6() + (lv / 3)
+                    val tp = tgt.primaryPart()
+                    val hpDrain = amt.coerceAtMost(tp.currentHp.coerceAtLeast(0))
+                    val mpDrain = amt.coerceAtMost(tp.currentMp.coerceAtLeast(0))
+                    tp.currentHp -= hpDrain
+                    tp.currentMp -= mpDrain
+                    p.currentHp = (p.currentHp + hpDrain).coerceAtMost(p.maxHp)
+                    p.currentMp = (p.currentMp + mpDrain).coerceAtMost(p.maxMp)
+                    log("  🦇 [主動作:種族] ${unit.name} → ${tgt.name}: ［吸精］ 抵抗突破($ach>$res) → HP${hpDrain}点・MP${mpDrain}点を吸収！")
+                    handlePostDamage(tgt, tp, unit)
+                } else {
+                    log("  🦇 [主動作:種族] ${unit.name} → ${tgt.name}: ［吸精］ 抵抗消滅($res≥$ach)")
+                }
+                consumeMainAction(unit)
+                return "OK"
+            }
+        }
+        return "未対応の種族能力です。"
     }
 
     fun consumeMainAction(unit: CombatUnit) {

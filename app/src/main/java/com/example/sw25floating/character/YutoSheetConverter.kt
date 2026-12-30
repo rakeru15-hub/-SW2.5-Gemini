@@ -213,6 +213,8 @@ object YutoSheetConverter {
         put("currentRegionId", s.currentRegionId)
         put("sw25HasPhysicalFang", s.hasPhysicalFang)
         put("sw25HasPhysicalTail", s.hasPhysicalTail)
+        put("sw25InParty", s.inParty)
+        put("sw25SampleOriginId", s.sampleOriginId)
         put("freeNote", s.appearanceMemo)
         put("sessionHistoryText", s.sessionHistoryText)
 
@@ -801,7 +803,9 @@ object YutoSheetConverter {
             initialExp = parsedInitialExp,
             earnedExp = parsedEarnedExp,
             fumbleExp = parsedFumbleExp,
-            assetLogs = assetLogsList
+            assetLogs = assetLogsList,
+            inParty = if (obj.has("sw25InParty")) obj.optBoolean("sw25InParty", true) else true,
+            sampleOriginId = obj.optString("sw25SampleOriginId", "")
         )
     }
 }

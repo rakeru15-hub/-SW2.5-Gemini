@@ -178,7 +178,7 @@ object Sw25EquipRules {
      */
     fun effectiveHasTail(sheet: CharacterSheet): Boolean {
         if (sheet.hasPhysicalTail) return true
-        if (sheet.race.contains("リルドラケン")) return true
+        if (sheet.race.contains("リルドラケン") && !sheet.race.contains("有毛種")) return true
         val allArts = (sheet.artSlots.values.flatten() + listOf(sheet.craftsText)).joinToString("\n")
         if (allArts.contains("ドラゴンテイル")) return true
         val combinedNotes = "${sheet.raceAbility}\n${sheet.statusEffectNote}\n${sheet.appearanceMemo}"
@@ -200,7 +200,7 @@ object Sw25EquipRules {
     fun isGrapplerExclusiveWeapon(categoryJa: String, name: String, description: String): Boolean {
         if (isThrowWeapon(name, description)) return true
         if (description.contains("グラップラー専用")) return true
-        if (categoryJa == "格闘" && name !in setOf("パンチ", "キック", "尻尾", "牙") && name.isNotBlank()) {
+        if (categoryJa == "格闘" && name !in setOf("パンチ", "キック", "尻尾", "牙", "甲殻爪", "甲殻鋭爪", "甲殻剛爪") && name.isNotBlank()) {
             return true
         }
         return false
@@ -433,6 +433,12 @@ object Sw25EquipRules {
                     "lvGra",
                     "身体的特徴［牙］が必要です（リカント等、または装備タブの［牙］特徴チェック）"
                 )
+            }
+        }
+        if (mw.name in setOf("甲殻爪", "甲殻鋭爪", "甲殻剛爪")) {
+            val isTannoz = sheet.race.contains("タンノズ") || sheet.raceAbility.contains("甲殻の手")
+            if (!isTannoz) {
+                return WeaponCheckResult(false, "lvGra", "タンノズのウィークリング種族特徴［甲殻の手］専用武器です")
             }
         }
         if (mw.name == "尻尾" || mw.description.contains("尻尾が必要")) {

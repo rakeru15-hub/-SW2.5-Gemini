@@ -25,6 +25,7 @@ import androidx.core.content.ContextCompat
 import com.example.sw25floating.R
 import com.example.sw25floating.calc.RatingCalculator
 import com.example.sw25floating.character.CharacterRepository
+import com.example.sw25floating.character.SampleCharacterCatalog
 import com.example.sw25floating.data.MasterArt
 import com.example.sw25floating.data.MasterMagic
 import com.example.sw25floating.data.MasterMonster
@@ -88,11 +89,21 @@ class CombatActivity : AppCompatActivity() {
     }
 
     private fun initDefaultRoster() {
-        val savedPcs = CharacterRepository.loadAll(this)
-        if (savedPcs.isNotEmpty()) {
-            savedPcs.take(4).forEach { engine.addAllyFromSheet(it) }
-        } else {
-            engine.addSamplePartyIfEmpty()
+        val partyPcs = CharacterRepository.loadPartyMembers(this)
+        val allSavedPcs = CharacterRepository.loadAll(this)
+        when {
+            partyPcs.isNotEmpty() -> {
+                partyPcs.forEach { engine.addAllyFromSheet(it) }
+                engine.log("パーティ編成から ${partyPcs.size} 名を戦場へ配置しました。")
+            }
+            allSavedPcs.isNotEmpty() -> {
+                allSavedPcs.take(4).forEach { engine.addAllyFromSheet(it) }
+                engine.log("待機中キャラクターから ${allSavedPcs.take(4).size} 名を仮配置しました。")
+            }
+            else -> {
+                engine.addSamplePartyIfEmpty()
+                engine.log("登録済みパーティがないため体験用サンプル3名を仮配置しました（初期画面の「サンプル群」タブから32種の公式サンプルをパーティに加えられます）。")
+            }
         }
         engine.log("編成フェイズ：味方PCと敵魔物を追加して「戦闘開始」を押してください。")
     }
@@ -193,22 +204,45 @@ class CombatActivity : AppCompatActivity() {
     private fun showAddAllyDialog() {
         val saved = CharacterRepository.loadAll(this)
         if (saved.isEmpty()) {
-            engine.addSamplePartyIfEmpty()
-            Toast.makeText(this, "保存キャラがないためサンプルパーティを追加しました", Toast.LENGTH_SHORT).show()
-            refreshUi()
+            showAddFromSampleCatalogDialog()
             return
         }
-        val names = saved.map { s ->
+        val sortedSaved = saved.sortedByDescending { it.inParty }
+        val names = sortedSaved.map { s ->
+            val partyTag = if (s.inParty) "[パーティ]" else "[待機]"
             val skSummary = CharacterSheetSkillsPreview(s)
-            "${s.characterName} (Lv.${s.adventurerLevel()} ${s.race}) $skSummary"
+            "$partyTag ${s.characterName} (Lv.${s.adventurerLevel()} ${s.race}) $skSummary"
         }.toTypedArray()
         AlertDialog.Builder(this)
-            .setTitle("味方PCを追加")
+            .setTitle("味方PCを戦闘に追加")
             .setItems(names) { _, which ->
-                val added = engine.addAllyFromSheet(saved[which])
-                engine.log("味方追加: ${added.name}（特技:${added.learnedFeats.size} / 練技:${added.learnedEnhancerArts.size}）")
+                val added = engine.addAllyFromSheet(sortedSaved[which])
+                engine.log("味方追加: ${added.name}（${added.race} / 特技:${added.learnedFeats.size}）")
                 refreshUi()
-            }.show()
+            }
+            .setNeutralButton("📚 サンプル群から追加") { _, _ ->
+                showAddFromSampleCatalogDialog()
+            }
+            .setNegativeButton("閉じる", null)
+            .show()
+    }
+
+    private fun showAddFromSampleCatalogDialog() {
+        val samples = SampleCharacterCatalog.ALL_SAMPLES
+        val labels = samples.map { tpl ->
+            "${tpl.title} (Lv.${tpl.sheet.adventurerLevel()} / ${tpl.sheet.race}) [${tpl.sheet.learnedSkillsCompactSummary()}]"
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("サンプルキャラクター群から味方追加（全${samples.size}種）")
+            .setItems(labels) { _, idx ->
+                val tpl = samples[idx]
+                val tempSheet = tpl.sheet.copy()
+                val added = engine.addAllyFromSheet(tempSheet)
+                engine.log("サンプル味方追加: ${added.name}（${added.race}）")
+                refreshUi()
+            }
+            .setNegativeButton("閉じる", null)
+            .show()
     }
 
     private fun CharacterSheetSkillsPreview(s: com.example.sw25floating.character.CharacterSheet): String {
@@ -1373,6 +1407,38 @@ class CombatActivity : AppCompatActivity() {
                     }
                 }
             }
+        }
+
+        // 7.5 アーケインレリック準拠の種族特徴アクティブ能力（巨人化・獣変貌・黒炎・厳つき氷・竜の咆哮・胞子散布等）
+        val racialActions = engine.availableRacialCombatActions(u, isPrep)
+        for (ra in racialActions) {
+            entries.add(ra.label to {
+                if (ra.needsEnemyTarget) {
+                    val candidates = if (ra.sameAreaEnemyOnly) {
+                        engine.activeEnemies().filter { it.area == u.area }
+                    } else {
+                        engine.activeEnemies()
+                    }
+                    if (candidates.isEmpty()) {
+                        Toast.makeText(this, "対象にできる敵がいません", Toast.LENGTH_SHORT).show()
+                    } else {
+                        AlertDialog.Builder(this)
+                            .setTitle("${ra.label.substringAfter("] ").substringBefore("（")} の対象選択")
+                            .setItems(candidates.map { "${it.name} (${engine.areaDisplayName(it.area)} / ${it.hpSummary()})" }.toTypedArray()) { _, eIdx ->
+                                val res = engine.executeRacialCombatAction(u, ra.key, candidates[eIdx], isPrep)
+                                if (res != "OK") Toast.makeText(this, res, Toast.LENGTH_LONG).show()
+                                else if (u.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
+                                refreshUi()
+                            }
+                            .show()
+                    }
+                } else {
+                    val res = engine.executeRacialCombatAction(u, ra.key, null, isPrep)
+                    if (res != "OK") Toast.makeText(this, res, Toast.LENGTH_LONG).show()
+                    else if (!isPrep && u.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
+                    refreshUi()
+                }
+            })
         }
 
         // 8. 習得済みの防御系宣言特技・起き上がり

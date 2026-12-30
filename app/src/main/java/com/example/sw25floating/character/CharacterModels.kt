@@ -408,6 +408,23 @@ object NoteModifierParser {
         var move = 0; var mag = 0; var lore = 0; var init = 0; var reqLim = 0
 
         for (raw in texts) {
+            if (raw.contains("[巨人化ON]")) {
+                agiAdd -= 6
+                strAdd += 12
+                vitAdd += 12
+            }
+            if (raw.contains("[獣変貌:通常ON]")) {
+                strAdd += 12
+            }
+            if (raw.contains("[獣変貌:大型草食獣ON]")) {
+                hp += 10
+            }
+            if (raw.contains("[獣変貌:小型草食獣ON]")) {
+                agiAdd += 6
+            }
+            if (raw.contains("[アビスアイ開眼ON]")) {
+                hit += 1
+            }
             if (!raw.contains('@') && !raw.contains('＠')) continue
             val norm = normalizeFullWidth(raw)
             for (m in AT_TOKEN_REGEX.findAll(norm)) {
@@ -555,7 +572,7 @@ object Sw25Calc {
         "魔動機文明語", "魔法文明語", "妖精語", "魔神語", "ドラゴン語",
         "汎用蛮族語", "妖魔語", "巨人語", "ドレイク語", "バジリスク語",
         "ノスフェラトゥ語", "リカント語", "グラスランナー語", "シャドウ語",
-        "ソレイユ語", "ミアキス語", "ライカンスロープ語", "ケンタウロス語", "海獣語"
+        "ソレイユ語", "パイカ語", "ミアキス語", "ライカンスロープ語", "ケンタウロス語", "海獣語"
     )
 
     fun rankCost(rankName: String): Int =
@@ -862,7 +879,9 @@ data class CharacterSheet(
     val initialExp: Int = 3000,
     val earnedExp: Int = 0,
     val fumbleExp: Int = 0,
-    val assetLogs: List<AssetLogEntry> = emptyList()
+    val assetLogs: List<AssetLogEntry> = emptyList(),
+    val inParty: Boolean = true,
+    val sampleOriginId: String = ""
 ) {
     /**
      * 武器・防具・装飾品・所持品・影響表の備考欄から `@` 常時補正を集計
@@ -891,12 +910,13 @@ data class CharacterSheet(
         }
     }
 
-    fun dex(): Int = (dexBaseOnly() + sttAddA + globalAtMods().totalDexMod - (if (hasSuitArmorPenalty()) 6 else 0)).coerceAtLeast(0)
-    fun agi(): Int = agiBaseOnly() + sttAddB + globalAtMods().totalAgiMod
-    fun str(): Int = strBaseOnly() + sttAddC + globalAtMods().totalStrMod
-    fun vit(): Int = vitBaseOnly() + sttAddD + globalAtMods().totalVitMod
-    fun intel(): Int = intBaseOnly() + sttAddE + globalAtMods().totalIntMod
-    fun mnd(): Int = mndBaseOnly() + sttAddF + globalAtMods().totalMndMod
+    fun dex(): Int = (dexBaseOnly() + sttAddA + globalAtMods().totalDexMod - (if (hasSuitArmorPenalty()) 6 else 0)).coerceAtLeast(1)
+    fun agi(): Int = (agiBaseOnly() + sttAddB + globalAtMods().totalAgiMod +
+        (if (statusEffectNote.contains("[獣変貌:小型草食獣ON]") && adventurerLevel() >= 11) 6 else 0)).coerceAtLeast(1)
+    fun str(): Int = (strBaseOnly() + sttAddC + globalAtMods().totalStrMod).coerceAtLeast(1)
+    fun vit(): Int = (vitBaseOnly() + sttAddD + globalAtMods().totalVitMod).coerceAtLeast(1)
+    fun intel(): Int = (intBaseOnly() + sttAddE + globalAtMods().totalIntMod).coerceAtLeast(1)
+    fun mnd(): Int = (mndBaseOnly() + sttAddF + globalAtMods().totalMndMod).coerceAtLeast(1)
 
     fun dexB(): Int = dex() / 6
     fun agiB(): Int = agi() / 6
@@ -1212,8 +1232,10 @@ data class CharacterSheet(
     fun dedicatedAccessoryMpBonus(): Int =
         if (accessories.any { it.name.isNotBlank() && it.dedicatedType == "MP" }) 2 else 0
 
-    // 種族パッシブ補正
-    fun hasNoMp(): Boolean = race.contains("グラスランナー")
+    // 種族パッシブ補正（アーケインレリック完全対応）
+    fun hasNoMp(): Boolean =
+        race.contains("グラスランナー") || race.contains("アリーシャ") || race.contains("クリメノス") ||
+            raceAbility.contains("マナ不干渉")
 
     fun raceMpBonus(): Int = when {
         race.contains("フロウライト") -> when {
@@ -1225,7 +1247,7 @@ data class CharacterSheet(
     }
 
     fun raceMndResistBonus(): Int = when {
-        race.contains("シャドウ") -> if (adventurerLevel() >= 11) 6 else 4
+        race.contains("シャドウ") && !race.contains("ナイトメア") -> if (adventurerLevel() >= 11) 6 else 4
         else -> 0
     }
 
@@ -1234,14 +1256,78 @@ data class CharacterSheet(
         else -> 0
     }
 
-    fun raceDefBonus(): Int = when {
-        race.contains("フロウライト") -> when {
-            adventurerLevel() >= 11 -> 4
-            adventurerLevel() >= 6 -> 3
-            else -> 2
+    fun raceDefBonus(): Int {
+        var b = 0
+        if (race.contains("フロウライト")) {
+            b += when {
+                adventurerLevel() >= 11 -> 4
+                adventurerLevel() >= 6 -> 3
+                else -> 2
+            }
         }
-        race.contains("リルドラケン") -> 1
-        else -> 0
+        // 有毛種リルドラケンは［鱗の皮膚］が［暖かき風］に変更されるため防護点+1を持たない（AR p.35）
+        if (race.contains("リルドラケン") && !race.contains("有毛種")) {
+            b += 1
+        }
+        // アビスボーン［奈落の落とし子／アビストランク］（AR p.8-9）
+        if (race.contains("アビストランク") || raceAbility.contains("アビストランク")) {
+            b += when {
+                adventurerLevel() >= 11 -> 3
+                adventurerLevel() >= 6 -> 2
+                else -> 1
+            }
+        }
+        return b
+    }
+
+    fun raceWeaponHitBonus(weapon: WeaponEntry): Int {
+        var b = 0
+        val lv = adventurerLevel()
+        // ウィークリング（タンノズ）［甲殻の手］Lv6/Lv11強化（AR p.23）
+        if ((race.contains("タンノズ") || raceAbility.contains("甲殻の手")) &&
+            weapon.name in setOf("甲殻爪", "甲殻鋭爪", "甲殻剛爪")
+        ) {
+            if (lv >= 11) b += 2 else if (lv >= 6) b += 1
+        }
+        // アビスボーン［奈落の落とし子／アビスアイ］（AR p.8-9: Lv11以上で常時+2、Lv6〜10の開眼中は合計+2）
+        if (race.contains("アビスアイ") || raceAbility.contains("アビスアイ")) {
+            if (lv >= 11) {
+                // NoteModifierParserで既に+1されていた場合は重複しないよう調整
+                b += if (statusEffectNote.contains("[アビスアイ開眼ON]")) 1 else 2
+            } else if (lv >= 6 && statusEffectNote.contains("[アビスアイ開眼ON]")) {
+                b += 1
+            }
+        }
+        return b
+    }
+
+    fun raceWeaponDbBonus(weapon: WeaponEntry): Int {
+        val isRangedOrThrow = weapon.category in setOf("ボウ", "クロスボウ", "ガン", "投擲") ||
+            weapon.usage.contains("投")
+        if (isRangedOrThrow) return 0
+        var b = 0
+        val lv = adventurerLevel()
+        // アビスボーン［奈落の落とし子／アビスアーム］（AR p.8-9: 腕を使う近接攻撃に+2 / Lv6:+3 / Lv11:+4）
+        if ((race.contains("アビスアーム") || raceAbility.contains("アビスアーム")) &&
+            !weapon.usage.contains("#")
+        ) {
+            b += when {
+                lv >= 11 -> 4
+                lv >= 6 -> 3
+                else -> 2
+            }
+        }
+        // ウィークリング（ミノタウロス）［剛力］（AR p.23: 用法2Hの近接武器で追加D+2 / Lv6:+4 / Lv11:+6）
+        if ((race.contains("ミノタウロス") || raceAbility.contains("剛力")) &&
+            weapon.usage in setOf("2H", "振2H", "突2H")
+        ) {
+            b += when {
+                lv >= 11 -> 6
+                lv >= 6 -> 4
+                else -> 2
+            }
+        }
+        return b
     }
 
     fun maxHp(): Int =
@@ -1295,7 +1381,7 @@ data class CharacterSheet(
         val stableFeetBonus = if (Sw25EquipRules.isThrowWeapon(weapon.name, weapon.note) &&
             accessories.any { it.name == "ステイブルフィート" && !it.note.contains("@命中") }
         ) 1 else 0
-        return (if (lv > 0) lv + effDexB else 0) + weapon.hitMod + stableFeetBonus + at.hitMod + rowHash.hitDelta
+        return (if (lv > 0) lv + effDexB else 0) + weapon.hitMod + stableFeetBonus + raceWeaponHitBonus(weapon) + at.hitMod + rowHash.hitDelta
     }
 
     fun calcWeaponEffectiveReqStrLimit(weapon: WeaponEntry): Int {
@@ -1349,7 +1435,7 @@ data class CharacterSheet(
             else -> {
                 val effStrB = rowHash.resolveStat("str", str()) / 6
                 val skLv = skillLevel(weapon.skillKey)
-                (if (skLv > 0) skLv + effStrB else 0) + weapon.extraDb + masteryBonus + at.dbMod + rowHash.dbDelta
+                (if (skLv > 0) skLv + effStrB else 0) + weapon.extraDb + masteryBonus + raceWeaponDbBonus(weapon) + at.dbMod + rowHash.dbDelta
             }
         }
     }
@@ -1450,6 +1536,67 @@ data class CharacterSheet(
                     (it.name == ma.name && it.kind in setOf("accessory", "skill_item", "gear")))
             }
             .sumOf { it.quantity }
+
+    fun primaryDefensePair(): Pair<Int, Int> {
+        val combo = armorCombos.firstOrNull() ?: ArmorComboEntry(checkedIndices = armors.indices.toList())
+        return calcArmorComboEvaAndDef(combo)
+    }
+
+    fun partyRoleBadge(): String {
+        val maxWar = listOf("lvFig", "lvGra", "lvBat", "lvFen").maxOfOrNull { skillLevel(it) } ?: 0
+        val sho = skillLevel("lvSho")
+        val maxMag = MAGIC_SKILL_KEYS.maxOfOrNull { skillLevel(it) } ?: 0
+        val bar = skillLevel("lvBar")
+        return when {
+            maxWar > 0 && maxMag > 0 && sho == 0 -> "魔法戦士"
+            sho > 0 && skillLevel("lvMag") > 0 -> "銃手"
+            sho > 0 && sho >= maxWar -> "射手"
+            skillLevel("lvPri") > 0 && skillLevel("lvPri") >= maxWar -> "神官・回復"
+            bar > 0 && bar >= maxWar -> "吟遊詩人"
+            maxMag > 0 && maxMag > maxWar -> "魔導師"
+            skillLevel("lvGra") > 0 && skillLevel("lvGra") >= maxWar -> "拳闘士"
+            skillLevel("lvFen") > 0 && skillLevel("lvFen") >= maxWar -> "軽戦士"
+            skillLevel("lvBat") > 0 && skillLevel("lvBat") >= maxWar -> "戦舞士"
+            maxWar > 0 -> "前衛戦士"
+            else -> "冒険者"
+        }
+    }
+
+    fun isFrontlinePreferred(): Boolean {
+        val meleeLv = listOf("lvFig", "lvGra", "lvBat", "lvFen").maxOfOrNull { skillLevel(it) } ?: 0
+        val rangedOrPureMage = maxOf(skillLevel("lvSho"), MAGIC_SKILL_KEYS.maxOfOrNull { skillLevel(it) } ?: 0)
+        return meleeLv > 0 && meleeLv >= rangedOrPureMage
+    }
+
+    fun learnedSkillsCompactSummary(maxItems: Int = 4): String {
+        val active = SKILL_DEFS.mapNotNull { def ->
+            val lv = skillLevel(def.key)
+            if (lv > 0) "${def.name}$lv" else null
+        }
+        if (active.isEmpty()) return "技能未習得"
+        val head = active.take(maxItems).joinToString(" / ")
+        return if (active.size > maxItems) "$head 他${active.size - maxItems}" else head
+    }
+
+    fun primaryActionSummary(): String {
+        val validWeapon = weapons.firstOrNull { it.name.isNotBlank() && it.name != "パンチ" }
+            ?: weapons.firstOrNull { it.name.isNotBlank() }
+        val topMagicKey = MAGIC_SKILL_KEYS.filter { skillLevel(it) > 0 }.maxByOrNull { magicPower(it) }
+        val parts = mutableListOf<String>()
+        if (validWeapon != null && (validWeapon.name != "パンチ" || topMagicKey == null)) {
+            val hit = calcWeaponHit(validWeapon)
+            val k = calcWeaponEffectiveK(validWeapon)
+            val c = calcWeaponEffectiveCrit(validWeapon)
+            val db = calcWeaponDb(validWeapon)
+            val dbStr = if (db >= 0) "+$db" else "$db"
+            parts.add("⚔${validWeapon.name}(${validWeapon.usage}) 命+$hit k$k@$c$dbStr")
+        }
+        if (topMagicKey != null) {
+            val skName = SKILL_DEF_MAP[topMagicKey]?.name ?: "魔法"
+            parts.add("✦${skName}魔力${magicPower(topMagicKey)}")
+        }
+        return if (parts.isEmpty()) "装備・魔法未設定" else parts.joinToString(" ｜ ")
+    }
 
     fun formatOwnedInventorySummary(): String {
         if (ownedInventory.isEmpty()) return ""
@@ -1668,6 +1815,15 @@ object CharacterRepository {
         upsert(context, updated)
         PresetRepository.onCharacterSaved(context, updated)
         return updated
+    }
+
+    fun loadPartyMembers(context: Context): List<CharacterSheet> =
+        loadAll(context).filter { it.inParty }
+
+    fun setPartyMembership(context: Context, id: String, inParty: Boolean): List<CharacterSheet> {
+        val all = loadAll(context)
+        val target = all.firstOrNull { it.id == id } ?: return all
+        return upsert(context, target.copy(inParty = inParty))
     }
 
     fun delete(context: Context, id: String): List<CharacterSheet> {
