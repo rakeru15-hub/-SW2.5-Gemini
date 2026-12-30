@@ -68,6 +68,9 @@ class CombatActivity : AppCompatActivity() {
                     log("  🎯 [経験点自動反映] $unitName のシートへピンゾロ +50 EXP を自動保存！(総EXP:${updated.exp} / 残EXP:${updated.remainingExp()})")
                 }
             }
+            onSwordGraceConsumed = { sheetId, _ ->
+                CharacterRepository.setSwordGraceAvailability(this@CombatActivity, sheetId, false)
+            }
         }
 
         bindViews()
@@ -1519,6 +1522,28 @@ class CombatActivity : AppCompatActivity() {
                     refreshUi()
                 }
             })
+        }
+
+        // 7.5 アウトロープロファイルブック選択ルール「剣の恩寵」（1セッション1回：自身+4［失敗時温存］／他者支援+2）
+        if (u.swordGraceEnabled && u.swordGraceAvailable) {
+            val preState = if (u.swordGraceSelfPreDeclared) "［現在セット中：タップで解除］" else "（次の自身の判定+4／失敗時は失わない）"
+            entries.add("✨ [剣の恩寵] 名乗り事前宣言$preState" to {
+                val res = engine.declareOwnSwordGrace(u)
+                if (res != "OK") Toast.makeText(this, res, Toast.LENGTH_SHORT).show()
+                refreshUi()
+            })
+            val otherAllies = engine.allies().filter { it.id != u.id && it.companionType != "fellow" }
+            if (otherAllies.isNotEmpty()) {
+                entries.add("🤝 [剣の恩寵] 仲間を支援（味方1人の次の判定+2・重複不可・消費）" to {
+                    AlertDialog.Builder(this)
+                        .setTitle("${u.name} の「剣の恩寵(+2)」を託す味方")
+                        .setItems(otherAllies.map { "${it.name} (${it.hpSummary()})" }.toTypedArray()) { _, idx ->
+                            val res = engine.grantAllySwordGrace(u, otherAllies[idx])
+                            if (res != "OK") Toast.makeText(this, res, Toast.LENGTH_LONG).show()
+                            refreshUi()
+                        }.show()
+                })
+            }
         }
 
         // 8. 習得済みの防御系宣言特技・起き上がり

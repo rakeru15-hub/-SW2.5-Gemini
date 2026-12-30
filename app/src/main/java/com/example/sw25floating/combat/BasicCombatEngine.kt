@@ -334,7 +334,15 @@ data class CombatUnit(
     val golemTailSwing: Boolean = false,
     val golemBreaths: List<GolemEnhanceSpec> = emptyList(),
     val mountSpecialNames: List<String> = emptyList(),
-    val fellowProfile: FellowProfile? = null
+    val fellowProfile: FellowProfile? = null,
+    val equippedShieldReqStr: Int = 0,
+    var swordGraceEnabled: Boolean = false,
+    var swordGraceAvailable: Boolean = false,
+    var swordGracePhrase: String = "",
+    var swordGraceSelfPreDeclared: Boolean = false,
+    var swordGraceAllySupportBonus: Int = 0,
+    var shadowStepEvaRerollTier: Int = 0,
+    val castSpellCounts: MutableMap<String, Int> = mutableMapOf()
 ) {
     fun skillLv(key: String): Int = skillLevels[key] ?: 0
 
@@ -586,6 +594,47 @@ class BasicCombatEngine(
     var bonusExpFromFumble: Int = 0
     var activeUnitId: String? = null
     var onPcFumbleExp: ((sheetId: String, unitName: String, rollContext: String) -> Unit)? = null
+    var onSwordGraceConsumed: ((sheetId: String, unitName: String) -> Unit)? = null
+
+    private fun consumeSwordGraceOf(unit: CombatUnit) {
+        unit.swordGraceAvailable = false
+        unit.swordGraceSelfPreDeclared = false
+        if (unit.sheetId.isNotBlank()) {
+            onSwordGraceConsumed?.invoke(unit.sheetId, unit.name)
+        }
+    }
+
+    fun declareOwnSwordGrace(unit: CombatUnit): String {
+        if (!unit.swordGraceEnabled || !unit.swordGraceAvailable) {
+            return "${unit.name} の「剣の恩寵」は現在使用できません。"
+        }
+        if (unit.swordGraceSelfPreDeclared) {
+            unit.swordGraceSelfPreDeclared = false
+            log("  [剣の恩寵] ${unit.name}: 事前宣言を取り消しました。")
+            return "OK"
+        }
+        unit.swordGraceSelfPreDeclared = true
+        val phrasePart = if (unit.swordGracePhrase.isNotBlank()) " ${unit.swordGracePhrase}" else ""
+        log("  🗣 [剣の恩寵・事前宣言] ${unit.name}:$phrasePart → 次の自身の行為判定に【+4】！（※失敗した場合、恩寵は失われず温存されます）")
+        return "OK"
+    }
+
+    fun grantAllySwordGrace(donor: CombatUnit, recipient: CombatUnit): String {
+        if (!donor.swordGraceEnabled || !donor.swordGraceAvailable) {
+            return "${donor.name} の「剣の恩寵」は既に使用済みか無効です。"
+        }
+        if (donor.id == recipient.id) {
+            return "他者支援(+2)は自分以外の味方にのみ使用できます（自身には事前宣言+4を使用してください）。"
+        }
+        if (recipient.swordGraceAllySupportBonus >= 2) {
+            return "${recipient.name} は既に他者からの「剣の恩寵(+2)」支援を受けています（重複不可）。"
+        }
+        consumeSwordGraceOf(donor)
+        recipient.swordGraceAllySupportBonus = 2
+        val phrasePart = if (donor.swordGracePhrase.isNotBlank()) " ${donor.swordGracePhrase}" else ""
+        log("  🤝 [剣の恩寵・仲間支援] ${donor.name} → ${recipient.name} へ恩寵を託した！$phrasePart（次の行為判定に【+2】／消費）")
+        return "OK"
+    }
 
     fun awardPcFumbleExp(unit: CombatUnit, rollContext: String) {
         if (!unit.isAlly) return
@@ -876,6 +925,10 @@ class BasicCombatEngine(
             materialCards = matCards,
             combatPotions = potions,
             fateFlipAvailable = sheet.raceAbility.contains("運命変転") || sheet.race.trim() == "人間",
+            equippedShieldReqStr = sheet.armors.firstOrNull { it.equipped && it.category == "盾" && it.name.isNotBlank() }?.reqStr ?: -1,
+            swordGraceEnabled = sheet.swordGraceEnabled,
+            swordGraceAvailable = sheet.swordGraceEnabled && sheet.swordGraceAvailable,
+            swordGracePhrase = sheet.swordGracePhrase,
             parts = mutableListOf(
                 UnitPart(
                     name = "本体",
@@ -1512,6 +1565,31 @@ class BasicCombatEngine(
             unit.hasFeat("なぎ払いⅡ") || unit.hasFeat("薙ぎ払いⅡ") -> out.add("《なぎ払いⅡ》")
             unit.hasFeat("なぎ払いⅠ") || unit.hasFeat("薙ぎ払いⅠ") || unit.hasFeat("なぎ払い") -> out.add("《なぎ払いⅠ》")
         }
+        // --- アウトロープロファイルブック（OPB）ヴァグランツ戦闘特技 ---
+        when {
+            unit.hasFeat("捨て身攻撃Ⅲ") -> out.add("《捨て身攻撃Ⅲ》")
+            unit.hasFeat("捨て身攻撃Ⅱ") -> out.add("《捨て身攻撃Ⅱ》")
+            unit.hasFeat("捨て身攻撃Ⅰ") || unit.hasFeat("捨て身攻撃") -> out.add("《捨て身攻撃Ⅰ》")
+        }
+        if (unit.hasFeat("露払い")) out.add("《露払い》")
+        val curW = unit.currentWeapon()
+        if (curW.attackKind == "melee" && !curW.usage.contains("2H")) {
+            when {
+                unit.hasFeat("乱撃Ⅱ") -> out.add("《乱撃Ⅱ》")
+                unit.hasFeat("乱撃Ⅰ") || unit.hasFeat("乱撃") -> out.add("《乱撃Ⅰ》")
+            }
+        }
+        if (unit.equippedShieldReqStr >= 0) {
+            when {
+                unit.hasFeat("シールドバッシュⅡ") -> out.add("《シールドバッシュⅡ》")
+                unit.hasFeat("シールドバッシュⅠ") || unit.hasFeat("シールドバッシュ") -> out.add("《シールドバッシュⅠ》")
+            }
+        }
+        when {
+            unit.hasFeat("シャドウステップⅡ") -> out.add("《シャドウステップⅡ》")
+            unit.hasFeat("シャドウステップⅠ") || unit.hasFeat("シャドウステップ") -> out.add("《シャドウステップⅠ》")
+        }
+        if (unit.hasFeat("クイックキャスト")) out.add("《クイックキャスト》")
         return out
     }
 
@@ -2633,9 +2711,10 @@ class BasicCombatEngine(
         canWeaponReach(attacker, intendedTarget, w)?.let { return it }
         canTargetPartWithObstacle(attacker, intendedTarget, targetPartIdx, isMelee)?.let { return it }
 
-        // 《なぎ払いⅠ/Ⅱ》宣言時は同乱戦エリア内の敵最大3体/5体を一括攻撃
-        if (isMelee && (declarationFeat.contains("なぎ払い") || declarationFeat.contains("薙ぎ払い"))) {
-            val maxSweep = if (declarationFeat.contains("Ⅱ") || declarationFeat.contains("II")) 5 else 3
+        // 《なぎ払いⅠ/Ⅱ》またはOPB《乱撃Ⅰ/Ⅱ》宣言時は同乱戦エリア内の敵最大3体/5体を一括攻撃
+        if (isMelee && (declarationFeat.contains("なぎ払い") || declarationFeat.contains("薙ぎ払い") || declarationFeat.contains("乱撃"))) {
+            val isRangeki = declarationFeat.contains("乱撃")
+            val maxSweep = if (!isRangeki && (declarationFeat.contains("Ⅱ") || declarationFeat.contains("II"))) 5 else 3
             val sweepTargets = (if (attacker.isAlly) activeEnemies() else activeAllies())
                 .filter { it.area == attacker.area }
                 .take(maxSweep)
@@ -2644,12 +2723,15 @@ class BasicCombatEngine(
             }
         }
 
-        // 宣伝特技の効果セット
+        // 宣言特技の効果セット（OPBヴァグランツ戦闘特技対応）
         var declHit = 0
         var declDmg = 0
         var declCritMod = 0
         var armorPierceFactor = 1.0
         var provokeTier = 0
+        var sutemiSelfDmg = 0
+        var tsuyuharaiActive = false
+        var shieldBashTier = 0
 
         if (declarationFeat.isNotBlank() && !attacker.isDeclarationLocked()) {
             when {
@@ -2666,6 +2748,21 @@ class BasicCombatEngine(
                 declarationFeat.contains("鎧貫きⅢ") -> armorPierceFactor = 0.0
                 declarationFeat.contains("鎧貫きⅡ") -> armorPierceFactor = 0.25
                 declarationFeat.contains("鎧貫き") -> armorPierceFactor = 0.5
+                declarationFeat.contains("捨て身攻撃Ⅲ") -> { if (isMelee) { declDmg += 30; sutemiSelfDmg = 30 } }
+                declarationFeat.contains("捨て身攻撃Ⅱ") -> { if (isMelee) { declDmg += 10; sutemiSelfDmg = 10 } }
+                declarationFeat.contains("捨て身攻撃") -> { if (isMelee) { declDmg += 5; sutemiSelfDmg = 5 } }
+                declarationFeat.contains("露払い") -> { tsuyuharaiActive = true }
+                declarationFeat.contains("シールドバッシュⅡ") -> { if (isMelee) { declHit += 2; shieldBashTier = 2 } }
+                declarationFeat.contains("シールドバッシュ") -> { if (isMelee) { declHit += 2; shieldBashTier = 1 } }
+                declarationFeat.contains("シャドウステップ") -> {
+                    val tier = if (declarationFeat.contains("Ⅱ")) 2 else 1
+                    attacker.shadowStepEvaRerollTier = tier
+                    val allyCount = units.count { it.isActiveOnField() && it.companionType != "fellow" && it.isAlly == attacker.isAlly && it.area == attacker.area }
+                    val enemyCount = units.count { it.isActiveOnField() && it.companionType != "fellow" && it.isAlly != attacker.isAlly && it.area == attacker.area }
+                    if (isMelee && allyCount > enemyCount) {
+                        declDmg += if (tier == 2) 4 else 2
+                    }
+                }
             }
             log("  [宣言] ${attacker.name}: $declarationFeat")
         }
@@ -2699,11 +2796,18 @@ class BasicCombatEngine(
 
         val baseHit = if (attacker.isAlly) w.hitBase else atkPart.hitBase
         val baseFixedHit = if (attacker.isAlly) (w.hitBase + 7) else atkPart.hitFixed
-        val hitMod = attacker.totalHitMod(isMelee) + declHit + (bullet?.hitBonus ?: 0)
+        val usingSelfGrace = attacker.isAlly && attacker.swordGraceSelfPreDeclared && attacker.swordGraceAvailable
+        val usingAllyGraceBonus = if (attacker.isAlly) attacker.swordGraceAllySupportBonus else 0
+        val graceHitAdd = (if (usingSelfGrace) 4 else 0) + usingAllyGraceBonus
+        if (usingAllyGraceBonus > 0) attacker.swordGraceAllySupportBonus = 0
+        val hitMod = attacker.totalHitMod(isMelee) + declHit + (bullet?.hitBonus ?: 0) + graceHitAdd
 
         fun rollHitOnce(): Triple<Pair<Int, Int>?, Int, Boolean> {
             return if (!attacker.isAlly && useMonsterFixedValue) {
                 Triple(null, baseFixedHit + hitMod, false)
+            } else if (tsuyuharaiActive) {
+                // OPB p.135 《露払い》：命中力判定の2d出目を「5」に固定（1ゾロも6ゾロも発生しない）
+                Triple(Pair(2, 3), baseHit + hitMod + 5, false)
             } else {
                 val (d1, d2) = roll2d6()
                 val s = d1 + d2
@@ -2720,6 +2824,10 @@ class BasicCombatEngine(
         if (hitAutoFail && !rerollOnMiss) {
             val hitDesc = "${baseHit + hitMod}+(${hitRoll!!.first},${hitRoll!!.second})=$hitVal"
             log("  命中判定: $hitDesc 【1ゾロ自動失敗！】" + if (attacker.isAlly) "（経験点+50）" else "")
+            if (usingSelfGrace) {
+                attacker.swordGraceSelfPreDeclared = false
+                log("  ✨ OPBルール：判定失敗のため ${attacker.name} の「剣の恩寵」は失われず温存されました！")
+            }
             attacker.consumeOneShotOffense()
             if (bullet != null) attacker.loadedBullet = null
             if (consumeTurnAction) consumeMainAction(attacker)
@@ -2779,6 +2887,32 @@ class BasicCombatEngine(
             }
         }
 
+        // OPB《シャドウステップⅠ/Ⅱ》による回避振り直し（1ラウンド1回）
+        if (isHit && !coveredAutoHit && actualTarget.shadowStepEvaRerollTier > 0) {
+            val tier = actualTarget.shadowStepEvaRerollTier
+            actualTarget.shadowStepEvaRerollTier = 0
+            val (rd1, rd2) = roll2d6()
+            val rs = rd1 + rd2
+            val rBonus = if (tier >= 2) 1 else 0
+            val newEva = defPart.evaBase + actualTarget.totalEvaMod(isMelee, defPart) + rBonus + rs
+            if (rs == 12 || (rs != 2 && !hitAutoSuccess && newEva >= hitVal)) {
+                isHit = false
+                log("  🌑 ${actualTarget.name} の《シャドウステップ》発動！ 回避再判定($rd1,$rd2)=$newEva → 【回避成功に逆転！】")
+            } else {
+                log("  🌑 ${actualTarget.name} の《シャドウステップ》回避再判定($rd1,$rd2)=$newEva → 命中維持")
+            }
+        }
+
+        if (usingSelfGrace) {
+            if (isHit) {
+                consumeSwordGraceOf(attacker)
+                log("  ✨ ${attacker.name} の「剣の恩寵(+4)」が命中を導いた！（恩寵を消費）")
+            } else {
+                attacker.swordGraceSelfPreDeclared = false
+                log("  ✨ OPBルール：判定失敗のため ${attacker.name} の「剣の恩寵」は失われず温存されました！")
+            }
+        }
+
         if (!isHit) {
             // グラップラーLv7《カウンター》：近接攻撃を回避成功時に反撃！
             if (isMelee && actualTarget.isAlly && actualTarget.hasFeat("カウンター") && !actualTarget.isActionLocked()) {
@@ -2824,20 +2958,32 @@ class BasicCombatEngine(
             val signB = if (flatBonus >= 0) "+$flatBonus" else "$flatBonus"
             log("  打撃点(2d$signB): ($d1,$d2)$signB = 算出$rawDmg")
         } else if (attacker.isAlly) {
-            val useK = bullet?.k ?: w.k
-            var critVal = (w.crit + (bullet?.critDelta ?: 0) + declCritMod + attacker.effects.sumOf { it.critMod }).coerceAtLeast(8)
+            val shieldBaseK = attacker.equippedShieldReqStr.coerceAtLeast(0)
+            val useK = when {
+                shieldBashTier == 2 -> (shieldBaseK + 5).coerceIn(0, 100)
+                shieldBashTier == 1 -> shieldBaseK.coerceIn(0, 100)
+                else -> bullet?.k ?: w.k
+            }
+            var critVal = if (shieldBashTier > 0) 12 else (w.crit + (bullet?.critDelta ?: 0) + declCritMod + attacker.effects.sumOf { it.critMod }).coerceAtLeast(8)
             // ○機械の身体 / ○骨の身体 / ○石の身体：刃武器からクリティカルを受けない
-            if (!isMagicDmg && w.isBladed && actualTarget.immuneBladedCrit) {
+            if (!isMagicDmg && shieldBashTier == 0 && w.isBladed && actualTarget.immuneBladedCrit) {
                 critVal = 13
                 log("  ※ ${actualTarget.name} の身体特性により刃武器クリティカル無効")
             }
+            val oiuchiBonus = if (!isMagicDmg && actualTarget.isProne && attacker.hasFeat("追い打ち")) 2 else 0
+            val bashDbBonus = if (shieldBashTier == 2) 2 else 0
             val critRayEf = attacker.effects.firstOrNull { it.critRayBonus > 0 }
-            val extraDmgMod = (if (isMagicDmg) attacker.totalMagicDmgMod() else attacker.totalPhysDmgMod()) + declDmg
-            val res = if (critRayEf != null) {
-                val boost = critRayEf.critRayBonus
-                attacker.effects.remove(critRayEf)
-                log("  ✨ 【クリティカルレイ】適用（1回目の威力出目+$boost）")
-                calculateWithFirstRollBoost(useK, critVal, w.db + extraDmgMod, boost)
+            val extraDmgMod = (if (isMagicDmg) attacker.totalMagicDmgMod() else attacker.totalPhysDmgMod()) + declDmg + oiuchiBonus + bashDbBonus
+            val firstRollBoost = (critRayEf?.critRayBonus ?: 0) + (if (tsuyuharaiActive) 1 else 0)
+            val res = if (firstRollBoost > 0) {
+                if (critRayEf != null) {
+                    attacker.effects.remove(critRayEf)
+                    log("  ✨ 【クリティカルレイ】適用（威力出目+${critRayEf.critRayBonus}）")
+                }
+                if (tsuyuharaiActive) {
+                    log("  ⚔ 《露払い》効果適用（威力表の出目+1）")
+                }
+                calculateWithFirstRollBoost(useK, critVal, w.db + extraDmgMod, firstRollBoost)
             } else {
                 calculator.calculate(useK, critVal, w.db + extraDmgMod, random)
             }
@@ -2941,6 +3087,21 @@ class BasicCombatEngine(
             applyMonsterOnHitEffects(attacker, atkPart, actualTarget)
         }
 
+        // OPB《シールドバッシュⅠ/Ⅱ》：実ダメージを与えたら対象を転倒させる（Ⅰ:1部位のみ / Ⅱ:3部位以下）
+        if (shieldBashTier > 0 && applied > 0 && !actualTarget.isDefeated()) {
+            val maxPartsAllowed = if (shieldBashTier >= 2) 3 else 1
+            if (actualTarget.parts.size <= maxPartsAllowed) {
+                actualTarget.isProne = true
+                log("  🛡💥 《シールドバッシュ》により ${actualTarget.name} を【転倒】（命中・回避-2）させた！")
+            }
+        }
+        // OPB《捨て身攻撃Ⅰ〜Ⅲ》：命中時に自身が確定反動ダメージを受ける
+        if (sutemiSelfDmg > 0) {
+            val selfPart = attacker.primaryPart()
+            selfPart.currentHp -= sutemiSelfDmg
+            log("  🩸 《捨て身攻撃》の反動で ${attacker.name} に確定【$sutemiSelfDmg 点】ダメージ！(残HP ${selfPart.currentHp}/${selfPart.maxHp})")
+            handlePostDamage(attacker, selfPart, attacker)
+        }
         handlePostDamage(actualTarget, defPart, attacker)
         attacker.consumeOneShotOffense()
         if (bullet != null) attacker.loadedBullet = null
@@ -2984,7 +3145,8 @@ class BasicCombatEngine(
         val atkPart = attacker.primaryPart()
         val baseHit = if (attacker.isAlly) w.hitBase else atkPart.hitBase
         val baseFixedHit = if (attacker.isAlly) (w.hitBase + 7) else atkPart.hitFixed
-        val hitMod = attacker.totalHitMod(true)
+        val rangekiPen = if (declFeat.contains("乱撃") && !declFeat.contains("Ⅱ") && !declFeat.contains("II")) -2 else 0
+        val hitMod = attacker.totalHitMod(true) + rangekiPen
         val hitVal: Int
         val hitAutoFail: Boolean
         val hitAutoSuccess: Boolean
@@ -3353,9 +3515,13 @@ class BasicCombatEngine(
             (listOf(target) + extraTargets).distinctBy { it.id }
         }
         val expandMultiplier = if (!isAreaSpell && cleanSpellName != "ダブルストンプ" && allTargets.size > 1) allTargets.size else 1
+        val quickCastEligible = caster.isAlly && !caster.isDeclarationLocked() &&
+            (caster.selectedDeclFeat.contains("クイックキャスト") || caster.hasFeat("クイックキャスト")) &&
+            !isAreaSpell && allTargets.size == 1 && magic.resistance.contains("消滅")
+        val quickAdjustedBaseMp = if (quickCastEligible && baseMp > 1) (baseMp + 1) / 2 else baseMp
         val totalMpCost = calcAdjustedMpCost(
             caster,
-            baseMp,
+            quickAdjustedBaseMp,
             skKey,
             targetMultiplier = expandMultiplier,
             allowReduction = !cleanSpellName.contains("トランスファー・マナポイント")
@@ -3386,7 +3552,18 @@ class BasicCombatEngine(
         // 2. 主動作での魔法行使判定（ハイマン［魔法の申し子］AR p.10: 6ゾロで消費MP0、Lv6以上は1ゾロでも消費MP0・魔晶石消費も免除）
         val magPwr = magicPowerForSkill(caster, skKey)
         val armorPen = armorCastPenaltyFor(caster, skKey)
-        val castMod = caster.totalMagicCastMod() + armorPen
+        val prevCastCount = caster.castSpellCounts[cleanSpellName] ?: 0
+        caster.castSpellCounts[cleanSpellName] = prevCastCount + 1
+        val cunningBonus = when {
+            prevCastCount >= 1 && caster.hasFeat("カニングキャストⅡ") -> 3
+            prevCastCount >= 1 && (caster.hasFeat("カニングキャストⅠ") || caster.hasFeat("カニングキャスト")) -> 2
+            else -> 0
+        }
+        val usingSelfGrace = caster.isAlly && caster.swordGraceSelfPreDeclared && caster.swordGraceAvailable
+        val usingAllyGraceBonus = if (caster.isAlly) caster.swordGraceAllySupportBonus else 0
+        if (usingAllyGraceBonus > 0) caster.swordGraceAllySupportBonus = 0
+        val graceCastAdd = (if (usingSelfGrace) 4 else 0) + usingAllyGraceBonus
+        val castMod = caster.totalMagicCastMod() + armorPen + cunningBonus + graceCastAdd
         val (d1, d2) = if (!caster.isAlly && useMonsterFixedValue) Pair(3, 4) else roll2d6()
         val sum = d1 + d2
         val isFumble = (caster.isAlly || !useMonsterFixedValue) && sum == 2
@@ -3396,6 +3573,21 @@ class BasicCombatEngine(
         val actualMpSpent = if (isHighmanZeroMp) 0 else totalMpCost
         if (!isHighmanZeroMp) {
             spendMpWithCrystal(caster, totalMpCost, useCrystal)
+        }
+        if (quickCastEligible && baseMp > 1) {
+            log("  ⚡ 《クイックキャスト》適用！（抵抗:消滅のため消費MP $baseMp → $quickAdjustedBaseMp）")
+        }
+        if (cunningBonus > 0) {
+            log("  🔥 《カニングキャスト》発動！（【$cleanSpellName】${prevCastCount + 1}回目の行使：達成値+$cunningBonus）")
+        }
+        if (usingSelfGrace) {
+            if (isFumble) {
+                caster.swordGraceSelfPreDeclared = false
+                log("  ✨ OPBルール：1ゾロ失敗のため ${caster.name} の「剣の恩寵」は失われず温存されました！")
+            } else {
+                consumeSwordGraceOf(caster)
+                log("  ✨ ${caster.name} の「剣の恩寵(+4)」を行使判定に適用！（恩寵を消費）")
+            }
         }
         val castVal = magPwr + castMod + sum
 

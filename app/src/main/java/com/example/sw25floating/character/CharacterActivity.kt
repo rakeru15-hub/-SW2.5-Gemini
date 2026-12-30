@@ -51,6 +51,7 @@ class CharacterActivity : AppCompatActivity() {
         const val EXTRA_CREATE_NEW = "extra_create_new"
         const val EXTRA_OPEN_RACE_PICKER = "extra_open_race_picker"
         const val EXTRA_OPEN_TAB = "extra_open_tab"
+        const val EXTRA_OPEN_OPB_AUTOBUILD = "extra_open_opb_autobuild"
     }
 
     private lateinit var db: Sw25Database
@@ -228,6 +229,28 @@ class CharacterActivity : AppCompatActivity() {
     private var mountConfigState: CharacterMountConfig = CharacterMountConfig()
     private var golemConfigState: CharacterGolemConfig = CharacterGolemConfig()
     private var familiarConfigState: CharacterFamiliarConfig = CharacterFamiliarConfig()
+    private var isVagrantState: Boolean = false
+    private var opbCategoryTypeState: String = ""
+    private var opbEnvironmentState: String = ""
+    private var opbChildhoodState: String = ""
+    private var opbAdolescenceState: String = ""
+    private var opbYoungAdultState: String = ""
+    private var opbHappeningsState: String = ""
+    private var opbReasonState: String = ""
+    private var opbProvenanceNoteState: String = ""
+    private var personalityCreed1State: String = ""
+    private var personalityCreed2State: String = ""
+    private var personalityPrideState: String = ""
+    private var neighborRelationState: String = ""
+    private var swordGraceEnabledState: Boolean = false
+    private var swordGraceAvailableState: Boolean = false
+    private var swordGracePhraseState: String = ""
+    private lateinit var btnRollRandomName: Button
+    private lateinit var btnOpenOpbWorkshop: Button
+    private lateinit var btnRestoreSwordGrace: Button
+    private lateinit var tvOpbProfileSummaryCard: TextView
+    private lateinit var btnOpenActionCheckRoller: Button
+    private lateinit var btnOpenOpbEquipPack: Button
     private lateinit var containerCompanionsDynamic: LinearLayout
     private var cachedMasterMounts: List<com.example.sw25floating.data.MasterMount> = emptyList()
     private var cachedMasterGolems: List<com.example.sw25floating.data.MasterMonster> = emptyList()
@@ -501,7 +524,10 @@ class CharacterActivity : AppCompatActivity() {
         if (reqTab in tabButtons.indices) {
             switchTab(reqTab)
         }
-        if (reqCreateNew || reqOpenRace) {
+        val reqOpenOpbAuto = intent.getBooleanExtra(EXTRA_OPEN_OPB_AUTOBUILD, false)
+        if (reqOpenOpbAuto) {
+            window.decorView.post { showAutoBuildDialog(fromHomeQuickCreate = true) }
+        } else if (reqCreateNew || reqOpenRace) {
             window.decorView.post { showArcaneRelicRacePickerDialog() }
         }
     }
@@ -528,10 +554,12 @@ class CharacterActivity : AppCompatActivity() {
                             latest.assetLogs.size != assetLogList.size ||
                             latest.ownedInventory != ownedInventoryList ||
                             latest.mountConfig != mountConfigState ||
-                            latest.golemConfig != golemConfigState
+                            latest.golemConfig != golemConfigState ||
+                            latest.swordGraceAvailable != swordGraceAvailableState
                         if (expChanged || moneyOrInvChanged) {
                             isBindingUi = true
                             try {
+                                swordGraceAvailableState = latest.swordGraceAvailable
                                 initialExpState = latest.initialExp
                                 earnedExpState = latest.earnedExp
                                 fumbleExpState = latest.fumbleExp
@@ -641,6 +669,12 @@ class CharacterActivity : AppCompatActivity() {
         btnOpenAbyssCursePicker = findViewById(R.id.btn_open_abyss_curse_picker)
         btnToggleRacialForm = findViewById(R.id.btn_toggle_racial_form)
         tvArRaceSummaryCard = findViewById(R.id.tv_ar_race_summary_card)
+        btnRollRandomName = findViewById(R.id.btn_roll_random_name)
+        btnOpenOpbWorkshop = findViewById(R.id.btn_open_opb_workshop)
+        btnRestoreSwordGrace = findViewById(R.id.btn_restore_sword_grace)
+        tvOpbProfileSummaryCard = findViewById(R.id.tv_opb_profile_summary_card)
+        btnOpenActionCheckRoller = findViewById(R.id.btn_open_action_check_roller)
+        btnOpenOpbEquipPack = findViewById(R.id.btn_open_opb_equip_pack)
         etRace = findViewById(R.id.et_char_race)
         etRaceAbility = findViewById(R.id.et_char_race_ability)
         btnToggleProfileMore = findViewById(R.id.btn_toggle_profile_more)
@@ -3314,7 +3348,83 @@ class CharacterActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.btn_open_autobuild).setOnClickListener {
-            showAutoBuildDialog()
+            showAutoBuildDialog(fromHomeQuickCreate = false)
+        }
+
+        btnRollRandomName.setOnClickListener {
+            val variant = currentMatchedVariant() ?: ArcaneRelicRaceCatalog.ALL_VARIANTS.first()
+            OutlawProfileDialogs.showRandomNamePickerDialog(
+                context = this,
+                db = db,
+                variant = variant,
+                currentGender = etGender.text.toString().trim()
+            ) { chosenName, genderUsed, isGemini ->
+                etName.setText(chosenName)
+                if (etGender.text.toString().isBlank()) {
+                    etGender.setText(genderUsed)
+                }
+                if (isGemini) {
+                    opbProvenanceNoteState = OutlawProfileCatalog.BADGE_GEMINI_SUPP
+                }
+                setDirty(true)
+                recalculateAll()
+                val tag = OutlawProfileCatalog.provenanceBadge(isGemini)
+                Toast.makeText(this, "名前「$chosenName」$tag を反映しました", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        btnOpenOpbWorkshop.setOnClickListener {
+            val curSheet = buildSheetFromUi()
+            val variant = currentMatchedVariant() ?: ArcaneRelicRaceCatalog.ALL_VARIANTS.first()
+            val neighborName = resolveLeftNeighborNameInParty(curSheet.id)
+            OutlawProfileDialogs.showInteractiveOpbWorkshopDialog(
+                context = this,
+                db = db,
+                currentSheet = curSheet,
+                variant = variant,
+                leftNeighborName = neighborName
+            ) { updatedSheet, msg ->
+                applySheetToUi(updatedSheet, markDirty = true)
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+        }
+
+        btnRestoreSwordGrace.setOnClickListener {
+            if (swordGraceEnabledState) {
+                swordGraceAvailableState = !swordGraceAvailableState
+                setDirty(true)
+                recalculateAll()
+                val msg = if (swordGraceAvailableState) {
+                    "🗣 名乗り／冒険の宣誓！「剣の恩寵」を獲得（使用可）にしました"
+                } else {
+                    "「剣の恩寵」を消費済みに切り替えました"
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        btnOpenActionCheckRoller.setOnClickListener {
+            val curSheet = buildSheetFromUi()
+            OutlawProfileDialogs.showActionCheckWithSwordGraceDialog(
+                context = this,
+                currentSheet = curSheet
+            ) { mutatedSheet, msg ->
+                applySheetToUi(mutatedSheet, markDirty = true)
+                saveCurrentCharacter(silent = true)
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        btnOpenOpbEquipPack.setOnClickListener {
+            val curSheet = buildSheetFromUi()
+            OutlawProfileDialogs.showOpbEquipSetPurchaseDialog(
+                context = this,
+                db = db,
+                currentSheet = curSheet
+            ) { purchasedSheet, msg ->
+                applySheetToUi(purchasedSheet, markDirty = true)
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
         }
 
         // 🔒直接編集ロック欄タップ時は案内とともに正規の獲得／入出金ダイアログを開く
@@ -3502,131 +3612,33 @@ class CharacterActivity : AppCompatActivity() {
         return sheet
     }
 
-    private fun showAutoBuildDialog() {
-        if (races.isEmpty()) return
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(18), dp(10), dp(18), dp(4))
-        }
-        val spMode = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@CharacterActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                listOf(
-                    "① 能力値のみ（ダイス自動振り）",
-                    "② 能力値＋種族特徴・初期言語・穢れ",
-                    "③ おまかせ一括（技能・特技・初期装備を1,200Gから自動購入）"
-                )
-            )
-            setSelection(2)
-        }
-        val arVariants = ArcaneRelicRaceCatalog.ALL_VARIANTS
-        val currentVarIdx = currentMatchedVariant()?.let { cur ->
-            arVariants.indexOfFirst { it.id == cur.id }.takeIf { it >= 0 }
-        } ?: 0
-        val spRace = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@CharacterActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                arVariants.map { v -> "${v.displayName} [${v.sourceTag}]" }
-            )
-            setSelection(currentVarIdx)
-        }
-        val spRole = Spinner(this).apply {
-            adapter = ArrayAdapter(
-                this@CharacterActivity,
-                android.R.layout.simple_spinner_dropdown_item,
-                listOf(
-                    "前衛戦士（ファイター2 / スカウト1）",
-                    "軽戦士（フェンサー2 / スカウト1）",
-                    "拳闘士（グラップラー2 / スカウト1）",
-                    "戦舞士（バトルダンサー2 / スカウト1）",
-                    "射手（シューター2 / レンジャー1）",
-                    "魔動機師（マギテック2 / シューター1）",
-                    "魔法使い（ソーサラー2 / セージ1）",
-                    "神官（プリースト2 / セージ1）"
-                )
-            )
-        }
-
-        fun addLabeled(label: String, v: View) {
-            container.addView(TextView(this).apply {
-                text = label
-                textSize = 11.5f
-                setPadding(0, dp(6), 0, dp(2))
-            })
-            container.addView(v)
-        }
-        addLabeled("ビルド範囲", spMode)
-        addLabeled("種族・希少種（AR全45種対応）", spRace)
-        addLabeled("役割テンプレート（③選択時）", spRole)
-
-        AlertDialog.Builder(this)
-            .setTitle("おまかせ一括ビルド（アーケインレリック対応）")
-            .setView(container)
-            .setPositiveButton("実行") { _, _ ->
-                val mode = spMode.selectedItemPosition
-                val variant = arVariants[spRace.selectedItemPosition]
-                val parentIdx = races.indexOfFirst { it.id == variant.parentRaceId }.coerceAtLeast(0)
-                spRacePicker.setSelection(parentIdx)
-
-                etTec.setText(variant.baseTec.toString())
-                etPhy.setText(variant.basePhy.toString())
-                etSpi.setText(variant.baseSpi.toString())
-                etA.setText(rollDiceExpr(variant.diceA).toString())
-                etB.setText(rollDiceExpr(variant.diceB).toString())
-                etC.setText(rollDiceExpr(variant.diceC).toString())
-                etD.setText(rollDiceExpr(variant.diceD).toString())
-                etE.setText(rollDiceExpr(variant.diceE).toString())
-                etF.setText(rollDiceExpr(variant.diceF).toString())
-
-                if (mode >= 1) {
-                    applyRaceVariantToFields(variant, applyBaseStats = false, rollDice = false)
-                }
-
-                var purchaseSummaryMsg = "「${variant.displayName}」で自動ビルドしました"
-                if (mode >= 2) {
-                    var role = spRole.selectedItem.toString()
-                    if (role.contains("プリースト") && "lvPri" in variant.unselectableSkillKeys) {
-                        role = "魔法使い（ソーサラー2 / セージ1）"
-                    }
-                    skillLevels.keys.toList().forEach { skillLevels[it] = 0 }
-                    val (skillMap, feat) = when {
-                        role.contains("ファイター") -> mapOf("lvFig" to 2, "lvSco" to 1) to "《全力攻撃Ⅰ》"
-                        role.contains("フェンサー") -> mapOf("lvFen" to 2, "lvSco" to 1) to "《必殺攻撃Ⅰ》"
-                        role.contains("グラップラー") -> mapOf("lvGra" to 2, "lvSco" to 1) to "《武器習熟A/格闘》"
-                        role.contains("バトルダンサー") -> mapOf("lvBat" to 2, "lvSco" to 1) to "《武器習熟A/ソード》"
-                        role.contains("マギテック") -> mapOf("lvMag" to 2, "lvSho" to 1) to "《ターゲッティング》"
-                        role.contains("シューター") -> mapOf("lvSho" to 2, "lvRan" to 1) to "《ターゲッティング》"
-                        role.contains("プリースト") -> mapOf("lvPri" to 2, "lvSag" to 1) to "《魔法拡大/数》"
-                        else -> mapOf("lvSor" to 2, "lvSag" to 1) to "《ターゲッティング》"
-                    }
-                    skillMap.forEach { (k, v) ->
-                        if (k !in variant.unselectableSkillKeys) skillLevels[k] = v
-                    }
-                    featSlotValues.clear()
-                    featSlotValues["1"] = feat
-                    if (role.contains("バトルダンサー")) {
-                        featSlotValues["bat"] = "《必殺攻撃Ⅰ》"
-                    }
-                    renderFeatAndArtSlotsSection()
-
-                    val rolledStr = (
-                        (etPhy.text.toString().toIntOrNull() ?: variant.basePhy) +
-                            (etC.text.toString().toIntOrNull() ?: 7) +
-                            variant.statModC
-                        ).coerceAtLeast(1)
-                    purchaseSummaryMsg = applyAutoBuildEquipmentPurchase(role, rolledStr, startingGold = 1200)
-                    ensureVariantSpecialEquipment(variant)
-                }
-                setDirty(true)
-                recalculateAll()
-                Toast.makeText(this, purchaseSummaryMsg, Toast.LENGTH_LONG).show()
-            }
-            .setNegativeButton("キャンセル", null)
-            .show()
+    private fun resolveLeftNeighborNameInParty(targetSheetId: String): String {
+        val party = characters.filter { it.inParty }
+        if (party.size < 2) return ""
+        val idx = party.indexOfFirst { it.id == targetSheetId }
+        val leftIdx = if (idx >= 0) (idx - 1 + party.size) % party.size else party.lastIndex
+        return party.getOrNull(leftIdx)?.takeIf { it.id != targetSheetId }?.characterName.orEmpty()
     }
 
+    private fun showAutoBuildDialog(fromHomeQuickCreate: Boolean = false) {
+        val baseSheet = buildSheetFromUi()
+        val curVariant = currentMatchedVariant()
+        OutlawProfileDialogs.showOpbBatchBuildConfirmDialog(
+            context = this,
+            db = db,
+            baseSheet = baseSheet,
+            defaultVariant = curVariant,
+            defaultRandomRace = fromHomeQuickCreate
+        ) { report ->
+            applySheetToUi(report.sheet, markDirty = true)
+            val saved = saveCurrentCharacter(silent = true)
+            Toast.makeText(
+                this,
+                "✨「${saved.characterName}」(${saved.race})を生成・保存しました！",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
 
     /**
      * おまかせ一括作成時、初期所持金(1,200G)の範囲内で役割と筋力に合った装備・道具を自動購入し、所持金から代金を差し引く
@@ -4044,6 +4056,22 @@ class CharacterActivity : AppCompatActivity() {
             mountConfigState = s.mountConfig
             golemConfigState = s.golemConfig
             familiarConfigState = s.familiarConfig
+            isVagrantState = s.isVagrant
+            opbCategoryTypeState = s.opbCategoryType
+            opbEnvironmentState = s.opbEnvironment
+            opbChildhoodState = s.opbChildhood
+            opbAdolescenceState = s.opbAdolescence
+            opbYoungAdultState = s.opbYoungAdult
+            opbHappeningsState = s.opbHappenings
+            opbReasonState = s.opbReason
+            opbProvenanceNoteState = s.opbProvenanceNote
+            personalityCreed1State = s.personalityCreed1
+            personalityCreed2State = s.personalityCreed2
+            personalityPrideState = s.personalityPride
+            neighborRelationState = s.neighborRelation
+            swordGraceEnabledState = s.swordGraceEnabled
+            swordGraceAvailableState = s.swordGraceAvailable
+            swordGracePhraseState = s.swordGracePhrase
 
             etName.setText(s.characterName)
             etGroup.setText(s.group)
@@ -4126,7 +4154,7 @@ class CharacterActivity : AppCompatActivity() {
             renderCommonSkillRows()
 
             cbShowUnmetLevel.isChecked = s.showUnmetRequirements
-            cbAllowVagrant.isChecked = s.allowVagrantFeats
+            cbAllowVagrant.isChecked = s.allowVagrantFeats || s.isVagrant
 
             featSlotValues.clear()
             featSlotValues.putAll(s.featSlots)
@@ -4405,7 +4433,7 @@ class CharacterActivity : AppCompatActivity() {
             packKnoAdd = etPackKnoAdd.num(),
             pointBuyMode = if (spPointBuyMode.selectedItemPosition == 1) "et_adventurer" else "et_normal",
             featSlots = cleanFeatSlots,
-            allowVagrantFeats = cbAllowVagrant.isChecked,
+            allowVagrantFeats = cbAllowVagrant.isChecked || isVagrantState,
             showUnmetRequirements = cbShowUnmetLevel.isChecked,
             artSlots = cleanArtSlots,
             languages = validLangs,
@@ -4427,7 +4455,23 @@ class CharacterActivity : AppCompatActivity() {
             sampleOriginId = sampleOriginIdState,
             mountConfig = mountConfigState,
             golemConfig = golemConfigState,
-            familiarConfig = familiarConfigState
+            familiarConfig = familiarConfigState,
+            isVagrant = isVagrantState,
+            opbCategoryType = opbCategoryTypeState,
+            opbEnvironment = opbEnvironmentState,
+            opbChildhood = opbChildhoodState,
+            opbAdolescence = opbAdolescenceState,
+            opbYoungAdult = opbYoungAdultState,
+            opbHappenings = opbHappeningsState,
+            opbReason = opbReasonState,
+            opbProvenanceNote = opbProvenanceNoteState,
+            personalityCreed1 = personalityCreed1State,
+            personalityCreed2 = personalityCreed2State,
+            personalityPride = personalityPrideState,
+            neighborRelation = neighborRelationState,
+            swordGraceEnabled = swordGraceEnabledState,
+            swordGraceAvailable = swordGraceAvailableState,
+            swordGracePhrase = swordGracePhraseState
         )
 
         val syncedFeats = tempSheet.effectiveCombatFeats()
@@ -4452,6 +4496,7 @@ class CharacterActivity : AppCompatActivity() {
             ?: matchedRace?.let { parseStringSetFromJson(it.unselectableSkillsJson) }
             ?: emptySet()
         updateArcaneRelicRaceCardUi(s, matchedVariant)
+        updateOpbProfileSummaryUi(s)
         renderCompanionsPanelUi(s)
 
         val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
@@ -5438,6 +5483,38 @@ class CharacterActivity : AppCompatActivity() {
     // =========================================================================
     // アーケインレリック完全対応：種族・希少種ピッカー／生まれ表／アビスカース3回振り／種族変身切替
     // =========================================================================
+    private fun updateOpbProfileSummaryUi(s: CharacterSheet) {
+        if (!::tvOpbProfileSummaryCard.isInitialized) return
+        val colorSecondary = ContextCompat.getColor(this, R.color.text_secondary)
+        val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
+        val colorAmber = ContextCompat.getColor(this, R.color.accent_amber)
+        val colorGreen = ContextCompat.getColor(this, R.color.accent_green)
+
+        if (s.swordGraceEnabled) {
+            btnRestoreSwordGrace.visibility = View.VISIBLE
+            if (s.swordGraceAvailable) {
+                btnRestoreSwordGrace.text = "✨恩寵:可"
+                btnRestoreSwordGrace.setTextColor(colorGreen)
+            } else {
+                btnRestoreSwordGrace.text = "🗣恩寵回復"
+                btnRestoreSwordGrace.setTextColor(colorAmber)
+            }
+        } else {
+            btnRestoreSwordGrace.visibility = View.GONE
+        }
+
+        if (!s.hasOpbProfile() && !s.isVagrant) {
+            tvOpbProfileSummaryCard.text = "OPBプロファイル未設定（「📜 OPB経歴・パーソナリティ・剣の恩寵」または「★ おまかせ一括ビルド」から設定可能）"
+            tvOpbProfileSummaryCard.setTextColor(colorSecondary)
+        } else {
+            val leftName = resolveLeftNeighborNameInParty(s.id)
+            tvOpbProfileSummaryCard.text = s.opbCompactCardSummary(leftName)
+            tvOpbProfileSummaryCard.setTextColor(
+                if (s.opbProvenanceNote.contains("Gemini")) colorAmber else colorPrimary
+            )
+        }
+    }
+
     private fun updateArcaneRelicRaceCardUi(s: CharacterSheet, variant: ArcaneRelicRaceCatalog.PlayableRaceVariant?) {
         val colorAmber = ContextCompat.getColor(this, R.color.accent_amber)
         val colorGreen = ContextCompat.getColor(this, R.color.accent_green)

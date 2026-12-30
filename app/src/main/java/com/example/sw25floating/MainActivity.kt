@@ -275,6 +275,13 @@ class MainActivity : AppCompatActivity() {
                     .putExtra(CharacterActivity.EXTRA_CREATE_NEW, true)
             )
         }
+        findViewById<Button>(R.id.btn_quick_opb_autobuild).setOnClickListener {
+            startActivity(
+                Intent(this, CharacterActivity::class.java)
+                    .putExtra(CharacterActivity.EXTRA_CREATE_NEW, true)
+                    .putExtra(CharacterActivity.EXTRA_OPEN_OPB_AUTOBUILD, true)
+            )
+        }
         findViewById<Button>(R.id.btn_open_characters).setOnClickListener {
             val targetId = savedCharacters.firstOrNull { it.inParty }?.id ?: currentLinkedSheet()?.id ?: ""
             startActivity(
@@ -570,9 +577,27 @@ class MainActivity : AppCompatActivity() {
         statStrip.addView(makeStatCell("生抵 / 精抵", "${pc.vitResist()} / ${pc.mndResist()}", colorAmber))
         card.addView(statStrip)
 
-        // 3段目：習得技能 ＆ 主力武器／魔力サマリー
+        // 3段目：習得技能 ＆ 主力武器／魔力サマリー（＋OPBパーソナリティ・剣の恩寵・ヴァグランツ情報）
+        val partyOnly = savedCharacters.filter { it.inParty }
+        val myPartyIdx = partyOnly.indexOfFirst { it.id == pc.id }
+        val leftNeighbor = if (isPartyMember && partyOnly.size >= 2 && myPartyIdx >= 0) {
+            partyOnly[(myPartyIdx - 1 + partyOnly.size) % partyOnly.size].characterName
+        } else ""
+        val opbBadges = mutableListOf<String>()
+        if (pc.isVagrant) opbBadges.add("🦅ヴァグランツ")
+        if (pc.swordGraceEnabled) {
+            opbBadges.add(if (pc.swordGraceAvailable) "✨剣の恩寵:可" else "剣の恩寵:済")
+        }
+        if (pc.personalityCreed1.isNotBlank()) {
+            opbBadges.add("信条:${listOf(pc.personalityCreed1, pc.personalityCreed2).filter { it.isNotBlank() }.joinToString("・")}")
+        }
+        if (pc.neighborRelation.isNotBlank()) {
+            val nbLbl = if (leftNeighbor.isNotBlank()) "左隣($leftNeighbor)" else "左隣"
+            opbBadges.add("$nbLbl:${pc.neighborRelation}")
+        }
+        val opbLine = if (opbBadges.isNotEmpty()) "\n" + opbBadges.joinToString(" ｜ ") else ""
         card.addView(TextView(this).apply {
-            text = "技能: ${pc.learnedSkillsCompactSummary()}\n${pc.primaryActionSummary()}"
+            text = "技能: ${pc.learnedSkillsCompactSummary()}\n${pc.primaryActionSummary()}$opbLine"
             textSize = 11f
             setLineSpacing(dp(2).toFloat(), 1f)
             setTextColor(colorPrimary)

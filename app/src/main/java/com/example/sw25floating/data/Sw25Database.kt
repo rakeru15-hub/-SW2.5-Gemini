@@ -17,7 +17,7 @@ class Sw25Database private constructor(private val appContext: Context) {
 
     companion object {
         private const val MASTER_DB_NAME = "sw25_master.db"
-        private const val MASTER_ASSET_VERSION = 9
+        private const val MASTER_ASSET_VERSION = 10
         private const val PREF_META = "sw25_db_meta"
         private const val PREF_KEY_VER = "master_asset_version"
 
@@ -127,7 +127,42 @@ class Sw25Database private constructor(private val appContext: Context) {
         return out
     }
 
-    fun loadGeneralSkillNames(): List<String> {
+        fun loadCreationRows(tableGroup: String, tableName: String? = null): List<MasterCreationRow> {
+        val out = mutableListOf<MasterCreationRow>()
+        val sql = if (tableName != null) {
+            """
+            SELECT id, COALESCE(pack_id,'core_v2'), table_group, table_name, COALESCE(roll_key,''), entry_json
+            FROM creation_tables
+            WHERE table_group = ? AND table_name = ?
+            ORDER BY id
+            """.trimIndent()
+        } else {
+            """
+            SELECT id, COALESCE(pack_id,'core_v2'), table_group, table_name, COALESCE(roll_key,''), entry_json
+            FROM creation_tables
+            WHERE table_group = ?
+            ORDER BY id
+            """.trimIndent()
+        }
+        val args = if (tableName != null) arrayOf(tableGroup, tableName) else arrayOf(tableGroup)
+        openMaster().rawQuery(sql, args).use { c ->
+            while (c.moveToNext()) {
+                out.add(
+                    MasterCreationRow(
+                        id = c.getInt(0),
+                        packId = c.getString(1),
+                        tableGroup = c.getString(2),
+                        tableName = c.getString(3),
+                        rollKey = c.getString(4),
+                        entryJson = c.getString(5)
+                    )
+                )
+            }
+        }
+        return out
+    }
+
+fun loadGeneralSkillNames(): List<String> {
         val out = mutableListOf<String>()
         openMaster().rawQuery(
             "SELECT name FROM skills WHERE skill_kind != 'adventurer' ORDER BY name",

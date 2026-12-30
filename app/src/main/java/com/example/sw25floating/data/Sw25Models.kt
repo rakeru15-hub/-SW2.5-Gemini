@@ -547,3 +547,13 @@ data class MasterMount(
 
     override fun toString(): String = "[$categoryJa Lv.$levelRange] $name (購入:${price}G / 貸出:${rentalPrice}G)"
 }
+
+
+data class MasterCreationRow(
+    val id: Int,
+    val packId: String,
+    val tableGroup: String,
+    val tableName: String,
+    val rollKey: String,
+    val entryJson: String
+)

@@ -884,7 +884,23 @@ data class CharacterSheet(
     val sampleOriginId: String = "",
     val mountConfig: CharacterMountConfig = CharacterMountConfig(),
     val golemConfig: CharacterGolemConfig = CharacterGolemConfig(),
-    val familiarConfig: CharacterFamiliarConfig = CharacterFamiliarConfig()
+    val familiarConfig: CharacterFamiliarConfig = CharacterFamiliarConfig(),
+    val isVagrant: Boolean = false,
+    val opbCategoryType: String = "",
+    val opbEnvironment: String = "",
+    val opbChildhood: String = "",
+    val opbAdolescence: String = "",
+    val opbYoungAdult: String = "",
+    val opbHappenings: String = "",
+    val opbReason: String = "",
+    val opbProvenanceNote: String = "",
+    val personalityCreed1: String = "",
+    val personalityCreed2: String = "",
+    val personalityPride: String = "",
+    val neighborRelation: String = "",
+    val swordGraceEnabled: Boolean = false,
+    val swordGraceAvailable: Boolean = false,
+    val swordGracePhrase: String = ""
 ) {
     /**
      * 武器・防具・装飾品・所持品・影響表の備考欄から `@` 常時補正を集計
@@ -1204,6 +1220,15 @@ data class CharacterSheet(
         }
     }
 
+    fun passiveFeatResistBonus(): Int {
+        val all = allFeatNamesCombined()
+        return when {
+            all.contains("抵抗強化Ⅱ") || all.contains("抵抗強化II") -> 2
+            all.contains("抵抗強化Ⅰ") || all.contains("抵抗強化I") || all.contains("抵抗強化") -> 1
+            else -> 0
+        }
+    }
+
     fun weaponMasteryDbBonus(weaponCategory: String): Int {
         if (weaponCategory.isBlank()) return 0
         val feats = allFeatNamesCombined()
@@ -1341,8 +1366,8 @@ data class CharacterSheet(
         return mnd() + magicLvSum() * 3 + raceMpBonus() + passiveFeatMpBonus() + dedicatedAccessoryMpBonus() + familiarConfig.sharedMpPool + globalAtMods().mpMod + mpAdd
     }
 
-    fun vitResist(): Int = adventurerLevel() + vitB() + globalAtMods().vitResMod + vitResistAdd
-    fun mndResist(): Int = adventurerLevel() + mndB() + raceMndResistBonus() + globalAtMods().mndResMod + mndResistAdd
+    fun vitResist(): Int = adventurerLevel() + vitB() + passiveFeatResistBonus() + globalAtMods().vitResMod + vitResistAdd
+    fun mndResist(): Int = adventurerLevel() + mndB() + raceMndResistBonus() + passiveFeatResistBonus() + globalAtMods().mndResMod + mndResistAdd
 
     fun monsterKnowledgeBase(): Int {
         val bestLv = maxOf(skillLevel("lvSag"), skillLevel("lvRid"))
@@ -1605,6 +1630,45 @@ data class CharacterSheet(
         return if (parts.isEmpty()) "装備・魔法未設定" else parts.joinToString(" ｜ ")
     }
 
+    fun hasOpbProfile(): Boolean =
+        opbEnvironment.isNotBlank() || opbChildhood.isNotBlank() ||
+            personalityCreed1.isNotBlank() || personalityPride.isNotBlank() ||
+            swordGraceEnabled || swordGracePhrase.isNotBlank()
+
+    fun opbStandpointBadge(): String =
+        if (isVagrant || allowVagrantFeats) "🦅ヴァグランツ" else "🗡冒険者"
+
+    fun opbCompactCardSummary(leftNeighborName: String = ""): String {
+        val lines = mutableListOf<String>()
+        val st = opbStandpointBadge()
+        val typePart = if (opbCategoryType.isNotBlank()) " ｜ $opbCategoryType" else ""
+        val provPart = if (opbProvenanceNote.isNotBlank()) " $opbProvenanceNote" else ""
+        lines.add("$st$typePart$provPart")
+        if (opbEnvironment.isNotBlank() || opbReason.isNotBlank()) {
+            val envStr = if (opbEnvironment.isNotBlank()) "環境:$opbEnvironment" else ""
+            val rsnStr = if (opbReason.isNotBlank()) "理由:$opbReason" else ""
+            lines.add(listOf(envStr, rsnStr).filter { it.isNotBlank() }.joinToString(" ／ "))
+        }
+        if (personalityCreed1.isNotBlank() || personalityPride.isNotBlank() || neighborRelation.isNotBlank()) {
+            val creeds = listOf(personalityCreed1, personalityCreed2).filter { it.isNotBlank() }.joinToString("・")
+            val cPart = if (creeds.isNotBlank()) "信条:$creeds" else ""
+            val pPart = if (personalityPride.isNotBlank()) "矜持:$personalityPride" else ""
+            val nLabel = if (leftNeighborName.isNotBlank()) "左隣($leftNeighborName)" else "左隣"
+            val rPart = if (neighborRelation.isNotBlank()) "$nLabel:$neighborRelation" else ""
+            lines.add(listOf(cPart, pPart, rPart).filter { it.isNotBlank() }.joinToString(" ｜ "))
+        }
+        if (swordGraceEnabled || swordGracePhrase.isNotBlank()) {
+            val status = when {
+                !swordGraceEnabled -> "剣の恩寵:OFF"
+                swordGraceAvailable -> "✨剣の恩寵:使用可(+4/+2)"
+                else -> "剣の恩寵:消費済"
+            }
+            val phrasePreview = if (swordGracePhrase.isNotBlank()) " ${swordGracePhrase}" else ""
+            lines.add("$status$phrasePreview")
+        }
+        return lines.joinToString("\n")
+    }
+
     fun companionCompactSummary(): String {
         val tags = mutableListOf<String>()
         if (mountConfig.enabled && mountConfig.mountId.isNotBlank()) {
@@ -1856,6 +1920,14 @@ object CharacterRepository {
         val all = loadAll(context)
         val target = all.firstOrNull { it.id == id } ?: return all
         return upsert(context, target.copy(inParty = inParty))
+    }
+
+    fun setSwordGraceAvailability(context: Context, sheetId: String, available: Boolean): CharacterSheet? {
+        if (sheetId.isBlank()) return null
+        val target = loadAll(context).firstOrNull { it.id == sheetId } ?: return null
+        val updated = target.copy(swordGraceEnabled = true, swordGraceAvailable = available)
+        upsert(context, updated)
+        return updated
     }
 
     fun delete(context: Context, id: String): List<CharacterSheet> {

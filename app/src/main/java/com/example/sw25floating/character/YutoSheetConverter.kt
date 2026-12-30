@@ -312,6 +312,24 @@ object YutoSheetConverter {
                 put("accessory${yutoKey}_Note", sub.note)
             }
         }
+
+        // OPB経歴・パーソナリティ・剣の恩寵 永続化フィールド
+        put("sw25IsVagrant", s.isVagrant)
+        put("sw25OpbCategoryType", s.opbCategoryType)
+        put("sw25OpbEnvironment", s.opbEnvironment)
+        put("sw25OpbChildhood", s.opbChildhood)
+        put("sw25OpbAdolescence", s.opbAdolescence)
+        put("sw25OpbYoungAdult", s.opbYoungAdult)
+        put("sw25OpbHappenings", s.opbHappenings)
+        put("sw25OpbReason", s.opbReason)
+        put("sw25OpbProvenanceNote", s.opbProvenanceNote)
+        put("sw25PersonalityCreed1", s.personalityCreed1)
+        put("sw25PersonalityCreed2", s.personalityCreed2)
+        put("sw25PersonalityPride", s.personalityPride)
+        put("sw25NeighborRelation", s.neighborRelation)
+        put("sw25SwordGraceEnabled", s.swordGraceEnabled)
+        put("sw25SwordGraceAvailable", s.swordGraceAvailable)
+        put("sw25SwordGracePhrase", s.swordGracePhrase)
     }
 
     fun fromJsonString(raw: String): CharacterSheet = fromJson(JSONObject(raw))
@@ -814,7 +832,23 @@ object YutoSheetConverter {
             sampleOriginId = obj.optString("sw25SampleOriginId", ""),
             mountConfig = CharacterMountConfig.fromJson(obj.optJSONObject("sw25MountConfig")),
             golemConfig = CharacterGolemConfig.fromJson(obj.optJSONObject("sw25GolemConfig")),
-            familiarConfig = CharacterFamiliarConfig.fromJson(obj.optJSONObject("sw25FamiliarConfig"))
+            familiarConfig = CharacterFamiliarConfig.fromJson(obj.optJSONObject("sw25FamiliarConfig")),
+            isVagrant = obj.optBoolean("sw25IsVagrant", obj.optBoolean("allowVagrantFeats", false)),
+            opbCategoryType = obj.optString("sw25OpbCategoryType", ""),
+            opbEnvironment = obj.optString("sw25OpbEnvironment", ""),
+            opbChildhood = obj.optString("sw25OpbChildhood", ""),
+            opbAdolescence = obj.optString("sw25OpbAdolescence", ""),
+            opbYoungAdult = obj.optString("sw25OpbYoungAdult", ""),
+            opbHappenings = obj.optString("sw25OpbHappenings", ""),
+            opbReason = obj.optString("sw25OpbReason", ""),
+            opbProvenanceNote = obj.optString("sw25OpbProvenanceNote", ""),
+            personalityCreed1 = obj.optString("sw25PersonalityCreed1", ""),
+            personalityCreed2 = obj.optString("sw25PersonalityCreed2", ""),
+            personalityPride = obj.optString("sw25PersonalityPride", ""),
+            neighborRelation = obj.optString("sw25NeighborRelation", ""),
+            swordGraceEnabled = obj.optBoolean("sw25SwordGraceEnabled", false),
+            swordGraceAvailable = obj.optBoolean("sw25SwordGraceAvailable", false),
+            swordGracePhrase = obj.optString("sw25SwordGracePhrase", "")
         )
     }
 }
