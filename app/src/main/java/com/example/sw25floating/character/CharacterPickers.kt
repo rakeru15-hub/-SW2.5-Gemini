@@ -648,7 +648,7 @@ object CharacterPickers {
     }
 
     /**
-     * 戦闘特技枠ピッカー（《武器習熟S/**》《防具習熟S/**》等の同カテゴリ前提チェック完全連動）
+     * 戦闘特技枠ピッカー（武器習熟S・防具習熟S等の同カテゴリ前提チェック完全連動）
      */
     fun showFeatSlotPicker(
         context: Context,
