@@ -134,6 +134,8 @@ object ShopRecommendationEngine {
         val bar = sheet.skillLevel("lvBar")
         val rid = sheet.skillLevel("lvRid")
         val alc = sheet.skillLevel("lvAlc")
+        val geo = sheet.skillLevel("lvGeo")
+        val war = sheet.skillLevel("lvWar")
 
         val isGunner = sho > 0 && mag > 0
         val hasAnyWarrior = fig > 0 || gra > 0 || bat > 0 || fen > 0 || sho > 0
@@ -195,6 +197,12 @@ object ShopRecommendationEngine {
         }
         if (alc > 0 && countOwnedByName(sheet, "アルケミーキット") == 0) {
             needsNotes.add("・アルケミストの賦術使用に〈アルケミーキット〉が必要です")
+        }
+        if (geo > 0 && countOwnedContaining(sheet, "ジオグラフ") == 0) {
+            needsNotes.add("・ジオマンサーの相域展開に〈ジオグラフ〉が必要です")
+        }
+        if (war > 0 && countOwnedContaining(sheet, "軍師徽章") == 0) {
+            needsNotes.add("・ウォーリーダーの鼓咆・陣率使用に〈軍師徽章〉が必要です")
         }
         if (bar > 0 && countOwnedContaining(sheet, "楽器") == 0 && countOwnedContaining(sheet, "フルート") == 0 &&
             sheet.weapons.none { Sw25EquipRules.isSpecialInstrumentWeapon(it.name, it.note) } &&
@@ -595,6 +603,24 @@ object ShopRecommendationEngine {
                             bucket = NeedBucket.ESSENTIAL_TOOL
                             badge = "妖精装備"
                             reason = "妖精使いの宝石を装飾品枠に安全収納できる専用ケース"
+                        }
+                        item.name == "初心のジオグラフ" && geo > 0 && countOwnedContaining(sheet, "ジオグラフ") == 0 -> {
+                            score = 97
+                            bucket = NeedBucket.ESSENTIAL_TOOL
+                            badge = "相域必須"
+                            reason = "ジオマンサーLv$geo の相域展開に必須（命脈点上限 天2/地2/人2）"
+                        }
+                        item.name == "熟達のジオグラフ" && geo >= 5 && countOwnedByName(sheet, "熟達のジオグラフ", "太極のジオグラフ") == 0 -> {
+                            score = 84
+                            bucket = NeedBucket.ESSENTIAL_TOOL
+                            badge = "上位相域"
+                            reason = "ジオマンサーLv5解禁！全エリア対象＆命脈点上限3/3/3に強化"
+                        }
+                        item.name == "軍師徽章" && war > 0 && countOwnedContaining(sheet, "軍師徽章") == 0 -> {
+                            score = 97
+                            bucket = NeedBucket.ESSENTIAL_TOOL
+                            badge = "軍師必須"
+                            reason = "ウォーリーダーLv$war の鼓咆・陣率使用に必須のバッジ"
                         }
                         item.name == "アルケミーキット" && alc > 0 && countOwnedByName(sheet, "アルケミーキット") == 0 -> {
                             score = 97

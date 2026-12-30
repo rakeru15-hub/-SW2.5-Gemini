@@ -3,13 +3,21 @@ package com.example.sw25floating.combat
 import com.example.sw25floating.calc.RatingCalculator
 import com.example.sw25floating.character.ArmorEntry
 import com.example.sw25floating.character.CharacterSheet
+import com.example.sw25floating.character.Sw25EquipRules
 import com.example.sw25floating.character.WeaponEntry
+import com.example.sw25floating.data.MasterArt
 import com.example.sw25floating.data.MasterMagic
 import com.example.sw25floating.data.MasterMonster
+import com.example.sw25floating.data.MasterMonsterAbility
 import com.example.sw25floating.data.MasterMonsterSpoil
+import com.example.sw25floating.data.Sw25Database
+import com.example.sw25floating.data.Sw25EquipSort
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.random.Random
 
 enum class BasicArea(val label: String) {
@@ -36,6 +44,100 @@ enum class CombatPhase(val label: String) {
     FINISHED("戦闘終了・戦利品")
 }
 
+data class CombatWeaponOption(
+    val name: String,
+    val category: String,
+    val usage: String,
+    val hitBase: Int,
+    val k: Int,
+    val crit: Int,
+    val db: Int,
+    val attackKind: String, // "melee" | "shoot" | "gun" | "throw"
+    val range: Int,
+    val isMagical: Boolean = false,
+    val isSilver: Boolean = false,
+    val isBladed: Boolean = true,
+    val skillKey: String = "lvFig",
+    val reqStr: Int = 0
+)
+
+data class LoadedBullet(
+    val magicName: String,
+    val k: Int,
+    val critDelta: Int = 0,
+    val hitBonus: Int = 0,
+    val isHeal: Boolean = false,
+    val isArea: Boolean = false,
+    val extraDebuff: String = "",
+    val element: String = ""
+)
+
+data class ActiveGeomancy(
+    val artName: String,
+    val aspect: String, // "天" | "地" | "人"
+    var costSpent: Int,
+    val summary: String
+)
+
+data class ObstacleRule(
+    val protectedPartKeys: Set<String>,
+    val blockerPartKeys: Set<String>,
+    val meleeBlocked: Boolean,
+    val meleeEvaBonus: Int,
+    val rangedBlocked: Boolean,
+    val rangedEvaBonus: Int
+)
+
+data class OnHitPoisonRule(
+    val partScope: String,
+    val baseVal: Int,
+    val fixedVal: Int,
+    val resistKind: String, // "vit" | "mnd"
+    val damage: Int,
+    val attribute: String,
+    val debuffNote: String = ""
+)
+
+data class TimedEffect(
+    val sourceKey: String,
+    val label: String,
+    val casterId: String,
+    var remainingRounds: Int, // 999 = 戦闘終了まで持続
+    val isMagic: Boolean = false,
+    val isHarmful: Boolean = false,
+    val attribute: String = "",
+    val hitMod: Int = 0,
+    val rangedHitMod: Int = 0,
+    val evaMod: Int = 0,
+    val defMod: Int = 0,
+    val physDmgMod: Int = 0,
+    val magicDmgMod: Int = 0,
+    val magicPowerMod: Int = 0,
+    val magicCastMod: Int = 0,
+    val vitResMod: Int = 0,
+    val mndResMod: Int = 0,
+    val critMod: Int = 0,
+    var critRayBonus: Int = 0,
+    val physReduce: Int = 0,
+    val magicReduce: Int = 0,
+    val elementReduce: Map<String, Int> = emptyMap(),
+    val regenHp: Int = 0,
+    val dotDmg: Int = 0,
+    val dotAttribute: String = "",
+    val weaponMagical: Boolean = false,
+    val weaponElement: String = "",
+    var blinkActive: Boolean = false,
+    val oneShotOffense: Boolean = false,
+    val oneShotCast: Boolean = false,
+    val oneShotMagicBoost: Boolean = false,
+    val provokerId: String? = null,
+    val actionLocked: Boolean = false,
+    val declarationLocked: Boolean = false,
+    val mpCostReduce: Int = 0,
+    val healBonus: Int = 0,
+    var barrierHp: Int = 0
+)
+
 data class UnitPart(
     val name: String,
     val attackMethod: String,
@@ -49,7 +151,8 @@ data class UnitPart(
     var currentHp: Int,
     val maxMp: Int,
     var currentMp: Int,
-    val isCore: Boolean
+    val isCore: Boolean,
+    val basePartName: String = name.trimEnd { it.isDigit() }.ifBlank { name }
 ) {
     val isDefeated: Boolean get() = currentHp <= 0
 }
@@ -60,15 +163,33 @@ data class CombatUnit(
     val name: String,
     val level: Int,
     var area: BasicArea,
-    var posX: Int = 0, // 将来の上級・熟練グリッド拡張用座標
+    var posX: Int = 0,
     var posY: Int = 0,
+    val category: String = "人族",
+    val race: String = "人間",
+    val faith: String = "",
+    val intelligence: String = "人間並み",
+    val perception: String = "五感",
+    val skillLevels: Map<String, Int> = emptyMap(),
+    val dexB: Int = 0,
+    val agiB: Int = 0,
+    val strB: Int = 0,
+    val vitB: Int = 0,
+    val intB: Int = 0,
+    val mndB: Int = 0,
+    val raceMagicBonus: Int = 0,
+    val globalMagicMod: Int = 0,
     val initiativeBase: Int,
     val knowledgeBase: Int,
+    val canReadWeakness: Boolean = true,
+    val hasWeaknessExploitFeat: Boolean = false,
     val notoriety: Int = 0,
     val weaknessVal: Int? = null,
     val weaknessText: String = "",
     val vitResBase: Int = 0,
+    val vitResFixed: Int = vitResBase + 7,
     val mndResBase: Int = 0,
+    val mndResFixed: Int = mndResBase + 7,
     val magicPower: Int = 0,
     val magicSkillLv: Int = 0,
     val weaponName: String = "武器",
@@ -78,22 +199,98 @@ data class CombatUnit(
     val weaponDb: Int = 0,
     val attackKind: String = "melee",
     val weaponRange: Int = 0,
+    val weaponOptions: List<CombatWeaponOption> = emptyList(),
+    var selectedWeaponIndex: Int = 0,
+    val learnedFeats: Set<String> = emptySet(),
+    val learnedEnhancerArts: List<MasterArt> = emptyList(),
+    val learnedSongs: List<MasterArt> = emptyList(),
+    val learnedRidingArts: List<MasterArt> = emptyList(),
+    val learnedAlchemyArts: List<MasterArt> = emptyList(),
+    val learnedGeomancyArts: List<MasterArt> = emptyList(),
+    val learnedWarleaderArts: List<MasterArt> = emptyList(),
     val hasTargeting: Boolean = false,
     val hasHawkEye: Boolean = false,
     val hasCoverFeat: Boolean = false,
     val isFencer: Boolean = false,
+    val hasMetalArmor: Boolean = false,
+    val hasHeavyNonMetalArmor: Boolean = false,
+    val ignoresArmorCastPenalty: Boolean = false,
+    val hasHolySymbol: Boolean = true,
+    val magisphereMaxTier: Int = 3,
+    val hasMagicCatalyst: Boolean = true,
+    val fairyGemCount: Int = 6,
+    var fairyContractMode: String = "4系統", // "4系統" | "3系統" | "全系統"
+    val hasInstrument: Boolean = true,
+    val hasAlchemyKit: Boolean = true,
+    val geographName: String = "",
+    val geographCapTen: Int = 0,
+    val geographCapChi: Int = 0,
+    val geographCapJin: Int = 0,
+    var geographDeployed: Boolean = false,
+    var myakuTen: Int = 0,
+    var myakuChi: Int = 0,
+    var myakuJin: Int = 0,
+    val activeGeomancies: MutableList<ActiveGeomancy> = mutableListOf(),
+    val hasWarleaderEmblem: Boolean = false,
+    var jinki: Int = 0,
+    var prevKohoRank: Int = 0,
+    var prevKohoSystem: String = "",
+    var kohoInspireMaxRankNext: Int = 0,
+    var kohoUsedThisRound: Boolean = false,
+    var jinritsuUsedThisRound: Boolean = false,
+    var usedKohoThisRoundRank: Int = 0,
+    var upbeat: Int = 0,
+    var calm: Int = 0,
+    var charm: Int = 0,
+    var activeSongName: String = "",
+    var usedFinaleLastTurn: Boolean = false,
+    var isMounted: Boolean = false,
+    val manaCrystals: MutableList<Int> = mutableListOf(),
+    val materialCards: MutableMap<String, Int> = mutableMapOf(),
+    val combatPotions: MutableMap<String, Int> = mutableMapOf(),
+    var loadedBullet: LoadedBullet? = null,
     val swordShards: Int = 0,
     val spoils: List<MasterMonsterSpoil> = emptyList(),
     val parts: MutableList<UnitPart>,
+    val rawAbilities: List<MasterMonsterAbility> = emptyList(),
+    val obstacleRules: List<ObstacleRule> = emptyList(),
+    val onHitPoisons: List<OnHitPoisonRule> = emptyList(),
+    val flightBonus: Int = 0,
+    val standPenaltyPartKeys: Set<String> = emptySet(),
+    val immuneNormalWeapon: Boolean = false,
+    val immuneBladedCrit: Boolean = false,
+    val bladedExtraDef: Int = 0,
+    val slashImpactReduce: Int = 0,
+    val immuneElements: Set<String> = emptySet(),
+    val weakElements: Map<String, Int> = emptyMap(),
+    val immuneMindEffect: Boolean = false,
+    val immuneMindWeakOnly: Boolean = false,
+    val immunePoisonDisease: Boolean = false,
+    var fateFlipAvailable: Boolean = false,
+    val abilityCooldowns: MutableMap<String, Int> = mutableMapOf(),
+    val abilityUsesCount: MutableMap<String, Int> = mutableMapOf(),
+    val effects: MutableList<TimedEffect> = mutableListOf(),
+    val prepUsedKeys: MutableSet<String> = mutableSetOf(),
     var knowledgeKnown: Boolean = false,
     var weaknessRevealed: Boolean = false,
+    var weaknessDoubled: Boolean = false,
     var hasActed: Boolean = false,
+    var remainingMainActions: Int = 1,
+    var selectedDeclFeat: String = "",
     var movedThisTurn: MoveType = MoveType.NONE,
     var fullMovePenalty: Boolean = false,
     var withdrawPrepared: Boolean = false,
     var fullAttackActive: Boolean = false,
+    var defenseStanceMode: String = "", // "" | "eva" | "def"
+    var magicStrikeActive: Boolean = false,
+    var enhancerUsedThisTurn: Boolean = false,
+    var recoveryArtUsedThisRound: Boolean = false,
+    var alchemyUsedThisTurn: Boolean = false,
+    var geomancyUsedThisTurn: Boolean = false,
+    var extraAttackUsedThisTurn: Boolean = false,
     var coverTargetId: String? = null,
-    var coverUsedThisRound: Boolean = false,
+    var coverMaxCount: Int = 1,
+    var coverUsedCountThisRound: Int = 0,
     var isProne: Boolean = false,
     var stoodUpPenalty: Boolean = false,
     var bonusHit: Int = 0,
@@ -101,38 +298,199 @@ data class CombatUnit(
     var bonusDef: Int = 0,
     var excludedFromField: Boolean = false
 ) {
-    fun isDefeated(): Boolean {
+    fun skillLv(key: String): Int = skillLevels[key] ?: 0
+
+    fun hasFeat(keyword: String): Boolean =
+        learnedFeats.any { it.contains(keyword) }
+
+    fun currentWeapon(): CombatWeaponOption =
+        weaponOptions.getOrNull(selectedWeaponIndex)
+            ?: weaponOptions.firstOrNull()
+            ?: CombatWeaponOption(
+                name = weaponName,
+                category = weaponCategory,
+                usage = "1H",
+                hitBase = parts.firstOrNull()?.hitBase ?: 0,
+                k = weaponK,
+                crit = weaponC,
+                db = weaponDb,
+                attackKind = attackKind,
+                range = weaponRange,
+                isFencer = isFencer
+            )
+
+    private fun CombatWeaponOption(
+        name: String,
+        category: String,
+        usage: String,
+        hitBase: Int,
+        k: Int,
+        crit: Int,
+        db: Int,
+        attackKind: String,
+        range: Int,
+        isFencer: Boolean
+    ): CombatWeaponOption = CombatWeaponOption(
+        name = name,
+        category = category,
+        usage = usage,
+        hitBase = hitBase,
+        k = k,
+        crit = if (isFencer) (crit - 1).coerceAtLeast(8) else crit,
+        db = db,
+        attackKind = attackKind,
+        range = range,
+        skillKey = if (isFencer) "lvFen" else "lvFig"
+    )
+
+    fun isUnconscious(): Boolean {
         val cores = parts.filter { it.isCore }
-        return if (cores.isNotEmpty()) cores.all { it.isDefeated } else parts.all { it.isDefeated }
+        val zeroed = if (cores.isNotEmpty()) cores.all { it.isDefeated } else parts.all { it.isDefeated }
+        if (!zeroed) return false
+        // 《不屈》習得PCはHP0以下でも生死判定失敗まで気絶しない（ただしHP-生命力以下は戦闘不能）
+        if (isAlly && hasFeat("不屈")) {
+            val minAliveFloor = -(level * 2 + 12)
+            return parts.first().currentHp <= minAliveFloor
+        }
+        return true
     }
+
+    fun isDefeated(): Boolean = isUnconscious()
 
     fun isActiveOnField(): Boolean = !excludedFromField && !isDefeated()
     fun primaryPart(): UnitPart = parts.firstOrNull { !it.isDefeated } ?: parts.first()
 
-    fun evaPenalty(): Int {
-        var p = 0
-        if (fullMovePenalty) p -= 4
-        if (withdrawPrepared) p -= 4
-        if (fullAttackActive) p -= 2
-        if (stoodUpPenalty) p -= 2
-        return p
+    fun isFlightActive(): Boolean {
+        if (flightBonus <= 0 && effects.none { it.sourceKey.contains("flight") || it.label.contains("飛行") || it.label.contains("ウイング") }) {
+            return false
+        }
+        val wingParts = parts.filter { it.basePartName.contains("翼") }
+        if (wingParts.isNotEmpty() && wingParts.any { it.isDefeated }) return false
+        return true
     }
 
-    fun hitPenalty(): Int = if (stoodUpPenalty) -2 else 0
+    fun activeFlightMeleeBonus(): Int {
+        val wingParts = parts.filter { it.basePartName.contains("翼") }
+        val monsterWingOk = wingParts.isEmpty() || wingParts.none { it.isDefeated }
+        val baseB = if (monsterWingOk) flightBonus else 0
+        val buffFlight = if (effects.any { it.label.contains("飛行") || it.label.contains("ワイドウィング") || it.label.contains("ウイングフライヤー") }) 1 else 0
+        return maxOf(baseB, buffFlight)
+    }
 
-    fun resetAtTurnStart() {
-        fullMovePenalty = false
-        fullAttackActive = false
-        stoodUpPenalty = false
-        coverTargetId = null
-        coverUsedThisRound = false
-        movedThisTurn = MoveType.NONE
+    fun standPenaltyActive(): Boolean {
+        if (standPenaltyPartKeys.isEmpty()) return false
+        return parts.any { it.basePartName in standPenaltyPartKeys && it.isDefeated }
+    }
+
+    fun totalHitMod(isMelee: Boolean): Int {
+        var m = bonusHit
+        if (isProne || stoodUpPenalty) m -= 2
+        if (defenseStanceMode.isNotEmpty()) m -= 4
+        if (isMelee) m += activeFlightMeleeBonus()
+        for (ef in effects) {
+            m += ef.hitMod
+            if (!isMelee) m += ef.rangedHitMod
+        }
+        if (isMounted) {
+            if (learnedRidingArts.any { it.name.contains("騎乗指揮") } && effects.any { it.sourceKey == "ride:騎乗指揮" }) {
+                // handled by effect
+            }
+        }
+        return m
+    }
+
+    fun totalEvaMod(isMelee: Boolean, part: UnitPart = primaryPart()): Int {
+        var m = 0
+        if (fullMovePenalty) m -= 4
+        if (withdrawPrepared) m -= 4
+        if (fullAttackActive) m -= 2
+        if (isProne || stoodUpPenalty) m -= 2
+        if (defenseStanceMode == "eva") m += 4
+        if (isMelee) m += activeFlightMeleeBonus()
+        if (standPenaltyActive() && part.basePartName !in standPenaltyPartKeys) m -= 2
+        for (ef in effects) m += ef.evaMod
+        if (isMounted) {
+            when {
+                learnedRidingArts.any { it.name == "超攻撃阻害" } -> m += 2
+                learnedRidingArts.any { it.name == "攻撃阻害" } -> m += 1
+            }
+        }
+        // 攻撃障害による部位回避ボーナス
+        for (obs in obstacleRules) {
+            val blockerAlive = parts.any { it.basePartName in obs.blockerPartKeys && !it.isDefeated }
+            if (blockerAlive && part.basePartName in obs.protectedPartKeys) {
+                if (isMelee) m += obs.meleeEvaBonus else m += obs.rangedEvaBonus
+            }
+        }
+        return m
+    }
+
+    fun totalDefMod(): Int {
+        var d = bonusDef
+        if (defenseStanceMode == "def") d += 4
+        for (ef in effects) d += ef.defMod
+        return d
+    }
+
+    fun totalPhysDmgMod(): Int {
+        var d = bonusDmg
+        for (ef in effects) d += ef.physDmgMod
+        if (isMounted) {
+            d += when {
+                learnedRidingArts.any { it.name == "極高所攻撃" } -> 4
+                learnedRidingArts.any { it.name == "超高所攻撃" } -> 2
+                learnedRidingArts.any { it.name == "高所攻撃" } -> 1
+                else -> 0
+            }
+        }
+        return d
+    }
+
+    fun totalMagicDmgMod(): Int = effects.sumOf { it.magicDmgMod }
+    fun totalMagicPowerMod(): Int = effects.sumOf { it.magicPowerMod }
+    fun totalMagicCastMod(): Int =
+        effects.sumOf { it.magicCastMod } + (if (isProne || stoodUpPenalty) -2 else 0) + (if (defenseStanceMode.isNotEmpty()) -4 else 0)
+
+    fun totalVitResMod(): Int =
+        effects.sumOf { it.vitResMod } + (if (magicStrikeActive) -2 else 0)
+
+    fun totalMndResMod(): Int =
+        effects.sumOf { it.mndResMod } + (if (magicStrikeActive) -2 else 0)
+
+    fun isActionLocked(): Boolean = effects.any { it.actionLocked }
+    fun isDeclarationLocked(): Boolean = effects.any { it.declarationLocked }
+
+    fun activeProvokerId(): String? = effects.lastOrNull { it.provokerId != null }?.provokerId
+
+    fun consumeOneShotOffense() {
+        effects.removeAll { it.oneShotOffense }
+    }
+
+    fun consumeOneShotCast() {
+        effects.removeAll { it.oneShotCast }
+    }
+
+    fun consumeOneShotMagicBoost() {
+        effects.removeAll { it.oneShotMagicBoost }
+    }
+
+    fun upsertEffect(effect: TimedEffect) {
+        // メイガスアーツ p.64 / p.19 / p.152: 同名魔法・練技・鼓咆・呪歌の非重複（効果時間上書き）
+        val existingIdx = effects.indexOfFirst { it.sourceKey == effect.sourceKey }
+        if (existingIdx >= 0) {
+            val prev = effects[existingIdx]
+            val keepRounds = maxOf(prev.remainingRounds, effect.remainingRounds)
+            effects[existingIdx] = effect.copy(remainingRounds = keepRounds)
+        } else {
+            effects.add(effect)
+        }
     }
 
     fun hpSummary(): String {
+        val mpCrystalStr = if (manaCrystals.isNotEmpty()) "+石${manaCrystals.sum()}" else ""
         if (parts.size == 1) {
             val p = parts.first()
-            return "HP ${p.currentHp}/${p.maxHp} MP ${p.currentMp}/${p.maxMp}"
+            return "HP ${p.currentHp}/${p.maxHp} MP ${p.currentMp}/${p.maxMp}$mpCrystalStr"
         }
         return parts.joinToString(" / ") { "${it.name}:${it.currentHp}/${it.maxHp}" }
     }
@@ -141,22 +499,37 @@ data class CombatUnit(
         val list = mutableListOf<String>()
         if (isDefeated()) list.add("気絶/撃破")
         if (hasActed && !isDefeated()) list.add("済")
+        if (!isAlly && knowledgeKnown) list.add("知能:$intelligence")
         if (fullAttackActive) list.add("全力攻撃")
+        if (magicStrikeActive) list.add("魔力撃抵抗-2")
+        if (defenseStanceMode == "eva") list.add("防専:回避+4")
+        if (defenseStanceMode == "def") list.add("防専:防護+4")
         if (fullMovePenalty) list.add("全力移動回避-4")
         if (withdrawPrepared) list.add("離脱準備")
         if (coverTargetId != null) list.add("かばう中")
         if (isProne) list.add("転倒")
-        if (bonusHit != 0) list.add("命中+${bonusHit}")
-        if (bonusDmg != 0) list.add("追加D+${bonusDmg}")
-        if (bonusDef != 0) list.add("防護+${bonusDef}")
-        if (!isAlly && weaknessRevealed) list.add("弱点看破")
+        if (isMounted) list.add("騎乗")
+        if (loadedBullet != null) list.add("装填:${loadedBullet!!.magicName}")
+        if (geographDeployed) list.add("相域[天$myakuTen/地$myakuChi/人$myakuJin]")
+        if (skillLv("lvWar") > 0 || jinki > 0) list.add("陣気:$jinki")
+        if (skillLv("lvBar") > 0 || upbeat + calm + charm > 0) list.add("楽素[↑$upbeat/↓$calm/♡$charm]")
+        effects.take(4).forEach { ef ->
+            val rStr = if (ef.remainingRounds >= 100) "" else "(${ef.remainingRounds}R)"
+            list.add("${ef.label}$rStr")
+        }
+        if (effects.size > 4) list.add("他${effects.size - 4}件")
+        if (!isAlly && weaknessRevealed) {
+            val dbl = if (weaknessDoubled) "×2" else ""
+            list.add("弱点看破$dbl")
+        }
         return if (list.isEmpty()) "" else " [${list.joinToString(",")}]"
     }
 }
 
 class BasicCombatEngine(
-    private val calculator: RatingCalculator,
-    private val random: Random = Random.Default
+    val calculator: RatingCalculator,
+    val random: Random = Random.Default,
+    var db: Sw25Database? = null
 ) {
     val units = mutableListOf<CombatUnit>()
     val logs = mutableListOf<String>()
@@ -170,7 +543,7 @@ class BasicCombatEngine(
 
     fun log(msg: String) {
         logs.add(msg)
-        if (logs.size > 300) logs.removeAt(0)
+        if (logs.size > 400) logs.removeAt(0)
     }
 
     fun allies(): List<CombatUnit> = units.filter { it.isAlly }
@@ -189,69 +562,269 @@ class BasicCombatEngine(
         if (isMeleeArea(area)) area.label.replace("エリア", "乱戦エリア") else area.label
 
     fun roll2d6(): Pair<Int, Int> = Pair(random.nextInt(1, 7), random.nextInt(1, 7))
+    fun roll1d6(): Int = random.nextInt(1, 7)
 
+    // =========================================================================
+    // 味方PC生成（習得上限・装備適性・触媒・所持カードを厳密同期）
+    // =========================================================================
     fun addAllyFromSheet(sheet: CharacterSheet): CombatUnit {
-        val w = sheet.weapons.firstOrNull() ?: WeaponEntry()
-        val feats = sheet.combatFeatsText
-        val meleeSkillLv = listOf("lvFig", "lvGra", "lvBat", "lvFen").maxOfOrNull { sheet.skillLevel(it) } ?: 0
-        val atkSkillLv = sheet.skillLevel(w.skillKey).let { if (it > 0) it else meleeSkillLv }
-        val isGun = w.category.contains("ガン") || w.category.equals("Gun", true)
-        val isShoot = isGun || w.category.contains("ボウ") || w.category.contains("クロスボウ") ||
-            w.category.equals("Bow", true) || w.category.equals("Crossbow", true)
-        val isThrow = w.category.contains("投擲") || w.category.equals("Throwing", true) || w.usage.contains("投")
-        val atkKind = when {
-            isGun -> "gun"
-            isShoot -> "shoot"
-            isThrow -> "throw"
-            else -> "melee"
+        val database = db
+        val allArtsPool = database?.searchArts("", "") ?: emptyList()
+
+        // 厳密に上限チェック済みの戦闘特技と各技能1Lv1枠の技リストを取得
+        val validFeats = sheet.effectiveCombatFeats().toSet()
+        val featsCombined = validFeats.joinToString("\n")
+
+        fun resolveLearnedMasterArts(artKey: String): List<MasterArt> {
+            val targetTypes = when (artKey) {
+                "呪歌" -> setOf("呪歌", "終律")
+                "鼓咆" -> setOf("鼓咆", "陣率")
+                else -> setOf(artKey)
+            }
+            val subPool = allArtsPool.filter { it.artType in targetTypes }
+            val names = sheet.effectiveLearnedArts(artKey, subPool.ifEmpty { null })
+            return names.map { n ->
+                subPool.firstOrNull { it.name.removePrefix("【").removeSuffix("】").trim() == n }
+                    ?: MasterArt("custom_${artKey}_$n", n, artKey, 1, "習得技", "[]")
+            }
         }
-        val range = when (atkKind) {
-            "shoot", "gun" -> 2
-            "throw" -> 1
+
+        val enhancerArts = resolveLearnedMasterArts("練技")
+        val bardArts = resolveLearnedMasterArts("呪歌")
+        val ridingArts = resolveLearnedMasterArts("騎芸")
+        val alchemyArts = resolveLearnedMasterArts("賦術")
+        val geomancyArts = resolveLearnedMasterArts("相域")
+        val warleaderArts = resolveLearnedMasterArts("鼓咆")
+
+        // 武器オプション構築（CharacterSheet の正確な計算式を使用）
+        val rawWeapons = sheet.weapons.filter { it.name.isNotBlank() }.ifEmpty {
+            listOf(WeaponEntry(name = "パンチ", usage = "1H拳", reqStr = 0, k = 0, critical = 12, category = "格闘", skillKey = "lvGra"))
+        }
+        val weaponOpts = rawWeapons.map { w ->
+            val isGun = w.category.contains("ガン") || w.category.equals("Gun", true)
+            val isShoot = isGun || w.category.contains("ボウ") || w.category.contains("クロスボウ") ||
+                w.category.equals("Bow", true) || w.category.equals("Crossbow", true)
+            val isThrow = w.category.contains("投擲") || w.category.equals("Throwing", true) || w.usage.contains("投")
+            val atkKind = when {
+                isGun -> "gun"
+                isShoot -> "shoot"
+                isThrow -> "throw"
+                else -> "melee"
+            }
+            val range = when (atkKind) {
+                "shoot", "gun" -> 2
+                "throw" -> 1
+                else -> 0
+            }
+            val isBladed = w.category in setOf("ソード", "アックス", "スピア", "投擲") &&
+                !w.name.contains("クラブ") && !w.name.contains("スリング") && !w.name.contains("ストーン")
+            val isMag = w.name.contains("+1") || w.name.contains("＋1") || w.note.contains("魔法の武器") || isGun
+            val isSilv = w.name.contains("銀") || w.note.contains("銀製")
+            CombatWeaponOption(
+                name = w.name,
+                category = w.category,
+                usage = w.usage,
+                hitBase = sheet.calcWeaponHit(w),
+                k = sheet.calcWeaponEffectiveK(w),
+                crit = sheet.calcWeaponEffectiveCrit(w),
+                db = sheet.calcWeaponDb(w),
+                attackKind = atkKind,
+                range = range,
+                isMagical = isMag,
+                isSilver = isSilv,
+                isBladed = isBladed,
+                skillKey = w.skillKey,
+                reqStr = w.reqStr
+            )
+        }
+        val mainW = weaponOpts.first()
+
+        // 防具（CharacterSheet の合算1行目を正確に反映）
+        val primaryCombo = sheet.armorCombos.firstOrNull() ?: com.example.sw25floating.character.ArmorComboEntry(
+            checkedIndices = sheet.armors.indices.toList()
+        )
+        val (evaTotal, defTotal) = sheet.calcArmorComboEvaAndDef(primaryCombo)
+        val checkedArmorSet = primaryCombo.checkedIndices.toSet()
+        val equippedArmors = sheet.armors.withIndex()
+            .filter { (idx, a) -> idx in checkedArmorSet && a.name.isNotBlank() }
+            .map { it.value }
+
+        val hasMetal = equippedArmors.any { it.category == "金属鎧" && !it.note.contains("非金属鎧として扱う") }
+        val hasHeavyNonMetal = equippedArmors.any { it.category == "非金属鎧" && it.reqStr >= 10 && it.name != "マナコート" && it.name != "マナコートプラス" }
+        val ignoresArmorPen = sheet.race.contains("ナイトメア")
+
+        // 所持品・装備装飾品からの触媒・魔晶石・マテリアルカード・ポーション同期
+        val allOwnedAndEquippedNames = (
+            sheet.ownedInventory.filter { it.quantity > 0 }.map { it.name } +
+                sheet.accessories.filter { it.name.isNotBlank() }.map { it.name } +
+                sheet.weapons.filter { it.name.isNotBlank() }.map { it.name } +
+                sheet.itemsText.lines().map { it.trim() }.filter { it.isNotBlank() }
+            )
+
+        // レガシー／サンプルシート（inventory未購入）は触媒所持扱いとし、ショップ運用中シートは実所持をチェック
+        val strictInv = sheet.ownedInventory.isNotEmpty()
+        val hasHoly = !strictInv || allOwnedAndEquippedNames.any { it.contains("聖印") }
+        val magTier = if (!strictInv) 3 else when {
+            allOwnedAndEquippedNames.any { it.contains("マギスフィア（大）") || it.contains("マギスフィア(大)") } -> 3
+            allOwnedAndEquippedNames.any { it.contains("マギスフィア（中）") || it.contains("マギスフィア(中)") } -> 2
+            allOwnedAndEquippedNames.any { it.contains("マギスフィア") } -> 1
             else -> 0
         }
-        val magicLv = CharacterSheet.MAGIC_SKILL_KEYS.maxOfOrNull { sheet.skillLevel(it) } ?: 0
-        val magicPwr = if (magicLv > 0) magicLv + sheet.intB() else 0
-        val totalDef = sheet.armors.sumOf { it.defPoint }
-        val totalEvaMod = sheet.armors.sumOf { it.evaMod }
-        val hitBase = atkSkillLv + sheet.dexB() + w.hitMod
-        val evaBase = meleeSkillLv + sheet.agiB() + totalEvaMod
-        val db = if (isGun) magicPwr else sheet.calcWeaponDb(w)
-        val isFencer = w.skillKey == "lvFen"
+        val hasCatalyst = !strictInv || allOwnedAndEquippedNames.any {
+            it.contains("発動体") || it.contains("スタッフ") || it.contains("ロッド") || it.contains("ワンド")
+        } || sheet.weapons.any { it.category == "スタッフ" || it.note.contains("発動体") }
+        val hasGem = !strictInv || allOwnedAndEquippedNames.any { it.contains("妖精") && it.contains("宝石") || it.contains("宝石飾り") }
+        val hasInst = !strictInv || allOwnedAndEquippedNames.any { it.contains("楽器") || it.contains("フルート") || it.contains("リュート") || it.contains("ハープ") } ||
+            sheet.weapons.any { Sw25EquipRules.isSpecialInstrumentWeapon(it.name, it.note) } ||
+            sheet.armors.any { Sw25EquipRules.isSpecialInstrumentShield(it.name, it.note) }
+        val hasAlcKit = !strictInv || allOwnedAndEquippedNames.any { it.contains("アルケミーキット") || it.contains("カードシューター") }
+
+        // ジオグラフ検出（メイガスアーツ p.13）
+        val geoSpecs = listOf(
+            "太極のジオグラフ" to Triple(4, 4, 4),
+            "天壊のジオグラフ" to Triple(2, 4, 4),
+            "地壊のジオグラフ" to Triple(4, 2, 4),
+            "人壊のジオグラフ" to Triple(4, 4, 2),
+            "熟達のジオグラフ" to Triple(3, 3, 3),
+            "天星のジオグラフ" to Triple(3, 2, 2),
+            "地脈のジオグラフ" to Triple(2, 3, 2),
+            "人事のジオグラフ" to Triple(2, 2, 3),
+            "初心のジオグラフ" to Triple(2, 2, 2)
+        )
+        val foundGeo = geoSpecs.firstOrNull { (gName, _) -> allOwnedAndEquippedNames.any { it.contains(gName) } }
+            ?: if (!strictInv && sheet.skillLevel("lvGeo") > 0) ("初心のジオグラフ" to Triple(2, 2, 2)) else null
+
+        val hasEmblem = (!strictInv && sheet.skillLevel("lvWar") > 0) ||
+            allOwnedAndEquippedNames.any { it.contains("軍師徽章") || it.contains("戦旗") || it.contains("軍師盾") || it.contains("盾徽章") }
+
+        // 魔晶石・マテリアルカード・戦闘用ポーション抽出
+        val crystals = mutableListOf<Int>()
+        val matCards = mutableMapOf<String, Int>()
+        val potions = mutableMapOf<String, Int>()
+
+        for (entry in sheet.ownedInventory.filter { it.quantity > 0 }) {
+            val n = entry.name
+            when {
+                n.startsWith("魔晶石") -> {
+                    val pts = Regex("([0-9]+)").find(n)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 3
+                    repeat(entry.quantity.coerceAtMost(20)) { crystals.add(pts) }
+                }
+                n.contains("マテリアルカード") -> {
+                    val rank = when {
+                        n.contains("SS") -> "SS"
+                        n.contains("Sランク") || n.endsWith("・S】") -> "S"
+                        n.contains("Aランク") || n.endsWith("・A】") -> "A"
+                        else -> "B"
+                    }
+                    val color = listOf("赤", "緑", "黒", "白", "金").firstOrNull { n.contains("【$it") || n.contains("($it") } ?: "共通"
+                    val key = "$color:$rank"
+                    matCards[key] = (matCards[key] ?: 0) + entry.quantity
+                }
+                n in setOf("ヒーリングポーション", "ヒーリングポーション+1", "トリートポーション", "アウェイクポーション", "魔香水") -> {
+                    potions[n] = (potions[n] ?: 0) + entry.quantity
+                }
+            }
+        }
+        if (!strictInv && sheet.skillLevel("lvAlc") > 0 && matCards.isEmpty()) {
+            matCards["共通:B"] = 10
+            matCards["共通:A"] = 4
+        }
+        crystals.sort() // 小さい魔晶石から優先消費できるように昇順整列
+
+        val maxMagicLv = CharacterSheet.MAGIC_SKILL_KEYS.maxOfOrNull { sheet.skillLevel(it) } ?: 0
+        val maxMagicPwr = CharacterSheet.MAGIC_SKILL_KEYS
+            .filter { sheet.skillLevel(it) > 0 }
+            .maxOfOrNull { sheet.magicPower(it) } ?: 0
+
+        val sagLv = sheet.skillLevel("lvSag")
+        val ridLv = sheet.skillLevel("lvRid")
+        // ライダーの魔物知識判定で弱点を見抜くにはセージ兼業が必要（ルールブックⅢ準拠）
+        val canWeak = sagLv > 0
+        val hasWeakExploit = sagLv >= 7 || featsCombined.contains("弱点看破")
+
+        // ウォーリーダー【陣率:軍師の知略】習得時は先制基準値に ウォーリーダーLv + 知力B + 1 を選択可能（メイガスアーツ p.29）
+        val baseInit = sheet.initiative()
+        val tacticianInit = if (sheet.skillLevel("lvWar") > 0 && warleaderArts.any { it.name.contains("軍師の知略") }) {
+            sheet.skillLevel("lvWar") + sheet.intB() + 1 + sheet.initiativeAdd + sheet.globalAtMods().initiativeMod
+        } else 0
+        val bestInit = maxOf(baseInit, tacticianInit)
 
         val unit = CombatUnit(
             id = "ally_${sheet.id}_${units.size}",
             isAlly = true,
             name = sheet.characterName,
             level = sheet.adventurerLevel(),
-            area = if (atkKind == "melee") BasicArea.FRONTLINE else BasicArea.ALLY_BACK,
-            initiativeBase = sheet.initiative(),
+            area = if (mainW.attackKind == "melee") BasicArea.FRONTLINE else BasicArea.ALLY_BACK,
+            category = "人族",
+            race = sheet.race,
+            faith = sheet.faith,
+            intelligence = "人間並み",
+            skillLevels = sheet.skills.filterValues { it > 0 },
+            dexB = sheet.dexB(),
+            agiB = sheet.agiB(),
+            strB = sheet.strB(),
+            vitB = sheet.vitB(),
+            intB = sheet.intB(),
+            mndB = sheet.mndB(),
+            raceMagicBonus = sheet.raceMagicPowerBonus(),
+            globalMagicMod = sheet.globalAtMods().magicPowerMod,
+            initiativeBase = bestInit,
             knowledgeBase = sheet.monsterKnowledge(),
+            canReadWeakness = canWeak,
+            hasWeaknessExploitFeat = hasWeakExploit,
             vitResBase = sheet.vitResist(),
             mndResBase = sheet.mndResist(),
-            magicPower = magicPwr,
-            magicSkillLv = magicLv,
-            weaponName = w.name,
-            weaponCategory = w.category,
-            weaponK = w.k,
-            weaponC = w.critical,
-            weaponDb = db,
-            attackKind = atkKind,
-            weaponRange = range,
-            hasTargeting = feats.contains("ターゲッティング"),
-            hasHawkEye = feats.contains("鷹の目"),
-            hasCoverFeat = feats.contains("かばう"),
-            isFencer = isFencer,
+            magicPower = maxMagicPwr,
+            magicSkillLv = maxMagicLv,
+            weaponName = mainW.name,
+            weaponCategory = mainW.category,
+            weaponK = mainW.k,
+            weaponC = mainW.crit,
+            weaponDb = mainW.db,
+            attackKind = mainW.attackKind,
+            weaponRange = mainW.range,
+            weaponOptions = weaponOpts,
+            selectedWeaponIndex = 0,
+            learnedFeats = validFeats,
+            learnedEnhancerArts = enhancerArts,
+            learnedSongs = bardArts,
+            learnedRidingArts = ridingArts,
+            learnedAlchemyArts = alchemyArts,
+            learnedGeomancyArts = geomancyArts,
+            learnedWarleaderArts = warleaderArts,
+            hasTargeting = featsCombined.contains("ターゲッティング"),
+            hasHawkEye = featsCombined.contains("鷹の目"),
+            hasCoverFeat = featsCombined.contains("かばう"),
+            isFencer = mainW.skillKey == "lvFen",
+            hasMetalArmor = hasMetal,
+            hasHeavyNonMetalArmor = hasHeavyNonMetal,
+            ignoresArmorCastPenalty = ignoresArmorPen,
+            hasHolySymbol = hasHoly,
+            magisphereMaxTier = magTier,
+            hasMagicCatalyst = hasCatalyst,
+            fairyGemCount = if (hasGem) 6 else 0,
+            hasInstrument = hasInst,
+            hasAlchemyKit = hasAlcKit,
+            geographName = foundGeo?.first ?: "",
+            geographCapTen = foundGeo?.second?.first ?: 0,
+            geographCapChi = foundGeo?.second?.second ?: 0,
+            geographCapJin = foundGeo?.second?.third ?: 0,
+            hasWarleaderEmblem = hasEmblem,
+            isMounted = ridLv > 0 && allOwnedAndEquippedNames.any { it.contains("ホース") || it.contains("バイク") || it.contains("騎獣") },
+            manaCrystals = crystals,
+            materialCards = matCards,
+            combatPotions = potions,
+            fateFlipAvailable = sheet.race.contains("人間"),
             parts = mutableListOf(
                 UnitPart(
                     name = "本体",
-                    attackMethod = w.name,
-                    hitBase = hitBase,
-                    hitFixed = hitBase + 7,
+                    attackMethod = mainW.name,
+                    hitBase = mainW.hitBase,
+                    hitFixed = mainW.hitBase + 7,
                     damageExpr = null,
-                    evaBase = evaBase,
-                    evaFixed = evaBase + 7,
-                    defPoint = totalDef,
+                    evaBase = evaTotal,
+                    evaFixed = evaTotal + 7,
+                    defPoint = defTotal,
                     maxHp = sheet.maxHp().coerceAtLeast(1),
                     currentHp = sheet.maxHp().coerceAtLeast(1),
                     maxMp = sheet.maxMp().coerceAtLeast(0),
@@ -271,25 +844,30 @@ class BasicCombatEngine(
             race = "人間",
             sttBaseTec = 7, sttBasePhy = 9, sttBaseSpi = 6,
             sttBaseA = 8, sttBaseB = 6, sttBaseC = 9, sttBaseD = 8, sttBaseE = 6, sttBaseF = 6,
-            skills = mapOf("lvFig" to 2, "lvSco" to 1),
-            combatFeatsText = "《全力攻撃Ⅰ》",
+            skills = mapOf("lvFig" to 2, "lvSco" to 1, "lvEnh" to 1),
+            featSlots = mapOf("1" to "《全力攻撃Ⅰ》"),
+            artSlots = mapOf("練技" to listOf("【キャッツアイ】")),
             weapons = listOf(WeaponEntry(name = "バスタードソード", usage = "2H", k = 17, critical = 10, skillKey = "lvFig")),
             armors = listOf(ArmorEntry(name = "ハードレザー", defPoint = 4))
         )
         val mage = CharacterSheet(
-            characterName = "リーナ(魔法使い)",
+            characterName = "リーナ(魔術師)",
             race = "エルフ",
+            faith = "“太陽神”ティダン",
             sttBaseTec = 9, sttBasePhy = 5, sttBaseSpi = 10,
             sttBaseA = 6, sttBaseB = 6, sttBaseC = 5, sttBaseD = 6, sttBaseE = 10, sttBaseF = 8,
             skills = mapOf("lvSor" to 2, "lvSag" to 2),
-            combatFeatsText = "《ターゲッティング》",
-            weapons = listOf(WeaponEntry(name = "メイジスタッフ", usage = "2H", k = 10, critical = 12, skillKey = "lvSor")),
-            armors = listOf(ArmorEntry(name = "ソフトレザー", defPoint = 2))
+            featSlots = mapOf("1" to "《ターゲッティング》"),
+            weapons = listOf(WeaponEntry(name = "メイジスタッフ", usage = "2H", k = 10, critical = 12, category = "スタッフ", skillKey = "lvSor")),
+            armors = listOf(ArmorEntry(name = "ソフトレザー", defPoint = 3))
         )
         addAllyFromSheet(fighter)
         addAllyFromSheet(mage)
     }
 
+    // =========================================================================
+    // 敵魔物生成（知能・特殊能力・攻撃障害・飛翔・属性耐性・毒等を完全解析）
+    // =========================================================================
     fun addEnemyFromMonster(monster: MasterMonster, count: Int = 1, swordShards: Int = 0) {
         val shardBonusRes = when {
             swordShards <= 0 -> 0
@@ -298,19 +876,23 @@ class BasicCombatEngine(
             swordShards <= 15 -> 3
             else -> 4
         }
-        val hpBonus = swordShards * 5
-        val mpBonus = swordShards
         val existingSame = enemies().count { it.name.startsWith(monster.name) }
+        val parsedTraits = MonsterAiEngine.parsePassiveTraits(monster)
 
         repeat(count.coerceIn(1, 10)) { idx ->
             val labelIdx = existingSame + idx
             val suffix = if (count == 1 && existingSame == 0) "" else ('A' + (labelIdx % 26)).toString()
+            val partTotalCount = monster.parts.sumOf { it.partCount.coerceAtLeast(1) }.coerceAtLeast(1)
+            val hpBonusPerPart = (swordShards * 5) / partTotalCount + if (partTotalCount == 1) 0 else (swordShards * 5).coerceAtLeast(0) / partTotalCount
+            val exactShardHp = swordShards * 5
+            val exactShardMp = swordShards
+
             val unitParts = monster.parts.flatMap { p ->
                 val pCnt = p.partCount.coerceAtLeast(1)
                 (1..pCnt).map { sub ->
                     val pName = if (pCnt > 1) "${p.name}$sub" else p.name
-                    val mHp = ((p.hp ?: 15) + hpBonus).coerceAtLeast(1)
-                    val mMp = (p.mp + mpBonus).coerceAtLeast(0)
+                    val mHp = ((p.hp ?: 15) + exactShardHp).coerceAtLeast(1)
+                    val mMp = (p.mp + exactShardMp).coerceAtLeast(0)
                     val hb = p.hitBase ?: 0
                     val eb = p.evaBase ?: 0
                     UnitPart(
@@ -326,66 +908,127 @@ class BasicCombatEngine(
                         currentHp = mHp,
                         maxMp = mMp,
                         currentMp = mMp,
-                        isCore = p.isCore
+                        isCore = p.isCore || (monster.corePart.isNotBlank() && p.name == monster.corePart),
+                        basePartName = p.name
                     )
                 }
             }.toMutableList()
 
-            val isRanged = monster.parts.any {
-                it.attack.contains("弓") || it.attack.contains("銃") || it.attack.contains("砲")
-            }
+            val isRangedOrBackCaster = MonsterAiEngine.prefersBacklineDeployment(monster)
+            val vitB = (monster.vitResBase ?: 0) + shardBonusRes
+            val mndB = (monster.mndResBase ?: 0) + shardBonusRes
             val unit = CombatUnit(
                 id = "enemy_${monster.id}_${units.size}",
                 isAlly = false,
                 name = "${monster.name}$suffix",
                 level = monster.level,
-                area = if (isRanged) BasicArea.ENEMY_BACK else BasicArea.FRONTLINE,
+                area = if (isRangedOrBackCaster) BasicArea.ENEMY_BACK else BasicArea.FRONTLINE,
+                category = monster.category.ifBlank { "魔物" },
+                intelligence = monster.intelligence.ifBlank { "人間並み" },
+                perception = monster.perception.ifBlank { "五感" },
                 initiativeBase = monster.initiative ?: 10,
                 knowledgeBase = 0,
                 notoriety = monster.notoriety ?: 8,
                 weaknessVal = monster.weaknessVal,
                 weaknessText = monster.weakness,
-                vitResBase = (monster.vitResBase ?: 0) + shardBonusRes,
-                mndResBase = (monster.mndResBase ?: 0) + shardBonusRes,
-                attackKind = if (isRanged) "shoot" else "melee",
-                weaponRange = if (isRanged) 2 else 0,
-                hasTargeting = monster.abilities.any { it.name.contains("ターゲッティング") },
-                hasHawkEye = monster.abilities.any { it.name.contains("鷹の目") },
+                vitResBase = vitB,
+                vitResFixed = (monster.vitResFixed ?: ((monster.vitResBase ?: 0) + 7)) + shardBonusRes,
+                mndResBase = mndB,
+                mndResFixed = (monster.mndResFixed ?: ((monster.mndResBase ?: 0) + 7)) + shardBonusRes,
+                magicPower = parsedTraits.maxMagicPower,
+                magicSkillLv = parsedTraits.maxMagicLevel,
+                attackKind = if (parsedTraits.hasInnateRangedAttack) "shoot" else "melee",
+                weaponRange = if (parsedTraits.hasInnateRangedAttack) 2 else 0,
+                hasTargeting = parsedTraits.hasTargeting,
+                hasHawkEye = parsedTraits.hasHawkEye,
+                hasCoverFeat = parsedTraits.hasCover,
                 swordShards = swordShards,
                 spoils = monster.spoils,
-                parts = unitParts
+                parts = unitParts,
+                rawAbilities = monster.abilities,
+                obstacleRules = parsedTraits.obstacles,
+                onHitPoisons = parsedTraits.onHitPoisons,
+                flightBonus = parsedTraits.flightBonus,
+                standPenaltyPartKeys = parsedTraits.standPenaltyPartKeys,
+                immuneNormalWeapon = parsedTraits.immuneNormalWeapon,
+                immuneBladedCrit = parsedTraits.immuneBladedCrit,
+                bladedExtraDef = parsedTraits.bladedExtraDef,
+                slashImpactReduce = parsedTraits.slashImpactReduce,
+                immuneElements = parsedTraits.immuneElements,
+                weakElements = parsedTraits.weakElements,
+                immuneMindEffect = parsedTraits.immuneMindEffect,
+                immuneMindWeakOnly = parsedTraits.immuneMindWeakOnly,
+                immunePoisonDisease = parsedTraits.immunePoisonDisease,
+                fateFlipAvailable = parsedTraits.hasFateFlip
             )
             units.add(unit)
         }
     }
 
+    // =========================================================================
+    // 戦闘準備・魔物知識判定・先制判定・初期配置
+    // =========================================================================
     fun startCombatPreparation() {
         round = 1
         bonusExpFromFumble = 0
         phase = CombatPhase.PREP
+        units.forEach {
+            it.prepUsedKeys.clear()
+            it.effects.clear()
+            it.jinki = 0
+            it.prevKohoRank = 0
+            it.prevKohoSystem = ""
+            it.kohoInspireMaxRankNext = 0
+            it.upbeat = 0; it.calm = 0; it.charm = 0
+            it.activeSongName = ""
+            it.geographDeployed = false
+            it.myakuTen = 0; it.myakuChi = 0; it.myakuJin = 0
+            it.activeGeomancies.clear()
+            it.loadedBullet = null
+        }
         log("========== 戦闘開始 ==========")
         log("【1.1 陣営確認】味方 ${allies().size}名 vs 敵 ${enemies().size}体")
-        log("【1.2 戦闘準備】補助動作や《かばう》宣言を行い、「魔物知識・先制判定を実行」を押してください。")
+        log("【1.2 戦闘準備】△戦闘準備で使える練技・魔法・賦術や《かばう》宣言を行い、「魔物知識・先制判定を実行」を押してください。")
     }
 
     fun runKnowledgeAndInitiative() {
         phase = CombatPhase.CHECK_KNOWLEDGE_INIT
         log("--- 【1.3 魔物知識判定】 ---")
-        val bestSage = allies().maxByOrNull { it.knowledgeBase }
-        if (bestSage != null) {
-            val (d1, d2) = roll2d6()
-            val sum = d1 + d2
-            val achieved = if (sum == 2) 0 else bestSage.knowledgeBase + sum
-            log("${bestSage.name}の魔物知識判定: 基準値${bestSage.knowledgeBase} + ($d1,$d2) = $achieved" +
-                if (sum == 2) "【自動失敗！】" else if (sum == 12) "【自動成功！】" else "")
+        val loreCheckers = allies().filter { it.isActiveOnField() && (it.skillLv("lvSag") > 0 || it.skillLv("lvRid") > 0 || it.knowledgeBase > 0) }
+        if (loreCheckers.isEmpty()) {
+            log("  魔物知識判定を行えるPC（セージ／ライダー）がいません。")
+        } else {
+            data class LoreRoll(val unit: CombatUnit, val achieved: Int, val isSixZoro: Boolean, val canWeak: Boolean, val hasExploit: Boolean)
+            val rolls = loreCheckers.map { u ->
+                val prepBonus = u.effects.filter { it.sourceKey.startsWith("prep_lore") }.sumOf { it.hitMod }
+                val (d1, d2) = roll2d6()
+                val sum = d1 + d2
+                if (sum == 2) bonusExpFromFumble += 50
+                val ach = if (sum == 2) 0 else u.knowledgeBase + prepBonus + sum
+                val modeTag = if (u.canReadWeakness) "セージ" else "ライダー(弱点不可)"
+                log("  ${u.name}[$modeTag]: 基準値${u.knowledgeBase + prepBonus}+($d1,$d2)=$ach" +
+                    when (sum) {
+                        2 -> "【1ゾロ自動失敗！(経験点+50)】"
+                        12 -> "【6ゾロ自動成功！】"
+                        else -> ""
+                    })
+                LoreRoll(u, ach, sum == 12, u.canReadWeakness, u.hasWeaknessExploitFeat)
+            }
             for (e in enemies()) {
-                val known = sum == 12 || (sum != 2 && achieved >= e.notoriety)
-                val weak = e.weaknessVal != null && (sum == 12 || (sum != 2 && achieved >= e.weaknessVal))
+                val demonBonus: Int = if (
+                    e.category.contains("魔神") &&
+                    allies().any { u -> u.prepUsedKeys.contains("magic:ディスクローズ・デーモン") }
+                ) 2 else 0
+                val known = rolls.any { it.isSixZoro || it.achieved + demonBonus >= e.notoriety }
+                val weakRolls = rolls.filter { it.canWeak && e.weaknessVal != null && (it.isSixZoro || it.achieved + demonBonus >= e.weaknessVal) }
+                val weak = weakRolls.isNotEmpty()
+                val exploit = weakRolls.any { it.hasExploit }
                 e.knowledgeKnown = known
                 e.weaknessRevealed = weak
+                e.weaknessDoubled = exploit
                 val status = when {
-                    weak -> "弱点看破！（${e.weaknessText}）"
-                    known -> "正体判明（知名度${e.notoriety}）"
+                    weak -> "弱点看破${if (exploit) "《×2倍！》" else ""}！（${e.weaknessText} / 知能:${e.intelligence}）"
+                    known -> "正体判明（知名度${e.notoriety} / 知能:${e.intelligence}）"
                     else -> "不明（知名度${e.notoriety}未満）"
                 }
                 log("  → ${e.name}: $status")
@@ -393,17 +1036,50 @@ class BasicCombatEngine(
         }
 
         log("--- 【1.4 先制判定】 ---")
-        val bestScout = allies().maxByOrNull { it.initiativeBase }
+        val initCheckers = allies().filter { it.isActiveOnField() }
         val enemyMaxInit = enemies().maxOfOrNull { it.initiativeBase } ?: 10
-        if (bestScout != null) {
+        var bestAchieved = -99
+        var anySixZoro = false
+        val winners = mutableListOf<CombatUnit>()
+
+        val eligibleScouts = initCheckers.filter { it.skillLv("lvSco") > 0 || it.skillLv("lvWar") > 0 || it.initiativeBase > 0 }
+            .ifEmpty { listOfNotNull(initCheckers.firstOrNull()) }
+
+        for (u in eligibleScouts) {
+            val prepInit = u.effects.filter { it.sourceKey.startsWith("prep_init") }.sumOf { it.hitMod }
             val (d1, d2) = roll2d6()
             val sum = d1 + d2
-            val achieved = if (sum == 2) -99 else bestScout.initiativeBase + sum
-            allyFirst = achieved >= enemyMaxInit
-            val rollStr = if (sum == 2) "1ゾロ（自動失敗）" else "$achieved"
-            log("${bestScout.name}の先制判定: 基準値${bestScout.initiativeBase} + ($d1,$d2) = $rollStr vs 敵先制値 $enemyMaxInit")
-            log(if (allyFirst) "→ PC陣営が【先攻】を獲得！" else "→ 敵陣営が【先攻】を獲得！")
+            if (sum == 2) bonusExpFromFumble += 50
+            val ach = if (sum == 2) -99 else u.initiativeBase + prepInit + sum
+            if (sum == 12) anySixZoro = true
+            if (ach > bestAchieved) bestAchieved = ach
+            if (sum == 12 || (sum != 2 && ach >= enemyMaxInit)) winners.add(u)
+            val rollStr = when (sum) {
+                2 -> "1ゾロ(自動失敗・経験点+50)"
+                12 -> "$ach【6ゾロ自動成功！】"
+                else -> "$ach"
+            }
+            log("  ${u.name}: 基準値${u.initiativeBase + prepInit}+($d1,$d2) = $rollStr")
         }
+        // メイガスアーツ p.24: 魔物データの先制値「以上」で先制獲得
+        allyFirst = anySixZoro || bestAchieved >= enemyMaxInit
+        log("  敵陣営先制値 $enemyMaxInit → " + if (allyFirst) "PC陣営が【先攻】を獲得！" else "敵陣営が【先攻】を獲得！")
+
+        // △《先陣の才覚》（メイガスアーツ p.24）：先制勝利したウォーリーダーに陣気+2
+        if (allyFirst) {
+            for (w in winners) {
+                if (w.skillLv("lvWar") >= 5 && w.hasFeat("先陣の才覚") && w.hasWarleaderEmblem) {
+                    w.jinki += 2
+                    log("  🚩 ${w.name} の△《先陣の才覚》発動！ 陣気+2（現在:${w.jinki}）")
+                }
+            }
+        }
+
+        // 一回限りの先制・魔物知識バフを消費
+        allies().forEach { u ->
+            u.effects.removeAll { it.sourceKey.startsWith("prep_init") || it.sourceKey.startsWith("prep_lore") }
+        }
+
         phase = CombatPhase.DEPLOY_FIRST
         if (!allyFirst) {
             autoDeployEnemies(isFirstSide = true, opponentFrontCount = 0)
@@ -424,10 +1100,17 @@ class BasicCombatEngine(
     private fun autoDeployEnemies(isFirstSide: Boolean, opponentFrontCount: Int) {
         val es = enemies()
         val req = if (isFirstSide) 0 else max(1, ceil(opponentFrontCount / 2.0).toInt()).coerceAtMost(es.size)
-        for (e in es) e.area = if (e.attackKind == "melee") BasicArea.FRONTLINE else BasicArea.ENEMY_BACK
+        for (e in es) {
+            val prefersBack = e.attackKind != "melee" || (e.magicPower > 0 && e.intelligence in setOf("人間並み", "高い", "命令を聞く"))
+            e.area = if (prefersBack && es.size > 1) BasicArea.ENEMY_BACK else BasicArea.FRONTLINE
+        }
         var frontCnt = es.count { it.area == BasicArea.FRONTLINE }
+        if (frontCnt == 0 && es.isNotEmpty() && !(isFirstSide && es.all { it.attackKind != "melee" })) {
+            es.first().area = BasicArea.FRONTLINE
+            frontCnt = 1
+        }
         if (frontCnt < req) {
-            for (e in es.filter { it.area != BasicArea.FRONTLINE }) {
+            for (e in es.filter { it.area != BasicArea.FRONTLINE }.sortedByDescending { it.primaryPart().maxHp }) {
                 e.area = BasicArea.FRONTLINE
                 frontCnt++
                 if (frontCnt >= req) break
@@ -449,9 +1132,25 @@ class BasicCombatEngine(
         return null
     }
 
+    // =========================================================================
+    // ラウンド・手番進行管理（メイガスアーツ p.61 時間経過・楽素減衰・命脈点獲得）
+    // =========================================================================
     private fun beginRound(r: Int) {
         round = r
-        units.forEach { it.hasActed = false }
+        units.forEach { u ->
+            u.hasActed = false
+            u.recoveryArtUsedThisRound = false
+            u.coverUsedCountThisRound = 0
+            // ウォーリーダー鼓咆ランク維持チェック（前Rに鼓咆未使用ならリセット：メイガスアーツ p.21）
+            if (r > 1 && !u.kohoUsedThisRound) {
+                u.prevKohoRank = 0
+                u.prevKohoSystem = ""
+                u.kohoInspireMaxRankNext = 0
+            }
+            u.kohoUsedThisRound = false
+            u.jinritsuUsedThisRound = false
+            u.usedKohoThisRoundRank = 0
+        }
         log("========== 第 $round ラウンド開始 ==========")
         phase = CombatPhase.TURN_FIRST
         val firstList = if (allyFirst) activeAllies() else activeEnemies()
@@ -465,22 +1164,103 @@ class BasicCombatEngine(
 
     fun selectActiveUnit(unit: CombatUnit?) {
         activeUnitId = unit?.id
-        if (unit != null) {
-            unit.resetAtTurnStart()
-            if (round == 1 && ((allyFirst && unit.isAlly) || (!allyFirst && !unit.isAlly)) && unit.area == BasicArea.FRONTLINE) {
-                unit.movedThisTurn = MoveType.NORMAL
-                log("▶ ${unit.name} の手番（先攻1R前衛のため通常移動扱い：魔法・射撃不可）")
-            } else {
-                log("▶ ${unit.name} の手番（現在地: ${areaDisplayName(unit.area)}）")
+        if (unit == null) return
+
+        // 1. このユニットが発生させた効果の残りラウンドを1減算（メイガスアーツ p.61）
+        for (target in units) {
+            val expired = mutableListOf<TimedEffect>()
+            for (ef in target.effects) {
+                if (ef.casterId == unit.id && ef.remainingRounds < 900) {
+                    ef.remainingRounds -= 1
+                    if (ef.remainingRounds <= 0) expired.add(ef)
+                }
             }
+            if (expired.isNotEmpty()) {
+                target.effects.removeAll(expired)
+                log("  ⏱ ${target.name}: ${expired.joinToString("、") { it.label }} の効果が終了")
+            }
+        }
+
+        // 2. 魔物のクールダウン減算（連続した手番に使用不可など）
+        val cdKeys = unit.abilityCooldowns.keys.toList()
+        for (k in cdKeys) {
+            val next = (unit.abilityCooldowns[k] ?: 0) - 1
+            if (next <= 0) unit.abilityCooldowns.remove(k) else unit.abilityCooldowns[k] = next
+        }
+
+        // 3. 手番開始時の状態リセット
+        unit.fullMovePenalty = false
+        unit.fullAttackActive = false
+        unit.magicStrikeActive = false
+        unit.defenseStanceMode = ""
+        unit.stoodUpPenalty = false
+        unit.coverTargetId = null
+        unit.selectedDeclFeat = ""
+        unit.enhancerUsedThisTurn = false
+        unit.alchemyUsedThisTurn = false
+        unit.geomancyUsedThisTurn = false
+        unit.extraAttackUsedThisTurn = false
+        unit.loadedBullet = null
+        unit.movedThisTurn = MoveType.NONE
+
+        // 《ファストアクション》（スカウトLv7）：先攻第1ラウンドのみ主動作2回！
+        val isFirstSide = (allyFirst && unit.isAlly) || (!allyFirst && !unit.isAlly)
+        unit.remainingMainActions = if (round == 1 && isFirstSide && unit.hasFeat("ファストアクション")) 2 else 1
+
+        // 4. バード楽素減衰（メイガスアーツ p.160：呪歌を奏でておらず直前に終律も未使用なら全楽素-1）
+        if (unit.skillLv("lvBar") > 0) {
+            if (unit.activeSongName.isEmpty() && !unit.usedFinaleLastTurn && (unit.upbeat > 0 || unit.calm > 0 || unit.charm > 0)) {
+                unit.upbeat = (unit.upbeat - 1).coerceAtLeast(0)
+                unit.calm = (unit.calm - 1).coerceAtLeast(0)
+                unit.charm = (unit.charm - 1).coerceAtLeast(0)
+                log("  ♪ ${unit.name}: 演奏途切れにより楽素-1（↑${unit.upbeat}/↓${unit.calm}/♡${unit.charm}）")
+            }
+            unit.usedFinaleLastTurn = false
+            unit.activeSongName = ""
+        }
+
+        // 5. ジオマンサー：〈ジオグラフ〉展開中なら手番開始時に命脈点3種+1（メイガスアーツ p.9）
+        if (unit.geographDeployed) {
+            unit.myakuTen = (unit.myakuTen + 1).coerceAtMost(unit.geographCapTen)
+            unit.myakuChi = (unit.myakuChi + 1).coerceAtMost(unit.geographCapChi)
+            unit.myakuJin = (unit.myakuJin + 1).coerceAtMost(unit.geographCapJin)
+            unit.movedThisTurn = MoveType.LIMITED // 展開維持中は制限移動のみ
+            log("  ☯ ${unit.name}: 〈${unit.geographName}〉展開維持により命脈点+1（天${unit.myakuTen}/地${unit.myakuChi}/人${unit.myakuJin}）")
+        }
+
+        // 6. 第1ラウンド前衛配置ユニットの通常移動扱い（《ランアンドガン》ない限り魔法・射撃制限）
+        if (round == 1 && unit.area == BasicArea.FRONTLINE && !unit.geographDeployed) {
+            unit.movedThisTurn = MoveType.NORMAL
+            val faTag = if (unit.remainingMainActions > 1) "【ファストアクション:主動作2回】" else ""
+            log("▶ ${unit.name} の手番$faTag（1R前線配置＝通常移動扱い：練技・鼓咆・賦術は可、魔法・射撃は制限移動が必要）")
+        } else {
+            val faTag = if (unit.remainingMainActions > 1) "【ファストアクション:主動作2回】" else ""
+            log("▶ ${unit.name} の手番$faTag（現在地: ${areaDisplayName(unit.area)}）")
+        }
+
+        if (unit.isActionLocked()) {
+            log("  ⛔ ${unit.name} は行動不能状態のため手番を行えません！")
         }
     }
 
+    // =========================================================================
+    // 移動処理（乱戦離脱・前線阻止・全力移動×練技/賦術/ジオグラフ排他ルール）
+    // =========================================================================
     fun moveUnit(unit: CombatUnit, moveType: MoveType, targetArea: BasicArea): String {
+        if (unit.isActionLocked()) return "行動不能状態のため移動できません。"
+        if (unit.geographDeployed && moveType != MoveType.LIMITED) {
+            return "〈ジオグラフ〉展開中は「制限移動」しか行えません（移動するには補助動作で収納してください）。"
+        }
+        if (moveType == MoveType.FULL && (unit.enhancerUsedThisTurn || unit.alchemyUsedThisTurn)) {
+            return "練技または賦術を使用した手番には「全力移動」を選択できません（メイガスアーツ p.152/p.173）。"
+        }
         if (unit.movedThisTurn != MoveType.NONE && !(round == 1 && unit.movedThisTurn == MoveType.NORMAL && targetArea == unit.area)) {
-            return "この手番はすでに移動済みです。"
+            return "この手番はすでに移動済みです（${unit.movedThisTurn.label}）。"
         }
         if (moveType == MoveType.LIMITED) {
+            if (round == 1 && unit.area == BasicArea.FRONTLINE) {
+                return "第1ラウンドに前線エリアへ初期配置されたキャラクターは既に通常移動済み扱いのため制限移動に変更できません。"
+            }
             unit.movedThisTurn = MoveType.LIMITED
             log("  ${unit.name}: 制限移動（${areaDisplayName(unit.area)}に留まる）")
             return "OK"
@@ -490,12 +1270,12 @@ class BasicCombatEngine(
         val isOwnBack = (unit.isAlly && unit.area == BasicArea.ALLY_BACK) || (!unit.isAlly && unit.area == BasicArea.ENEMY_BACK)
         if (inMelee && isOwnBack) return "自軍後方乱戦エリア（背水の陣）からは離脱・移動できません。"
 
-        if (inMelee) {
+        if (inMelee && !unit.hasFeat("影走り")) {
             val alliesHere = units.count { it.isAlly == unit.isAlly && it.isActiveOnField() && it.area == unit.area && it.id != unit.id }
             val enemiesHere = units.count { it.isAlly != unit.isAlly && it.isActiveOnField() && it.area == unit.area }
             val canFreeEscape = enemiesHere > 0 && alliesHere >= enemiesHere * 2
             if (!unit.withdrawPrepared && !canFreeEscape) {
-                return "乱戦エリアからは移動できません（前手番に「離脱準備」を行うか、味方が敵の2倍以上必要）。"
+                return "乱戦エリアからは移動できません（前手番に「離脱準備」を行うか、味方が敵の2倍以上、または《影走り》が必要）。"
             }
             val retreatOk = if (unit.isAlly) {
                 (unit.area == BasicArea.FRONTLINE && targetArea == BasicArea.ALLY_BACK) ||
@@ -509,14 +1289,17 @@ class BasicCombatEngine(
 
         val enemyFrontExists = units.any { it.isAlly != unit.isAlly && it.isActiveOnField() && it.area == BasicArea.FRONTLINE }
         val enteringEnemyBack = (unit.isAlly && targetArea == BasicArea.ENEMY_BACK) || (!unit.isAlly && targetArea == BasicArea.ALLY_BACK)
-        if (enteringEnemyBack && enemyFrontExists) return "前線エリアに敵が残っているため、敵軍後方エリアへは進めません。"
+        if (enteringEnemyBack && enemyFrontExists && !unit.hasFeat("影走り")) {
+            return "前線エリアに敵が残っているため、敵軍後方エリアへは進めません。"
+        }
 
         val dist = abs(unit.area.ordinal - targetArea.ordinal)
         if (moveType == MoveType.NORMAL && dist != 1) return "通常移動は隣接エリアのみ移動できます。"
         if (moveType == MoveType.FULL) {
             if (dist != 2) return "全力移動は自軍後方↔敵軍後方（2エリア分）へ移動します。"
-            if (enemyFrontExists) return "前線エリアに敵がいるため全力移動はできません。"
+            if (enemyFrontExists && !unit.hasFeat("影走り")) return "前線エリアに敵がいるため全力移動はできません。"
             unit.fullMovePenalty = true
+            unit.remainingMainActions = 0
             unit.hasActed = true
         }
 
@@ -524,13 +1307,119 @@ class BasicCombatEngine(
         unit.withdrawPrepared = false
         unit.movedThisTurn = moveType
         log("  ${unit.name}: ${moveType.label} → ${areaDisplayName(targetArea)}" +
-            if (moveType == MoveType.FULL) "（回避-4・主動作不可）" else "")
+            if (moveType == MoveType.FULL) "（次手番まで回避-4・主動作不可）" else "")
         return "OK"
     }
 
+    // =========================================================================
+    // MP消費ヘルパー（《MP軽減》《マナセーブ》・強靭なる丈陣Ⅴ:魔泉・〈魔晶石〉代用）
+    // =========================================================================
+    fun calcAdjustedMpCost(unit: CombatUnit, baseCost: Int, magicSkillKey: String?, targetMultiplier: Int = 1, allowReduction: Boolean = true): Int {
+        if (baseCost <= 0) return 0
+        var single = baseCost
+        if (allowReduction) {
+            // メイガスアーツ p.28: 【強靭なる丈陣Ⅴ:魔泉】消費MP-5（半減より先、最低1）
+            val effectReduce = unit.effects.sumOf { it.mpCostReduce }
+            if (effectReduce > 0) single = max(1, single - effectReduce)
+
+            // 《マナセーブ》（セージLv9自動習得: あらゆるMP消費-1）
+            if (unit.hasFeat("マナセーブ")) single = max(1, single - 1)
+
+            // 《MP軽減／**》（メイガスアーツ p.86: 深智魔法および練技には適用不可）
+            if (magicSkillKey != null && magicSkillKey != "deep") {
+                val skName = CharacterSheet.SKILL_DEF_MAP[magicSkillKey]?.name ?: ""
+                if (skName.isNotEmpty() && (unit.hasFeat("MP軽減/$skName") || unit.hasFeat("MP軽減／$skName"))) {
+                    single = max(1, single - 1)
+                }
+            }
+        }
+        // メイガスアーツ p.64: MP消費倍加時は先に減算してから倍加計算を行う
+        return single * targetMultiplier.coerceAtLeast(1)
+    }
+
+    fun spendMpWithCrystal(unit: CombatUnit, requiredMp: Int, useCrystal: Boolean = true, partIdx: Int = 0): Boolean {
+        if (requiredMp <= 0) return true
+        val part = unit.parts.getOrNull(partIdx) ?: unit.primaryPart()
+        val crystalMax = if (useCrystal && unit.manaCrystals.isNotEmpty()) unit.manaCrystals.maxOrNull() ?: 0 else 0
+        if (part.currentMp + crystalMax < requiredMp) return false
+
+        if (useCrystal && unit.manaCrystals.isNotEmpty() && (part.currentMp < requiredMp || unit.manaCrystals.any { it <= requiredMp })) {
+            // 1動作につき魔晶石1個まで使用可（メイガスアーツ p.55-56）
+            val deficit = (requiredMp - part.currentMp).coerceAtLeast(0)
+            val chosenIdx = unit.manaCrystals.indexOfFirst { it >= maxOf(1, deficit) }
+                .let { if (it >= 0) it else unit.manaCrystals.lastIndex }
+            val crystalVal = unit.manaCrystals[chosenIdx]
+            val fromCrystal = minOf(crystalVal, requiredMp)
+            val remainCrystal = crystalVal - fromCrystal
+            val fromSelf = requiredMp - fromCrystal
+            part.currentMp -= fromSelf
+            if (remainCrystal <= 0) {
+                unit.manaCrystals.removeAt(chosenIdx)
+                log("  💎 〈魔晶石(${crystalVal}点)〉から${fromCrystal}点代用し砕け散った（自身MP-$fromSelf）")
+            } else {
+                unit.manaCrystals[chosenIdx] = remainCrystal
+                log("  💎 〈魔晶石〉から${fromCrystal}点代用（石残り${remainCrystal}点 / 自身MP-$fromSelf）")
+            }
+            return true
+        }
+        if (part.currentMp < requiredMp) return false
+        part.currentMp -= requiredMp
+        return true
+    }
+
+    // =========================================================================
+    // 宣言特技・姿勢・かばう・消耗品
+    // =========================================================================
+    fun availableAttackDeclarationFeats(unit: CombatUnit): List<String> {
+        if (unit.isDeclarationLocked()) return emptyList()
+        val out = mutableListOf<String>()
+        when {
+            unit.hasFeat("全力攻撃Ⅲ") -> out.add("《全力攻撃Ⅲ》")
+            unit.hasFeat("全力攻撃Ⅱ") -> out.add("《全力攻撃Ⅱ》")
+            unit.hasFeat("全力攻撃Ⅰ") || unit.hasFeat("全力攻撃") -> out.add("《全力攻撃Ⅰ》")
+        }
+        when {
+            unit.hasFeat("必殺攻撃Ⅲ") -> out.add("《必殺攻撃Ⅲ》")
+            unit.hasFeat("必殺攻撃Ⅱ") -> out.add("《必殺攻撃Ⅱ》")
+            unit.hasFeat("必殺攻撃Ⅰ") || unit.hasFeat("必殺攻撃") -> out.add("《必殺攻撃Ⅰ》")
+        }
+        if (unit.hasFeat("魔力撃") && unit.magicPower > 0) out.add("《魔力撃》")
+        when {
+            unit.hasFeat("牽制攻撃Ⅲ") -> out.add("《牽制攻撃Ⅲ》")
+            unit.hasFeat("牽制攻撃Ⅱ") -> out.add("《牽制攻撃Ⅱ》")
+            unit.hasFeat("牽制攻撃Ⅰ") || unit.hasFeat("牽制攻撃") -> out.add("《牽制攻撃Ⅰ》")
+        }
+        when {
+            unit.hasFeat("挑発攻撃Ⅱ") -> out.add("《挑発攻撃Ⅱ》")
+            unit.hasFeat("挑発攻撃Ⅰ") || unit.hasFeat("挑発攻撃") -> out.add("《挑発攻撃Ⅰ》")
+        }
+        when {
+            unit.hasFeat("鎧貫きⅢ") -> out.add("《鎧貫きⅢ》")
+            unit.hasFeat("鎧貫きⅡ") -> out.add("《鎧貫きⅡ》")
+            unit.hasFeat("鎧貫きⅠ") || unit.hasFeat("鎧貫き") -> out.add("《鎧貫きⅠ》")
+        }
+        when {
+            unit.hasFeat("なぎ払いⅡ") || unit.hasFeat("薙ぎ払いⅡ") -> out.add("《なぎ払いⅡ》")
+            unit.hasFeat("なぎ払いⅠ") || unit.hasFeat("薙ぎ払いⅠ") || unit.hasFeat("なぎ払い") -> out.add("《なぎ払いⅠ》")
+        }
+        return out
+    }
+
     fun toggleFullAttack(unit: CombatUnit): String {
-        unit.fullAttackActive = !unit.fullAttackActive
-        log("  [宣言] ${unit.name}: 《全力攻撃Ⅰ》${if (unit.fullAttackActive) "宣言（物理D+4 / 回避-2）" else "解除"}")
+        val feat = availableAttackDeclarationFeats(unit).firstOrNull { it.contains("全力攻撃") }
+            ?: return "${unit.name} は《全力攻撃》を習得していません。"
+        unit.selectedDeclFeat = if (unit.selectedDeclFeat == feat) "" else feat
+        unit.fullAttackActive = unit.selectedDeclFeat.isNotEmpty()
+        log("  [宣言] ${unit.name}: $feat ${if (unit.fullAttackActive) "セット" else "解除"}")
+        return "OK"
+    }
+
+    fun declareDefenseStance(unit: CombatUnit, mode: String): String {
+        if (!unit.hasFeat("ディフェンススタンス")) return "${unit.name} は《ディフェンススタンス》を習得していません。"
+        if (unit.isDeclarationLocked()) return "宣言特技が封じられています。"
+        unit.defenseStanceMode = mode
+        val label = if (mode == "eva") "回避力+4" else "防護点+4"
+        log("  [宣言] ${unit.name}: 《ディフェンススタンス》（$label / その他判定-4）")
         return "OK"
     }
 
@@ -538,59 +1427,1101 @@ class BasicCombatEngine(
         if (!unit.isProne) return "転倒していません。"
         unit.isProne = false
         unit.stoodUpPenalty = true
-        log("  [補助] ${unit.name}: 起き上がり（この手番の行動判定-2）")
-        return "OK"
-    }
-
-    fun applyQuickBuff(unit: CombatUnit, buffName: String, mpCost: Int, hitDelta: Int, dmgDelta: Int, defDelta: Int): String {
-        val part = unit.primaryPart()
-        if (part.currentMp < mpCost) return "MPが不足しています（必要:$mpCost / 現在:${part.currentMp}）。"
-        part.currentMp -= mpCost
-        unit.bonusHit += hitDelta
-        unit.bonusDmg += dmgDelta
-        unit.bonusDef += defDelta
-        log("  [補助] ${unit.name}: $buffName（MP-$mpCost）")
+        log("  [補助] ${unit.name}: 起き上がり（この手番のあらゆる行動判定-2）")
         return "OK"
     }
 
     fun declareCover(unit: CombatUnit, target: CombatUnit): String {
+        if (unit.isAlly && !unit.hasCoverFeat) return "${unit.name} は《かばう》を習得していません。"
+        if (unit.isDeclarationLocked()) return "宣言特技が封じられています。"
         unit.coverTargetId = target.id
-        log("  [宣言] ${unit.name}: 《かばうⅠ》→ ${target.name}")
+        unit.coverMaxCount = if (unit.hasFeat("かばうⅡ")) 3 else 1
+        log("  [宣言] ${unit.name}: 《かばう》→ ${target.name}（同エリア内で最大${unit.coverMaxCount}回身代わり）")
         return "OK"
     }
 
     fun prepareWithdraw(unit: CombatUnit): String {
         if (!isMeleeArea(unit.area)) return "乱戦エリア内にいません。"
         unit.withdrawPrepared = true
-        unit.hasActed = true
+        consumeMainAction(unit)
         log("  [主動作] ${unit.name}: 乱戦エリアからの離脱準備（次手番まで回避-4）")
         return "OK"
     }
 
-    fun canWeaponReach(attacker: CombatUnit, target: CombatUnit): String? {
-        val dist = abs(attacker.area.ordinal - target.area.ordinal)
-        if (attacker.attackKind == "melee") {
-            if (dist > 0) return "近接攻撃は同じエリア内の対象にしか届きません。"
-            if (!isMeleeArea(attacker.area)) return "乱戦エリア内にいる必要があります。"
-        } else {
-            if (attacker.attackKind in listOf("shoot", "gun") && attacker.movedThisTurn == MoveType.NORMAL) {
-                return "通常移動を行った手番は射撃攻撃できません（制限移動が必要）。"
+    fun useCombatPotion(unit: CombatUnit, potionName: String, target: CombatUnit): String {
+        val count = unit.combatPotions[potionName] ?: 0
+        if (count <= 0) return "〈$potionName〉を所持していません。"
+        val isAux = unit.hasFeat("ポーションマスター")
+        if (!isAux && unit.remainingMainActions <= 0) return "主動作が残っていません。"
+        if (unit.area != target.area) return "同じエリア内のキャラクターにしか使用できません。"
+
+        unit.combatPotions[potionName] = count - 1
+        if ((unit.combatPotions[potionName] ?: 0) <= 0) unit.combatPotions.remove(potionName)
+        val ranBonus = unit.skillLv("lvRan") + (if (unit.skillLv("lvRan") > 0) unit.intB else 0)
+        val tPart = target.primaryPart()
+
+        when (potionName) {
+            "ヒーリングポーション", "ヒーリングポーション+1", "トリートポーション" -> {
+                val k = when (potionName) {
+                    "トリートポーション" -> 30
+                    else -> 20
+                }
+                val extra = if (potionName.contains("+1")) 1 else 0
+                val res = calculator.calculate(k, 13, ranBonus + extra, random)
+                val heal = (if (res.isFumble) 0 else res.totalDamage) + target.effects.sumOf { it.healBonus }
+                val before = tPart.currentHp
+                tPart.currentHp = (tPart.currentHp + heal).coerceAtMost(tPart.maxHp)
+                log("  🧪 [${if (isAux) "補助" else "主動作"}] ${unit.name} → ${target.name} に〈$potionName〉使用！ HP+$heal ($before→${tPart.currentHp}/${tPart.maxHp})")
             }
-            if (dist > attacker.weaponRange) return "射程外です（射程:${attacker.weaponRange} / 距離:$dist）。"
-            if (dist == 2) {
-                val enemyFront = units.any { it.isAlly != attacker.isAlly && it.isActiveOnField() && it.area == BasicArea.FRONTLINE }
-                if (enemyFront && !attacker.hasHawkEye) return "前線に敵がいるため、敵軍後方への射撃には《鷹の目》が必要です。"
+            "アウェイクポーション" -> {
+                if (tPart.currentHp <= 0) tPart.currentHp = 1
+                target.effects.removeAll { it.actionLocked }
+                log("  🧪 [${if (isAux) "補助" else "主動作"}] ${unit.name} → ${target.name} に〈アウェイクポーション〉使用！ 気絶からHP1で覚醒！")
+            }
+            "魔香水" -> {
+                val res = calculator.calculate(0, 13, ranBonus, random)
+                val mpHeal = (if (res.isFumble) 0 else res.totalDamage).coerceAtLeast(1)
+                val before = tPart.currentMp
+                tPart.currentMp = (tPart.currentMp + mpHeal).coerceAtMost(tPart.maxMp)
+                log("  🧪 [${if (isAux) "補助" else "主動作"}] ${unit.name} → ${target.name} に〈魔香水〉使用！ MP+$mpHeal ($before→${tPart.currentMp}/${tPart.maxMp})")
+            }
+        }
+        if (!isAux) consumeMainAction(unit)
+        return "OK"
+    }
+
+    // =========================================================================
+    // 1レベル1習得系の技（練技・呪歌/終律・賦術・相域・鼓咆/陣率・騎芸）厳密実行
+    // =========================================================================
+
+    /**
+     * 1. エンハンサー【練技】（習得済み learnedEnhancerArts のみ使用可能！ メイガスアーツ p.152-156）
+     */
+    fun useEnhancerArt(unit: CombatUnit, artNameRaw: String, isPrep: Boolean = false): String {
+        val clean = artNameRaw.removePrefix("【").removeSuffix("】").trim()
+        val learned = unit.learnedEnhancerArts.firstOrNull { it.name.removePrefix("【").removeSuffix("】").trim() == clean }
+            ?: return "【$clean】は習得していません（エンハンサーLv.${unit.skillLv("lvEnh")} 習得数:${unit.learnedEnhancerArts.size}）。"
+
+        if (!isPrep && unit.movedThisTurn == MoveType.FULL) {
+            return "全力移動を行った手番に練技は使用できません（メイガスアーツ p.152）。"
+        }
+        if (isPrep) {
+            val prepAllowed = setOf(
+                "アンチボディ", "ガゼルフット", "ストロングブラッド", "ビートルスキン", "メディテーション",
+                "ケンタウロスレッグ", "スフィンクスノレッジ", "カメレオンカムフラージュ", "クラーケンスタビリティ",
+                "ジィプロフェシー", "トロールバイタル"
+            )
+            if (clean !in prepAllowed) {
+                return "練技【$clean】は△マークがないため「戦闘準備」では使用できません。"
+            }
+            if (!unit.prepUsedKeys.add("art:$clean")) {
+                return "戦闘準備で同じ練技【$clean】は既に1回使用済みです。"
+            }
+        }
+        if (clean == "リカバリィ" && unit.recoveryArtUsedThisRound) {
+            return "練技【リカバリィ】は1ラウンドに1回しか使用できません。"
+        }
+
+        // 《練体の極意》習得時は練技MP消費-1（3 -> 2）、《マナセーブ》も有効（《MP軽減/**》は対象外: MA p.153）
+        var mpCost = 3
+        if (unit.hasFeat("練体の極意")) mpCost -= 1
+        mpCost = calcAdjustedMpCost(unit, mpCost, magicSkillKey = null, allowReduction = true)
+
+        if (!spendMpWithCrystal(unit, mpCost)) {
+            return "MPが不足しています（必要:$mpCost / 残:${unit.primaryPart().currentMp}）。"
+        }
+
+        unit.enhancerUsedThisTurn = true
+        val enhLv = unit.skillLv("lvEnh").coerceAtLeast(1)
+        val part = unit.primaryPart()
+
+        when (clean) {
+            "キャッツアイ" -> unit.upsertEffect(TimedEffect("art:キャッツアイ", "キャッツアイ(命中+1)", unit.id, 3, hitMod = 1))
+            "ガゼルフット" -> unit.upsertEffect(TimedEffect("art:ガゼルフット", "ガゼルフット(回避+1)", unit.id, 3, evaMod = 1))
+            "ビートルスキン" -> unit.upsertEffect(TimedEffect("art:ビートルスキン", "ビートルスキン(防護+2)", unit.id, 3, defMod = 2))
+            "マッスルベアー" -> unit.upsertEffect(TimedEffect("art:マッスルベアー", "マッスルベアー(筋B+2)", unit.id, 3, physDmgMod = 2))
+            "アンチボディ" -> unit.upsertEffect(TimedEffect("art:アンチボディ", "アンチボディ(毒病抵抗+4)", unit.id, 3, vitResMod = 4, mndResMod = 4))
+            "メディテーション" -> unit.upsertEffect(TimedEffect("art:メディテーション", "メディテーション(精神抵抗+4)", unit.id, 3, mndResMod = 4))
+            "ストロングブラッド" -> unit.upsertEffect(
+                TimedEffect("art:ストロングブラッド", "ストロングブラッド(炎氷-5)", unit.id, 3, elementReduce = mapOf("炎" to 5, "水・氷" to 5))
+            )
+            "ドラゴンテイル" -> unit.upsertEffect(TimedEffect("art:ドラゴンテイル", "ドラゴンテイル(命中+1/D+2)", unit.id, 18, hitMod = 1, physDmgMod = 2))
+            "ケンタウロスレッグ" -> unit.upsertEffect(TimedEffect("art:ケンタウロスレッグ", "ケンタウロスレッグ(敏捷+6)", unit.id, 1, evaMod = 1))
+            "ジャイアントアーム" -> unit.upsertEffect(TimedEffect("art:ジャイアントアーム", "ジャイアントアーム(筋力+12)", unit.id, 1, physDmgMod = 2))
+            "スフィンクスノレッジ" -> unit.upsertEffect(
+                TimedEffect("art:スフィンクスノレッジ", "スフィンクスノレッジ(知力+6)", unit.id, 1, magicPowerMod = 1, magicCastMod = 1)
+            )
+            "デーモンフィンガー" -> unit.upsertEffect(TimedEffect("art:デーモンフィンガー", "デーモンフィンガー(器用+6)", unit.id, 1, hitMod = 1))
+            "ファイアブレス" -> unit.upsertEffect(TimedEffect("art:ファイアブレス", "ファイアブレス待機", unit.id, 3))
+            "リカバリィ" -> {
+                unit.recoveryArtUsedThisRound = true
+                val heal = enhLv + unit.effects.sumOf { it.healBonus }
+                val before = part.currentHp
+                part.currentHp = (part.currentHp + heal).coerceAtMost(part.maxHp)
+                log("  [練技] ${unit.name}: 【リカバリィ】(MP-$mpCost) → HP+$heal ($before→${part.currentHp}/${part.maxHp})")
+                return "OK"
+            }
+            "ワイドウィング" -> unit.upsertEffect(TimedEffect("art:ワイドウィング", "ワイドウィング(飛行:近接命回+1)", unit.id, 18))
+            "ジィプロフェシー" -> {
+                unit.upsertEffect(TimedEffect("prep_init:ジィプロフェシー", "ジィプロフェシー(先制+2)", unit.id, 18, hitMod = 2))
+            }
+            "トロールバイタル" -> unit.upsertEffect(TimedEffect("art:トロールバイタル", "トロールバイタル(魔法被D-4)", unit.id, 3, magicReduce = 4))
+            "フェンリルバイト" -> unit.upsertEffect(TimedEffect("art:フェンリルバイト", "フェンリルバイト(牙追撃)", unit.id, 18, hitMod = 1, physDmgMod = 2))
+            "ヘルシーボディ" -> {
+                val removed = unit.effects.firstOrNull { it.isHarmful }
+                if (removed != null) {
+                    unit.effects.remove(removed)
+                    log("  [練技] ${unit.name}: 【ヘルシーボディ】(MP-$mpCost) → 「${removed.label}」を解除！")
+                } else {
+                    log("  [練技] ${unit.name}: 【ヘルシーボディ】(MP-$mpCost) → 解除すべき不利効果なし")
+                }
+                return "OK"
+            }
+            else -> unit.upsertEffect(TimedEffect("art:$clean", "$clean(${learned.summary})", unit.id, 3))
+        }
+        log("  [練技] ${unit.name}: 【$clean】使用（MP-$mpCost / ${learned.summary}）")
+        return "OK"
+    }
+
+    /**
+     * 練技【ファイアブレス】による主動作攻撃（メイガスアーツ p.155）
+     */
+    fun performEnhancerFireBreath(attacker: CombatUnit, targetArea: BasicArea): String {
+        if (attacker.effects.none { it.sourceKey == "art:ファイアブレス" }) {
+            return "先に補助動作で練技【ファイアブレス】を使用してください。"
+        }
+        if (abs(attacker.area.ordinal - targetArea.ordinal) > 1) return "射程1（隣接エリア）までしか届きません。"
+        val targets = activeEnemies().filter { it.area == targetArea }.take(5)
+        if (targets.isEmpty()) return "対象エリアに敵がいません。"
+
+        val basePower = attacker.skillLv("lvEnh") + attacker.intB
+        val (d1, d2) = roll2d6()
+        val sum = d1 + d2
+        val ach = basePower + attacker.totalHitMod(false) + sum
+        log("🔥 ${attacker.name} の【ファイアブレス】！(基準値$basePower+($d1,$d2)=$ach)")
+        if (sum == 2) {
+            bonusExpFromFumble += 50
+            log("  【1ゾロ自動失敗！】（経験点+50）")
+            consumeMainAction(attacker)
+            return "FUMBLE"
+        }
+        for (t in targets) {
+            val resVal = resolveResistance(t, isMind = true)
+            val resisted = sum != 12 && resVal >= ach
+            val crit = if (resisted) 13 else 10
+            val dmgRes = calculator.calculate(10, crit, basePower, random)
+            if (!dmgRes.isFumble) {
+                var dmg = if (resisted) ceil(dmgRes.totalDamage / 2.0).toInt() else dmgRes.totalDamage
+                dmg = applyMonsterElementalModifiers(t, dmg, "炎", isMagic = true)
+                val p = t.primaryPart()
+                p.currentHp -= dmg
+                log("  → ${t.name}(${p.name}): ${if (resisted) "抵抗半減" else "直撃"} 炎魔法ダメージ【$dmg 点】(残HP ${p.currentHp}/${p.maxHp})")
+                handlePostDamage(t, p, attacker)
+            }
+        }
+        consumeMainAction(attacker)
+        return "OK"
+    }
+
+    /**
+     * 2. バード【呪歌・終律】（習得済み learnedSongs のみ使用可能！ メイガスアーツ p.157-166）
+     */
+    fun performBardArt(bard: CombatUnit, art: MasterArt, target: CombatUnit? = null): String {
+        val clean = art.name.removePrefix("【").removeSuffix("】").trim()
+        if (bard.learnedSongs.none { it.name.removePrefix("【").removeSuffix("】").trim() == clean }) {
+            return "【$clean】は習得していません。"
+        }
+        if (bard.movedThisTurn == MoveType.NORMAL || bard.movedThisTurn == MoveType.FULL) {
+            return "呪歌・終律は「制限移動」の手番にしか演奏できません（メイガスアーツ p.158）。"
+        }
+        if (!bard.hasInstrument) return "楽器を所持・装備していないため演奏できません。"
+        if (bard.movedThisTurn == MoveType.NONE) bard.movedThisTurn = MoveType.LIMITED
+
+        val bardLv = bard.skillLv("lvBar").coerceAtLeast(1)
+        val souRyoku = bardLv + bard.mndB
+
+        if (art.artType == "終律") {
+            // 終律の楽素コスト判定（メイガスアーツ p.165-166）
+            val (reqUp, reqCalm, reqCharm) = finaleRakusoCost(clean)
+            if (bard.upbeat < reqUp || bard.calm < reqCalm || bard.charm < reqCharm) {
+                return "楽素が不足しています（必要: ↑$reqUp ↓$reqCalm ♡$reqCharm / 現在: ↑${bard.upbeat} ↓${bard.calm} ♡${bard.charm}）。"
+            }
+            bard.upbeat -= reqUp
+            bard.calm -= reqCalm
+            bard.charm -= reqCharm
+            bard.usedFinaleLastTurn = true
+
+            val (d1, d2) = roll2d6()
+            val sum = d1 + d2
+            val ach = souRyoku + sum
+            log("🎵 ${bard.name} は【$clean】を奏でた！(演奏判定:$souRyoku+($d1,$d2)=$ach / 残り楽素 ↑${bard.upbeat}/↓${bard.calm}/♡${bard.charm})")
+            if (sum == 2) {
+                bonusExpFromFumble += 50
+                log("  【1ゾロ自動失敗！】（経験点+50）")
+                consumeMainAction(bard)
+                return "FUMBLE"
+            }
+
+            val maxTargets = when {
+                art.level >= 10 -> 5
+                art.level >= 5 -> 3
+                else -> 1
+            }
+            val isHealHp = clean in setOf("終律:夏の生命", "終律:草原の息吹", "終律:白日の暖")
+            val isHealMp = clean in setOf("終律:秋の実り", "終律:華の宴", "終律:蒼月の光")
+            val k = when (clean) {
+                "終律:秋の実り" -> 0
+                "終律:春の強風", "終律:冬の寒風", "終律:華の宴" -> 10
+                "終律:夏の生命", "終律:獣の咆吼", "終律:蛇穴の苦鳴", "終律:蒼月の光" -> 20
+                "終律:草原の息吹", "終律:火竜の舞", "終律:水竜の轟" -> 30
+                "終律:白日の暖" -> 40
+                else -> 20
+            }
+            val elem = when (clean) {
+                "終律:春の強風" -> "風"
+                "終律:冬の寒風" -> "水・氷"
+                "終律:獣の咆吼" -> "衝撃"
+                "終律:蛇穴の苦鳴" -> "呪い"
+                "終律:火竜の舞" -> "炎"
+                "終律:水竜の轟" -> "水・氷"
+                else -> ""
+            }
+
+            val targets = if (isHealHp || isHealMp) {
+                val pool = activeAllies().sortedBy { if (isHealHp) it.primaryPart().currentHp else it.primaryPart().currentMp }
+                if (target != null && target.isAlly) (listOf(target) + pool.filter { it.id != target.id }).take(maxTargets) else pool.take(maxTargets)
+            } else {
+                val pool = activeEnemies()
+                if (target != null && !target.isAlly) (listOf(target) + pool.filter { it.id != target.id }).take(maxTargets) else pool.take(maxTargets)
+            }
+
+            for (t in targets) {
+                val p = t.primaryPart()
+                if (isHealHp || isHealMp) {
+                    if (t.category in setOf("アンデッド", "魔法生物", "魔動機")) {
+                        log("  → ${t.name}: [${t.category}]には効果なし")
+                        continue
+                    }
+                    val res = calculator.calculate(k, 13, souRyoku, random)
+                    val amt = if (res.isFumble) 0 else res.totalDamage
+                    if (isHealHp) {
+                        val b = p.currentHp
+                        p.currentHp = (p.currentHp + amt + t.effects.sumOf { it.healBonus }).coerceAtMost(p.maxHp)
+                        log("  → ${t.name}: HP回復 +$amt ($b→${p.currentHp}/${p.maxHp})")
+                    } else {
+                        val b = p.currentMp
+                        p.currentMp = (p.currentMp + amt).coerceAtMost(p.maxMp)
+                        log("  → ${t.name}: MP回復 +$amt ($b→${p.currentMp}/${p.maxMp})")
+                    }
+                } else {
+                    val resVal = resolveResistance(t, isMind = true)
+                    val resisted = sum != 12 && resVal >= ach
+                    val crit = if (resisted) 13 else 10
+                    val dmgRes = calculator.calculate(k, crit, souRyoku, random)
+                    if (!dmgRes.isFumble) {
+                        var dmg = if (resisted) ceil(dmgRes.totalDamage / 2.0).toInt() else dmgRes.totalDamage
+                        dmg = applyMonsterElementalModifiers(t, dmg, elem, isMagic = true)
+                        p.currentHp -= dmg
+                        log("  → ${t.name}(${p.name}): ${if (resisted) "抵抗半減" else "抵抗失敗"} 魔法D【$dmg 点】(残HP ${p.currentHp}/${p.maxHp})")
+                        handlePostDamage(t, p, bard)
+                    }
+                }
+            }
+            consumeMainAction(bard)
+            return "OK"
+        }
+
+        // 呪歌（主動作・範囲効果・基礎楽素＋巧奏値以上で追加楽素：メイガスアーツ p.158, 162-164）
+        val (d1, d2) = roll2d6()
+        val sum = d1 + d2
+        val ach = souRyoku + sum
+        log("♪ ${bard.name} は呪歌【$clean】を演奏！(達成値:$souRyoku+($d1,$d2)=$ach)")
+        if (sum == 2) {
+            bonusExpFromFumble += 50
+            log("  【1ゾロ自動失敗！】効果・楽素蓄積なし（経験点+50）")
+            consumeMainAction(bard)
+            return "FUMBLE"
+        }
+
+        bard.activeSongName = clean
+        val reachAllAreas = bardLv >= 2
+        val inScopeUnits = units.filter {
+            it.isActiveOnField() && (reachAllAreas || abs(it.area.ordinal - bard.area.ordinal) <= 1)
+        }
+
+        // 呪歌効果適用
+        when (clean) {
+            "モラル" -> inScopeUnits.filter { it.isAlly }.forEach {
+                it.upsertEffect(TimedEffect("song", "呪歌:モラル(命中+1)", bard.id, 1, hitMod = 1))
+            }
+            "レジスタンス" -> inScopeUnits.filter { it.isAlly }.forEach {
+                it.upsertEffect(TimedEffect("song", "呪歌:レジスタンス(抵抗+1)", bard.id, 1, vitResMod = 1, mndResMod = 1))
+            }
+            "トランス" -> inScopeUnits.filter { it.isAlly }.forEach {
+                it.upsertEffect(TimedEffect("song", "呪歌:トランス(行使+1)", bard.id, 1, magicCastMod = 1))
+            }
+            "アトリビュート" -> inScopeUnits.filter { it.isAlly }.forEach {
+                it.upsertEffect(TimedEffect("song", "呪歌:アトリビュート(属性D+2)", bard.id, 1, magicDmgMod = 2))
+            }
+            "リダクション" -> if (bard.upbeat >= 2 && bard.charm >= 4) {
+                inScopeUnits.filter { it.isAlly }.forEach {
+                    it.upsertEffect(TimedEffect("song", "呪歌:リダクション(MP消費-1)", bard.id, 1, mpCostReduce = 1))
+                }
+            }
+            "アンビエント" -> inScopeUnits.filter { !it.isAlly && !it.immuneMindEffect }.forEach { e ->
+                if (sum == 12 || resolveResistance(e, true) < ach) {
+                    e.upsertEffect(TimedEffect("song", "呪歌:アンビエント(命中-1)", bard.id, 1, isHarmful = true, hitMod = -1))
+                }
+            }
+            "バラード" -> inScopeUnits.filter { !it.isAlly && !it.immuneMindEffect }.forEach { e ->
+                if (sum == 12 || resolveResistance(e, true) < ach) {
+                    e.upsertEffect(TimedEffect("song", "呪歌:バラード(回避-1)", bard.id, 1, isHarmful = true, evaMod = -1))
+                }
+            }
+            "ノイズ" -> inScopeUnits.filter { !it.isAlly && !it.immuneMindEffect }.forEach { e ->
+                if (sum == 12 || resolveResistance(e, true) < ach) {
+                    e.upsertEffect(TimedEffect("song", "呪歌:ノイズ(行使-1)", bard.id, 1, isHarmful = true, magicCastMod = -1))
+                }
+            }
+            "ブレイク" -> inScopeUnits.filter { !it.isAlly && !it.immuneMindEffect }.forEach { e ->
+                if (sum == 12 || resolveResistance(e, true) < ach) {
+                    e.upsertEffect(TimedEffect("song", "呪歌:ブレイク(抵抗-1)", bard.id, 1, isHarmful = true, vitResMod = -1, mndResMod = -1))
+                }
+            }
+            "ダル" -> inScopeUnits.filter { !it.isAlly && !it.immuneMindEffect }.forEach { e ->
+                if (sum == 12 || resolveResistance(e, true) < ach) {
+                    e.upsertEffect(TimedEffect("song", "呪歌:ダル(宣言封じ)", bard.id, 1, isHarmful = true, declarationLocked = true))
+                }
+            }
+            "ダンス", "レイジィ" -> inScopeUnits.filter { !it.isAlly && !it.immuneMindEffect }.forEach { e ->
+                if (sum == 12 || resolveResistance(e, true) < ach) {
+                    val d = if (clean == "ダンス") -2 else -1
+                    e.upsertEffect(TimedEffect("song", "呪歌:$clean($d)", bard.id, 1, isHarmful = true, hitMod = d, evaMod = d))
+                }
+            }
+            else -> log("  効果発動: ${art.summary}")
+        }
+
+        // 楽素の生成（extJson の bard_info.rakuso_generation を解析）
+        gainRakusoFromSong(bard, art, ach, sum == 12)
+        consumeMainAction(bard)
+        return "OK"
+    }
+
+    private fun finaleRakusoCost(cleanName: String): Triple<Int, Int, Int> = when (cleanName) {
+        "終律:春の強風" -> Triple(2, 0, 0)
+        "終律:夏の生命" -> Triple(1, 0, 1)
+        "終律:秋の実り" -> Triple(0, 1, 1)
+        "終律:冬の寒風" -> Triple(0, 2, 0)
+        "終律:獣の咆吼" -> Triple(4, 0, 0)
+        "終律:草原の息吹" -> Triple(2, 0, 2)
+        "終律:華の宴" -> Triple(0, 2, 2)
+        "終律:蛇穴の苦鳴" -> Triple(0, 4, 0)
+        "終律:火竜の舞" -> Triple(6, 0, 0)
+        "終律:水竜の轟" -> Triple(0, 6, 0)
+        "終律:蒼月の光" -> Triple(0, 3, 3)
+        "終律:白日の暖" -> Triple(3, 0, 3)
+        else -> Triple(2, 0, 0)
+    }
+
+    private fun gainRakusoFromSong(bard: CombatUnit, art: MasterArt, ach: Int, isSixZoro: Boolean) {
+        try {
+            val gen = JSONObject(art.extJson).optJSONObject("bard_info")?.optJSONObject("rakuso_generation")
+            if (gen != null) {
+                fun addArr(arr: JSONArray?) {
+                    if (arr == null) return
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val amt = o.optInt("amount", 1)
+                        when (o.optString("type", "")) {
+                            "高揚" -> bard.upbeat += amt
+                            "鎮静" -> bard.calm += amt
+                            "魅惑" -> bard.charm += amt
+                        }
+                    }
+                }
+                addArr(gen.optJSONArray("base"))
+                val mastery = gen.optInt("mastery_value", 13)
+                val bonusHit = isSixZoro || ach >= mastery
+                if (bonusHit) addArr(gen.optJSONArray("bonus"))
+                log("  ♪ 楽素獲得${if (bonusHit) "(巧奏値$mastery 達成！追加楽素あり)" else ""} → 現在[↑高揚:${bard.upbeat} / ↓鎮静:${bard.calm} / ♡魅惑:${bard.charm}]")
+                return
+            }
+        } catch (_: Exception) {
+        }
+        bard.upbeat += 1
+        log("  ♪ 楽素獲得 → 現在[↑高揚:${bard.upbeat} / ↓鎮静:${bard.calm} / ♡魅惑:${bard.charm}]")
+    }
+
+    /**
+     * 3. アルケミスト【賦術】（習得済み learnedAlchemyArts のみ使用可能！ メイガスアーツ p.173-179）
+     */
+    fun performAlchemyArt(
+        alchemist: CombatUnit,
+        art: MasterArt,
+        rank: String,
+        asAuxiliary: Boolean,
+        target: CombatUnit,
+        isPrep: Boolean = false
+    ): String {
+        val clean = art.name.removePrefix("【").removeSuffix("】").trim()
+        if (alchemist.learnedAlchemyArts.none { it.name.removePrefix("【").removeSuffix("】").trim() == clean }) {
+            return "【$clean】は習得していません。"
+        }
+        if (!alchemist.hasAlchemyKit) return "〈アルケミーキット〉を装備・所持していません。"
+        if (!isPrep && alchemist.movedThisTurn == MoveType.FULL) {
+            return "全力移動を行った手番に賦術は使用できません（メイガスアーツ p.173）。"
+        }
+        if (!isPrep && alchemist.alchemyUsedThisTurn) {
+            return "賦術は1手番に1回（主動作または補助動作のいずれか一方のみ）しか使用できません。"
+        }
+        if (isPrep) {
+            val prepArts = setOf(
+                "クラッシュファング", "バークメイル", "ミラージュデイズ", "イニシアティブブースト",
+                "エンサイクロペディア", "バインドアビリティ", "マナスプラウト", "マナダウン",
+                "コンバインマテリアル", "デラックスマテリアル"
+            )
+            if (clean !in prepArts) return "賦術【$clean】には△がないため戦闘準備では使用できません。"
+            if (alchemist.prepUsedKeys.any { it.startsWith("alchemy:") }) {
+                return "戦闘準備で賦術を使用できるのは習得しているいずれか1つを1回のみです（メイガスアーツ p.174）。"
+            }
+        }
+
+        val (reqColor, reqAmount) = parseAlchemyCardCost(art)
+        if (!consumeMaterialCards(alchemist, reqColor, rank, reqAmount)) {
+            return "〈マテリアルカード($reqColor・${rank}ランク×${reqAmount}枚)〉が不足しています。"
+        }
+
+        if (isPrep) alchemist.prepUsedKeys.add("alchemy:$clean") else alchemist.alchemyUsedThisTurn = true
+
+        val alcLv = alchemist.skillLv("lvAlc").coerceAtLeast(1)
+        var achieved = 0
+        if (!asAuxiliary && !isPrep) {
+            val (d1, d2) = roll2d6()
+            val sum = d1 + d2
+            if (sum == 2) {
+                bonusExpFromFumble += 50
+                log("⚗ ${alchemist.name} の主動作賦術【$clean】($rank): 1ゾロ自動失敗！（カード消費・経験点+50）")
+                consumeMainAction(alchemist)
+                return "FUMBLE"
+            }
+            achieved = alcLv + alchemist.intB + sum
+            log("⚗ ${alchemist.name} の主動作賦術【$clean】(${reqColor}${rank}×$reqAmount / 達成値:$achieved) → ${target.name}")
+        } else {
+            log("⚗ ${alchemist.name} の補助賦術【$clean】(${reqColor}${rank}×$reqAmount / 達成値:0 自動発動) → ${target.name}")
+        }
+
+        // 抵抗判定（短縮・消滅の敵対賦術）
+        val isHostile = !target.isAlly
+        var durationRounds = when {
+            art.duration.contains("18ラウンド") -> 18
+            art.duration.contains("6ラウンド") -> 6
+            else -> 1
+        }
+        if (isHostile && art.resistance in setOf("短縮", "消滅")) {
+            val resisted = if (asAuxiliary || isPrep) true else (resolveResistance(target, true) >= achieved)
+            if (resisted) {
+                if (art.resistance == "消滅") {
+                    log("  → ${target.name}: 抵抗成功により消滅！")
+                    if (!asAuxiliary && !isPrep) consumeMainAction(alchemist)
+                    return "OK"
+                } else {
+                    durationRounds = 1 // 抵抗:短縮は1ラウンドのみ持続（メイガスアーツ p.62, 174）
+                    log("  → ${target.name}: 抵抗成功（効果時間1ラウンドに短縮）")
+                }
+            }
+        }
+
+        val rIdx = when (rank) { "SS" -> 3; "S" -> 2; "A" -> 1; else -> 0 }
+        when (clean) {
+            "ヴォーパルウェポン" -> {
+                val v = intArrayOf(1, 2, 3, 6)[rIdx] // MA p.177: B+1 / A+2 / S+3 / SS+6
+                target.upsertEffect(TimedEffect("alc:ヴォーパルウェポン", "ヴォーパル($rank:物理D+$v)", alchemist.id, durationRounds, physDmgMod = v))
+            }
+            "バークメイル" -> {
+                val v = intArrayOf(1, 2, 4, 8)[rIdx]
+                target.upsertEffect(TimedEffect("alc:バークメイル", "バークメイル($rank:防護+$v)", alchemist.id, durationRounds, defMod = v))
+            }
+            "クリティカルレイ" -> {
+                val v = intArrayOf(1, 2, 3, 6)[rIdx]
+                target.upsertEffect(TimedEffect("alc:クリティカルレイ", "クリティカルレイ($rank:威力出目+$v)", alchemist.id, 1, critRayBonus = v))
+            }
+            "インスタントウェポン" -> {
+                val v = intArrayOf(1, 2, 3, 5)[rIdx]
+                target.upsertEffect(TimedEffect("alc:インスタントウェポン", "簡易魔法武器($rank)", alchemist.id, 6, physDmgMod = v, weaponMagical = true))
+            }
+            "クラッシュファング" -> {
+                val v = intArrayOf(-1, -2, -4, -10)[rIdx]
+                target.upsertEffect(TimedEffect("alc:クラッシュファング", "クラッシュファング(物理D$v)", alchemist.id, durationRounds, isHarmful = true, physDmgMod = v))
+            }
+            "パラライズミスト" -> {
+                val v = intArrayOf(0, -1, -2, -4)[rIdx]
+                if (v != 0) target.upsertEffect(TimedEffect("alc:パラライズミスト", "パラライズミスト(回避$v)", alchemist.id, durationRounds, isHarmful = true, evaMod = v))
+                else log("  ※Bランクカードでは【パラライズミスト】は効果なし（Aランク以上が必要）")
+            }
+            "ミラージュデイズ" -> {
+                val v = intArrayOf(0, -1, -2, -4)[rIdx]
+                if (v != 0) target.upsertEffect(TimedEffect("alc:ミラージュデイズ", "ミラージュデイズ(命中$v)", alchemist.id, durationRounds, isHarmful = true, hitMod = v))
+                else log("  ※Bランクカードでは【ミラージュデイズ】は効果なし（Aランク以上が必要）")
+            }
+            "ポイズンニードル" -> {
+                val v = intArrayOf(1, 3, 5, 10)[rIdx]
+                target.upsertEffect(TimedEffect("alc:ポイズンニードル", "ポイズンニードル(毎R毒$v)", alchemist.id, durationRounds, isHarmful = true, dotDmg = v, dotAttribute = "毒"))
+            }
+            "ヒールスプレー" -> {
+                val v = intArrayOf(3, 10, 20, 50)[rIdx] + target.effects.sumOf { it.healBonus }
+                val p = target.primaryPart()
+                val b = p.currentHp
+                p.currentHp = (p.currentHp + v).coerceAtMost(p.maxHp)
+                log("  → ${target.name}: HP +$v 回復 ($b→${p.currentHp}/${p.maxHp})")
+            }
+            "アーマーラスト" -> {
+                val v = intArrayOf(-1, -3, -5, -10)[rIdx]
+                target.upsertEffect(TimedEffect("alc:アーマーラスト", "アーマーラスト(防護$v)", alchemist.id, durationRounds, isHarmful = true, defMod = v))
+            }
+            "イニシアティブブースト" -> {
+                val v = intArrayOf(1, 2, 4, 8)[rIdx]
+                target.upsertEffect(TimedEffect("prep_init:イニシアティブ", "先制+$v", alchemist.id, 1, hitMod = v))
+            }
+            "エンサイクロペディア" -> {
+                val v = intArrayOf(1, 2, 4, 8)[rIdx]
+                target.upsertEffect(TimedEffect("prep_lore:エンサイクロペディア", "魔物知識+$v", alchemist.id, 1, hitMod = v))
+            }
+            "ビビッドリキッド" -> {
+                val v = intArrayOf(0, 3, 10, 20)[rIdx]
+                val p = target.primaryPart()
+                p.currentMp = (p.currentMp + v).coerceAtMost(p.maxMp)
+                log("  → ${target.name}: MP +$v 回復")
+            }
+            "マナスプラウト" -> {
+                val v = intArrayOf(1, 3, 10, 20)[rIdx]
+                val p = target.primaryPart()
+                p.currentMp = (p.currentMp + v).coerceAtMost(p.maxMp)
+                log("  → ${target.name}: 一時MP +$v 付与")
+            }
+            "マナダウン" -> {
+                val v = intArrayOf(-1, -2, -4, -8)[rIdx]
+                target.upsertEffect(TimedEffect("alc:マナダウン", "マナダウン(魔法D$v)", alchemist.id, durationRounds, isHarmful = true, magicDmgMod = v))
+            }
+            "リーンフォース" -> {
+                val v = intArrayOf(0, 1, 3, 6)[rIdx]
+                if (v > 0) target.upsertEffect(TimedEffect("alc:リーンフォース", "リーンフォース(魔法D+$v)", alchemist.id, durationRounds, magicDmgMod = v))
+            }
+            "ディスペルニードル" -> {
+                target.effects.removeAll { if (target.isAlly) it.isHarmful else !it.isHarmful }
+                log("  → ${target.name} の持続効果を解除！")
+            }
+            else -> target.upsertEffect(TimedEffect("alc:$clean", "$clean($rank)", alchemist.id, durationRounds))
+        }
+
+        if (!asAuxiliary && !isPrep) consumeMainAction(alchemist)
+        return "OK"
+    }
+
+    private fun parseAlchemyCardCost(art: MasterArt): Pair<String, Int> {
+        return try {
+            val v = JSONObject(art.costJson).optJSONObject("value")
+            val col = v?.optString("color", "赤")?.substringBefore("×")?.trim().orEmpty().ifEmpty { "赤" }
+            val amt = v?.optInt("amount", 1) ?: 1
+            col to amt
+        } catch (_: Exception) {
+            "赤" to 1
+        }
+    }
+
+    fun availableCardRanksFor(unit: CombatUnit, color: String, amount: Int): List<String> =
+        listOf("B", "A", "S", "SS").filter { r ->
+            val exact = unit.materialCards["$color:$r"] ?: 0
+            val common = unit.materialCards["共通:$r"] ?: 0
+            exact + common >= amount
+        }
+
+    private fun consumeMaterialCards(unit: CombatUnit, color: String, rank: String, amount: Int): Boolean {
+        val exactKey = "$color:$rank"
+        val commonKey = "共通:$rank"
+        val exact = unit.materialCards[exactKey] ?: 0
+        val common = unit.materialCards[commonKey] ?: 0
+        if (exact + common < amount) return false
+        val useExact = minOf(exact, amount)
+        val useCommon = amount - useExact
+        if (useExact > 0) {
+            val rem = exact - useExact
+            if (rem <= 0) unit.materialCards.remove(exactKey) else unit.materialCards[exactKey] = rem
+        }
+        if (useCommon > 0) {
+            val rem = common - useCommon
+            if (rem <= 0) unit.materialCards.remove(commonKey) else unit.materialCards[commonKey] = rem
+        }
+        return true
+    }
+
+    /**
+     * 4. ジオマンサー【相域】（〈ジオグラフ〉展開・命脈点消費・手番終了時無作為発動：メイガスアーツ p.8-16）
+     */
+    fun toggleGeograph(unit: CombatUnit): String {
+        if (unit.skillLv("lvGeo") <= 0) return "ジオマンサー技能を習得していません。"
+        if (unit.geographName.isBlank()) return "〈ジオグラフ〉を所持していません（ショップで購入してください）。"
+        if (!unit.geographDeployed) {
+            if (unit.movedThisTurn == MoveType.FULL) return "全力移動を行った手番には〈ジオグラフ〉を展開できません。"
+            unit.geographDeployed = true
+            unit.myakuTen = (unit.myakuTen + 1).coerceAtMost(unit.geographCapTen)
+            unit.myakuChi = (unit.myakuChi + 1).coerceAtMost(unit.geographCapChi)
+            unit.myakuJin = (unit.myakuJin + 1).coerceAtMost(unit.geographCapJin)
+            log("  ☯ [補助] ${unit.name}: 〈${unit.geographName}〉を展開！ 3種の命脈点+1（天${unit.myakuTen}/地${unit.myakuChi}/人${unit.myakuJin}）")
+        } else {
+            unit.geographDeployed = false
+            unit.myakuTen = 0; unit.myakuChi = 0; unit.myakuJin = 0
+            unit.activeGeomancies.clear()
+            log("  ☯ [補助] ${unit.name}: 〈${unit.geographName}〉を収納（蓄積命脈点と展開中の相域はすべて解除）")
+        }
+        return "OK"
+    }
+
+    fun activateGeomancy(unit: CombatUnit, art: MasterArt, spendPoints: Int): String {
+        val clean = art.name.removePrefix("【").removeSuffix("】").trim()
+        if (unit.learnedGeomancyArts.none { it.name.removePrefix("【").removeSuffix("】").trim() == clean }) {
+            return "相域【$clean】は習得していません。"
+        }
+        if (!unit.geographDeployed) return "先に補助動作で〈ジオグラフ〉を展開してください。"
+        if (unit.movedThisTurn == MoveType.NORMAL || unit.movedThisTurn == MoveType.FULL) {
+            return "通常移動後に展開した直後の手番では相域を使用できません（メイガスアーツ p.9）。"
+        }
+        if (unit.geomancyUsedThisTurn) return "相域の使用は1手番につき1回までです（メイガスアーツ p.10）。"
+
+        val aspect = when {
+            clean.startsWith("天相") -> "天"
+            clean.startsWith("地相") -> "地"
+            else -> "人"
+        }
+        val avail = when (aspect) { "天" -> unit.myakuTen; "地" -> unit.myakuChi; else -> unit.myakuJin }
+        val cost = spendPoints.coerceIn(1, 4)
+        if (avail < cost) return "${aspect}の命脈点が不足しています（消費:$cost / 現在:$avail）。"
+
+        when (aspect) {
+            "天" -> unit.myakuTen -= cost
+            "地" -> unit.myakuChi -= cost
+            else -> unit.myakuJin -= cost
+        }
+        unit.geomancyUsedThisTurn = true
+        val existingIdx = unit.activeGeomancies.indexOfFirst { it.artName == clean }
+        val entry = ActiveGeomancy(clean, aspect, cost, art.summary)
+        if (existingIdx >= 0) unit.activeGeomancies[existingIdx] = entry else unit.activeGeomancies.add(entry)
+        log("  ☯ [補助] ${unit.name}: 相域【$clean】を発動（${aspect}の命脈点-$cost → 手番終了時に無作為対象へ持続発揮）")
+        return "OK"
+    }
+
+    private fun resolveEndOfTurnGeomancies(geo: CombatUnit) {
+        if (!geo.geographDeployed || geo.activeGeomancies.isEmpty() || !geo.isActiveOnField()) return
+        val reachAll = !geo.geographName.contains("初心")
+        val pool = mutableListOf<Pair<CombatUnit, UnitPart>>()
+        for (u in units.filter { it.isActiveOnField() }) {
+            if (reachAll || abs(u.area.ordinal - geo.area.ordinal) <= 1) {
+                for (p in u.parts.filter { !it.isDefeated }) {
+                    pool.add(u to p)
+                }
+            }
+        }
+        if (pool.isEmpty()) return
+
+        // 《相克の標的》（メイガスアーツ p.13）：無作為に異なる2体（2部位）を選択
+        val targetCount = if (geo.hasFeat("相克の標的") && pool.size >= 2) 2 else 1
+        val chosen = pool.shuffled(random).take(targetCount)
+        val hasSelectiveCancel = geo.hasFeat("相克の別離")
+
+        for ((tUnit, tPart) in chosen) {
+            val harmfulCount = geo.activeGeomancies.count { isHarmfulGeomancy(it.artName) }
+            val beneficialCount = geo.activeGeomancies.size - harmfulCount
+            if (!hasSelectiveCancel) {
+                // 味方に有害相域が過半、または敵に有益相域のみが当たった場合は自動キャンセル（メイガスアーツ p.11）
+                if ((tUnit.isAlly && harmfulCount > beneficialCount) || (!tUnit.isAlly && harmfulCount == 0 && beneficialCount > 0)) {
+                    log("  ☯ 相域抽選 → ${tUnit.name}(${tPart.name}) が選ばれたため ${geo.name} は相域を【キャンセル】した")
+                    continue
+                }
+            }
+
+            for (g in geo.activeGeomancies) {
+                val harmful = isHarmfulGeomancy(g.artName)
+                if (hasSelectiveCancel && ((tUnit.isAlly && harmful) || (!tUnit.isAlly && !harmful))) {
+                    log("  ☯ 《相克の別離》により ${tUnit.name} への【${g.artName}】のみキャンセル")
+                    continue
+                }
+                val pts = g.costSpent
+                when (g.artName) {
+                    "天相:降雷", "人相:夢喰い" -> {
+                        val dmg = pts * 2
+                        tPart.currentHp -= dmg
+                        log("  ☯ 【${g.artName}】(${pts}点) → ${tUnit.name}(${tPart.name}) に確定ダメージ【$dmg 点】(残HP ${tPart.currentHp}/${tPart.maxHp})")
+                        handlePostDamage(tUnit, tPart, geo)
+                    }
+                    "地相:地脈の吸収" -> {
+                        val heal = pts * 2
+                        tPart.currentHp = (tPart.currentHp + heal).coerceAtMost(tPart.maxHp)
+                        log("  ☯ 【地相:地脈の吸収】(${pts}点) → ${tUnit.name}(${tPart.name}) のHP+$heal")
+                    }
+                    "人相:活" -> {
+                        tPart.currentMp = minOf(tPart.maxMp, tPart.currentMp + pts)
+                        log("  ☯ 【人相:活】(${pts}点) → ${tUnit.name}(${tPart.name}) のMP+$pts")
+                    }
+                    "地相:泥濘に沈む" -> {
+                        val evaPen = if (pts >= 3) -2 else if (pts >= 2) -1 else 0
+                        tUnit.upsertEffect(TimedEffect("geo:泥濘", "泥濘(移動不可/回避$evaPen)", geo.id, 1, isHarmful = true, evaMod = evaPen))
+                        log("  ☯ 【地相:泥濘に沈む】(${pts}点) → ${tUnit.name} 回避$evaPen")
+                    }
+                    "地相:巻き上がる砂塵の鎧" -> {
+                        val defAdd = pts * 2
+                        tUnit.upsertEffect(TimedEffect("geo:砂塵の鎧", "砂塵の鎧(防護+$defAdd)", geo.id, 1, defMod = defAdd))
+                        log("  ☯ 【地相:巻き上がる砂塵の鎧】 → ${tUnit.name} 防護+$defAdd")
+                    }
+                    "天相:天魔の一撃" -> {
+                        tUnit.upsertEffect(TimedEffect("geo:天魔の一撃", "天魔の一撃(魔法D+$pts)", geo.id, 1, magicDmgMod = pts))
+                        log("  ☯ 【天相:天魔の一撃】 → ${tUnit.name} 魔法D+$pts")
+                    }
+                    "天相:導きの矢" -> {
+                        tUnit.upsertEffect(TimedEffect("geo:導きの矢", "導きの矢(遠隔命中+$pts)", geo.id, 1, rangedHitMod = pts))
+                        log("  ☯ 【天相:導きの矢】 → ${tUnit.name} 遠隔命中+$pts")
+                    }
+                    "地相:宿命の戦士" -> {
+                        if (tPart.currentHp <= 0) {
+                            tPart.currentHp = minOf(10, tPart.maxHp)
+                            log("  ☯ 【地相:宿命の戦士】 → ${tUnit.name}(${tPart.name}) がHP${tPart.currentHp}で覚醒！")
+                        }
+                    }
+                    "人相:漏れ出るマナ" -> {
+                        tUnit.upsertEffect(TimedEffect("geo:漏れ出るマナ", "漏れ出るマナ(魔力-$pts)", geo.id, 1, isHarmful = true, magicPowerMod = -pts, magicCastMod = -pts))
+                        log("  ☯ 【人相:漏れ出るマナ】 → ${tUnit.name} 魔力-$pts")
+                    }
+                    "天相:マナの離別" -> {
+                        val loss = pts * 2
+                        tPart.currentMp = (tPart.currentMp - loss).coerceAtLeast(0)
+                        log("  ☯ 【天相:マナの離別】 → ${tUnit.name}(${tPart.name}) のMP-$loss")
+                    }
+                    "人相:残像" -> {
+                        tUnit.upsertEffect(TimedEffect("geo:残像", "残像(ブリンク)", geo.id, 1, blinkActive = true))
+                        log("  ☯ 【人相:残像】 → ${tUnit.name} にブリンク付与")
+                    }
+                    else -> {
+                        tUnit.upsertEffect(TimedEffect("geo:${g.artName}", g.artName, geo.id, 1, isHarmful = harmful))
+                        log("  ☯ 【${g.artName}】 → ${tUnit.name} (${g.summary})")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun isHarmfulGeomancy(name: String): Boolean = name in setOf(
+        "天相:降雷", "天相:見えない傘", "地相:泥濘に沈む", "人相:恐慌",
+        "天相:因果", "地相:属性の乖離", "人相:魂の別離", "人相:漏れ出るマナ", "人相:夢喰い",
+        "天相:マナの離別", "天相:烙印", "地相:足掻き", "地相:大いなる蛇の目", "人相:人写し"
+    )
+
+    /**
+     * 5. ウォーリーダー【鼓咆・陣率】（ランク変動・系統ルール・陣気管理完全準拠：メイガスアーツ p.18-30）
+     */
+    fun checkKohoUsableReason(leader: CombatUnit, art: MasterArt): String? {
+        if (!leader.hasWarleaderEmblem) return "〈軍師徽章〉を装備・所持していません。"
+        if (leader.kohoUsedThisRound) return "鼓咆は1ラウンドに1回しか使用できません。"
+        val (sys, rank, _, jinkiCost) = parseKohoInfo(art)
+        if (leader.jinki < jinkiCost) return "陣気が不足しています（必要:$jinkiCost / 現在:${leader.jinki}）。"
+
+        val maxAllowedRank = when {
+            leader.prevKohoRank <= 0 -> 1 // 第1Rまたは前R未使用は1ランク限定（メイガスアーツ p.21）
+            leader.kohoInspireMaxRankNext > 0 -> leader.kohoInspireMaxRankNext
+            sys == "鼓舞系" -> leader.prevKohoRank // 鼓舞系への切替は直前と同ランクまで可（MA p.22）
+            sys == leader.prevKohoSystem -> leader.prevKohoRank + 1 // 同系統は+1ランクまで
+            else -> max(1, leader.prevKohoRank - 1) // 別系統は-1ランク（最低1）まで
+        }
+        return if (rank > maxAllowedRank) {
+            "現在の戦況では${sys}は最大${maxAllowedRank}ランクまで使用可能です（選択:${rank}ランク / 前R:${if (leader.prevKohoRank == 0) "未使用" else "${leader.prevKohoSystem}${leader.prevKohoRank}ランク"}）"
+        } else null
+    }
+
+    fun useWarleaderArt(leader: CombatUnit, art: MasterArt): String {
+        val clean = art.name.removePrefix("【").removeSuffix("】").trim()
+        if (leader.learnedWarleaderArts.none { it.name.removePrefix("【").removeSuffix("】").trim() == clean }) {
+            return "【$clean】は習得していません。"
+        }
+        if (!leader.hasWarleaderEmblem) return "〈軍師徽章〉を装備・所持していません。"
+
+        if (art.artType == "陣率") {
+            if (clean.contains("軍師の知略")) return "【陣率:軍師の知略】は先制判定時に自動適用済みです。"
+            if (clean.contains("掃討の勝鬨") || clean.contains("堅固なる布陣")) return "この陣率は条件達成時に自動発動します。"
+            if (leader.jinritsuUsedThisRound) return "陣率は原則1ラウンドに1回しか使用できません。"
+            val cost = try { JSONObject(art.costJson).optInt("value", 3) } catch (_: Exception) { 3 }
+            if (leader.jinki < cost) return "陣気が不足しています（消費:$cost / 現在:${leader.jinki}）。"
+            leader.jinki -= cost
+            leader.jinritsuUsedThisRound = true
+
+            when {
+                clean.contains("慮外なる烈撃Ⅱ") -> leader.upsertEffect(TimedEffect("jin:烈撃", "烈撃Ⅱ(1回命+4/D+4)", leader.id, 1, hitMod = 4, physDmgMod = 4, oneShotOffense = true))
+                clean.contains("慮外なる烈撃") -> leader.upsertEffect(TimedEffect("jin:烈撃", "烈撃Ⅰ(1回命+2/D+2)", leader.id, 1, hitMod = 2, physDmgMod = 2, oneShotOffense = true))
+                clean.contains("挙措の予見Ⅱ") -> leader.upsertEffect(TimedEffect("jin:予見", "予見Ⅱ(回避+5)", leader.id, 1, evaMod = 5))
+                clean.contains("挙措の予見") -> leader.upsertEffect(TimedEffect("jin:予見", "予見Ⅰ(回避+3)", leader.id, 1, evaMod = 3))
+                clean.contains("衝戟の刪削Ⅱ") -> leader.upsertEffect(TimedEffect("jin:刪削", "刪削Ⅱ(被ダメ-7)", leader.id, 1, physReduce = 7, magicReduce = 7))
+                clean.contains("衝戟の刪削") -> leader.upsertEffect(TimedEffect("jin:刪削", "刪削Ⅰ(被ダメ-4)", leader.id, 1, physReduce = 4, magicReduce = 4))
+                clean.contains("抗拒の推断Ⅱ") -> leader.upsertEffect(TimedEffect("jin:推断", "推断Ⅱ(抵抗+5)", leader.id, 1, vitResMod = 5, mndResMod = 5))
+                clean.contains("抗拒の推断") -> leader.upsertEffect(TimedEffect("jin:推断", "推断Ⅰ(抵抗+3)", leader.id, 1, vitResMod = 3, mndResMod = 3))
+                clean.contains("行使専心Ⅱ") -> leader.upsertEffect(TimedEffect("jin:専心", "専心Ⅱ(1回行使+2)", leader.id, 1, magicCastMod = 2, oneShotCast = true))
+                clean.contains("行使専心") -> leader.upsertEffect(TimedEffect("jin:専心", "専心Ⅰ(1回行使+1)", leader.id, 1, magicCastMod = 1, oneShotCast = true))
+                clean.contains("効力亢進Ⅱ") -> leader.upsertEffect(TimedEffect("jin:亢進", "亢進Ⅱ(1回魔法D/回復+7)", leader.id, 1, magicDmgMod = 7, healBonus = 7, oneShotMagicBoost = true))
+                clean.contains("効力亢進") -> leader.upsertEffect(TimedEffect("jin:亢進", "亢進Ⅰ(1回魔法D/回復+4)", leader.id, 1, magicDmgMod = 4, healBonus = 4, oneShotMagicBoost = true))
+            }
+            log("  🚩 [陣率] ${leader.name}: 【$clean】発動！（陣気-$cost → 残:${leader.jinki}）")
+            return "OK"
+        }
+
+        // 鼓咆
+        checkKohoUsableReason(leader, art)?.let { return it }
+        val (sys, rank, jinkiGain, jinkiCost) = parseKohoInfo(art)
+        val prevRankBefore = leader.prevKohoRank
+        leader.jinki -= jinkiCost
+        leader.kohoUsedThisRound = true
+        leader.usedKohoThisRoundRank = rank
+        leader.prevKohoRank = rank
+        leader.prevKohoSystem = sys
+        leader.kohoInspireMaxRankNext = if (sys == "鼓舞系") (rank + 1) else 0
+
+        // 鼓咆の対象：原則軍師自身を除く味方全員（知能:低い/人間並み/高い が必要：メイガスアーツ p.20）
+        val includeSelf = clean.contains("勇壮なる軍歌") || clean.contains("大いなる挑発")
+        val validIntelligence = setOf("低い", "人間並み", "高い")
+        val recipients = activeAllies().filter { a ->
+            (includeSelf || a.id != leader.id) && a.intelligence in validIntelligence
+        }
+
+        for (ally in recipients) {
+            val ef = buildKohoTimedEffect(clean, leader.id)
+            ally.upsertEffect(ef)
+        }
+        if (clean.contains("大いなる挑発")) {
+            leader.upsertEffect(TimedEffect("koho_self_pen", "大いなる挑発(軍師回抵-3)", leader.id, 1, evaMod = -3, vitResMod = -3, mndResMod = -3, provokerId = leader.id))
+        }
+        if (recipients.isNotEmpty() && jinkiGain > 0) {
+            leader.jinki += jinkiGain
+        }
+        // 《高度な柔軟性》（メイガスアーツ p.24）：直前より2ランク以上低い鼓咆使用で陣気+2
+        if (prevRankBefore >= rank + 2 && leader.hasFeat("高度な柔軟性")) {
+            leader.jinki += 2
+            log("  🚩 《高度な柔軟性》自動宣言！ 陣気+2")
+        }
+
+        log("  🚩 [鼓咆] ${leader.name}: 【$clean】($sys/${rank}ランク) → 味方${recipients.size}名に適用！（陣気:${leader.jinki}）")
+        return "OK"
+    }
+
+    private fun parseKohoInfo(art: MasterArt): List<Any> {
+        var sys = "攻撃系"
+        var rank = 1
+        var gain = 1
+        var cost = 0
+        try {
+            val wi = JSONObject(art.extJson).optJSONObject("warleader_info")
+            if (wi != null) {
+                sys = wi.optString("system", "攻撃系")
+                rank = wi.optInt("rank", 1)
+                gain = wi.optInt("jinki_generation", 1)
+            }
+            if (art.costJson.isNotBlank()) cost = JSONObject(art.costJson).optInt("value", 0)
+        } catch (_: Exception) {
+        }
+        return listOf(sys, rank, gain, cost)
+    }
+
+    private operator fun List<Any>.component1(): String = this[0] as String
+    private operator fun List<Any>.component2(): Int = this[1] as Int
+    private operator fun List<Any>.component3(): Int = this[2] as Int
+    private operator fun List<Any>.component4(): Int = this[3] as Int
+
+    private fun buildKohoTimedEffect(clean: String, leaderId: String): TimedEffect = when {
+        clean.contains("怒涛の攻陣Ⅰ") -> TimedEffect("koho", "攻陣Ⅰ(物理D+1)", leaderId, 1, physDmgMod = 1)
+        clean.contains("怒涛の攻陣Ⅱ:烈火") -> TimedEffect("koho", "攻陣Ⅱ烈火(物理D+2)", leaderId, 1, physDmgMod = 2)
+        clean.contains("怒涛の攻陣Ⅱ:旋風") -> TimedEffect("koho", "攻陣Ⅱ旋風(命中+1)", leaderId, 1, hitMod = 1)
+        clean.contains("怒涛の攻陣Ⅲ:轟炎") || clean.contains("怒涛の攻陣Ⅳ:爆焔") -> TimedEffect("koho", "$clean(物理D+3)", leaderId, 1, physDmgMod = 3)
+        clean.contains("怒涛の攻陣Ⅲ:旋刃") || clean.contains("怒涛の攻陣Ⅳ:輝斬") -> TimedEffect("koho", "$clean(命+1/D+1)", leaderId, 1, hitMod = 1, physDmgMod = 1)
+        clean.contains("怒涛の攻陣Ⅴ:獄火") -> TimedEffect("koho", "攻陣Ⅴ獄火(物理D+6)", leaderId, 1, physDmgMod = 6)
+        clean.contains("怒涛の攻陣Ⅴ:颱風") -> TimedEffect("koho", "攻陣Ⅴ颱風(命+2/D+2)", leaderId, 1, hitMod = 2, physDmgMod = 2)
+        clean.contains("流麗なる俊陣Ⅰ") || clean.contains("流麗なる俊陣Ⅱ") -> TimedEffect("koho", "$clean(回避+1)", leaderId, 1, evaMod = 1)
+        clean.contains("流麗なる俊陣Ⅲ") || clean.contains("流麗なる俊陣Ⅳ") -> TimedEffect("koho", "$clean(回避+2)", leaderId, 1, evaMod = 2)
+        clean.contains("流麗なる俊陣Ⅴ") -> TimedEffect("koho", "俊陣Ⅴ(回避+4)", leaderId, 1, evaMod = 4)
+        clean.contains("鉄壁の防陣Ⅰ") -> TimedEffect("koho", "防陣Ⅰ(防護+1)", leaderId, 1, defMod = 1)
+        clean.contains("鉄壁の防陣Ⅱ:鉄鎧") -> TimedEffect("koho", "防陣Ⅱ鉄鎧(防護+2)", leaderId, 1, defMod = 2)
+        clean.contains("鉄壁の防陣Ⅱ:堅体") || clean.contains("甲盾") || clean.contains("鏡盾") -> TimedEffect("koho", "$clean(被D-1)", leaderId, 1, physReduce = 1, magicReduce = 1)
+        clean.contains("鋼鎧") || clean.contains("城鎧") -> TimedEffect("koho", "$clean(防護+3)", leaderId, 1, defMod = 3)
+        clean.contains("防陣Ⅴ:鋼城") || clean.contains("防陣Ⅴ:城") -> TimedEffect("koho", "防陣Ⅴ鋼城(防護+7)", leaderId, 1, defMod = 7)
+        clean.contains("防陣Ⅴ:巨壁") -> TimedEffect("koho", "防陣Ⅴ巨壁(被D-3)", leaderId, 1, physReduce = 3, magicReduce = 3)
+        clean.contains("強靭なる丈陣Ⅰ") || clean.contains("強靭なる丈陣Ⅱ") -> TimedEffect("koho", "$clean(抵抗+1)", leaderId, 1, vitResMod = 1, mndResMod = 1)
+        clean.contains("強靭なる丈陣Ⅲ") || clean.contains("強靭なる丈陣Ⅳ") || clean.contains("激生") -> TimedEffect("koho", "$clean(抵抗+2)", leaderId, 1, vitResMod = 2, mndResMod = 2)
+        clean.contains("魔泉") -> TimedEffect("koho", "丈陣Ⅴ魔泉(MP消費-5)", leaderId, 1, mpCostReduce = 5)
+        clean.contains("傷痍の見立て") -> TimedEffect("koho", "傷痍の見立て(被回復+5)", leaderId, 1, healBonus = 5)
+        clean.contains("大いなる挑発") -> TimedEffect("koho", "大いなる挑発(回避抵抗+1)", leaderId, 1, evaMod = 1, vitResMod = 1, mndResMod = 1)
+        clean.contains("瑕疵への追撃") -> TimedEffect("koho", "瑕疵への追撃(弱点D+1)", leaderId, 1, physDmgMod = 1, magicDmgMod = 1)
+        else -> TimedEffect("koho", clean, leaderId, 1)
+    }
+
+    /**
+     * 6. ライダー【騎芸】（騎乗状態切替＋主動作/補助動作騎芸：メイガスアーツ p.168-172）
+     */
+    fun toggleMountState(rider: CombatUnit): String {
+        if (rider.skillLv("lvRid") <= 0) return "ライダー技能を習得していません。"
+        rider.isMounted = !rider.isMounted
+        log("  🐎 [補助] ${rider.name}: ${if (rider.isMounted) "騎乗状態に移行（習得済みの常時騎芸が有効化）" else "下馬状態に移行"}")
+        return "OK"
+    }
+
+    fun useRidingArt(rider: CombatUnit, art: MasterArt, target: CombatUnit? = null): String {
+        val clean = art.name.removePrefix("【").removeSuffix("】").trim()
+        if (rider.learnedRidingArts.none { it.name.removePrefix("【").removeSuffix("】").trim() == clean }) {
+            return "騎芸【$clean】は習得していません。"
+        }
+        if (!rider.isMounted) return "騎乗状態でのみ使用できます（先に「騎乗切替」を行ってください）。"
+
+        when (clean) {
+            "威嚇" -> {
+                val t = target ?: activeEnemies().firstOrNull { it.area == rider.area } ?: return "同じ乱戦エリアに敵がいません。"
+                if (t.immuneMindEffect) {
+                    log("  🐎 [補助] ${rider.name} の騎獣が【威嚇】→ ${t.name} は精神効果無効")
+                    return "OK"
+                }
+                val (d1, d2) = roll2d6()
+                val ach = rider.skillLv("lvRid") + rider.mndB + d1 + d2
+                if (d1 + d2 != 2 && (d1 + d2 == 12 || resolveResistance(t, true) < ach)) {
+                    t.upsertEffect(TimedEffect("ride:威嚇", "威嚇(命行-1)", rider.id, 1, isHarmful = true, hitMod = -1, magicCastMod = -1))
+                    log("  🐎 [補助] 【威嚇】成功($ach) → ${t.name} の命中・行使-1！")
+                } else {
+                    log("  🐎 [補助] 【威嚇】($ach) → ${t.name} に抵抗された")
+                }
+            }
+            "限界駆動" -> {
+                val hasOver = rider.learnedRidingArts.any { it.name.contains("超過駆動") }
+                val hitB = if (hasOver) 4 else 2
+                val dmgB = if (hasOver) 8 else 4
+                rider.upsertEffect(TimedEffect("ride:限界駆動", "${if (hasOver) "超過" else "限界"}駆動(命+$hitB/D+$dmgB/回-2)", rider.id, 1, hitMod = hitB, physDmgMod = dmgB, evaMod = -2))
+                log("  🐎 [補助] ${rider.name}: 【${if (hasOver) "超過駆動" else "限界駆動"}】発動！")
+            }
+            "騎乗指揮" -> {
+                activeAllies().forEach {
+                    it.upsertEffect(TimedEffect("ride:騎乗指揮", "騎乗指揮(命中+2)", rider.id, 1, hitMod = 2))
+                }
+                log("  🐎 [主動作] ${rider.name}: 【騎乗指揮】→ 味方全員の命中力+2！")
+                consumeMainAction(rider)
+            }
+            "チャージ", "トランプル" -> {
+                val t = target ?: activeEnemies().firstOrNull { canWeaponReach(rider, it) == null }
+                    ?: return "攻撃可能な敵がいません。"
+                val bonus = if (rider.movedThisTurn == MoveType.FULL && rider.learnedRidingArts.any { it.name.contains("スーパーチャージ") }) 4 else 2
+                rider.upsertEffect(TimedEffect("ride:チャージ", "チャージ(追加D+$bonus)", rider.id, 1, physDmgMod = bonus, oneShotOffense = true))
+                return performWeaponAttack(rider, t, 0)
+            }
+            else -> {
+                log("  🐎 ${rider.name}: 常時騎芸【$clean】（${art.summary}）は騎乗中自動適用されています。")
+            }
+        }
+        return "OK"
+    }
+
+    // =========================================================================
+    // 武器攻撃（複数武器・宣言特技・装填弾丸・攻撃障害・通常武器無効・毒・追撃対応）
+    // =========================================================================
+    fun canTargetPartWithObstacle(attacker: CombatUnit, target: CombatUnit, partIdx: Int, isMelee: Boolean): String? {
+        val part = target.parts.getOrNull(partIdx) ?: return "部位が存在しません。"
+        if (part.isDefeated) return "${part.name} は既にHP0以下です。"
+        for (obs in target.obstacleRules) {
+            val blockerAlive = target.parts.any { it.basePartName in obs.blockerPartKeys && !it.isDefeated }
+            if (blockerAlive && part.basePartName in obs.protectedPartKeys) {
+                if (isMelee && obs.meleeBlocked) {
+                    return "○攻撃障害により、[${obs.blockerPartKeys.joinToString("/")}]が健在の間は[${part.name}]に近接攻撃できません！"
+                }
+                if (!isMelee && obs.rangedBlocked) {
+                    return "○攻撃障害により、[${obs.blockerPartKeys.joinToString("/")}]が健在の間は[${part.name}]に遠隔攻撃できません！"
+                }
             }
         }
         return null
     }
 
-    fun performWeaponAttack(attacker: CombatUnit, intendedTarget: CombatUnit, targetPartIdx: Int = 0): String {
-        canWeaponReach(attacker, intendedTarget)?.let { return it }
+    fun canWeaponReach(attacker: CombatUnit, target: CombatUnit, weaponOpt: CombatWeaponOption? = null): String? {
+        val w = weaponOpt ?: attacker.currentWeapon()
+        val dist = abs(attacker.area.ordinal - target.area.ordinal)
+        if (w.attackKind == "melee") {
+            if (dist > 0) return "近接攻撃は同じエリア内の対象にしか届きません。"
+            if (!isMeleeArea(attacker.area)) return "乱戦エリア内にいる必要があります。"
+        } else {
+            val hasRunAndGun = attacker.hasFeat("ランアンドガン")
+            if (w.attackKind in listOf("shoot", "gun") && attacker.movedThisTurn == MoveType.NORMAL && !hasRunAndGun) {
+                return "通常移動を行った手番は射撃攻撃できません（制限移動または《ランアンドガン》が必要）。"
+            }
+            if (w.attackKind == "gun" && attacker.isAlly && attacker.loadedBullet == null) {
+                return "〈ガン〉で射撃するには、先に補助動作の魔動機術（【ソリッド・バレット】等）で弾丸に魔力を込めてください（メイガスアーツ p.117）。"
+            }
+            if (dist > w.range) return "射程外です（射程:${w.range} / 距離:$dist）。"
+            if (dist == 2) {
+                val enemyFront = units.any { it.isAlly != attacker.isAlly && it.isActiveOnField() && it.area == BasicArea.FRONTLINE }
+                if (enemyFront && !attacker.hasHawkEye) return "前線に敵がいるため、後方への遠隔攻撃には《鷹の目》が必要です。"
+            }
+        }
+        return null
+    }
+
+    fun performWeaponAttack(
+        attacker: CombatUnit,
+        intendedTarget: CombatUnit,
+        targetPartIdx: Int = 0,
+        attackerPartIdx: Int = 0,
+        declarationFeat: String = attacker.selectedDeclFeat,
+        consumeTurnAction: Boolean = true,
+        rerollOnMiss: Boolean = false,
+        painStrikeBonus: Int = 0
+    ): String {
+        if (attacker.isActionLocked()) return "行動不能状態のため攻撃できません。"
+        val w = attacker.currentWeapon()
+        val isMelee = w.attackKind == "melee"
+        val bullet = if (w.attackKind == "gun") attacker.loadedBullet else null
+
+        if (bullet != null && bullet.isHeal) {
+            return performHealingBulletShot(attacker, w, bullet, intendedTarget, targetPartIdx, consumeTurnAction)
+        }
+
+        canWeaponReach(attacker, intendedTarget, w)?.let { return it }
+        canTargetPartWithObstacle(attacker, intendedTarget, targetPartIdx, isMelee)?.let { return it }
+
+        // 《なぎ払いⅠ/Ⅱ》宣言時は同乱戦エリア内の敵最大3体/5体を一括攻撃
+        if (isMelee && (declarationFeat.contains("なぎ払い") || declarationFeat.contains("薙ぎ払い"))) {
+            val maxSweep = if (declarationFeat.contains("Ⅱ") || declarationFeat.contains("II")) 5 else 3
+            val sweepTargets = (if (attacker.isAlly) activeEnemies() else activeAllies())
+                .filter { it.area == attacker.area }
+                .take(maxSweep)
+            if (sweepTargets.size > 1) {
+                return performSweepMeleeAttack(attacker, w, sweepTargets, declarationFeat, consumeTurnAction)
+            }
+        }
+
+        // 宣伝特技の効果セット
+        var declHit = 0
+        var declDmg = 0
+        var declCritMod = 0
+        var armorPierceFactor = 1.0
+        var provokeTier = 0
+
+        if (declarationFeat.isNotBlank() && !attacker.isDeclarationLocked()) {
+            when {
+                declarationFeat.contains("全力攻撃Ⅲ") -> { declDmg += 20; attacker.fullAttackActive = true }
+                declarationFeat.contains("全力攻撃Ⅱ") -> { declDmg += 12; attacker.fullAttackActive = true }
+                declarationFeat.contains("全力攻撃") -> { declDmg += 4; attacker.fullAttackActive = true }
+                declarationFeat.contains("必殺攻撃") -> { declCritMod -= 1; attacker.fullAttackActive = true }
+                declarationFeat.contains("魔力撃") -> { declDmg += attacker.magicPower + attacker.totalMagicPowerMod(); attacker.magicStrikeActive = true }
+                declarationFeat.contains("牽制攻撃Ⅲ") -> { declHit += 3; declDmg -= 6 }
+                declarationFeat.contains("牽制攻撃Ⅱ") -> { declHit += 2; declDmg -= 4 }
+                declarationFeat.contains("牽制攻撃") -> { declHit += 1; declDmg -= 2 }
+                declarationFeat.contains("挑発攻撃Ⅱ") -> { declDmg -= 2; provokeTier = 2 }
+                declarationFeat.contains("挑発攻撃") -> { declDmg -= 2; provokeTier = 1 }
+                declarationFeat.contains("鎧貫きⅢ") -> armorPierceFactor = 0.0
+                declarationFeat.contains("鎧貫きⅡ") -> armorPierceFactor = 0.25
+                declarationFeat.contains("鎧貫き") -> armorPierceFactor = 0.5
+            }
+            log("  [宣言] ${attacker.name}: $declarationFeat")
+        }
 
         var actualTarget = intendedTarget
         var actualPartIdx = targetPartIdx
-        if (attacker.attackKind != "melee" && attacker.area != intendedTarget.area && isMeleeArea(intendedTarget.area) && !attacker.hasTargeting) {
+        if (!isMelee && attacker.area != intendedTarget.area && isMeleeArea(intendedTarget.area) && !attacker.hasTargeting) {
             val pool = units.filter { it.isActiveOnField() && it.area == intendedTarget.area }
             if (pool.isNotEmpty()) {
                 actualTarget = pool[random.nextInt(pool.size)]
@@ -601,126 +2532,634 @@ class BasicCombatEngine(
 
         val coverer = units.firstOrNull {
             it.isAlly == actualTarget.isAlly && it.isActiveOnField() && it.area == actualTarget.area &&
-                it.coverTargetId == actualTarget.id && !it.coverUsedThisRound
+                it.coverTargetId == actualTarget.id && it.coverUsedCountThisRound < it.coverMaxCount && !it.isActionLocked()
         }
+        var coveredAutoHit = false
         if (coverer != null) {
-            coverer.coverUsedThisRound = true
+            coverer.coverUsedCountThisRound += 1
             actualTarget = coverer
             actualPartIdx = 0
-            log("  🛡 ${coverer.name} が ${intendedTarget.name} をかばった！")
+            coveredAutoHit = true // SW2.5ルール：《かばう》実行時は回避力判定を行えない（自動命中）
+            log("  🛡 ${coverer.name} が ${intendedTarget.name} をかばった！（回避不可）")
         }
 
-        val atkPart = attacker.primaryPart()
-        val defPart = actualTarget.parts.getOrNull(actualPartIdx)?.takeIf { !it.isDefeated } ?: actualTarget.primaryPart()
+        val atkPart = attacker.parts.getOrNull(attackerPartIdx)?.takeIf { !it.isDefeated } ?: attacker.primaryPart()
+        val defPart = pickTargetablePart(actualTarget, actualPartIdx, isMelee)
 
-        val hitMod = attacker.bonusHit + attacker.hitPenalty()
-        val hitRoll: Pair<Int, Int>?
-        val hitVal: Int
-        val hitAutoSuccess: Boolean
-        val hitAutoFail: Boolean
-        if (!attacker.isAlly && useMonsterFixedValue) {
-            hitRoll = null; hitVal = atkPart.hitFixed + hitMod; hitAutoSuccess = false; hitAutoFail = false
-        } else {
-            val (d1, d2) = roll2d6()
-            hitRoll = Pair(d1, d2)
-            val s = d1 + d2
-            hitAutoFail = (s == 2); hitAutoSuccess = (s == 12); hitVal = atkPart.hitBase + hitMod + s
-            if (hitAutoFail && attacker.isAlly) bonusExpFromFumble += 50
+        val baseHit = if (attacker.isAlly) w.hitBase else atkPart.hitBase
+        val baseFixedHit = if (attacker.isAlly) (w.hitBase + 7) else atkPart.hitFixed
+        val hitMod = attacker.totalHitMod(isMelee) + declHit + (bullet?.hitBonus ?: 0)
+
+        fun rollHitOnce(): Triple<Pair<Int, Int>?, Int, Boolean> {
+            return if (!attacker.isAlly && useMonsterFixedValue) {
+                Triple(null, baseFixedHit + hitMod, false)
+            } else {
+                val (d1, d2) = roll2d6()
+                val s = d1 + d2
+                if (s == 2 && attacker.isAlly) bonusExpFromFumble += 50
+                Triple(Pair(d1, d2), baseHit + hitMod + s, s == 2)
+            }
         }
 
-        val hitDesc = if (hitRoll == null) "固定値$hitVal" else "${atkPart.hitBase + hitMod}+(${hitRoll.first},${hitRoll.second})=$hitVal"
-        log("⚔ ${attacker.name} → ${actualTarget.name}(${defPart.name}) へ ${atkPart.attackMethod} 攻撃！")
+        var (hitRoll, hitVal, hitAutoFail) = rollHitOnce()
+        val hitAutoSuccess = hitRoll != null && (hitRoll!!.first + hitRoll!!.second == 12)
+        val atkMethodLabel = if (bullet != null) "${w.name}【${bullet.magicName}】" else if (attacker.isAlly) w.name else atkPart.attackMethod
+        log("⚔ ${attacker.name}(${atkPart.name}) → ${actualTarget.name}(${defPart.name}) へ $atkMethodLabel 攻撃！")
 
-        if (hitAutoFail) {
+        if (hitAutoFail && !rerollOnMiss) {
+            val hitDesc = "${baseHit + hitMod}+(${hitRoll!!.first},${hitRoll!!.second})=$hitVal"
             log("  命中判定: $hitDesc 【1ゾロ自動失敗！】" + if (attacker.isAlly) "（経験点+50）" else "")
-            attacker.hasActed = true
+            attacker.consumeOneShotOffense()
+            if (bullet != null) attacker.loadedBullet = null
+            if (consumeTurnAction) consumeMainAction(attacker)
             return "MISS"
         }
 
-        val evaMod = actualTarget.evaPenalty()
-        val evaRoll: Pair<Int, Int>?
-        val evaVal: Int
-        val evaAutoSuccess: Boolean
-        val evaAutoFail: Boolean
-        if (!actualTarget.isAlly && useMonsterFixedValue) {
-            evaRoll = null; evaVal = defPart.evaFixed + evaMod; evaAutoSuccess = false; evaAutoFail = false
-        } else {
-            val (d1, d2) = roll2d6()
-            evaRoll = Pair(d1, d2)
-            val s = d1 + d2
-            evaAutoFail = (s == 2); evaAutoSuccess = (s == 12); evaVal = defPart.evaBase + evaMod + s
-            if (evaAutoFail && actualTarget.isAlly) bonusExpFromFumble += 50
+        // ブリンク（メイガスアーツ p.72）：回避判定要求時に自動回避して消滅
+        val blinkEf = actualTarget.effects.firstOrNull { it.blinkActive }
+        if (blinkEf != null && !coveredAutoHit) {
+            blinkEf.blinkActive = false
+            actualTarget.effects.remove(blinkEf)
+            log("  ✨ ${actualTarget.name} の【ブリンク】発動！ 分身が身代わりとなり自動回避！")
+            attacker.consumeOneShotOffense()
+            if (bullet != null) attacker.loadedBullet = null
+            if (consumeTurnAction) consumeMainAction(attacker)
+            return "MISS"
         }
 
-        val evaDesc = if (evaRoll == null) "固定値$evaVal" else "${defPart.evaBase + evaMod}+(${evaRoll.first},${evaRoll.second})=$evaVal"
-        val isHit = when {
-            evaAutoSuccess -> false
-            hitAutoSuccess || evaAutoFail -> true
-            else -> hitVal > evaVal
+        var isHit: Boolean
+        if (coveredAutoHit) {
+            isHit = !hitAutoFail
+            log("  命中[$hitVal] → かばう身代わりのため【自動命中！】")
+        } else {
+            val evaMod = actualTarget.totalEvaMod(isMelee, defPart)
+            val evaRoll: Pair<Int, Int>?
+            val evaVal: Int
+            val evaAutoSuccess: Boolean
+            val evaAutoFail: Boolean
+            if (!actualTarget.isAlly && useMonsterFixedValue) {
+                evaRoll = null; evaVal = defPart.evaFixed + evaMod; evaAutoSuccess = false; evaAutoFail = false
+            } else {
+                val (d1, d2) = roll2d6()
+                evaRoll = Pair(d1, d2)
+                val s = d1 + d2
+                evaAutoFail = (s == 2); evaAutoSuccess = (s == 12); evaVal = defPart.evaBase + evaMod + s
+                if (evaAutoFail && actualTarget.isAlly) bonusExpFromFumble += 50
+            }
+
+            isHit = when {
+                hitAutoFail -> false
+                evaAutoSuccess -> false
+                hitAutoSuccess || evaAutoFail -> true
+                else -> hitVal > evaVal
+            }
+
+            // 魔物宣言能力「斬り返し」（2回まで命中判定を行える）
+            if (!isHit && rerollOnMiss) {
+                val second = rollHitOnce()
+                hitRoll = second.first; hitVal = second.second; hitAutoFail = second.third
+                val s2Auto = hitRoll != null && (hitRoll!!.first + hitRoll!!.second == 12)
+                isHit = !hitAutoFail && !evaAutoSuccess && (s2Auto || evaAutoFail || hitVal > evaVal)
+                log("  🔁 [斬り返し] 2回目の命中判定($hitVal) vs 回避($evaVal) → ${if (isHit) "【命中！】" else "回避"}")
+            } else {
+                val hitDesc = if (hitRoll == null) "固定値$hitVal" else "${baseHit + hitMod}+(${hitRoll!!.first},${hitRoll!!.second})=$hitVal"
+                val evaDesc = if (evaRoll == null) "固定値$evaVal" else "${defPart.evaBase + evaMod}+(${evaRoll.first},${evaRoll.second})=$evaVal"
+                log("  命中[$hitDesc] vs 回避[$evaDesc] → ${if (isHit) "【命中！】" else "回避成功"}")
+            }
         }
-        log("  命中[$hitDesc] vs 回避[$evaDesc] → ${if (isHit) "【命中！】" else "回避成功"}")
 
         if (!isHit) {
-            attacker.hasActed = true
+            // グラップラーLv7《カウンター》：近接攻撃を回避成功時に反撃！
+            if (isMelee && actualTarget.isAlly && actualTarget.hasFeat("カウンター") && !actualTarget.isActionLocked()) {
+                log("  ⚡ ${actualTarget.name} の《カウンター》発動！ ${attacker.name} に反撃ダメージ！")
+                val cw = actualTarget.currentWeapon()
+                val cRes = calculator.calculate(cw.k, cw.crit.coerceAtLeast(8), cw.db + actualTarget.totalPhysDmgMod(), random)
+                if (!cRes.isFumble) {
+                    val cApplied = (cRes.totalDamage - atkPart.defPoint).coerceAtLeast(0)
+                    atkPart.currentHp -= cApplied
+                    log("  → カウンター適用ダメージ【$cApplied 点】(残HP ${atkPart.currentHp}/${atkPart.maxHp})")
+                    handlePostDamage(attacker, atkPart, actualTarget)
+                }
+            }
+            attacker.consumeOneShotOffense()
+            if (bullet != null) attacker.loadedBullet = null
+            if (consumeTurnAction) consumeMainAction(attacker)
             return "MISS"
         }
 
-        val isMagicDmg = attacker.attackKind == "gun"
+        // ダメージ算出
+        val isMagicDmg = w.attackKind == "gun"
+        val weaponIsMagical = w.isMagical || attacker.effects.any { it.weaponMagical } || declarationFeat.contains("魔力撃")
+        val weaponElement = bullet?.element?.ifEmpty {
+            attacker.effects.firstOrNull { it.weaponElement.isNotEmpty() }?.weaponElement.orEmpty()
+        } ?: attacker.effects.firstOrNull { it.weaponElement.isNotEmpty() }?.weaponElement.orEmpty()
+
+        // ○通常武器無効チェック
+        if (!isMagicDmg && actualTarget.immuneNormalWeapon && !weaponIsMagical && !w.isSilver) {
+            log("  🛡 ${actualTarget.name} は【○通常武器無効】のため、銀製・魔法の武器以外の物理ダメージを0点にした！（エンチャント・ウェポンや魔力撃が必要）")
+            attacker.consumeOneShotOffense()
+            if (consumeTurnAction) consumeMainAction(attacker)
+            return "HIT"
+        }
+
         var rawDmg: Int
         if (attacker.isAlly) {
-            val critVal = (attacker.weaponC - if (attacker.isFencer) 1 else 0).coerceAtLeast(8)
-            val res = calculator.calculate(attacker.weaponK, critVal, attacker.weaponDb + attacker.bonusDmg, random)
+            val useK = bullet?.k ?: w.k
+            var critVal = (w.crit + (bullet?.critDelta ?: 0) + declCritMod + attacker.effects.sumOf { it.critMod }).coerceAtLeast(8)
+            // ○機械の身体 / ○骨の身体 / ○石の身体：刃武器からクリティカルを受けない
+            if (!isMagicDmg && w.isBladed && actualTarget.immuneBladedCrit) {
+                critVal = 13
+                log("  ※ ${actualTarget.name} の身体特性により刃武器クリティカル無効")
+            }
+            val critRayEf = attacker.effects.firstOrNull { it.critRayBonus > 0 }
+            val extraDmgMod = (if (isMagicDmg) attacker.totalMagicDmgMod() else attacker.totalPhysDmgMod()) + declDmg
+            val res = if (critRayEf != null) {
+                val boost = critRayEf.critRayBonus
+                attacker.effects.remove(critRayEf)
+                log("  ✨ 【クリティカルレイ】適用（1回目の威力出目+$boost）")
+                calculateWithFirstRollBoost(useK, critVal, w.db + extraDmgMod, boost)
+            } else {
+                calculator.calculate(useK, critVal, w.db + extraDmgMod, random)
+            }
             if (res.isFumble) {
                 bonusExpFromFumble += 50
-                log("  威力表 k${attacker.weaponK}@$critVal: 1回目(1,1) 【1ゾロ！ダメージ0・経験点+50】")
-                attacker.hasActed = true
+                log("  威力表 k$useK@$critVal: 1回目(1,1) 【1ゾロ！ダメージ0・経験点+50】")
+                attacker.consumeOneShotOffense()
+                if (bullet != null) attacker.loadedBullet = null
+                if (consumeTurnAction) consumeMainAction(attacker)
                 return "FUMBLE"
             }
             rawDmg = res.totalDamage
             val rollStr = res.steps.joinToString("+") { "(${it.die1},${it.die2})->${it.damage}" }
-            log("  威力表 k${attacker.weaponK}@$critVal: $rollStr + 追加D(${attacker.weaponDb + attacker.bonusDmg}) = 算出$rawDmg")
+            log("  威力表 k$useK@${if (critVal >= 13) "なし" else critVal}: $rollStr + 追加D(${w.db + extraDmgMod}) = 算出$rawDmg")
         } else {
             val (baseBonus, exprStr) = parseMonsterDmgExpr(atkPart.damageExpr ?: "2d")
             val (d1, d2) = roll2d6()
-            rawDmg = d1 + d2 + baseBonus + attacker.bonusDmg
-            log("  打撃点($exprStr): ($d1,$d2)+$baseBonus = 算出$rawDmg")
+            val rollSum = d1 + d2
+            val painAdd = if (painStrikeBonus > 0 && rollSum >= 10) painStrikeBonus else 0
+            rawDmg = rollSum + baseBonus + attacker.totalPhysDmgMod() + declDmg + painAdd
+            val painStr = if (painAdd > 0) " + 痛恨撃($painAdd)" else ""
+            log("  打撃点($exprStr): ($d1,$d2)+$baseBonus$painStr = 算出$rawDmg")
         }
 
         var combined = rawDmg
-        if (attacker.fullAttackActive && !isMagicDmg) {
-            combined += 4
-            log("  ＋《全力攻撃Ⅰ》+4 → 合算$combined")
-        }
         if (!actualTarget.isAlly && actualTarget.weaknessRevealed) {
-            val weakBonus = calcWeaknessBonus(actualTarget.weaknessText, isMagicDmg)
+            val weakBonus = calcWeaknessBonus(actualTarget.weaknessText, isMagicDmg, weaponElement, actualTarget.weaknessDoubled)
             if (weakBonus > 0) {
                 combined += weakBonus
                 log("  ＋弱点(${actualTarget.weaknessText})+$weakBonus → 合算$combined")
             }
         }
+        combined = applyMonsterElementalModifiers(actualTarget, combined, weaponElement, isMagicDmg)
 
-        val defTotal = if (isMagicDmg) 0 else (defPart.defPoint + actualTarget.bonusDef)
-        val applied = (combined - defTotal).coerceAtLeast(0)
+        val extraBladeDef = if (!isMagicDmg && w.isBladed) actualTarget.bladedExtraDef else 0
+        val rawDef = if (isMagicDmg) 0 else ((defPart.defPoint + actualTarget.totalDefMod() + extraBladeDef) * armorPierceFactor).toInt().coerceAtLeast(0)
+        val flatReduce = (if (isMagicDmg) actualTarget.effects.sumOf { it.magicReduce } else actualTarget.effects.sumOf { it.physReduce }) +
+            (if (!isMagicDmg && w.isBladed) actualTarget.slashImpactReduce else 0) +
+            (if (weaponElement.isNotEmpty()) actualTarget.effects.sumOf { it.elementReduce[weaponElement] ?: 0 } else 0)
+
+        var applied = (combined - rawDef - flatReduce).coerceAtLeast(0)
+        applied = absorbWithBarrier(actualTarget, applied)
         defPart.currentHp -= applied
         val dmgLabel = if (isMagicDmg) "魔法" else "物理"
-        log("  ${dmgLabel}ダメージ: 合算$combined - 防護$defTotal = 【適用 $applied 点】→ ${actualTarget.name}(${defPart.name}) 残HP ${defPart.currentHp}/${defPart.maxHp}")
+        log("  ${dmgLabel}ダメージ: 合算$combined - 防護$rawDef${if (flatReduce > 0) " - 軽減$flatReduce" else ""} = 【適用 $applied 点】→ ${actualTarget.name}(${defPart.name}) 残HP ${defPart.currentHp}/${defPart.maxHp}")
 
-        handlePostDamage(actualTarget, defPart)
-        attacker.hasActed = true
+        // 《挑発攻撃Ⅰ/Ⅱ》命中時のターゲット誘導付与（知能:高い・なし・精神効果無効には無効）
+        if (provokeTier > 0 && applied >= 0 && !actualTarget.isDefeated()) {
+            val canProvoke = !actualTarget.immuneMindEffect &&
+                actualTarget.intelligence != "なし" &&
+                actualTarget.intelligence != "高い" &&
+                (provokeTier >= 2 || actualTarget.intelligence != "命令を聞く")
+            if (canProvoke) {
+                actualTarget.upsertEffect(TimedEffect("provoke", "挑発中(→${attacker.name})", attacker.id, 1, isHarmful = true, provokerId = attacker.id))
+                log("  💢 《挑発攻撃》成功！ ${actualTarget.name}(知能:${actualTarget.intelligence})の注意を ${attacker.name} に引きつけた！")
+            } else {
+                log("  ※ ${actualTarget.name}(知能:${actualTarget.intelligence})には《挑発攻撃》は通じない！")
+            }
+        }
+
+        // 弾丸追加効果（スタン・バレット／ティアガス・バレット等）
+        if (bullet != null && bullet.extraDebuff.isNotEmpty() && !actualTarget.isDefeated()) {
+            if (bullet.extraDebuff == "ティアガス") {
+                actualTarget.upsertEffect(TimedEffect("bullet:ティアガス", "催涙(全判定-2)", attacker.id, 1, isHarmful = true, hitMod = -2, evaMod = -2, magicCastMod = -2))
+                log("  💨 【ティアガス・バレット】効果で ${actualTarget.name} は1R行動判定-2！")
+            } else if (bullet.extraDebuff == "スタン") {
+                actualTarget.upsertEffect(TimedEffect("bullet:スタン", "麻痺(補助・宣言不可)", attacker.id, 1, isHarmful = true, declarationLocked = true))
+                log("  ⚡ 【スタン・バレット】効果で ${actualTarget.name} は1R補助・宣言封じ！")
+            }
+        }
+
+        // 魔物の攻撃命中時：○毒／麻痺などの自動追加効果判定
+        if (!attacker.isAlly && !actualTarget.isDefeated()) {
+            applyMonsterOnHitEffects(attacker, atkPart, actualTarget)
+        }
+
+        handlePostDamage(actualTarget, defPart, attacker)
+        attacker.consumeOneShotOffense()
+        if (bullet != null) attacker.loadedBullet = null
+
+        // グラップラー《追加攻撃》または《二刀流》の自動追撃（PC側、1手番1回）
+        if (consumeTurnAction && attacker.isAlly && isMelee && !attacker.extraAttackUsedThisTurn && phase != CombatPhase.FINISHED) {
+            val hasGrapplerExtra = attacker.hasFeat("追加攻撃") && w.category == "格闘" && !w.usage.contains("2H")
+            val secondWeapon = attacker.weaponOptions.withIndex()
+                .firstOrNull { it.index != attacker.selectedWeaponIndex && it.value.attackKind == "melee" && !it.value.usage.contains("2H") }
+            val hasDualWield = (attacker.hasFeat("両手利き") || attacker.hasFeat("二刀流")) && !w.usage.contains("2H") && secondWeapon != null
+
+            if (hasGrapplerExtra || hasDualWield) {
+                attacker.extraAttackUsedThisTurn = true
+                val nextTarget = if (!actualTarget.isDefeated()) actualTarget else activeEnemies().firstOrNull { it.area == attacker.area }
+                if (nextTarget != null) {
+                    val prevIdx = attacker.selectedWeaponIndex
+                    val tag = if (hasGrapplerExtra) "《追加攻撃》" else "《両手利き》2撃目"
+                    if (hasDualWield && secondWeapon != null) {
+                        attacker.selectedWeaponIndex = secondWeapon.index
+                    } else if (hasGrapplerExtra && secondWeapon != null && secondWeapon.value.category == "格闘") {
+                        attacker.selectedWeaponIndex = secondWeapon.index
+                    }
+                    log("  🥊 ${attacker.name} の $tag 発動！")
+                    performWeaponAttack(attacker, nextTarget, 0, consumeTurnAction = false)
+                    attacker.selectedWeaponIndex = prevIdx
+                }
+            }
+        }
+
+        if (consumeTurnAction) consumeMainAction(attacker)
         return "HIT"
     }
 
-    fun castMagic(caster: CombatUnit, magic: MasterMagic, target: CombatUnit, targetPartIdx: Int = 0): String {
-        if (caster.movedThisTurn == MoveType.NORMAL) {
-            return "通常移動を行った手番は魔法を行使できません（制限移動が必要）。"
+    private fun performSweepMeleeAttack(
+        attacker: CombatUnit,
+        w: CombatWeaponOption,
+        targets: List<CombatUnit>,
+        declFeat: String,
+        consumeTurnAction: Boolean
+    ): String {
+        val atkPart = attacker.primaryPart()
+        val baseHit = if (attacker.isAlly) w.hitBase else atkPart.hitBase
+        val baseFixedHit = if (attacker.isAlly) (w.hitBase + 7) else atkPart.hitFixed
+        val hitMod = attacker.totalHitMod(true)
+        val hitVal: Int
+        val hitAutoFail: Boolean
+        val hitAutoSuccess: Boolean
+        if (!attacker.isAlly && useMonsterFixedValue) {
+            hitVal = baseFixedHit + hitMod; hitAutoFail = false; hitAutoSuccess = false
+            log("⚔ ${attacker.name} の $declFeat！（対象${targets.size}体 / 命中固定値:$hitVal）")
+        } else {
+            val (d1, d2) = roll2d6()
+            val s = d1 + d2
+            hitAutoFail = s == 2; hitAutoSuccess = s == 12
+            hitVal = baseHit + hitMod + s
+            if (hitAutoFail && attacker.isAlly) bonusExpFromFumble += 50
+            log("⚔ ${attacker.name} の $declFeat！（対象${targets.size}体 / 命中一括:${baseHit + hitMod}+($d1,$d2)=$hitVal）")
         }
-        val mpCost = magic.mpCost ?: 0
-        val cPart = caster.primaryPart()
-        if (cPart.currentMp < mpCost) return "MPが足りません（消費:$mpCost / 残:${cPart.currentMp}）。"
+        if (hitAutoFail) {
+            log("  【1ゾロ自動失敗！】")
+            if (consumeTurnAction) consumeMainAction(attacker)
+            return "FUMBLE"
+        }
+        for (t in targets) {
+            if (!t.isActiveOnField()) continue
+            val defPart = pickTargetablePart(t, 0, true)
+            val evaMod = t.totalEvaMod(true, defPart)
+            val evaVal = if (!t.isAlly && useMonsterFixedValue) defPart.evaFixed + evaMod else {
+                val (e1, e2) = roll2d6()
+                if (e1 + e2 == 2 && t.isAlly) bonusExpFromFumble += 50
+                defPart.evaBase + evaMod + e1 + e2
+            }
+            if (hitAutoSuccess || hitVal > evaVal) {
+                val rawDmg = if (attacker.isAlly) {
+                    val res = calculator.calculate(w.k, w.crit.coerceAtLeast(8), w.db + attacker.totalPhysDmgMod(), random)
+                    if (res.isFumble) 0 else res.totalDamage
+                } else {
+                    val (b, _) = parseMonsterDmgExpr(atkPart.damageExpr ?: "2d")
+                    val (r1, r2) = roll2d6()
+                    r1 + r2 + b + attacker.totalPhysDmgMod()
+                }
+                val defTot = defPart.defPoint + t.totalDefMod()
+                val app = absorbWithBarrier(t, (rawDmg - defTot - t.effects.sumOf { it.physReduce }).coerceAtLeast(0))
+                defPart.currentHp -= app
+                log("  → ${t.name}(${defPart.name}): 命中！ 適用ダメージ【$app 点】(残HP ${defPart.currentHp}/${defPart.maxHp})")
+                handlePostDamage(t, defPart, attacker)
+            } else {
+                log("  → ${t.name}(${defPart.name}): 回避($evaVal)")
+            }
+        }
+        attacker.consumeOneShotOffense()
+        if (consumeTurnAction) consumeMainAction(attacker)
+        return "HIT"
+    }
+
+    private fun performHealingBulletShot(
+        attacker: CombatUnit,
+        w: CombatWeaponOption,
+        bullet: LoadedBullet,
+        target: CombatUnit,
+        targetPartIdx: Int,
+        consumeTurnAction: Boolean
+    ): String {
+        val (d1, d2) = roll2d6()
+        if (d1 + d2 == 2) {
+            bonusExpFromFumble += 50
+            log("🔫 ${attacker.name} の回復弾【${bullet.magicName}】: 命中判定1ゾロ失敗！（経験点+50）")
+            attacker.loadedBullet = null
+            if (consumeTurnAction) consumeMainAction(attacker)
+            return "FUMBLE"
+        }
+        // メイガスアーツ p.119/124: ヒーリング・バレット／トリート・バレットは1ゾロ以外自動命中、クリティカルなし
+        val magPwr = magicPowerForSkill(attacker, "lvMag")
+        val targets = if (bullet.isArea) activeAllies().filter { it.area == target.area } else listOf(target)
+        for (t in targets) {
+            if (t.category in setOf("アンデッド", "魔法生物", "魔動機")) continue
+            val p = t.parts.getOrNull(targetPartIdx) ?: t.primaryPart()
+            val res = calculator.calculate(bullet.k, 13, magPwr, random)
+            val heal = (if (res.isFumble) 0 else res.totalDamage) + t.effects.sumOf { it.healBonus }
+            val b = p.currentHp
+            p.currentHp = (p.currentHp + heal).coerceAtMost(p.maxHp)
+            log("🔫 ${attacker.name} → ${t.name} へ【${bullet.magicName}】命中！ HP+$heal ($b→${p.currentHp}/${p.maxHp})")
+        }
+        attacker.loadedBullet = null
+        if (consumeTurnAction) consumeMainAction(attacker)
+        return "HIT"
+    }
+
+    private fun calculateWithFirstRollBoost(
+        k: Int,
+        crit: Int,
+        db: Int,
+        boost: Int
+    ): com.example.sw25floating.calc.CalculationResult {
+        if (boost <= 0) return calculator.calculate(k, crit, db, random)
+        // メイガスアーツ p.177 【クリティカルレイ】: 威力決定の1回目の出目を +boost（最大12）上昇（1ゾロでも2+boostになり自動失敗しない）
+        val safeK = k.coerceIn(0, 100)
+        val safeCrit = crit.coerceIn(3, 13)
+        val steps = mutableListOf<com.example.sw25floating.calc.DiceRollStep>()
+        var ratingTotal = 0
+        var count = 0
+        var capped = false
+        while (true) {
+            count++
+            val (d1, d2) = roll2d6()
+            val rawSum = d1 + d2
+            val effSum = if (count == 1) (rawSum + boost).coerceIn(2, 12) else rawSum
+            if (effSum == 2) {
+                steps.add(com.example.sw25floating.calc.DiceRollStep(count, d1, d2, 0, false))
+                if (count == 1) {
+                    return com.example.sw25floating.calc.CalculationResult(safeK, safeCrit, db, steps, 0, isFumble = true)
+                }
+                break
+            }
+            val dmg = calculator.lookupDamage(safeK, effSum)
+            val isCrit = effSum >= safeCrit
+            steps.add(com.example.sw25floating.calc.DiceRollStep(count, d1, d2, dmg, isCrit))
+            ratingTotal += dmg
+            if (!isCrit) break
+            if (count >= 100) {
+                capped = true
+                break
+            }
+        }
+        return com.example.sw25floating.calc.CalculationResult(
+            rating = safeK,
+            criticalValue = safeCrit,
+            damageBonus = db,
+            steps = steps,
+            totalDamage = ratingTotal + db,
+            isFumble = false,
+            capped = capped
+        )
+    }
+
+    // =========================================================================
+    // 魔法行使エンジン（メイガスアーツ 第三部 魔法総則・全系統完全準拠）
+    // =========================================================================
+
+    fun magicSkillKeyFor(magic: MasterMagic): String = when {
+        magic.magicGroup == "true_word_magic" || magic.skillCategory.contains("真語") -> "lvSor"
+        magic.magicGroup == "spirit_magic" || magic.skillCategory.contains("操霊") -> "lvCon"
+        magic.magicGroup == "deep_wisdom_magic" || magic.skillCategory.contains("深智") -> "deep"
+        magic.magicGroup.startsWith("divine") || magic.skillCategory.contains("神聖") -> "lvPri"
+        magic.magicGroup == "magitech" || magic.skillCategory.contains("魔動機") -> "lvMag"
+        magic.magicGroup.startsWith("fairy") || magic.skillCategory.contains("妖精") -> "lvFai"
+        magic.magicGroup == "forest_magic" || magic.skillCategory.contains("森羅") -> "lvDru"
+        magic.magicGroup == "summoning_magic" || magic.skillCategory.contains("召異") -> "lvDem"
+        else -> "lvSor"
+    }
+
+    fun magicPowerForSkill(unit: CombatUnit, skillKey: String): Int {
+        if (!unit.isAlly) return (unit.magicPower + unit.totalMagicPowerMod()).coerceAtLeast(0)
+        val lv = when (skillKey) {
+            "deep" -> maxOf(unit.skillLv("lvSor"), unit.skillLv("lvCon")) // MA p.86: 深智魔法の魔力＝高い方の技能Lv＋知力B
+            else -> unit.skillLv(skillKey)
+        }
+        if (lv <= 0) return 0
+        // ドルイドは金属鎧装備時、魔力そのものにペナルティを受ける（MA p.43）
+        val druidMetalPen = if (skillKey == "lvDru" && unit.hasMetalArmor && !unit.ignoresArmorCastPenalty) -4 else 0
+        return (lv + unit.intB + unit.raceMagicBonus + unit.globalMagicMod + unit.totalMagicPowerMod() + druidMetalPen).coerceAtLeast(0)
+    }
+
+    fun armorCastPenaltyFor(unit: CombatUnit, skillKey: String): Int {
+        if (!unit.isAlly || unit.ignoresArmorCastPenalty) return 0
+        return when (skillKey) {
+            "lvSor", "lvCon", "deep" -> when {
+                unit.hasMetalArmor -> -4
+                unit.hasHeavyNonMetalArmor -> -2
+                else -> 0
+            }
+            "lvFai", "lvDem" -> if (unit.hasMetalArmor) -4 else 0
+            else -> 0 // 神聖魔法・魔動機術は鎧制限なし（MA p.92, p.117）
+        }
+    }
+
+    /**
+     * キャラクターが実際に習得・行使可能な魔法のみを厳密にフィルタリング（メイガスアーツ準拠）
+     */
+    fun getUsableMagicsForUnit(unit: CombatUnit, query: String = "", onlyPrep: Boolean = false): List<MasterMagic> {
+        val database = db ?: return emptyList()
+        val all = database.searchMagics(query = query, onlyWithPower = false)
+        val q = query.trim().lowercase()
+
+        val sorLv = unit.skillLv("lvSor")
+        val conLv = unit.skillLv("lvCon")
+        val priLv = unit.skillLv("lvPri")
+        val magLv = unit.skillLv("lvMag")
+        val faiLv = unit.skillLv("lvFai")
+        val druLv = unit.skillLv("lvDru")
+        val demLv = unit.skillLv("lvDem")
+
+        val faithClean = normalizeDeityName(unit.faith)
+        val swordGroup = deitySwordGroup(faithClean) // 1, 2, 3, or 0(ラーリス=両方 / 未設定=1)
+
+        val (fairyElemMaxRank, fairySpecialMaxRank) = fairyContractMaxRanks(faiLv, unit.fairyContractMode)
+
+        return all.filter { m ->
+            if (m.magicGroup == "cantrips" || m.skillCategory == "小魔法") return@filter false
+            if (onlyPrep && !m.isPrepMagic) return@filter false
+            if (q.isNotEmpty() && !m.name.lowercase().contains(q) && !m.summary.lowercase().contains(q) && !m.skillCategory.lowercase().contains(q)) {
+                return@filter false
+            }
+
+            when {
+                m.magicGroup == "true_word_magic" || m.skillCategory == "真語魔法" ->
+                    sorLv >= m.level
+                m.magicGroup == "spirit_magic" || m.skillCategory == "操霊魔法" ->
+                    conLv >= m.level
+                m.magicGroup == "deep_wisdom_magic" || m.skillCategory == "深智魔法" ->
+                    // メイガスアーツ p.86: ソーサラーとコンジャラー両方を習得し、低い方のレベルまで使用可
+                    sorLv >= 1 && conLv >= 1 && minOf(sorLv, conLv) >= m.level
+                m.magicGroup == "divine_magic_basic" || m.skillCategory == "基本神聖魔法" -> {
+                    if (priLv < m.level) false
+                    else if (m.name.contains("†")) swordGroup != 2
+                    else if (m.name.contains("‡")) swordGroup == 2 || swordGroup == 9
+                    else true
+                }
+                m.magicGroup == "divine_special" || m.skillCategory == "特殊神聖魔法" -> {
+                    // メイガスアーツ p.92: 信仰している神の特殊神聖魔法のみ使用可能！
+                    priLv >= m.level && faithClean.isNotEmpty() && normalizeDeityName(m.faith) == faithClean
+                }
+                m.magicGroup == "magitech" || m.skillCategory == "魔動機術" ->
+                    magLv >= m.level
+                m.magicGroup == "fairy_basic" || m.skillCategory == "基本妖精魔法" ->
+                    faiLv >= m.level
+                m.magicGroup == "fairy_special" || m.skillCategory == "特殊妖精魔法" ->
+                    fairySpecialMaxRank >= m.level
+                m.magicGroup.startsWith("fairy_") || m.skillCategory.startsWith("属性妖精魔法") ->
+                    fairyElemMaxRank >= m.level
+                m.magicGroup == "forest_magic" || m.skillCategory == "森羅魔法" ->
+                    druLv >= m.level
+                m.magicGroup == "summoning_magic" || m.skillCategory == "召異魔法" ->
+                    demLv >= m.level
+                else -> false
+            }
+        }
+    }
+
+    /**
+     * 妖精との契約パターン別ランク上限表（メイガスアーツ p.128 完全準拠）
+     */
+    fun fairyContractMaxRanks(faiLv: Int, mode: String): Pair<Int, Int> {
+        if (faiLv <= 0) return 0 to 0
+        if (faiLv < 3 || mode == "4系統") return faiLv to 0
+        return if (mode == "3系統") {
+            val r = when (faiLv) {
+                3 -> 4; 4 -> 5; 5 -> 6; 6 -> 8; 7 -> 9; 8 -> 10
+                9 -> 12; 10 -> 13; 11 -> 14; else -> 15
+            }
+            r to 0
+        } else {
+            // 全系統契約: 属性ランク & 特殊妖精魔法(カオス系)ランク
+            when (faiLv) {
+                3 -> 2 to 1; 4 -> 3 to 1; 5 -> 4 to 1
+                6 -> 4 to 2; 7 -> 5 to 2; 8 -> 6 to 2
+                9 -> 6 to 3; 10 -> 7 to 3; 11 -> 8 to 3
+                12 -> 8 to 4; 13 -> 9 to 4; 14 -> 10 to 4
+                else -> 10 to 5
+            }
+        }
+    }
+
+    private fun normalizeDeityName(raw: String): String {
+        if (raw.isBlank()) return ""
+        val s = raw.replace("＝", "=").replace("“", "").replace("”", "").replace("\"", "").trim()
+        val known = listOf(
+            "ライフォス", "ティダン", "キルヒア", "アステリア", "グレンダール", "ガメル",
+            "シーン", "ミルタバル", "イーヴ", "ハルーラ", "ミリッツァ", "ダリオン",
+            "ミィルズ", "アールマータ", "パロ", "アーデニ",
+            "フルシル", "ストラスフォード", "サドゥール",
+            "ダルクレム", "エイリャーク", "ツァイデス", "ニバセプス", "グルヴァゾ", "ゾラス=バレス", "メイガル",
+            "ラーリス"
+        )
+        return known.firstOrNull { s.contains(it) } ?: s.substringAfterLast("神").trim()
+    }
+
+    private fun deitySwordGroup(cleanDeity: String): Int = when (cleanDeity) {
+        "ラーリス" -> 9 // 双方向使可能（メイガスアーツ p.93）
+        "ダルクレム", "エイリャーク", "ツァイデス", "ニバセプス", "グルヴァゾ", "ゾラス=バレス", "メイガル" -> 2
+        "キルヒア", "パロ", "アーデニ" -> 3
+        else -> 1
+    }
+
+    private fun deityRankTier(cleanDeity: String): String = when (cleanDeity) {
+        "ライフォス", "ティダン", "アステリア", "グレンダール", "ガメル", "キルヒア", "ダルクレム" -> "古代神"
+        "フルシル", "ストラスフォード", "サドゥール", "メイガル" -> "小神"
+        else -> "大神"
+    }
+
+    /**
+     * 魔法行使（単体・範囲・《魔法拡大／数》・《魔法制御》・補助動作魔法・弾丸装填・抵抗半減Cなし端数切上げ完全対応）
+     */
+    fun castMagic(
+        caster: CombatUnit,
+        magic: MasterMagic,
+        target: CombatUnit,
+        targetPartIdx: Int = 0,
+        extraTargets: List<CombatUnit> = emptyList(),
+        useControlExcludeAllies: Boolean = caster.hasFeat("魔法制御"),
+        useCrystal: Boolean = true,
+        isPrep: Boolean = false
+    ): String {
+        if (caster.isActionLocked()) return "行動不能状態のため魔法を行使できません。"
+        val skKey = magicSkillKeyFor(magic)
+        val isAux = magic.isAuxiliaryMagic
+
+        if (!isPrep) {
+            if (caster.movedThisTurn == MoveType.NORMAL || caster.movedThisTurn == MoveType.FULL) {
+                // 森羅魔法の補助動作支援魔法でも移動制限自体は制限移動が必要（MA p.65）
+                return "通常移動・全力移動を行った手番は魔法を行使できません（制限移動が必要：メイガスアーツ p.55/p.65）。"
+            }
+            if (caster.movedThisTurn == MoveType.NONE) caster.movedThisTurn = MoveType.LIMITED
+        } else {
+            if (!magic.isPrepMagic) return "【${magic.name}】には△がないため戦闘準備では行使できません。"
+            if (!caster.prepUsedKeys.add("magic:${magic.name}")) return "戦闘準備で同じ魔法【${magic.name}】は1回しか行使できません（メイガスアーツ p.65）。"
+        }
+
+        // 媒体チェック（PC側）
+        if (caster.isAlly) {
+            when (skKey) {
+                "lvPri" -> if (!caster.hasHolySymbol) return "神聖魔法の行使に必須の〈聖印〉を所持していません。"
+                "lvMag" -> if (caster.magisphereMaxTier <= 0) return "魔動機術の行使に必須の〈マギスフィア〉を所持していません。"
+                "lvSor", "lvCon", "deep" -> if (!caster.hasMagicCatalyst && !caster.ignoresArmorCastPenalty) return "〈魔法の発動体〉または杖を所持していません。"
+                "lvFai" -> if (caster.fairyGemCount <= 0) return "妖精魔法の行使に必須の〈妖精使いの宝石〉を所持していません。"
+            }
+            if (magic.target.contains("弾丸") && caster.weaponOptions.none { it.attackKind == "gun" }) {
+                return "弾丸魔法の対象となる〈ガン〉を装備していません。"
+            }
+        }
+
+        // 【ゴッド・フィスト】の神格別データ切替（メイガスアーツ p.97）
+        val deityRank = deityRankTier(normalizeDeityName(caster.faith))
+        val baseMp = if (magic.name.contains("ゴッド・フィスト")) {
+            when (deityRank) { "古代神" -> 12; "小神" -> 8; else -> 10 }
+        } else (magic.mpCost ?: 0)
+        val effK = if (magic.name.contains("ゴッド・フィスト")) {
+            when (deityRank) { "古代神" -> 40; "小神" -> 20; else -> 30 }
+        } else magic.k
+        val effC = if (magic.name.contains("ゴッド・フィスト")) {
+            when (deityRank) { "古代神" -> 11; "小神" -> 9; else -> 10 }
+        } else magic.c
+
+        // 対象リスト構築（範囲魔法 vs 《魔法拡大／数》）
+        val isAreaSpell = magic.target.contains("エリア") || magic.target.contains("すべて") || magic.rangeShape.contains("貫通")
+        val allTargets = if (isAreaSpell) {
+            val pool = units.filter { it.isActiveOnField() && it.area == target.area }
+            if (useControlExcludeAllies && caster.hasFeat("魔法制御")) {
+                val wantAllies = isHealingOrBuffMagic(magic)
+                pool.filter { it.isAlly == (if (wantAllies) caster.isAlly else !caster.isAlly) }
+            } else pool
+        } else {
+            (listOf(target) + extraTargets).distinctBy { it.id }
+        }
+        val expandMultiplier = if (!isAreaSpell && allTargets.size > 1) allTargets.size else 1
+        val totalMpCost = calcAdjustedMpCost(
+            caster,
+            baseMp,
+            skKey,
+            targetMultiplier = expandMultiplier,
+            allowReduction = !magic.name.contains("トランスファー・マナポイント")
+        )
 
         val dist = abs(caster.area.ordinal - target.area.ordinal)
         val magicRange = when {
-            magic.rangeShape.contains("2(") || magic.rangeShape.startsWith("2") -> 2
+            magic.rangeShape.contains("2(") || magic.rangeShape.startsWith("2") || magic.rangeShape.contains("無限") -> 2
             magic.rangeShape.contains("1(") || magic.rangeShape.startsWith("1") -> 1
             else -> 0
         }
@@ -728,86 +3167,462 @@ class BasicCombatEngine(
             return "射程外です（${magic.rangeShape} / 距離:$dist）。"
         }
 
-        var actualTarget = target
-        if (magic.rangeShape.contains("射撃") && caster.area != target.area && isMeleeArea(target.area) && !caster.hasTargeting) {
-            val pool = units.filter { it.isActiveOnField() && it.area == target.area }
-            if (pool.isNotEmpty()) {
-                actualTarget = pool[random.nextInt(pool.size)]
-                log("  ⚠ 射撃魔法が誤射！ → ${actualTarget.name} へ！")
-            }
+        if (!spendMpWithCrystal(caster, totalMpCost, useCrystal)) {
+            return "MPが不足しています（消費:$totalMpCost / 残:${caster.primaryPart().currentMp}）。"
         }
 
-        cPart.currentMp -= mpCost
-        val (d1, d2) = roll2d6()
+        // 1. 補助動作・戦闘準備での行使（メイガスアーツ p.65: サイコロを振らず達成値0で自動成功！）
+        if (isAux || isPrep) {
+            log("✨ [${if (isPrep) "戦闘準備" else "補助魔法"}] ${caster.name}: 【${magic.name}】発動！(MP-$totalMpCost / 自動成功)")
+            applyAuxiliaryOrBuffMagic(caster, magic, allTargets, effK, effC)
+            return "OK"
+        }
+
+        // 2. 主動作での魔法行使判定
+        val magPwr = magicPowerForSkill(caster, skKey)
+        val armorPen = armorCastPenaltyFor(caster, skKey)
+        val castMod = caster.totalMagicCastMod() + armorPen
+        val (d1, d2) = if (!caster.isAlly && useMonsterFixedValue) Pair(3, 4) else roll2d6()
         val sum = d1 + d2
-        val castVal = caster.magicPower + caster.hitPenalty() + sum
-        log("✨ ${caster.name} は【${magic.name}】を行使！(MP-$mpCost / 達成値:${caster.magicPower}+($d1,$d2)=$castVal)")
-        if (sum == 2) {
+        val isFumble = (caster.isAlly || !useMonsterFixedValue) && sum == 2
+        val isSixZoro = (caster.isAlly || !useMonsterFixedValue) && sum == 12
+        val castVal = magPwr + castMod + sum
+
+        val penNote = if (armorPen != 0) "(鎧修正$armorPen)" else ""
+        log("✨ ${caster.name} は${magic.skillCategory}【${magic.name}】を行使！(MP-$totalMpCost / 魔力$magPwr$penNote+($d1,$d2)=$castVal)")
+        caster.consumeOneShotCast()
+
+        if (isFumble) {
             if (caster.isAlly) bonusExpFromFumble += 50
             log("  【1ゾロ自動失敗！】（経験点+50）")
-            caster.hasActed = true
+            consumeMainAction(caster)
             return "FUMBLE"
         }
 
-        val tPart = actualTarget.parts.getOrNull(targetPartIdx)?.takeIf { !it.isDefeated } ?: actualTarget.primaryPart()
-        val isHeal = magic.summary.contains("回復") || magic.name.contains("ヒール") || magic.name.contains("キュア")
+        val elem = parseFirstAttribute(magic.attributesJson)
+        val magicDmgBonus = caster.totalMagicDmgMod()
+        val healExtra = caster.effects.filter { it.oneShotMagicBoost }.sumOf { it.healBonus }
 
-        if (isHeal) {
-            val k = magic.k ?: 10
-            val res = calculator.calculate(k, 13, caster.magicPower, random)
-            val healAmt = if (res.isFumble) 0 else res.totalDamage
-            val before = tPart.currentHp
-            tPart.currentHp = (tPart.currentHp + healAmt).coerceAtMost(tPart.maxHp)
-            log("  回復量(k$k+魔力${caster.magicPower}): +$healAmt (HP $before → ${tPart.currentHp}/${tPart.maxHp})")
-        } else if (magic.k != null) {
-            val resRoll = if (!actualTarget.isAlly && useMonsterFixedValue) null else roll2d6()
-            val resVal = if (resRoll == null) actualTarget.mndResBase + 7 else actualTarget.mndResBase + resRoll.first + resRoll.second
-            val resisted = (sum != 12) && (resVal >= castVal)
-            val crit = (magic.c ?: 10).coerceAtLeast(8)
-            val dmgRes = calculator.calculate(magic.k, crit, caster.magicPower, random)
-            if (dmgRes.isFumble) {
-                if (caster.isAlly) bonusExpFromFumble += 50
-                log("  威力表 k${magic.k}@$crit: 1ゾロ（ダメージ0・経験点+50）")
-            } else {
-                var dmg = dmgRes.totalDamage
-                if (!actualTarget.isAlly && actualTarget.weaknessRevealed) {
-                    dmg += calcWeaknessBonus(actualTarget.weaknessText, isMagic = true)
+        for (rawT in allTargets) {
+            var actualTarget = rawT
+            if (!isAreaSpell && magic.rangeShape.contains("射撃") && caster.area != rawT.area && isMeleeArea(rawT.area) && !caster.hasTargeting) {
+                val pool = units.filter { it.isActiveOnField() && it.area == rawT.area }
+                if (pool.isNotEmpty()) {
+                    actualTarget = pool[random.nextInt(pool.size)]
+                    log("  ⚠ 射撃魔法が誤射！ → ${actualTarget.name} へ！")
                 }
-                val finalDmg = when {
-                    resisted && magic.resistance.contains("消滅") -> 0
-                    resisted && magic.resistance.contains("半減") -> ceil(dmg / 2.0).toInt()
-                    else -> dmg
-                }
-                tPart.currentHp -= finalDmg
-                log("  抵抗判定($resVal): ${if (resisted) "抵抗成功(${magic.resistance})" else "抵抗失敗"} → 魔法ダメージ【$finalDmg 点】→ ${actualTarget.name}(${tPart.name}) 残HP ${tPart.currentHp}/${tPart.maxHp}")
-                handlePostDamage(actualTarget, tPart)
             }
-        } else {
-            log("  効果適用: ${magic.summary}")
+            val tPart = actualTarget.parts.getOrNull(if (allTargets.size == 1) targetPartIdx else 0)?.takeIf { !it.isDefeated }
+                ?: actualTarget.primaryPart()
+
+            val isUndeadReverse = actualTarget.category.contains("アンデッド") &&
+                magic.name in setOf("キュア・ウーンズ", "キュア・ハート", "キュア・インジャリー", "キュア・モータリー")
+            val isHeal = !isUndeadReverse && isPureHealingMagic(magic)
+            val druidPhysRange = parseDruidPhysicalSpellRange(magic.name)
+
+            if (isHeal) {
+                if (actualTarget.category in setOf("魔法生物", "魔動機", "アンデッド") && skKey == "lvPri") {
+                    log("  → ${actualTarget.name}: [${actualTarget.category}]には神聖回復無効")
+                    continue
+                }
+                val healAmt = when {
+                    magic.name == "アルティメットヒーリング" -> 100
+                    magic.name == "レストレーション" -> magPwr * 5
+                    magic.name.startsWith("プライマリィ") || magic.name == "ヒールウォーター" -> magPwr + 4
+                    magic.name == "ウィスパーヒール" -> magPwr
+                    magic.name == "アドバンストヒーリング" -> magPwr + 8
+                    magic.name == "エクステンドヒーリング" -> magPwr + 12
+                    magic.name == "リッチヒール" -> magPwr + 6
+                    else -> {
+                        val k = effK ?: 10
+                        val res = calculator.calculate(k, 13, magPwr, random)
+                        if (res.isFumble) 0 else res.totalDamage
+                    }
+                } + healExtra + actualTarget.effects.sumOf { it.healBonus }
+                val before = tPart.currentHp
+                tPart.currentHp = (tPart.currentHp + healAmt).coerceAtMost(tPart.maxHp)
+                log("  → ${actualTarget.name}(${tPart.name}): HP回復 +$healAmt ($before→${tPart.currentHp}/${tPart.maxHp})")
+            } else if (druidPhysRange != null) {
+                // 森羅魔法の必中物理ダメージ魔法（メイガスアーツ p.43, p.180-181: 防護点で軽減、1ゾロ自動失敗なし）
+                val rollPart = druidPhysRange.invoke()
+                var combined = rollPart + magPwr + caster.totalPhysDmgMod()
+                if (!actualTarget.isAlly && actualTarget.weaknessRevealed) {
+                    combined += calcWeaknessBonus(actualTarget.weaknessText, isMagic = false, elem = elem, doubled = actualTarget.weaknessDoubled)
+                }
+                val defTot = tPart.defPoint + actualTarget.totalDefMod()
+                val applied = absorbWithBarrier(actualTarget, (combined - defTot - actualTarget.effects.sumOf { it.physReduce }).coerceAtLeast(0))
+                tPart.currentHp -= applied
+                log("  → ${actualTarget.name}(${tPart.name}): 森羅物理D 合算$combined - 防護$defTot = 【$applied 点】(残HP ${tPart.currentHp}/${tPart.maxHp})")
+                handlePostDamage(actualTarget, tPart, caster)
+            } else if (effK != null || isUndeadReverse) {
+                val useK = effK ?: 10
+                val useVitRes = magic.resistance.contains("生命")
+                val resVal = resolveResistance(actualTarget, isMind = !useVitRes)
+                val resisted = when {
+                    magic.resistance.contains("必中") || magic.resistance == "なし" -> false
+                    magic.resistance.contains("任意") -> actualTarget.isAlly != caster.isAlly
+                    else -> !isSixZoro && (resVal >= castVal) // メイガスアーツ p.62: 同値は抵抗側有利！
+                }
+
+                if (resisted && magic.resistance.contains("消滅") && !isUndeadReverse) {
+                    log("  → ${actualTarget.name}: 抵抗成功($resVal ≥ $castVal) → 消滅（ダメージ0）")
+                    continue
+                }
+
+                // メイガスアーツ p.63: 「抵抗:半減」で抵抗成功時はクリティカル発生なし！
+                val critBase = if (isUndeadReverse || effC == null) 13 else (effC + (if (caster.hasFeat("クリティカルキャスト")) -1 else 0)).coerceAtLeast(8)
+                val crit = if (resisted) 13 else critBase
+                val dmgRes = calculator.calculate(useK, crit, magPwr, random)
+                if (dmgRes.isFumble) {
+                    if (caster.isAlly) bonusExpFromFumble += 50
+                    log("  → ${actualTarget.name}: 威力表 k$useK 1ゾロ（ダメージ0・経験点+50）")
+                } else {
+                    // メイガスアーツ p.63: 算出ダメージを半減（端数切り上げ）した「後」にダメージ上昇効果（弱点・バフ等）を加算！
+                    val rawCalc = dmgRes.totalDamage
+                    var afterHalf = if (resisted && (magic.resistance.contains("半減") || isUndeadReverse)) {
+                        ceil(rawCalc / 2.0).toInt()
+                    } else rawCalc
+
+                    afterHalf += magicDmgBonus
+                    if (actualTarget.category.contains("アンデッド") && magic.name == "レイ") afterHalf += 3
+                    if (actualTarget.category in setOf("アンデッド", "魔法生物", "魔動機") && magic.name == "クリメイション") afterHalf += 5
+                    if (!actualTarget.isAlly && actualTarget.weaknessRevealed) {
+                        afterHalf += calcWeaknessBonus(actualTarget.weaknessText, isMagic = true, elem = elem, doubled = actualTarget.weaknessDoubled)
+                    }
+                    afterHalf = applyMonsterElementalModifiers(actualTarget, afterHalf, elem, isMagic = true)
+                    val mRed = actualTarget.effects.sumOf { it.magicReduce } + (if (elem.isNotEmpty()) actualTarget.effects.sumOf { it.elementReduce[elem] ?: 0 } else 0)
+                    val finalDmg = absorbWithBarrier(actualTarget, (afterHalf - mRed).coerceAtLeast(0))
+
+                    if (magic.name == "ショック") {
+                        tPart.currentMp = (tPart.currentMp - finalDmg).coerceAtLeast(0)
+                    }
+                    tPart.currentHp -= finalDmg
+                    if (magic.name in setOf("ドレイン・タッチ", "ドロー・アウト", "ライフ・デリバー")) {
+                        val cPart = caster.primaryPart()
+                        cPart.currentHp = (cPart.currentHp + finalDmg).coerceAtMost(cPart.maxHp)
+                    }
+                    log("  → ${actualTarget.name}(${tPart.name}): ${if (resisted) "抵抗半減($resVal)" else "抵抗失敗($resVal)"} → 魔法D【$finalDmg 点】(残HP ${tPart.currentHp}/${tPart.maxHp})")
+                    handlePostDamage(actualTarget, tPart, caster)
+                }
+            } else {
+                applySupportOrDebuffMagic(caster, magic, actualTarget, castVal, isSixZoro)
+            }
         }
 
-        caster.hasActed = true
+        caster.consumeOneShotMagicBoost()
+        consumeMainAction(caster)
         return "OK"
     }
 
-    private fun handlePostDamage(target: CombatUnit, part: UnitPart) {
+    private fun applyAuxiliaryOrBuffMagic(
+        caster: CombatUnit,
+        magic: MasterMagic,
+        targets: List<CombatUnit>,
+        effK: Int?,
+        effC: Int?
+    ) {
+        val clean = magic.name.removePrefix("△").trim()
+        // 弾丸装填系魔動機術（メイガスアーツ p.117-126）
+        if (magic.target.contains("弾丸")) {
+            val bullet = when {
+                clean.contains("クリティカル・バレット") -> LoadedBullet(clean, 20, critDelta = -1)
+                clean.contains("レーザー・バレット") -> LoadedBullet(clean, 30, critDelta = -1, element = "純エネルギー")
+                clean.contains("ヒーリングシャワー") -> LoadedBullet(clean, 30, isHeal = true, isArea = true)
+                clean.contains("ヒーリング・バレット") -> LoadedBullet(clean, 0, isHeal = true)
+                clean.contains("トリート・バレット") -> LoadedBullet(clean, 30, isHeal = true)
+                clean.contains("バースト・ショット") -> LoadedBullet(clean, 30, hitBonus = 2)
+                clean.contains("エフェクト・バレット") -> LoadedBullet(clean, 20, element = "炎")
+                clean.contains("ティアガス") -> LoadedBullet(clean, 0, extraDebuff = "ティアガス")
+                clean.contains("スタン・バレット") -> LoadedBullet(clean, 10, extraDebuff = "スタン")
+                clean.contains("キャノン・バレット") -> LoadedBullet(clean, 40, isArea = true)
+                clean.contains("ジェノサイド・バレット") -> LoadedBullet(clean, 70, isArea = true)
+                else -> LoadedBullet(clean, effK ?: 20)
+            }
+            caster.loadedBullet = bullet
+            log("  🔫 ${caster.name} の〈ガン〉に【$clean】(k${bullet.k})を装填！")
+            return
+        }
+
+        for (t in targets) {
+            when {
+                clean == "ターゲットサイト" -> t.upsertEffect(TimedEffect("mag:ターゲットサイト", "ターゲットサイト(命+1)", caster.id, 1, isMagic = true, hitMod = 1))
+                clean == "オートガード" -> t.upsertEffect(TimedEffect("mag:オートガード", "オートガード(回+1/防+1)", caster.id, 1, isMagic = true, evaMod = 1, defMod = 1))
+                clean == "オートガードⅡ" -> t.upsertEffect(TimedEffect("mag:オートガード", "オートガードⅡ(回+1/防+2)", caster.id, 1, isMagic = true, evaMod = 1, defMod = 2))
+                clean == "ブリンク" -> t.upsertEffect(TimedEffect("mag:ブリンク", "ブリンク(1回自動回避)", caster.id, 18, isMagic = true, blinkActive = true))
+                clean == "ロックオン" -> t.hasTargeting.let {
+                    caster.upsertEffect(TimedEffect("mag:ロックオン", "ロックオン(誤射なし)", caster.id, 18, isMagic = true, hitMod = 1))
+                }
+                clean == "マナ・コンバージェンス" -> t.upsertEffect(TimedEffect("mag:マナコンバージェンス", "魔力+1", caster.id, 1, isMagic = true, magicPowerMod = 1, magicCastMod = 1))
+                clean == "ヒート・ウェポン" -> t.upsertEffect(TimedEffect("mag:ヒートウェポン", "ヒート・ウェポン(炎物理D+2)", caster.id, 18, isMagic = true, physDmgMod = 2, weaponMagical = true, weaponElement = "炎"))
+                clean == "エフェクトウェポン" -> t.upsertEffect(TimedEffect("mag:エフェクトウェポン", "エフェクトウェポン(属性物理D+1)", caster.id, 18, isMagic = true, physDmgMod = 1, weaponMagical = true, weaponElement = "炎"))
+                clean == "ペネトレイト" -> t.upsertEffect(TimedEffect("prep_lore:ペネトレイト", "ペネトレイト(魔物知識+2)", caster.id, 1, isMagic = true, hitMod = 2))
+                clean == "シャープアイ/タイガー" -> t.upsertEffect(TimedEffect("prep_init:シャープアイ", "シャープアイ(先制+2)", caster.id, 1, isMagic = true, hitMod = 2))
+                clean == "シャープアイ/ジャイアントイーグル" -> t.upsertEffect(TimedEffect("prep_init:シャープアイ", "シャープアイ(先制+4)", caster.id, 1, isMagic = true, hitMod = 4))
+                clean == "ウイングフライヤー" -> t.upsertEffect(TimedEffect("mag:ウイングフライヤー", "飛行(近接命回+1)", caster.id, 1, isMagic = true, hitMod = 1, evaMod = 1))
+                clean == "ウイングフライヤーII" -> t.upsertEffect(TimedEffect("mag:ウイングフライヤー", "高飛行(近接命回+2)", caster.id, 1, isMagic = true, hitMod = 2, evaMod = 2))
+                clean == "シャープアタッカー" -> t.upsertEffect(TimedEffect("mag:シャープアタッカー", "牽制付与(命+1)", caster.id, 1, isMagic = true, hitMod = 1))
+                clean.startsWith("ビッグディフェンダー") -> t.upsertEffect(TimedEffect("mag:ビッグディフェンダー", "ビッグディフェンダー(回避+4)", caster.id, 1, isMagic = true, evaMod = 4))
+                clean == "フォトニックバリア" -> t.upsertEffect(TimedEffect("mag:フォトニックバリア", "光障壁(50点)", caster.id, 18, isMagic = true, barrierHp = 50))
+                clean == "ハーベスト・フィールド" -> t.upsertEffect(TimedEffect("mag:ハーベスト", "回復量+5", caster.id, 1, isMagic = true, healBonus = 5))
+                clean == "ウォークライ" -> if (t.category == "蛮族") t.upsertEffect(TimedEffect("mag:ウォークライ", "ウォークライ(D+2)", caster.id, 1, isMagic = true, physDmgMod = 2))
+                clean == "バーサーク" -> t.upsertEffect(TimedEffect("mag:バーサーク", "バーサーク(命抵+3/D+6/回-3)", caster.id, 18, isMagic = true, hitMod = 3, physDmgMod = 6, evaMod = -3, vitResMod = 3, mndResMod = 3))
+                clean == "ハイパー・アクセラレーション" -> t.upsertEffect(TimedEffect("mag:ハイパー", "器用敏捷+12(命回+2)", caster.id, 1, isMagic = true, hitMod = 2, evaMod = 2))
+                else -> t.upsertEffect(TimedEffect("mag:$clean", clean, caster.id, 1, isMagic = true))
+            }
+        }
+    }
+
+    private fun applySupportOrDebuffMagic(
+        caster: CombatUnit,
+        magic: MasterMagic,
+        target: CombatUnit,
+        castVal: Int,
+        isSixZoro: Boolean
+    ) {
+        val clean = magic.name.removeSuffix("†").removeSuffix("‡").trim()
+        val isHostile = target.isAlly != caster.isAlly
+        if (isHostile && magic.resistance in setOf("消滅", "短縮")) {
+            val isMindWeak = magic.attributesJson.contains("精神効果(弱)") || magic.attributesJson.contains("精神効果（弱）")
+            val isMind = magic.attributesJson.contains("精神効果")
+            if ((isMind && target.immuneMindEffect) || (isMindWeak && target.immuneMindWeakOnly)) {
+                log("  → ${target.name}: 精神効果無効！")
+                return
+            }
+            val resVal = resolveResistance(target, isMind = !magic.resistance.contains("生命"))
+            if (!isSixZoro && resVal >= castVal) {
+                if (magic.resistance == "消滅") {
+                    log("  → ${target.name}: 抵抗成功($resVal ≥ $castVal) → 効果消滅")
+                    return
+                }
+            }
+        }
+
+        when (clean) {
+            "プロテクション" -> target.upsertEffect(TimedEffect("mag:プロテクション", "プロテクション(被D-1)", caster.id, 18, isMagic = true, physReduce = 1, magicReduce = 1))
+            "プロテクションII", "プロテクションⅡ" -> target.upsertEffect(TimedEffect("mag:プロテクション", "プロテクションⅡ(被D-3)", caster.id, 18, isMagic = true, physReduce = 3, magicReduce = 3))
+            "プロテクションⅢ", "プロテクションIII" -> target.upsertEffect(TimedEffect("mag:プロテクション", "プロテクションⅢ(被D-4)", caster.id, 18, isMagic = true, physReduce = 4, magicReduce = 4))
+            "フィールド・プロテクション" -> target.upsertEffect(TimedEffect("mag:Fプロテクション", "Fプロテクション(被D-1)", caster.id, 18, isMagic = true, physReduce = 1, magicReduce = 1))
+            "フィールド・プロテクションⅡ" -> target.upsertEffect(TimedEffect("mag:Fプロテクション", "FプロテクションⅡ(被D-2)", caster.id, 18, isMagic = true, physReduce = 2, magicReduce = 2))
+            "エンチャント・ウェポン" -> target.upsertEffect(TimedEffect("mag:エンチャントW", "エンチャントW(物理D+1/魔法武器)", caster.id, 18, isMagic = true, physDmgMod = 1, weaponMagical = true))
+            "ファイア・ウェポン" -> target.upsertEffect(TimedEffect("mag:ファイアW", "ファイアW(炎物理D+2)", caster.id, 18, isMagic = true, physDmgMod = 2, weaponMagical = true, weaponElement = "炎"))
+            "アイシクル・ウェポン" -> target.upsertEffect(TimedEffect("mag:アイシクルW", "アイシクルW(氷物理D+3)", caster.id, 18, isMagic = true, physDmgMod = 3, weaponMagical = true, weaponElement = "水・氷"))
+            "ソニック・ウェポン" -> target.upsertEffect(TimedEffect("mag:ソニックW", "ソニックW(風C-1/D+2)", caster.id, 18, isMagic = true, physDmgMod = 2, critMod = -1, weaponMagical = true, weaponElement = "風"))
+            "セイクリッド・ウェポン", "ヴァイス・ウェポン" -> target.upsertEffect(TimedEffect("mag:$clean", "$clean(命+1/D+2)", caster.id, 18, isMagic = true, hitMod = 1, physDmgMod = 2, weaponMagical = true))
+            "セイクリッド・シールド", "ヴァイス・シールド" -> target.upsertEffect(TimedEffect("mag:$clean", "$clean(物理被D-3)", caster.id, 18, isMagic = true, physReduce = 3))
+            "アース・シールド" -> target.upsertEffect(TimedEffect("mag:アースシールド", "アース・シールド(防護+2)", caster.id, 18, isMagic = true, defMod = 2))
+            "カウンター・マジック" -> target.upsertEffect(TimedEffect("mag:カウンターM", "カウンターM(精神抵抗+2)", caster.id, 18, isMagic = true, mndResMod = 2))
+            "バイタリティ" -> target.upsertEffect(TimedEffect("mag:バイタリティ", "バイタリティ(生命抵抗+2)", caster.id, 18, isMagic = true, vitResMod = 2))
+            "タフパワー" -> {
+                target.upsertEffect(TimedEffect("mag:バイタリティ", "バイタリティ(生命抵抗+2)", caster.id, 18, isMagic = true, vitResMod = 2))
+                target.upsertEffect(TimedEffect("mag:カウンターM", "カウンターM(精神抵抗+2)", caster.id, 18, isMagic = true, mndResMod = 2))
+            }
+            "ファナティシズム" -> target.upsertEffect(TimedEffect("mag:ファナティシズム", "ファナティシズム(命+2/回-2)", caster.id, 18, isMagic = true, hitMod = 2, evaMod = -2))
+            "ブレス" -> target.upsertEffect(TimedEffect("mag:ブレス", "ブレス(能力B+1)", caster.id, 18, isMagic = true, hitMod = 1, physDmgMod = 1, evaMod = 1))
+            "ブレスⅡ" -> target.upsertEffect(TimedEffect("mag:ブレスⅡ", "ブレスⅡ(全能力B+1)", caster.id, 18, isMagic = true, hitMod = 1, physDmgMod = 1, evaMod = 1, vitResMod = 1, mndResMod = 1, magicPowerMod = 1, magicCastMod = 1))
+            "ホーリー・ブレッシング" -> target.upsertEffect(TimedEffect("mag:ホーリーB", "力場(30点)", caster.id, 18, isMagic = true, barrierHp = 30))
+            "スペル・エンハンス" -> target.upsertEffect(TimedEffect("mag:スペルエンハンス", "魔力+1", caster.id, 18, isMagic = true, magicPowerMod = 1, magicCastMod = 1))
+            "ブラント・ウェポン" -> target.upsertEffect(TimedEffect("mag:ブラントW", "ブラントW(物理D-4)", caster.id, 18, isMagic = true, isHarmful = true, physDmgMod = -4))
+            "パラライズ" -> target.upsertEffect(TimedEffect("mag:パラライズ", "パラライズ(回避-2)", caster.id, 18, isMagic = true, isHarmful = true, evaMod = -2))
+            "ダーク・ミスト" -> target.upsertEffect(TimedEffect("mag:ダークミスト", "ダーク・ミスト(回避-2)", caster.id, 1, isMagic = true, isHarmful = true, evaMod = -2))
+            "ナップ", "スリープ・クラウド" -> target.upsertEffect(TimedEffect("mag:睡眠", "睡眠(行動不可/回避-4)", caster.id, 3, isMagic = true, isHarmful = true, evaMod = -4, actionLocked = true))
+            "スネア", "グレートスネア" -> {
+                target.isProne = true
+                log("  → ${target.name} は転倒した！")
+                return
+            }
+            "ミストハイド" -> target.upsertEffect(TimedEffect("mag:ミストハイド", "ミストハイド(回避+2)", caster.id, 1, isMagic = true, evaMod = 2))
+            "アウェイクン" -> {
+                val p = target.primaryPart()
+                if (p.currentHp <= 0) p.currentHp = 1
+                target.effects.removeAll { it.actionLocked }
+                log("  → ${target.name} は気絶・睡眠から覚醒した！(HP:${p.currentHp})")
+                return
+            }
+            "サニティ", "キュア・ポイズン", "キュア・ディジーズ", "リフレッシュ", "ディスペル・マジック" -> {
+                target.effects.removeAll { it.isHarmful }
+                log("  → ${target.name} の不利な状態異常を解除！")
+                return
+            }
+            "デモンズアーム" -> target.upsertEffect(TimedEffect("mag:デモンズアーム", "デモンズアーム(D+2/防+2)", caster.id, 18, isMagic = true, physDmgMod = 2, defMod = 2, weaponMagical = true))
+            else -> target.upsertEffect(TimedEffect("mag:$clean", "$clean(${magic.summary.take(14)})", caster.id, 3, isMagic = true, isHarmful = isHostile))
+        }
+        log("  → ${target.name}: 【$clean】効果適用（${magic.summary}）")
+    }
+
+    private fun isHealingOrBuffMagic(m: MasterMagic): Boolean =
+        isPureHealingMagic(m) || m.resistance == "任意"
+
+    private fun isPureHealingMagic(m: MasterMagic): Boolean =
+        (m.summary.contains("回復") && !m.summary.contains("吸収") && !m.summary.contains("奪")) ||
+            m.name in setOf("キュア・ウーンズ", "キュア・ハート", "キュア・インジャリー", "キュア・モータリー", "アース・ヒール", "アース・ヒールII", "ウィスパーヒール", "プライマリィヒーリング", "アドバンストヒーリング", "エクステンドヒーリング", "リッチヒール", "アルティメットヒーリング", "レストレーション")
+
+    private fun parseDruidPhysicalSpellRange(name: String): (() -> Int)? = when (name) {
+        "ウルフバイト" -> { { listOf(0, 0, 2, 3, 4, 6)[roll1d6() - 1] } }
+        "ソーンバッシュ" -> { { val (a, b) = roll2d6(); (a + b + 1).coerceIn(4, 13) } }
+        "コングスマッシュ" -> { { 11 + roll1d6() } }
+        "ボアラッシュ" -> { { 12 + roll1d6() } }
+        "マルサーヴラプレス" -> { { 17 + roll1d6() } }
+        "ルナアタック" -> { { 15 + roll1d6() + roll1d6() + roll1d6() } }
+        "ダブルストンプ" -> { { 23 + roll1d6() } }
+        else -> null
+    }
+
+    private fun parseFirstAttribute(attributesJson: String): String {
+        if (attributesJson.isBlank() || attributesJson == "[]") return ""
+        return try {
+            val arr = JSONArray(attributesJson)
+            if (arr.length() > 0) arr.optString(0, "") else ""
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    // =========================================================================
+    // 共通ダメージ後処理・抵抗判定・バリア吸収・手番終了処理
+    // =========================================================================
+    fun resolveResistance(target: CombatUnit, isMind: Boolean): Int {
+        val mod = if (isMind) target.totalMndResMod() else target.totalVitResMod()
+        return if (!target.isAlly && useMonsterFixedValue) {
+            (if (isMind) target.mndResFixed else target.vitResFixed) + mod
+        } else {
+            val (d1, d2) = roll2d6()
+            if (d1 + d2 == 2 && target.isAlly) bonusExpFromFumble += 50
+            (if (isMind) target.mndResBase else target.vitResBase) + mod + d1 + d2
+        }
+    }
+
+    fun applyMonsterElementalModifiers(target: CombatUnit, dmg: Int, elem: String, isMagic: Boolean): Int {
+        if (elem.isEmpty() || dmg <= 0) return dmg
+        if (target.immuneElements.any { elem.contains(it) || it.contains(elem) }) {
+            log("  🛡 ${target.name} は【○${elem}無効】！")
+            return 0
+        }
+        var out = dmg
+        for ((wElem, bonus) in target.weakElements) {
+            if (elem.contains(wElem) || wElem.contains(elem)) {
+                out += bonus
+                log("  ＋特性【○${wElem}に弱い】+$bonus")
+            }
+        }
+        return out
+    }
+
+    fun absorbWithBarrier(target: CombatUnit, incomingDmg: Int): Int {
+        if (incomingDmg <= 0) return 0
+        var remain = incomingDmg
+        val barriers = target.effects.filter { it.barrierHp > 0 }
+        for (b in barriers) {
+            if (remain <= 0) break
+            val absorbed = minOf(b.barrierHp, remain)
+            b.barrierHp -= absorbed
+            remain -= absorbed
+            log("  🛡 ${target.name} の[${b.label}]が $absorbed 点肩代わり（残り障壁:${b.barrierHp}）")
+            if (b.barrierHp <= 0) target.effects.remove(b)
+        }
+        return remain
+    }
+
+    private fun applyMonsterOnHitEffects(attacker: CombatUnit, atkPart: UnitPart, target: CombatUnit) {
+        for (pRule in attacker.onHitPoisons) {
+            if (pRule.partScope != "全身" && !atkPart.basePartName.contains(pRule.partScope) && !pRule.partScope.contains(atkPart.basePartName)) {
+                continue
+            }
+            if (target.immunePoisonDisease && pRule.attribute in setOf("毒", "病気")) continue
+            val atkAch = if (useMonsterFixedValue) pRule.fixedVal else (pRule.baseVal + roll2d6().let { it.first + it.second })
+            val resVal = resolveResistance(target, isMind = pRule.resistKind == "mnd")
+            if (resVal < atkAch) {
+                val p = target.primaryPart()
+                val red = target.effects.sumOf { it.magicReduce }
+                val app = (pRule.damage - red).coerceAtLeast(0)
+                if (app > 0) {
+                    p.currentHp -= app
+                    log("  ☠ 追撃効果【${pRule.attribute}】抵抗失敗($resVal < $atkAch) → ${target.name} に${pRule.attribute}魔法D【$app 点】！")
+                    handlePostDamage(target, p, attacker)
+                }
+            } else {
+                log("  ✨ 追撃効果【${pRule.attribute}】に抵抗成功($resVal ≥ $atkAch)")
+            }
+        }
+    }
+
+    fun pickTargetablePart(target: CombatUnit, preferredIdx: Int, isMelee: Boolean): UnitPart {
+        val pref = target.parts.getOrNull(preferredIdx)
+        if (pref != null && !pref.isDefeated && canTargetPartWithObstacle(target, target, preferredIdx, isMelee) == null) {
+            return pref
+        }
+        for ((i, p) in target.parts.withIndex()) {
+            if (!p.isDefeated && canTargetPartWithObstacle(target, target, i, isMelee) == null) return p
+        }
+        return target.primaryPart()
+    }
+
+    fun handlePostDamage(target: CombatUnit, part: UnitPart, attacker: CombatUnit? = null) {
+        // 精神効果(弱)（睡眠など）はHPダメージを受けると即座に解除（メイガスアーツ p.65）
+        target.effects.removeAll { it.label.contains("睡眠") }
+
         if (part.isDefeated) {
             log("  💥 ${target.name} の[${part.name}]がHP0以下！")
+            // 攻撃障害の喪失アナウンス
+            for (obs in target.obstacleRules) {
+                if (part.basePartName in obs.blockerPartKeys && target.parts.none { it.basePartName in obs.blockerPartKeys && !it.isDefeated }) {
+                    log("  🔓 [${part.basePartName}]撃破により ${target.name} の【○攻撃障害】が消滅！[${obs.protectedPartKeys.joinToString("/")}]を狙えるようになった！")
+                }
+            }
+            if (part.basePartName.contains("翼") && target.flightBonus > 0) {
+                log("  🪶 [${part.name}]破損により ${target.name} の【○飛翔】ボーナスが失われた！")
+            }
             if (target.isDefeated()) {
                 if (!target.isAlly) {
                     target.excludedFromField = true
                     log("  ★ ${target.name} を撃破した！")
+                    // ウォーリーダー【陣率:掃討の勝鬨】（メイガスアーツ p.30: 敵HP0以下時に陣気+1）
+                    if (attacker != null && attacker.isAlly && attacker.skillLv("lvWar") >= 5 &&
+                        attacker.hasWarleaderEmblem && attacker.learnedWarleaderArts.any { it.name.contains("掃討の勝鬨") }
+                    ) {
+                        attacker.jinki += 1
+                        log("  🚩 ${attacker.name} の【陣率:掃討の勝鬨】発動！ 陣気+1（現在:${attacker.jinki}）")
+                    }
                 } else {
-                    log("  ⚠ ${target.name} は気絶した！（生死判定が必要）")
+                    // 気絶した軍師は陣気が0になり、受けている鼓咆も解除（メイガスアーツ p.19, p.21）
+                    target.jinki = 0
+                    target.effects.removeAll { it.sourceKey == "koho" }
+                    log("  ⚠ ${target.name} は気絶した！（回復または【アウェイクン】で復帰可能）")
                 }
             }
         }
         checkCombatEnd()
     }
 
+    fun consumeMainAction(unit: CombatUnit) {
+        unit.remainingMainActions -= 1
+        if (unit.remainingMainActions <= 0) {
+            unit.hasActed = true
+        } else {
+            log("  ⚡ ${unit.name}: 《ファストアクション》により、もう1回主動作を行えます！")
+        }
+    }
+
     fun finishCurrentUnitTurn() {
         val cur = activeUnit()
-        if (cur != null) cur.hasActed = true
+        if (cur != null) {
+            // 手番終了時の継続ダメージ／再生処理・ジオマンサー相域発動
+            for (ef in cur.effects.toList()) {
+                if (ef.regenHp > 0 && !cur.isDefeated()) {
+                    val p = cur.primaryPart()
+                    p.currentHp = (p.currentHp + ef.regenHp).coerceAtMost(p.maxHp)
+                    log("  💚 ${cur.name}: [${ef.label}]によりHP+${ef.regenHp}")
+                }
+                if (ef.dotDmg > 0 && !cur.isDefeated()) {
+                    val p = cur.primaryPart()
+                    p.currentHp -= ef.dotDmg
+                    log("  ☠ ${cur.name}: [${ef.label}]によりダメージ${ef.dotDmg}点 (残HP ${p.currentHp}/${p.maxHp})")
+                    handlePostDamage(cur, p)
+                }
+            }
+            resolveEndOfTurnGeomancies(cur)
+            cur.remainingMainActions = 0
+            cur.hasActed = true
+        }
         if (checkCombatEnd()) return
 
         val isAllySideTurn = (phase == CombatPhase.TURN_FIRST && allyFirst) ||
@@ -839,6 +3654,9 @@ class BasicCombatEngine(
         }
     }
 
+    /**
+     * 敵陣営ターン自動解決（知能6段階AI＋特殊能力・魔法・多部位行動エンジンへ委譲）
+     */
     fun runEnemyTurnAuto() {
         val todo = activeEnemies().filter { !it.hasActed }
         if (todo.isEmpty()) {
@@ -848,40 +3666,12 @@ class BasicCombatEngine(
         for (enemy in todo) {
             if (checkCombatEnd()) return
             selectActiveUnit(enemy)
-
-            if (enemy.attackKind == "melee") {
-                val allyInSame = activeAllies().any { it.area == enemy.area }
-                if (!allyInSame) {
-                    val nextArea = when (enemy.area) {
-                        BasicArea.ENEMY_BACK -> BasicArea.FRONTLINE
-                        BasicArea.FRONTLINE -> BasicArea.ALLY_BACK
-                        BasicArea.ALLY_BACK -> BasicArea.ALLY_BACK
-                    }
-                    if (nextArea != enemy.area) moveUnit(enemy, MoveType.NORMAL, nextArea)
-                }
+            if (enemy.isActionLocked()) {
+                enemy.hasActed = true
+                continue
             }
-
-            val reachable = activeAllies().filter { canWeaponReach(enemy, it) == null }
-            if (reachable.isNotEmpty()) {
-                val target = reachable.minByOrNull { it.primaryPart().currentHp } ?: reachable.first()
-                val activeParts = enemy.parts.filter { !it.isDefeated && it.attackMethod != "なし" }
-                if (activeParts.size <= 1) {
-                    performWeaponAttack(enemy, target, 0)
-                } else {
-                    for (p in activeParts) {
-                        if (checkCombatEnd()) return
-                        val t = activeAllies().firstOrNull { canWeaponReach(enemy, it) == null } ?: break
-                        val idx = enemy.parts.indexOf(p)
-                        if (idx > 0) {
-                            enemy.parts.removeAt(idx)
-                            enemy.parts.add(0, p)
-                        }
-                        performWeaponAttack(enemy, t, 0)
-                    }
-                }
-            } else {
-                log("  ${enemy.name}: 攻撃可能な対象がおらず待機。")
-            }
+            MonsterAiEngine.executeEnemyTurn(this, enemy)
+            resolveEndOfTurnGeomancies(enemy)
             enemy.hasActed = true
         }
         finishCurrentUnitTurn()
@@ -911,40 +3701,58 @@ class BasicCombatEngine(
 
     private fun rollSpoilsReport() {
         log("--- 【5. 戦闘後処理：戦利品獲得】 ---")
+        val treasureBonus = if (allies().any { it.hasFeat("トレジャーマスター") }) 2
+        else if (allies().any { it.hasFeat("トレジャーハント") }) 1 else 0
+        val sharpEyeBonus = if (allies().any { it.hasFeat("鋭い目") }) 1 else 0
+        val spoilBonus = treasureBonus + sharpEyeBonus
+        if (spoilBonus > 0) log("  ★ 戦利品出目ボーナス +$spoilBonus（トレジャーハント/鋭い目）適用！")
+
         val defeatedEnemies = enemies().filter { it.isDefeated() }
         var totalShards = 0
         for (e in defeatedEnemies) {
             totalShards += e.swordShards
             val (d1, d2) = roll2d6()
-            val sum = d1 + d2
+            val sum = d1 + d2 + spoilBonus
             val autoItems = e.spoils.filter { it.rollRange.contains("自動") }.map { it.itemText }
             val rolledItem = e.spoils.firstOrNull { !it.rollRange.contains("自動") && matchesRollRange(it.rollRange, sum) }?.itemText ?: "なし"
             val autoStr = if (autoItems.isNotEmpty()) "自動:[${autoItems.joinToString(", ")}] / " else ""
-            log("  ${e.name}: ${autoStr}2d6=($d1,$d2)=$sum → $rolledItem")
+            val bStr = if (spoilBonus > 0) "+$spoilBonus" else ""
+            log("  ${e.name}: ${autoStr}2d6=($d1,$d2)$bStr=$sum → $rolledItem")
         }
         if (totalShards > 0) log("  獲得〈剣のかけら〉合計: ${totalShards}個")
         if (bonusExpFromFumble > 0) log("  1ゾロボーナス経験点: +${bonusExpFromFumble}点")
     }
 
-    private fun parseMonsterDmgExpr(expr: String): Pair<Int, String> {
+    internal fun parseMonsterDmgExpr(expr: String): Pair<Int, String> {
         val clean = expr.replace(" ", "")
         val m = Regex("2d([+-]\\d+)?", RegexOption.IGNORE_CASE).find(clean)
         val bonus = m?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
         return Pair(bonus, clean)
     }
 
-    private fun calcWeaknessBonus(weakness: String, isMagic: Boolean): Int {
+    internal fun calcWeaknessBonus(weakness: String, isMagic: Boolean, elem: String = "", doubled: Boolean = false): Int {
         val m = Regex("\\+(\\d+)").find(weakness) ?: return 0
-        val v = m.groupValues[1].toIntOrNull() ?: 0
-        return when {
-            !isMagic && weakness.contains("物理") -> v
-            isMagic && weakness.contains("魔法") -> v
-            else -> 0
+        val baseV = m.groupValues[1].toIntOrNull() ?: 0
+        val mult = if (doubled) 2 else 1
+        val matched = when {
+            !isMagic && weakness.contains("物理") -> true
+            isMagic && weakness.contains("魔法") -> true
+            elem.isNotEmpty() && weakness.contains(elem) -> true
+            weakness.contains("炎") && elem.contains("炎") -> true
+            weakness.contains("水・氷") && elem.contains("氷") -> true
+            weakness.contains("風") && elem.contains("風") -> true
+            weakness.contains("土") && elem.contains("土") -> true
+            weakness.contains("雷") && elem.contains("雷") -> true
+            weakness.contains("純エネルギー") && elem.contains("純エネルギー") -> true
+            weakness.contains("衝撃") && elem.contains("衝撃") -> true
+            weakness.contains("断空") && elem.contains("断空") -> true
+            else -> false
         }
+        return if (matched) baseV * mult else 0
     }
 
     private fun matchesRollRange(rangeStr: String, roll: Int): Boolean {
-        val s = rangeStr.replace(" ", "").replace("~", "-")
+        val s = rangeStr.replace(" ", "").replace("~", "-").replace("〜", "-")
         val parts = s.split("-")
         return when {
             parts.size == 2 && parts[0].toIntOrNull() != null && parts[1].isBlank() -> roll >= parts[0].toInt()

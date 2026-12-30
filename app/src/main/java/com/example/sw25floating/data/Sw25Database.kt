@@ -16,7 +16,7 @@ class Sw25Database private constructor(private val appContext: Context) {
 
     companion object {
         private const val MASTER_DB_NAME = "sw25_master.db"
-        private const val MASTER_ASSET_VERSION = 5
+        private const val MASTER_ASSET_VERSION = 6
         private const val PREF_META = "sw25_db_meta"
         private const val PREF_KEY_VER = "master_asset_version"
 
@@ -408,6 +408,9 @@ class Sw25Database private constructor(private val appContext: Context) {
             subCategory: String,
             slotPart: String
         ): Pair<String, String> {
+            if (id.startsWith("acc_ma_geograph_") || id.startsWith("acc_ma_gunshi_") || id.startsWith("acc_ma_meisei_gunshi_") || id.startsWith("acc_ma_eiyo_gunshi_") || id == "acc_ma_kabi_houseki_kazari") {
+                return "skill_item" to "技能用アイテム"
+            }
             if (category == "Accessory" || categoryJa == "装飾品") {
                 val rawPart = inferAccessorySlotPart(id, slotPart)
                 val normalizedPart = when {
@@ -810,7 +813,8 @@ class Sw25Database private constructor(private val appContext: Context) {
         val sql = """
             SELECT id, name, skill_category, level, mp_cost, power_k, crit_c,
                    COALESCE(range_shape, ''), COALESCE(target, ''), COALESCE(resistance, ''),
-                   COALESCE(summary, ''), COALESCE(faith, '')
+                   COALESCE(summary, ''), COALESCE(faith, ''), COALESCE(magic_group, ''),
+                   COALESCE(duration, ''), COALESCE(attributes_json, '[]'), COALESCE(description, '')
             FROM magics
             WHERE (name LIKE ? OR skill_category LIKE ?) $powerClause
             ORDER BY skill_category, level, name
@@ -831,7 +835,11 @@ class Sw25Database private constructor(private val appContext: Context) {
                         target = c.getString(8),
                         resistance = c.getString(9),
                         summary = c.getString(10),
-                        faith = c.getString(11)
+                        faith = c.getString(11),
+                        magicGroup = c.getString(12),
+                        duration = c.getString(13),
+                        attributesJson = c.getString(14),
+                        description = c.getString(15)
                     )
                 )
             }
@@ -874,14 +882,30 @@ class Sw25Database private constructor(private val appContext: Context) {
         val typeArg = if (artType.isBlank()) "%" else artType
         openMaster().rawQuery(
             """
-            SELECT id, name, art_type, level, COALESCE(summary, ''), COALESCE(modifiers_json, '[]')
+            SELECT id, name, art_type, level, COALESCE(summary, ''), COALESCE(modifiers_json, '[]'),
+                   COALESCE(cost_json, ''), COALESCE(duration, ''), COALESCE(resistance, ''),
+                   COALESCE(ext_json, '{}'), COALESCE(description, '')
             FROM arts WHERE (name LIKE ? OR summary LIKE ?) AND art_type LIKE ?
             ORDER BY art_type, level, name
             """.trimIndent(),
             arrayOf(like, like, typeArg)
         ).use { c ->
             while (c.moveToNext()) {
-                list.add(MasterArt(c.getString(0), c.getString(1), c.getString(2), c.getInt(3), c.getString(4), c.getString(5)))
+                list.add(
+                    MasterArt(
+                        id = c.getString(0),
+                        name = c.getString(1),
+                        artType = c.getString(2),
+                        level = c.getInt(3),
+                        summary = c.getString(4),
+                        modifiersJson = c.getString(5),
+                        costJson = c.getString(6),
+                        duration = c.getString(7),
+                        resistance = c.getString(8),
+                        extJson = c.getString(9),
+                        description = c.getString(10)
+                    )
+                )
             }
         }
         return list
@@ -897,9 +921,11 @@ class Sw25Database private constructor(private val appContext: Context) {
         val list = mutableListOf<MasterMonster>()
         val like = "%${query.trim()}%"
         val catArg = if (category.isBlank()) "%" else category
-        val sql = """
+        val masterSql = """
             SELECT id, category, level, name, initiative, notoriety, weakness_val,
-                   COALESCE(weakness, ''), vit_res_base, mnd_res_base, core_part, COALESCE(ext_json, '{}')
+                   COALESCE(weakness, ''), vit_res_base, mnd_res_base, COALESCE(core_part, ''), COALESCE(ext_json, '{}'),
+                   COALESCE(intelligence, '人間並み'), COALESCE(perception, '五感'), COALESCE(reaction, '敵対的'),
+                   vit_res_fixed, mnd_res_fixed, COALESCE(move_ground, ''), COALESCE(move_other, '')
             FROM monsters
             WHERE (name LIKE ? OR category LIKE ?)
               AND category LIKE ?
@@ -907,8 +933,18 @@ class Sw25Database private constructor(private val appContext: Context) {
             ORDER BY level, name
         """.trimIndent()
 
-        fun queryDb(db: SQLiteDatabase, isMaster: Boolean) {
-            db.rawQuery(sql, arrayOf(like, like, catArg, minLv.toString(), maxLv.toString())).use { c ->
+        val runtimeSql = """
+            SELECT id, category, level, name, initiative, notoriety, weakness_val,
+                   COALESCE(weakness, ''), vit_res_base, mnd_res_base, COALESCE(core_part, ''), COALESCE(ext_json, '{}')
+            FROM monsters
+            WHERE (name LIKE ? OR category LIKE ?)
+              AND category LIKE ?
+              AND level BETWEEN ? AND ?
+            ORDER BY level, name
+        """.trimIndent()
+
+        openMaster().let { db ->
+            db.rawQuery(masterSql, arrayOf(like, like, catArg, minLv.toString(), maxLv.toString())).use { c ->
                 while (c.moveToNext()) {
                     val mId = c.getString(0)
                     list.add(
@@ -926,15 +962,47 @@ class Sw25Database private constructor(private val appContext: Context) {
                             corePart = c.getString(10),
                             extJson = c.getString(11),
                             parts = loadMonsterParts(db, mId),
-                            abilities = if (includeDetails && isMaster) loadMonsterAbilities(db, mId) else emptyList(),
-                            spoils = if (includeDetails && isMaster) loadMonsterSpoils(db, mId) else emptyList()
+                            abilities = if (includeDetails) loadMonsterAbilities(db, mId) else emptyList(),
+                            spoils = if (includeDetails) loadMonsterSpoils(db, mId) else emptyList(),
+                            intelligence = c.getString(12).ifBlank { "人間並み" },
+                            perception = c.getString(13),
+                            reaction = c.getString(14),
+                            vitResFixed = if (c.isNull(15)) null else c.getInt(15),
+                            mndResFixed = if (c.isNull(16)) null else c.getInt(16),
+                            moveGround = c.getString(17),
+                            moveOther = c.getString(18)
                         )
                     )
                 }
             }
         }
-        queryDb(openMaster(), true)
-        queryDb(openRuntimeReadable(), false)
+
+        openRuntimeReadable().let { db ->
+            db.rawQuery(runtimeSql, arrayOf(like, like, catArg, minLv.toString(), maxLv.toString())).use { c ->
+                while (c.moveToNext()) {
+                    val mId = c.getString(0)
+                    list.add(
+                        MasterMonster(
+                            id = mId,
+                            category = c.getString(1),
+                            level = c.getInt(2),
+                            name = c.getString(3),
+                            initiative = if (c.isNull(4)) null else c.getInt(4),
+                            notoriety = if (c.isNull(5)) null else c.getInt(5),
+                            weaknessVal = if (c.isNull(6)) null else c.getInt(6),
+                            weakness = c.getString(7),
+                            vitResBase = if (c.isNull(8)) null else c.getInt(8),
+                            mndResBase = if (c.isNull(9)) null else c.getInt(9),
+                            corePart = c.getString(10),
+                            extJson = c.getString(11),
+                            parts = loadMonsterParts(db, mId),
+                            abilities = if (includeDetails) loadMonsterAbilities(db, mId) else emptyList(),
+                            spoils = if (includeDetails) loadMonsterSpoils(db, mId) else emptyList()
+                        )
+                    )
+                }
+            }
+        }
         return list
     }
 

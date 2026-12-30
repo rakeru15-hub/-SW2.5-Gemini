@@ -1126,20 +1126,22 @@ class CharacterActivity : AppCompatActivity() {
 
         val advLv = skillLevels.values.maxOrNull() ?: 0
         val showAll = cbShowAllFeatLevels.isChecked
-        val maxTargetLv = if (showAll) maxOf(15, advLv) else maxOf(1, advLv)
+        val maxTargetLv = if (showAll) maxOf(15, advLv) else advLv
 
         val activeFeatSlots = mutableListOf<Triple<String, String, Boolean>>() // key, label, onlyDecl
         CharacterSheet.FEAT_SLOT_LEVELS.forEach { lv ->
-            if (lv <= maxTargetLv || !featSlotValues[lv.toString()].isNullOrBlank()) {
-                activeFeatSlots.add(Triple(lv.toString(), "Lv.$lv 特技", false))
+            if (lv <= maxTargetLv) {
+                val suffix = if (lv > advLv) "(予定)" else ""
+                activeFeatSlots.add(Triple(lv.toString(), "Lv.$lv 特技$suffix", false))
             }
         }
-        if ((skillLevels["lvBat"] ?: 0) >= 1 || !featSlotValues["bat"].isNullOrBlank()) {
+        if ((skillLevels["lvBat"] ?: 0) >= 1) {
             activeFeatSlots.add(Triple("bat", "舞闘追加(宣言)", true))
         }
 
         activeFeatSlots.forEach { (slotKey, slotLabel, onlyDecl) ->
             val currentFeat = featSlotValues[slotKey] ?: ""
+            val slotReqLv = slotKey.toIntOrNull() ?: maxOf(1, advLv)
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -1155,7 +1157,7 @@ class CharacterActivity : AppCompatActivity() {
                 textSize = 11.5f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(if (onlyDecl) colorAmber else colorSecondary)
-                layoutParams = LinearLayout.LayoutParams(dp(86), ViewGroup.LayoutParams.WRAP_CONTENT)
+                layoutParams = LinearLayout.LayoutParams(dp(92), ViewGroup.LayoutParams.WRAP_CONTENT)
             }
             val valBox = TextView(this).apply {
                 text = currentFeat.ifBlank { "（タップしてDBから戦闘特技を選択）" }
@@ -1167,13 +1169,19 @@ class CharacterActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 setOnClickListener {
                     val snap = buildSheetFromUi()
+                    val otherPicked = activeFeatSlots
+                        .filter { it.first != slotKey }
+                        .mapNotNull { featSlotValues[it.first]?.takeIf { s -> s.isNotBlank() } }
+                        .toSet()
                     CharacterPickers.showFeatSlotPicker(
                         context = this@CharacterActivity,
                         db = db,
                         sheet = snap,
                         slotTitle = slotLabel,
                         currentValue = featSlotValues[slotKey] ?: "",
-                        onlyDeclaration = onlyDecl
+                        onlyDeclaration = onlyDecl,
+                        slotLevel = slotReqLv,
+                        alreadyPickedFeats = otherPicked
                     ) { picked ->
                         if (picked.isBlank()) featSlotValues.remove(slotKey) else featSlotValues[slotKey] = picked
                         setDirty(true)
@@ -1187,7 +1195,7 @@ class CharacterActivity : AppCompatActivity() {
             containerFeatSlots.addView(row)
         }
 
-        // 練技・呪歌・騎芸・賦術・鼓咆・相域 スロット
+        // 練技・呪歌/終律・騎芸・賦術・鼓咆/陣率・相域 スロット（1技能レベルにつき厳密1枠＋追加系特技枠のみ）
         data class ArtSkillRule(val artKey: String, val skillKey: String, val displayTitle: String)
         val artRules = listOf(
             ArtSkillRule("練技", "lvEnh", "練技（エンハンサー）"),
@@ -1198,28 +1206,44 @@ class CharacterActivity : AppCompatActivity() {
             ArtSkillRule("相域", "lvGeo", "相域（ジオマンサー）")
         )
 
-        val allFeatStr = featSlotValues.values.joinToString("\n")
+        val activeFeatTextNow = activeFeatSlots.mapNotNull { featSlotValues[it.first] }.joinToString("\n")
         val extraSongSlots = when {
-            allFeatStr.contains("呪歌追加Ⅲ") -> 3
-            allFeatStr.contains("呪歌追加Ⅱ") -> 2
-            allFeatStr.contains("呪歌追加Ⅰ") || allFeatStr.contains("呪歌追加") -> 1
+            activeFeatTextNow.contains("呪歌追加Ⅲ") || activeFeatTextNow.contains("呪歌追加III") -> 3
+            activeFeatTextNow.contains("呪歌追加Ⅱ") || activeFeatTextNow.contains("呪歌追加II") -> 2
+            activeFeatTextNow.contains("呪歌追加Ⅰ") || activeFeatTextNow.contains("呪歌追加I") || activeFeatTextNow.contains("呪歌追加") -> 1
+            else -> 0
+        }
+        val extraCommandSlots = when {
+            activeFeatTextNow.contains("鼓咆陣率追加Ⅲ") || activeFeatTextNow.contains("鼓咆陣率追加III") -> 3
+            activeFeatTextNow.contains("鼓咆陣率追加Ⅱ") || activeFeatTextNow.contains("鼓咆陣率追加II") -> 2
+            activeFeatTextNow.contains("鼓咆陣率追加Ⅰ") || activeFeatTextNow.contains("鼓咆陣率追加I") || activeFeatTextNow.contains("鼓咆陣率追加") -> 1
             else -> 0
         }
 
         var anyArtRendered = false
         artRules.forEach { rule ->
             val skLv = skillLevels[rule.skillKey] ?: 0
-            val savedList = artSlotValues[rule.artKey] ?: mutableListOf()
-            val bardAutoBonus = if (rule.artKey == "呪歌") (skLv / 5) + extraSongSlots else 0
-            val slotCount = maxOf(if (skLv > 0) skLv + bardAutoBonus else 0, savedList.size)
-            if (slotCount <= 0) return@forEach
+            if (skLv <= 0) {
+                artSlotValues.remove(rule.artKey)
+                return@forEach
+            }
+            val bonusSlots = when (rule.artKey) {
+                "呪歌" -> extraSongSlots
+                "鼓咆" -> extraCommandSlots
+                else -> 0
+            }
+            val slotCount = skLv + bonusSlots
+            val savedList = artSlotValues.getOrPut(rule.artKey) { mutableListOf() }
+            while (savedList.size < slotCount) savedList.add("")
+            if (savedList.size > slotCount) {
+                // 技能レベルを下げた場合は上限超過分の習得を自動的に切り詰めて複数習得バグを防止
+                while (savedList.size > slotCount) savedList.removeAt(savedList.lastIndex)
+            }
 
             anyArtRendered = true
-            while (savedList.size < slotCount) savedList.add("")
-            artSlotValues[rule.artKey] = savedList
-
+            val bonusNote = if (bonusSlots > 0) " [基本${skLv}+特技追加${bonusSlots}]" else ""
             containerArtSlots.addView(TextView(this).apply {
-                text = "■ ${rule.displayTitle} (Lv.$skLv / ${slotCount}枠)"
+                text = "■ ${rule.displayTitle} (Lv.$skLv / 習得上限 ${slotCount}枠$bonusNote)"
                 textSize = 11.5f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(colorBlue)
@@ -1228,7 +1252,8 @@ class CharacterActivity : AppCompatActivity() {
 
             for (idx in 0 until slotCount) {
                 val curArt = savedList.getOrNull(idx) ?: ""
-                val slotTitle = "${rule.artKey} #${idx + 1}"
+                val unlockLv = if (idx < skLv) (idx + 1) else skLv
+                val slotTitle = if (idx < skLv) "Lv.${idx + 1}習得枠" else "追加枠#${idx - skLv + 1}"
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -1242,11 +1267,11 @@ class CharacterActivity : AppCompatActivity() {
                 val lbl = TextView(this).apply {
                     text = slotTitle
                     textSize = 11f
-                    setTextColor(colorSecondary)
-                    layoutParams = LinearLayout.LayoutParams(dp(74), ViewGroup.LayoutParams.WRAP_CONTENT)
+                    setTextColor(if (unlockLv >= 5) colorAmber else colorSecondary)
+                    layoutParams = LinearLayout.LayoutParams(dp(82), ViewGroup.LayoutParams.WRAP_CONTENT)
                 }
                 val valTv = TextView(this).apply {
-                    text = curArt.ifBlank { "（タップして${rule.artKey}を選択）" }
+                    text = curArt.ifBlank { "（タップして${rule.artKey}を選択 [Lv.${unlockLv}以下]）" }
                     textSize = 12f
                     setTextColor(if (curArt.isBlank()) colorSecondary else colorPrimary)
                     if (curArt.isNotBlank()) setTypeface(null, Typeface.BOLD)
@@ -1254,14 +1279,20 @@ class CharacterActivity : AppCompatActivity() {
                     setPadding(dp(10), dp(5), dp(10), dp(5))
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                     setOnClickListener {
+                        val otherArts = savedList.withIndex()
+                            .filter { it.index != idx && it.value.isNotBlank() }
+                            .map { it.value }
+                            .toSet()
                         CharacterPickers.showArtSlotPicker(
                             context = this@CharacterActivity,
                             db = db,
                             artCategoryKey = rule.artKey,
-                            skillLv = maxOf(1, skLv),
+                            skillLv = skLv,
                             showUnmet = cbShowUnmetLevel.isChecked,
-                            slotLabel = slotTitle,
-                            currentValue = savedList.getOrNull(idx) ?: ""
+                            slotLabel = "${rule.artKey} $slotTitle",
+                            currentValue = savedList.getOrNull(idx) ?: "",
+                            slotAcquireLv = unlockLv,
+                            alreadyPickedNames = otherArts
                         ) { picked ->
                             val list = artSlotValues.getOrPut(rule.artKey) { mutableListOf() }
                             while (list.size <= idx) list.add("")
@@ -3969,9 +4000,51 @@ class CharacterActivity : AppCompatActivity() {
             .filter { it.name.isNotBlank() }
             .map { CommonSkillEntry(it.name.trim(), it.level.coerceIn(1, 15)) }
 
-        val cleanFeatSlots = featSlotValues.filterValues { it.isNotBlank() }
+        val curAdvLv = activeSkills.values.maxOrNull() ?: 0
+        val cleanFeatSlots = featSlotValues.filter { (k, v) ->
+            if (v.isBlank()) false
+            else if (k == "bat") (activeSkills["lvBat"] ?: 0) >= 1
+            else (k.toIntOrNull() ?: 99) <= (if (cbShowAllFeatLevels.isChecked) maxOf(17, curAdvLv) else curAdvLv)
+        }
+        val activeFeatStrForCap = cleanFeatSlots.filter { (k, _) -> k == "bat" || (k.toIntOrNull() ?: 99) <= curAdvLv }.values.joinToString("\n")
+        val capSongBonus = when {
+            activeFeatStrForCap.contains("呪歌追加Ⅲ") || activeFeatStrForCap.contains("呪歌追加III") -> 3
+            activeFeatStrForCap.contains("呪歌追加Ⅱ") || activeFeatStrForCap.contains("呪歌追加II") -> 2
+            activeFeatStrForCap.contains("呪歌追加Ⅰ") || activeFeatStrForCap.contains("呪歌追加I") || activeFeatStrForCap.contains("呪歌追加") -> 1
+            else -> 0
+        }
+        val capWarBonus = when {
+            activeFeatStrForCap.contains("鼓咆陣率追加Ⅲ") || activeFeatStrForCap.contains("鼓咆陣率追加III") -> 3
+            activeFeatStrForCap.contains("鼓咆陣率追加Ⅱ") || activeFeatStrForCap.contains("鼓咆陣率追加II") -> 2
+            activeFeatStrForCap.contains("鼓咆陣率追加Ⅰ") || activeFeatStrForCap.contains("鼓咆陣率追加I") || activeFeatStrForCap.contains("鼓咆陣率追加") -> 1
+            else -> 0
+        }
+        fun maxCapForArt(artKey: String): Int {
+            val skKey = when (artKey) {
+                "練技" -> "lvEnh"; "呪歌" -> "lvBar"; "騎芸" -> "lvRid"
+                "賦術" -> "lvAlc"; "鼓咆" -> "lvWar"; "相域" -> "lvGeo"
+                else -> ""
+            }
+            val lv = activeSkills[skKey] ?: 0
+            if (lv <= 0) return 0
+            return when (artKey) {
+                "呪歌" -> lv + capSongBonus
+                "鼓咆" -> lv + capWarBonus
+                else -> lv
+            }
+        }
         val cleanArtSlots = artSlotValues
-            .mapValues { (_, list) -> list.map { it.trim() }.filter { it.isNotBlank() } }
+            .mapValues { (artKey, list) ->
+                val cap = maxCapForArt(artKey)
+                if (cap <= 0) emptyList()
+                else {
+                    val seen = LinkedHashSet<String>()
+                    list.take(cap).map { it.trim() }.filter { raw ->
+                        val c = raw.removePrefix("【").removeSuffix("】").trim()
+                        c.isNotEmpty() && seen.add(c)
+                    }
+                }
+            }
             .filterValues { it.isNotEmpty() }
 
         val validLangs = customLanguages
@@ -4088,12 +4161,7 @@ class CharacterActivity : AppCompatActivity() {
             hasPhysicalTail = cbPhysTail.isChecked
         )
 
-        val syncedFeats = (
-            cleanFeatSlots.entries
-                .sortedBy { if (it.key == "bat") 2 else (it.key.toIntOrNull() ?: 99) * 10 }
-                .map { it.value } +
-                tempSheet.autoAcquiredFeats().map { it.first }
-            ).distinct()
+        val syncedFeats = tempSheet.effectiveCombatFeats()
 
         val syncedCrafts = cleanArtSlots.entries.flatMap { (t, list) -> list.map { "[$t] $it" } }
 

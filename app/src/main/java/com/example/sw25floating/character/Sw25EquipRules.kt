@@ -634,6 +634,13 @@ object Sw25EquipRules {
         currentAccessoryIndex: Int,
         allowAnyInOther: Boolean = false
     ): String? {
+        // メイガスアーツ p.12-13: 高位ジオグラフのジオマンサー技能レベル制限
+        if (ma.name in setOf("熟達のジオグラフ", "天壊のジオグラフ", "地壊のジオグラフ", "人壊のジオグラフ") && sheet.skillLevel("lvGeo") < 5) {
+            return "〈${ma.name}〉の使用にはジオマンサー技能レベル5以上が必要です（現在Lv.${sheet.skillLevel("lvGeo")}）"
+        }
+        if (ma.name == "太極のジオグラフ" && sheet.skillLevel("lvGeo") < 10) {
+            return "〈太極のジオグラフ〉の使用にはジオマンサー技能レベル10以上が必要です（現在Lv.${sheet.skillLevel("lvGeo")}）"
+        }
         if (ma.name == "ヴァルツガントレット" && targetUiSlot == "他") {
             return "〈ヴァルツガントレット〉は部位「他」には装備できません（右手／左手のみ）"
         }

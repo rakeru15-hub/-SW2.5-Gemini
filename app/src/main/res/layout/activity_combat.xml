@@ -16,19 +16,32 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:text="SW2.5 基本戦闘（コマンド式）"
+            android:text="SW2.5 基本戦闘（MA準拠）"
             android:textColor="@color/text_primary"
-            android:textSize="16sp"
+            android:textSize="15sp"
             android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btn_combat_inspect"
+            android:layout_width="wrap_content"
+            android:layout_height="36dp"
+            android:layout_marginEnd="4dp"
+            android:backgroundTint="@color/surface_input"
+            android:minWidth="0dp"
+            android:paddingHorizontal="8dp"
+            android:text="戦況詳細"
+            android:textColor="@color/accent_amber"
+            android:textSize="11sp" />
 
         <Button
             android:id="@+id/btn_toggle_monster_fixed"
             android:layout_width="wrap_content"
             android:layout_height="36dp"
-            android:layout_marginEnd="6dp"
+            android:layout_marginEnd="4dp"
             android:backgroundTint="@color/surface_input"
-            android:paddingHorizontal="10dp"
-            android:text="敵判定: 固定値"
+            android:minWidth="0dp"
+            android:paddingHorizontal="8dp"
+            android:text="敵:固定値"
             android:textColor="@color/text_primary"
             android:textSize="11sp" />
 
@@ -37,7 +50,8 @@
             android:layout_width="wrap_content"
             android:layout_height="36dp"
             android:backgroundTint="@color/surface_input"
-            android:paddingHorizontal="10dp"
+            android:minWidth="0dp"
+            android:paddingHorizontal="8dp"
             android:text="戻る"
             android:textColor="@color/text_primary"
             android:textSize="11sp" />
@@ -86,7 +100,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
         android:textColor="@color/accent_amber"
-        android:textSize="13sp"
+        android:textSize="12.5sp"
         android:textStyle="bold" />
 
     <LinearLayout
@@ -177,9 +191,9 @@
                 android:layout_marginStart="4dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/surface_input"
-                android:text="練技・補助"
+                android:text="△戦闘準備(練技/魔法/賦術)"
                 android:textColor="@color/text_primary"
-                android:textSize="12sp" />
+                android:textSize="11sp" />
         </LinearLayout>
 
         <Button
@@ -280,9 +294,9 @@
                 android:layout_marginStart="3dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/surface_input"
-                android:text="とくぎ/補助"
+                android:text="練技・技/補助"
                 android:textColor="@color/text_primary"
-                android:textSize="11sp" />
+                android:textSize="10.5sp" />
         </LinearLayout>
 
         <LinearLayout
@@ -350,7 +364,7 @@
             android:layout_width="match_parent"
             android:layout_height="46dp"
             android:backgroundTint="@color/accent_amber"
-            android:text="敵ターンを実行（自動解決）"
+            android:text="敵ターンを実行（知能・特殊能力AI解決）"
             android:textColor="#14171F"
             android:textStyle="bold" />
     </LinearLayout>

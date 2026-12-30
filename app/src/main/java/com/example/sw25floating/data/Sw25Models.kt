@@ -349,9 +349,77 @@ data class MasterMagic(
     val target: String,
     val resistance: String,
     val summary: String,
-    val faith: String = ""
+    val faith: String = "",
+    val magicGroup: String = "",
+    val duration: String = "",
+    val attributesJson: String = "[]",
+    val description: String = ""
 ) {
+    val isAuxiliaryMagic: Boolean
+        get() = target.contains("弾丸") ||
+            name in AUXILIARY_MAGIC_NAMES ||
+            description.contains("補助動作で行使") ||
+            description.contains("補助動作で使用")
+
+    val isPrepMagic: Boolean
+        get() = name.contains("△") ||
+            name in PREP_MAGIC_NAMES ||
+            description.contains("「戦闘準備」で行使") ||
+            description.contains("「戦闘準備」で使用")
+
     override fun toString(): String = "$name ($skillCategory Lv.$level)"
+
+    companion object {
+        val AUXILIARY_MAGIC_NAMES = setOf(
+            "ブリンク", "ダブル・インディケイト", "チェンジ・ポジション",
+            "ロックオン", "リプレイス・サウンド", "マナ・コンバージェンス", "マルチターゲット",
+            "ヒート・ウェポン", "ペネトレイト", "プレコグ", "コンプレーション",
+            "クイックギビング", "ハイパー・アクセラレーション",
+            "セイクリッド・オーラ", "ハーベスト・フィールド",
+            "リダイレクト・ウーンズ", "リベンジ・フォース",
+            "マキーナー・グリーヴ", "ファー・コマンド", "フレキシブル・コマンド",
+            "ロングストライド", "ウォークライ", "フレンジィ", "バーサーク",
+            "ウェーブ・ライディング", "アルティメット・ビーイング",
+            "ヒット・アドバンテージ", "リベンジ・トリガー", "フォール・ライトニング",
+            "シグナル・バレット", "ソリッド・バレット", "ターゲットサイト",
+            "クリティカル・バレット", "ヒーリング・バレット",
+            "エフェクト・バレット", "ティアガス・バレット", "エフェクトウェポン",
+            "アナライズ", "オートガード", "クイックローダー",
+            "ショットガン・バレット", "バースト・ショット",
+            "スタン・バレット", "タイマー・クロック", "グライダーマント", "パイルシューター",
+            "ハイブリッド", "レーザー・バレット", "トリート・バレット", "ホーミングレーザー",
+            "スナイパーレンジ", "オートガードⅡ", "キャノン・バレット",
+            "ダブルアップ", "ヒーリングシャワー・バレット",
+            "ミニマムリープ", "オメガシューター", "フォトニックバリア", "ジェノサイド・バレット",
+            "バイタルフォース", "インビジビリティ",
+            "ウイングフライヤー", "ウォータードゥエラー", "ネイチャーマスター", "シャープアタッカー",
+            "ビッグディフェンダー/ディノス", "マルチプルアクター/ジャイアントクラブ",
+            "スタップボーンサバイバー", "ラタイトランナー", "リプロデューサー/ブラッディーベタル",
+            "ファイアプロテクター", "フォッシルアブソーバー",
+            "コールドプロテクター", "ビッグディフェンダー/シーサーペント",
+            "ウイングフライヤーII", "リプロデューサー/リビングツリー",
+            "ビッグディフェンダー/ヒドラ", "ポイズナスアタッカー", "マインドプロテクター",
+            "ギフテッドプラント", "ビッグディフェンダー/ロック",
+            "デモンズドッジ", "リコマンド", "アナザーノレッジ", "イビルコントラクト", "デモンズテイル",
+            "デモンズタックス", "アンチマジックバリア", "ディフィシェンシー", "リープトゥゲート",
+            "デモンズブレード", "デモンズスプレッド", "ドレスアップデーモン"
+        )
+
+        val PREP_MAGIC_NAMES = setOf(
+            "ダブル・インディケイト", "ペネトレイト", "プレコグ", "コンプレーション",
+            "クイックギビング", "ハイパー・アクセラレーション", "ディスクローズ・デーモン",
+            "リダイレクト・ウーンズ", "リベンジ・フォース",
+            "ウェーブ・ライディング", "アナライズ", "ダブルアップ", "ミニマムリープ", "フォトニックバリア",
+            "ウイングフライヤー", "ウォータードゥエラー", "ネイチャーマスター",
+            "ビッグディフェンダー/ディノス", "シャープアイ/タイガー", "スタップボーンサバイバー",
+            "ラタイトランナー", "ファイアプロテクター", "シャープアイ/ジャイアントイーグル",
+            "フォッシルアブソーバー", "コールドプロテクター", "ビッグディフェンダー/シーサーペント",
+            "ウイングフライヤーII", "ビッグディフェンダー/ヒドラ", "マインドプロテクター",
+            "ギフテッドプラント", "ビッグディフェンダー/ロック",
+            "デモンズドッジ", "アナザーノレッジ", "デモンズタックス", "アンチマジックバリア",
+            "アトロフィー", "ディフィシェンシー", "リープトゥゲート", "デモンズスプレッド"
+        )
+    }
 }
 
 data class MasterFeat(
@@ -372,7 +440,12 @@ data class MasterArt(
     val artType: String,
     val level: Int,
     val summary: String,
-    val modifiersJson: String
+    val modifiersJson: String,
+    val costJson: String = "",
+    val duration: String = "",
+    val resistance: String = "",
+    val extJson: String = "{}",
+    val description: String = ""
 ) {
     override fun toString(): String = "[$artType Lv.$level] $name - $summary"
 }
@@ -419,7 +492,14 @@ data class MasterMonster(
     val extJson: String,
     val parts: List<MasterMonsterPart>,
     val abilities: List<MasterMonsterAbility> = emptyList(),
-    val spoils: List<MasterMonsterSpoil> = emptyList()
+    val spoils: List<MasterMonsterSpoil> = emptyList(),
+    val intelligence: String = "人間並み",
+    val perception: String = "五感",
+    val reaction: String = "敵対的",
+    val vitResFixed: Int? = null,
+    val mndResFixed: Int? = null,
+    val moveGround: String = "",
+    val moveOther: String = ""
 ) {
-    override fun toString(): String = "Lv.$level $name [$category]"
+    override fun toString(): String = "Lv.$level $name [$category / 知能:$intelligence]"
 }

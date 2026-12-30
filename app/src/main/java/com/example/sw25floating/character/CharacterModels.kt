@@ -3,6 +3,7 @@ package com.example.sw25floating.character
 import android.content.Context
 import com.example.sw25floating.data.MasterAccessory
 import com.example.sw25floating.data.MasterArmor
+import com.example.sw25floating.data.MasterArt
 import com.example.sw25floating.data.MasterFeat
 import com.example.sw25floating.data.MasterRace
 import com.example.sw25floating.data.MasterWeapon
@@ -914,9 +915,170 @@ data class CharacterSheet(
         return out
     }
 
-    fun allFeatNamesCombined(): String =
-        (featSlots.values.filter { it.isNotBlank() } + autoAcquiredFeats().map { it.first } + listOf(combatFeatsText))
-            .joinToString("\n")
+    /**
+     * 現在の冒険者レベル・技能レベルで実際に有効な戦闘特技一覧（上限超過枠・重複を厳密に除外）
+     */
+    fun effectiveCombatFeats(): List<String> {
+        val advLv = adventurerLevel()
+        val autoList = autoAcquiredFeats().map { it.first }
+        val selected = mutableListOf<String>()
+
+        if (featSlots.isNotEmpty()) {
+            for (lv in FEAT_SLOT_LEVELS) {
+                if (lv <= advLv) {
+                    val v = featSlots[lv.toString()]?.trim().orEmpty()
+                    if (v.isNotEmpty()) selected.add(v)
+                }
+            }
+            if (skillLevel("lvBat") >= 1) {
+                val bv = featSlots["bat"]?.trim().orEmpty()
+                if (bv.isNotEmpty()) selected.add(bv)
+            }
+        } else if (combatFeatsText.isNotBlank()) {
+            val autoSet = autoList.map { it.removePrefix("《").removeSuffix("》").trim() }.toSet()
+            val maxSelectable = FEAT_SLOT_LEVELS.count { it <= advLv } + (if (skillLevel("lvBat") >= 1) 1 else 0)
+            val parsed = combatFeatsText
+                .split("\n", "、", ",", "／")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .filter { token ->
+                    val clean = token.removePrefix("《").removeSuffix("》").removePrefix("△").removePrefix("●").trim()
+                    clean.isNotEmpty() && clean !in autoSet
+                }
+            selected.addAll(parsed.distinct().take(maxSelectable.coerceAtLeast(if (advLv > 0) 1 else 0)))
+        }
+
+        val seen = LinkedHashSet<String>()
+        val result = mutableListOf<String>()
+        for (f in (selected + autoList)) {
+            val cleanKey = f.removePrefix("《").removeSuffix("》").trim()
+            if (cleanKey.isNotEmpty() && seen.add(cleanKey)) {
+                result.add(if (f.startsWith("《") || f.startsWith("△") || f.startsWith("●")) f else "《$f》")
+            }
+        }
+        return result
+    }
+
+    fun allFeatNamesCombined(): String = effectiveCombatFeats().joinToString("\n")
+
+    fun extraSongSlotCount(): Int {
+        val f = allFeatNamesCombined()
+        return when {
+            f.contains("呪歌追加Ⅲ") || f.contains("呪歌追加III") -> 3
+            f.contains("呪歌追加Ⅱ") || f.contains("呪歌追加II") -> 2
+            f.contains("呪歌追加Ⅰ") || f.contains("呪歌追加I") || f.contains("呪歌追加") -> 1
+            else -> 0
+        }
+    }
+
+    fun extraWarleaderSlotCount(): Int {
+        val f = allFeatNamesCombined()
+        return when {
+            f.contains("鼓咆陣率追加Ⅲ") || f.contains("鼓咆陣率追加III") -> 3
+            f.contains("鼓咆陣率追加Ⅱ") || f.contains("鼓咆陣率追加II") -> 2
+            f.contains("鼓咆陣率追加Ⅰ") || f.contains("鼓咆陣率追加I") || f.contains("鼓咆陣率追加") -> 1
+            else -> 0
+        }
+    }
+
+    fun artSkillKeyFor(artKey: String): String = when (artKey) {
+        "練技" -> "lvEnh"
+        "呪歌", "終律" -> "lvBar"
+        "騎芸" -> "lvRid"
+        "賦術" -> "lvAlc"
+        "鼓咆", "陣率" -> "lvWar"
+        "相域" -> "lvGeo"
+        else -> ""
+    }
+
+    /**
+     * SW2.5 メイガスアーツ準拠：技能レベルごとに1つ習得できる技の厳密な最大枠数
+     * （バードは呪歌+終律合計＝バードLv＋《呪歌追加》、ウォーリーダーは鼓咆+陣率合計＝ウォーリーダーLv＋《鼓咆陣率追加》）
+     */
+    fun maxArtSlots(artKey: String): Int {
+        val canonicalKey = when (artKey) {
+            "終律" -> "呪歌"
+            "陣率" -> "鼓咆"
+            else -> artKey
+        }
+        val skLv = skillLevel(artSkillKeyFor(canonicalKey))
+        if (skLv <= 0) return 0
+        return when (canonicalKey) {
+            "呪歌" -> skLv + extraSongSlotCount()
+            "鼓咆" -> skLv + extraWarleaderSlotCount()
+            else -> skLv
+        }
+    }
+
+    /**
+     * 各習得枠（0始まり）の習得時点技能レベル（例: Lv5エンハンサーの枠#0..#3はLv1〜4枠、枠#4のみLv5解禁枠）
+     */
+    fun artSlotUnlockLevel(artKey: String, slotIndex: Int): Int {
+        val canonicalKey = when (artKey) {
+            "終律" -> "呪歌"
+            "陣率" -> "鼓咆"
+            else -> artKey
+        }
+        val skLv = skillLevel(artSkillKeyFor(canonicalKey))
+        if (skLv <= 0) return 0
+        return if (slotIndex < skLv) (slotIndex + 1) else skLv
+    }
+
+    /**
+     * 実際に有効な習得済み練技・呪歌/終律・騎芸・賦術・鼓咆/陣率・相域リスト（上限枠数・段階レベル・前提・重複を厳密検証）
+     */
+    fun effectiveLearnedArts(artKey: String, masterArtsPool: List<MasterArt>? = null): List<String> {
+        val canonicalKey = when (artKey) {
+            "終律" -> "呪歌"
+            "陣率" -> "鼓咆"
+            else -> artKey
+        }
+        val maxSlots = maxArtSlots(canonicalKey)
+        if (maxSlots <= 0) return emptyList()
+
+        val rawCandidates = mutableListOf<String>()
+        val fromMap = artSlots[canonicalKey]
+        if (!fromMap.isNullOrEmpty()) {
+            rawCandidates.addAll(fromMap)
+        } else if (craftsText.isNotBlank()) {
+            val acceptedTags = when (canonicalKey) {
+                "呪歌" -> setOf("呪歌", "終律")
+                "鼓咆" -> setOf("鼓咆", "陣率")
+                else -> setOf(canonicalKey)
+            }
+            craftsText.lines().forEach { line ->
+                val trimmed = line.trim()
+                if (trimmed.startsWith("[")) {
+                    val tag = trimmed.substringAfter("[", "").substringBefore("]", "").trim()
+                    val body = trimmed.substringAfter("]", "").trim()
+                    if (tag in acceptedTags && body.isNotEmpty()) rawCandidates.add(body)
+                }
+            }
+        }
+
+        val byCleanName = masterArtsPool?.associateBy { it.name.removePrefix("【").removeSuffix("】").trim() }
+        val seen = LinkedHashSet<String>()
+        val valid = mutableListOf<String>()
+
+        for ((idx, raw) in rawCandidates.withIndex()) {
+            if (valid.size >= maxSlots || idx >= maxSlots) break
+            val clean = raw.trim().removePrefix("【").removeSuffix("】").trim()
+            if (clean.isEmpty()) continue
+            if (clean in seen) continue
+            if (byCleanName != null) {
+                val ma = byCleanName[clean]
+                if (ma != null) {
+                    val unlockLv = artSlotUnlockLevel(canonicalKey, idx)
+                    if (ma.level > unlockLv) continue
+                    val prereq = extractArtPrerequisite(ma)
+                    if (prereq != null && prereq !in seen) continue
+                }
+            }
+            seen.add(clean)
+            valid.add(clean)
+        }
+        return valid
+    }
 
     // パッシブ特技ボーナス
     fun passiveFeatHpBonus(): Int {
@@ -1269,6 +1431,19 @@ data class CharacterSheet(
 
         fun defaultAccessories(): List<AccessoryEntry> =
             ACCESSORY_SLOTS.map { AccessoryEntry(slot = it) }
+
+        fun extractArtPrerequisite(art: MasterArt): String? {
+            if (art.extJson.isBlank() || art.extJson == "{}") return null
+            return try {
+                val obj = JSONObject(art.extJson)
+                val ridePre = obj.optJSONObject("ride_art_info")?.optString("prerequisite", "")?.trim().orEmpty()
+                val warPre = obj.optJSONObject("warleader_info")?.optString("prerequisite", "")?.trim().orEmpty()
+                val raw = ridePre.ifEmpty { warPre }.removePrefix("【").removeSuffix("】").trim()
+                if (raw.isEmpty() || raw == "なし" || raw == "null" || raw == "-") null else raw
+            } catch (_: Exception) {
+                null
+            }
+        }
     }
 }
 

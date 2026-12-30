@@ -657,6 +657,8 @@ object CharacterPickers {
         slotTitle: String,
         currentValue: String,
         onlyDeclaration: Boolean = false,
+        slotLevel: Int = sheet.adventurerLevel(),
+        alreadyPickedFeats: Set<String> = emptySet(),
         onSelected: (String) -> Unit
     ) {
         val allFeats = db.searchFeats("")
@@ -665,12 +667,30 @@ object CharacterPickers {
 
         data class Candidate(val feat: MasterFeat, val unmetReason: String?, val label: String)
 
+        val normPickedSet = alreadyPickedFeats
+            .map { it.removePrefix("《").removeSuffix("》").trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+
         val allCandidates = allFeats.mapNotNull { f ->
-            val unmet = Sw25Calc.checkFeatPrerequisiteUnmetReason(f, sheet)
+            val isWildcard = f.name.contains("**") || f.name.contains("＊＊")
+            val cleanFeatName = f.name.removePrefix("《").removeSuffix("》").trim()
+            val isDup = !isWildcard && cleanFeatName in normPickedSet
+            val baseUnmet = Sw25Calc.checkFeatPrerequisiteUnmetReason(f, sheet)
+            val slotUnmet = if (baseUnmet == null && f.prerequisitesJson.contains("level")) {
+                val reqDigits = Regex("([0-9]+)").find(f.prerequisitesJson)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                if (reqDigits > slotLevel) "Lv.${reqDigits}枠以降で習得可" else null
+            } else null
+            val unmet = when {
+                isDup -> "他枠で習得済み"
+                baseUnmet != null -> baseUnmet
+                slotUnmet != null -> slotUnmet
+                else -> null
+            }
             if (unmet != null && !sheet.showUnmetRequirements) {
                 null
             } else {
-                val warn = if (unmet != null) " 【要:$unmet】" else ""
+                val warn = if (unmet != null) " ⛔【$unmet】" else ""
                 val lbl = "[${featTypeLabel(f.featType)}] ${f.name}$warn\n  ${f.description}"
                 Candidate(f, unmet, lbl)
             }
@@ -744,10 +764,15 @@ object CharacterPickers {
             .create()
 
         listView.setOnItemClickListener { _, _, position, _ ->
-            val picked = filtered.getOrNull(position)?.feat ?: return@setOnItemClickListener
+            val cand = filtered.getOrNull(position) ?: return@setOnItemClickListener
+            val picked = cand.feat
+            if (cand.unmetReason != null) {
+                Toast.makeText(context, "「${picked.name}」は習得条件を満たしていません（${cand.unmetReason}）", Toast.LENGTH_LONG).show()
+                return@setOnItemClickListener
+            }
             if (picked.name.contains("**") || picked.name.contains("＊＊")) {
                 dialog.dismiss()
-                showMasteryCategorySubPicker(context, sheet, picked.name, onSelected)
+                showMasteryCategorySubPicker(context, sheet, picked.name, normPickedSet, onSelected)
             } else {
                 onSelected(picked.name)
                 dialog.dismiss()
@@ -761,6 +786,7 @@ object CharacterPickers {
         context: Context,
         sheet: CharacterSheet,
         templateName: String,
+        alreadyPickedClean: Set<String> = emptySet(),
         onSelected: (String) -> Unit
     ) {
         val isArmor = templateName.contains("防具")
@@ -809,6 +835,11 @@ object CharacterPickers {
                     return@setItems
                 }
                 val replaced = templateName.replace("**", chosenCat).replace("＊＊", chosenCat)
+                val cleanRep = replaced.removePrefix("《").removeSuffix("》").trim()
+                if (cleanRep in alreadyPickedClean) {
+                    Toast.makeText(context, "「$replaced」は既に別の特技枠で習得済みです", Toast.LENGTH_LONG).show()
+                    return@setItems
+                }
                 onSelected(replaced)
             }
             .setNegativeButton("キャンセル", null)
@@ -844,6 +875,7 @@ object CharacterPickers {
 
     /**
      * 練技・呪歌/終律・騎芸・賦術・鼓咆/陣率・相域 枠ピッカー
+     * （メイガスアーツ準拠：1レベル1枠、枠ごとの段階解禁レベル、重複習得不可、騎芸・陣率の前提条件を厳密検証）
      */
     fun showArtSlotPicker(
         context: Context,
@@ -853,6 +885,8 @@ object CharacterPickers {
         showUnmet: Boolean,
         slotLabel: String,
         currentValue: String,
+        slotAcquireLv: Int = skillLv,
+        alreadyPickedNames: Set<String> = emptySet(),
         onSelected: (String) -> Unit
     ) {
         val targetTypes = when (artCategoryKey) {
@@ -861,17 +895,30 @@ object CharacterPickers {
             else -> listOf(artCategoryKey)
         }
         val allArts = targetTypes.flatMap { t -> db.searchArts("", t) }
+        val normPicked = alreadyPickedNames
+            .map { it.removePrefix("【").removeSuffix("】").trim() }
+            .filter { it.isNotEmpty() }
+            .toSet()
 
-        data class ArtCandidate(val art: MasterArt, val unmet: Boolean, val label: String)
+        data class ArtCandidate(val art: MasterArt, val unmetReason: String?, val label: String)
 
         val candidates = allArts.mapNotNull { a ->
-            val reqLv = if (a.artType == "終律" && a.level < 3) 3 else a.level
-            val isUnmet = reqLv > skillLv
-            if (isUnmet && !showUnmet) {
+            val cleanName = a.name.removePrefix("【").removeSuffix("】").trim()
+            val reqLv = a.level // SW2.5メイガスアーツ準拠（終律もLv1から習得可能）
+            val prereq = CharacterSheet.extractArtPrerequisite(a)
+            val unmetReason = when {
+                cleanName in normPicked -> "他枠で習得済み"
+                reqLv > skillLv -> "要技能Lv$reqLv（現在Lv$skillLv）"
+                reqLv > slotAcquireLv -> "Lv.${reqLv}習得枠以降で選択可（この枠はLv.${slotAcquireLv}習得枠）"
+                prereq != null && prereq !in normPicked -> "要前提:【$prereq】"
+                else -> null
+            }
+            if (unmetReason != null && !showUnmet) {
                 null
             } else {
-                val warn = if (isUnmet) " 【要Lv$reqLv】" else ""
-                ArtCandidate(a, isUnmet, "[${a.artType} Lv.${a.level}] ${a.name}$warn\n  ${a.summary}")
+                val warn = if (unmetReason != null) " ⛔【$unmetReason】" else ""
+                val preHint = if (unmetReason == null && prereq != null) " (前提:$prereq)" else ""
+                ArtCandidate(a, unmetReason, "[${a.artType} Lv.${a.level}] ${a.name}$preHint$warn\n  ${a.summary}")
             }
         }
 
@@ -890,11 +937,18 @@ object CharacterPickers {
             setPadding(dp(context, 10), dp(context, 6), dp(context, 10), dp(context, 6))
         }
 
+        val infoTv = TextView(context).apply {
+            text = "習得可能 ${candidates.count { it.unmetReason == null }} 件（1レベルにつき1つ習得・重複不可）"
+            textSize = 10.5f
+            setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
+            setPadding(dp(context, 2), dp(context, 4), dp(context, 2), dp(context, 2))
+        }
+
         val listView = ListView(context).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                dp(context, 330)
-            ).apply { topMargin = dp(context, 6) }
+                dp(context, 320)
+            ).apply { topMargin = dp(context, 4) }
         }
 
         var filtered = candidates
@@ -921,6 +975,7 @@ object CharacterPickers {
         })
 
         root.addView(searchInput)
+        root.addView(infoTv)
         root.addView(listView)
 
         val dialog = AlertDialog.Builder(context)
@@ -931,7 +986,16 @@ object CharacterPickers {
             .create()
 
         listView.setOnItemClickListener { _, _, position, _ ->
-            val picked = filtered.getOrNull(position)?.art ?: return@setOnItemClickListener
+            val cand = filtered.getOrNull(position) ?: return@setOnItemClickListener
+            if (cand.unmetReason != null) {
+                Toast.makeText(
+                    context,
+                    "「${cand.art.name}」はこの枠に習得できません: ${cand.unmetReason}",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@setOnItemClickListener
+            }
+            val picked = cand.art
             val formatted = if (picked.name.startsWith("【")) picked.name else "【${picked.name}】"
             onSelected(formatted)
             dialog.dismiss()
