@@ -593,12 +593,12 @@ class ShopActivity : AppCompatActivity() {
             setTextColor(ContextCompat.getColor(this@ShopActivity, R.color.text_secondary))
         })
 
-        if (equipStatus.badgeNote != null) {
+        equipStatus.badgeNote?.let { note ->
             root.addView(TextView(this).apply {
                 text = if (equipStatus.isHardBlock) {
-                    "${equipStatus.badgeNote}\n※購入して所持品に保管することは可能です（条件を満たした時点で装備可能になります）"
+                    "$note\n※購入して所持品に保管することは可能です（条件を満たした時点で装備可能になります）"
                 } else {
-                    equipStatus.badgeNote
+                    note
                 }
                 textSize = 11.5f
                 setTypeface(null, Typeface.BOLD)

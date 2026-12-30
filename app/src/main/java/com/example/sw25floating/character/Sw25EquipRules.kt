@@ -217,12 +217,10 @@ object Sw25EquipRules {
     }
 
     /**
-     * フェンサー技能使用時の必要筋力上限
-     * デフォルト: ユーザー指定の「筋力の半分（切下げ: str / 2）」
-     * `sheet.fencerRoundUp == true` の場合: 公式ルールの「筋力の半分（切上げ: (str + 1) / 2）」
+     * フェンサー技能使用時の必要筋力上限（公式ルール：筋力の半分［端数切り上げ］＝ (str + 1) / 2）
      */
     fun fencerReqStrLimit(sheet: CharacterSheet, effectiveStr: Int = sheet.str()): Int =
-        if (sheet.fencerRoundUp) (effectiveStr + 1) / 2 else effectiveStr / 2
+        (effectiveStr.coerceAtLeast(0) + 1) / 2
 
     /**
      * 武器ランク習熟チェック（装備不可なら理由文字列、装備可能なら null）
@@ -360,8 +358,7 @@ object Sw25EquipRules {
                 if (sheet.skillLevel("lvFen") <= 0) return "フェンサー技能を習得していません"
                 if (isGrapEx) return "グラップラー専用武器はフェンサー技能では扱えません"
                 if (reqStr > fenLim) {
-                    val modeLbl = if (sheet.fencerRoundUp) "切上げ" else "切下げ"
-                    return "フェンサー技能の必要筋力上限（${fenLim}＝筋力${effStr}の半分[$modeLbl]）を超えています（必筋:${reqStr}）"
+                    return "フェンサー技能の必要筋力上限（${fenLim}＝筋力${effStr}の半分［切上げ］）を超えています（必筋:${reqStr}）"
                 }
                 null
             }
@@ -580,8 +577,7 @@ object Sw25EquipRules {
         if (fen > 0 && fig == 0) {
             val fenLim = fencerReqStrLimit(sheet, curStr)
             if (ma.reqStr > fenLim) {
-                val modeLbl = if (sheet.fencerRoundUp) "切上げ" else "切下げ"
-                return "フェンサー技能の必要筋力上限（${fenLim}＝筋力${curStr}の半分[$modeLbl]）を超えています（必筋:${ma.reqStr}）"
+                return "フェンサー技能の必要筋力上限（${fenLim}＝筋力${curStr}の半分［切上げ］）を超えています（必筋:${ma.reqStr}）"
             }
         } else if (ma.reqStr > curStr) {
             return "必要筋力(${ma.reqStr})が現在の筋力(${curStr})を超えています"
@@ -859,8 +855,7 @@ object Sw25EquipRules {
 
         if (sheet.skillLevel("lvFen") > 0) {
             val lim = fencerReqStrLimit(sheet)
-            val mode = if (sheet.fencerRoundUp) "切上げ" else "切下げ"
-            parts.add("フェンサー必筋上限:$lim($mode)")
+            parts.add("フェンサー必筋上限:$lim(切上げ)")
         }
 
         val traits = mutableListOf<String>()

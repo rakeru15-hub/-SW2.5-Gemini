@@ -331,7 +331,6 @@ class CharacterActivity : AppCompatActivity() {
     private lateinit var tvEquipLivePreview: TextView
     private lateinit var cbPhysFang: CheckBox
     private lateinit var cbPhysTail: CheckBox
-    private lateinit var cbFencerRoundUp: CheckBox
     private lateinit var tvEquipRuleAudit: TextView
     private lateinit var containerWeapons: LinearLayout
     private lateinit var containerArmors: LinearLayout
@@ -661,7 +660,6 @@ class CharacterActivity : AppCompatActivity() {
         tvEquipLivePreview = findViewById(R.id.tv_equip_live_preview)
         cbPhysFang = findViewById(R.id.cb_phys_fang)
         cbPhysTail = findViewById(R.id.cb_phys_tail)
-        cbFencerRoundUp = findViewById(R.id.cb_fencer_round_up)
         tvEquipRuleAudit = findViewById(R.id.tv_equip_rule_audit)
         containerWeapons = findViewById(R.id.container_weapons)
         containerArmors = findViewById(R.id.container_armors)
@@ -2950,15 +2948,18 @@ class CharacterActivity : AppCompatActivity() {
                 renderRaceLanguagesSection()
             }
         }
-        val equipRuleCheckListener = { _: Any, _: Boolean ->
+        cbPhysFang.setOnCheckedChangeListener { _, _ ->
             if (!isBindingUi) {
                 setDirty(true)
                 recalculateAll()
             }
         }
-        cbPhysFang.setOnCheckedChangeListener(equipRuleCheckListener)
-        cbPhysTail.setOnCheckedChangeListener(equipRuleCheckListener)
-        cbFencerRoundUp.setOnCheckedChangeListener(equipRuleCheckListener)
+        cbPhysTail.setOnCheckedChangeListener { _, _ ->
+            if (!isBindingUi) {
+                setDirty(true)
+                recalculateAll()
+            }
+        }
     }
 
     private fun setupButtonActions() {
@@ -3411,7 +3412,7 @@ class CharacterActivity : AppCompatActivity() {
         // 1. 共通必需品: 冒険者セット (100G)
         tryBuyByName("冒険者セット")
 
-        val fencerStrLim = if (cbFencerRoundUp.isChecked) (rolledStr + 1) / 2 else rolledStr / 2
+        val fencerStrLim = (rolledStr + 1) / 2
 
         when {
             role.contains("グラップラー") -> {
@@ -3848,7 +3849,6 @@ class CharacterActivity : AppCompatActivity() {
             cbDisableAutoLang.isChecked = s.disableAutoRaceLang
             cbPhysFang.isChecked = s.hasPhysicalFang
             cbPhysTail.isChecked = s.hasPhysicalTail
-            cbFencerRoundUp.isChecked = s.fencerRoundUp
             renderRaceLanguagesSection()
 
             customLanguages.clear()
@@ -4085,8 +4085,7 @@ class CharacterActivity : AppCompatActivity() {
             inventoryInitialized = true,
             currentRegionId = currentRegionIdState,
             hasPhysicalFang = cbPhysFang.isChecked,
-            hasPhysicalTail = cbPhysTail.isChecked,
-            fencerRoundUp = cbFencerRoundUp.isChecked
+            hasPhysicalTail = cbPhysTail.isChecked
         )
 
         val syncedFeats = (

@@ -818,8 +818,7 @@ data class CharacterSheet(
     val inventoryInitialized: Boolean = true,
     val currentRegionId: String = "region_adventurer_city",
     val hasPhysicalFang: Boolean = false,
-    val hasPhysicalTail: Boolean = false,
-    val fencerRoundUp: Boolean = false
+    val hasPhysicalTail: Boolean = false
 ) {
     /**
      * 武器・防具・装飾品・所持品・影響表の備考欄から `@` 常時補正を集計

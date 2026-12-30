@@ -96,6 +96,7 @@ object CharacterPickers {
         root.addView(searchInput)
 
         var showIneligible = eligibleOnly.isEmpty() && ineligibleCount > 0
+        var cbShowBlockedRef: CheckBox? = null
         if (ineligibleCount > 0) {
             val cbShowBlocked = CheckBox(context).apply {
                 text = "条件不足で装備できない所持品も理由付きで確認 ($ineligibleCount 件)"
@@ -104,10 +105,7 @@ object CharacterPickers {
                 setTextColor(ContextCompat.getColor(context, R.color.accent_amber))
             }
             root.addView(cbShowBlocked)
-            cbShowBlocked.setOnCheckedChangeListener { _, checked ->
-                showIneligible = checked
-                searchInput.text = searchInput.text
-            }
+            cbShowBlockedRef = cbShowBlocked
         }
 
         val countTv = TextView(context).apply {
@@ -177,25 +175,34 @@ object CharacterPickers {
         }
         updateCountHint()
 
+        fun refreshWeaponFilter() {
+            val base = currentPool()
+            val q = searchInput.text?.toString()?.trim()?.lowercase() ?: ""
+            filtered = if (q.isEmpty()) {
+                base
+            } else {
+                base.filter {
+                    it.weapon.name.lowercase().contains(q) ||
+                        it.weapon.usage.lowercase().contains(q) ||
+                        it.weapon.displayRank.lowercase() == q
+                }
+            }
+            displayList.clear()
+            displayList.addAll(filtered.map { formatWeaponRow(it) })
+            adapter.notifyDataSetChanged()
+            updateCountHint()
+        }
+
+        cbShowBlockedRef?.setOnCheckedChangeListener { _, checked ->
+            showIneligible = checked
+            refreshWeaponFilter()
+        }
+
         searchInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
-                val base = currentPool()
-                val q = s?.toString()?.trim()?.lowercase() ?: ""
-                filtered = if (q.isEmpty()) {
-                    base
-                } else {
-                    base.filter {
-                        it.weapon.name.lowercase().contains(q) ||
-                            it.weapon.usage.lowercase().contains(q) ||
-                            it.weapon.displayRank.lowercase() == q
-                    }
-                }
-                displayList.clear()
-                displayList.addAll(filtered.map { formatWeaponRow(it) })
-                adapter.notifyDataSetChanged()
-                updateCountHint()
+                refreshWeaponFilter()
             }
         })
 
@@ -296,6 +303,7 @@ object CharacterPickers {
         root.addView(searchInput)
 
         var showIneligible = eligibleOnly.isEmpty() && ineligibleCount > 0
+        var cbShowBlockedArmorRef: CheckBox? = null
         if (ineligibleCount > 0) {
             val cbShowBlocked = CheckBox(context).apply {
                 text = "条件不足で装備できない所持防具も理由付きで確認 ($ineligibleCount 件)"
@@ -304,10 +312,7 @@ object CharacterPickers {
                 setTextColor(ContextCompat.getColor(context, R.color.accent_amber))
             }
             root.addView(cbShowBlocked)
-            cbShowBlocked.setOnCheckedChangeListener { _, checked ->
-                showIneligible = checked
-                searchInput.text = searchInput.text
-            }
+            cbShowBlockedArmorRef = cbShowBlocked
         }
 
         val countTv = TextView(context).apply {
@@ -370,23 +375,32 @@ object CharacterPickers {
         }
         updateCountHint()
 
+        fun refreshArmorFilter() {
+            val base = currentPool()
+            val q = searchInput.text?.toString()?.trim()?.lowercase() ?: ""
+            filtered = if (q.isEmpty()) {
+                base
+            } else {
+                base.filter {
+                    it.armor.name.lowercase().contains(q) || it.armor.displayRank.lowercase() == q
+                }
+            }
+            displayList.clear()
+            displayList.addAll(filtered.map { formatArmorRow(it) })
+            adapter.notifyDataSetChanged()
+            updateCountHint()
+        }
+
+        cbShowBlockedArmorRef?.setOnCheckedChangeListener { _, checked ->
+            showIneligible = checked
+            refreshArmorFilter()
+        }
+
         searchInput.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
-                val base = currentPool()
-                val q = s?.toString()?.trim()?.lowercase() ?: ""
-                filtered = if (q.isEmpty()) {
-                    base
-                } else {
-                    base.filter {
-                        it.armor.name.lowercase().contains(q) || it.armor.displayRank.lowercase() == q
-                    }
-                }
-                displayList.clear()
-                displayList.addAll(filtered.map { formatArmorRow(it) })
-                adapter.notifyDataSetChanged()
-                updateCountHint()
+                refreshArmorFilter()
             }
         })
 
@@ -469,6 +483,7 @@ object CharacterPickers {
         var allowAllInOtherSlot = false
         var showIneligible = false
 
+        var cbAllOtherRef: CheckBox? = null
         if (slot == "他") {
             val cbAll = CheckBox(context).apply {
                 text = "所持している他部位の装飾品も「他」枠に表示（SW2.5任意装着ルール）"
@@ -476,10 +491,7 @@ object CharacterPickers {
                 setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
             }
             root.addView(cbAll)
-            cbAll.setOnCheckedChangeListener { _, checked ->
-                allowAllInOtherSlot = checked
-                searchInput.text = searchInput.text
-            }
+            cbAllOtherRef = cbAll
         }
 
         val cbBlocked = CheckBox(context).apply {
@@ -573,6 +585,11 @@ object CharacterPickers {
                 countTv.text = "部位［$slot］装備可能 ${eligible.size} 件（現在: ${currentName.ifBlank { "未装備" }}）"
                 countTv.setTextColor(ContextCompat.getColor(context, R.color.text_secondary))
             }
+        }
+
+        cbAllOtherRef?.setOnCheckedChangeListener { _, checked ->
+            allowAllInOtherSlot = checked
+            rebuildList()
         }
 
         cbBlocked.setOnCheckedChangeListener { _, checked ->

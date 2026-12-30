@@ -205,7 +205,6 @@ object YutoSheetConverter {
         put("currentRegionId", s.currentRegionId)
         put("sw25HasPhysicalFang", s.hasPhysicalFang)
         put("sw25HasPhysicalTail", s.hasPhysicalTail)
-        put("sw25FencerRoundUp", s.fencerRoundUp)
         put("freeNote", s.appearanceMemo)
         put("sessionHistoryText", s.sessionHistoryText)
 
@@ -755,8 +754,7 @@ object YutoSheetConverter {
             inventoryInitialized = invInit,
             currentRegionId = regionId,
             hasPhysicalFang = obj.optBoolean("sw25HasPhysicalFang", false),
-            hasPhysicalTail = obj.optBoolean("sw25HasPhysicalTail", false),
-            fencerRoundUp = obj.optBoolean("sw25FencerRoundUp", false)
+            hasPhysicalTail = obj.optBoolean("sw25HasPhysicalTail", false)
         )
     }
 }
