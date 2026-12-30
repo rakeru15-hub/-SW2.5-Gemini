@@ -215,6 +215,12 @@ object YutoSheetConverter {
         put("sw25HasPhysicalTail", s.hasPhysicalTail)
         put("sw25InParty", s.inParty)
         put("sw25SampleOriginId", s.sampleOriginId)
+        put("sw25MountConfig", s.mountConfig.toJson())
+        put("sw25GolemConfig", s.golemConfig.toJson())
+        put("sw25FamiliarConfig", s.familiarConfig.toJson())
+        if (s.mountConfig.enabled) {
+            put("horseName", s.mountConfig.customName.ifBlank { s.mountConfig.mountId })
+        }
         put("freeNote", s.appearanceMemo)
         put("sessionHistoryText", s.sessionHistoryText)
 
@@ -805,7 +811,10 @@ object YutoSheetConverter {
             fumbleExp = parsedFumbleExp,
             assetLogs = assetLogsList,
             inParty = if (obj.has("sw25InParty")) obj.optBoolean("sw25InParty", true) else true,
-            sampleOriginId = obj.optString("sw25SampleOriginId", "")
+            sampleOriginId = obj.optString("sw25SampleOriginId", ""),
+            mountConfig = CharacterMountConfig.fromJson(obj.optJSONObject("sw25MountConfig")),
+            golemConfig = CharacterGolemConfig.fromJson(obj.optJSONObject("sw25GolemConfig")),
+            familiarConfig = CharacterFamiliarConfig.fromJson(obj.optJSONObject("sw25FamiliarConfig"))
         )
     }
 }

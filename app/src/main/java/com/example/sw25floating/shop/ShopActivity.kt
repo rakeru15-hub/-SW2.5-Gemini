@@ -783,7 +783,28 @@ class ShopActivity : AppCompatActivity() {
         )
 
         var equippedMsg = ""
-        if (autoEquip) {
+        if (item.id.startsWith("mount_rent_") || item.id.startsWith("mount_buy_") || item.id == "gear_rider_mini_bike_sphere") {
+            val isBuy = item.id.startsWith("mount_buy_")
+            val mId = when {
+                item.id == "gear_rider_mini_bike_sphere" -> "mount_magitech_magic_minibike"
+                isBuy -> item.id.removePrefix("mount_buy_")
+                else -> item.id.removePrefix("mount_rent_")
+            }
+            val cleanName = item.name.removePrefix("【騎獣レンタル】").removePrefix("【騎獣購入】")
+                .let { if (item.id == "gear_rider_mini_bike_sphere") "魔動ミニバイク" else it }
+            updated = updated.copy(
+                mountConfig = updated.mountConfig.copy(
+                    enabled = true,
+                    mountId = mId,
+                    customName = cleanName,
+                    contractType = if (isBuy) "owned" else "rental"
+                )
+            )
+            equippedMsg = "（契約騎獣「$cleanName」を同行設定しました）"
+        } else if (item.name.startsWith("騎獣用の鎧") && updated.mountConfig.enabled) {
+            updated = updated.copy(mountConfig = updated.mountConfig.copy(armorItemName = item.name))
+            equippedMsg = "（契約騎獣に「${item.name}」を装着しました）"
+        } else if (autoEquip) {
             val (afterEquip, msg) = autoEquipPurchasedItem(updated, item)
             updated = afterEquip
             if (msg.isNotBlank()) equippedMsg = "（$msg）"

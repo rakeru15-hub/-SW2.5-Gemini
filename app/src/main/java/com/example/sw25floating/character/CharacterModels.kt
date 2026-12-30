@@ -881,7 +881,10 @@ data class CharacterSheet(
     val fumbleExp: Int = 0,
     val assetLogs: List<AssetLogEntry> = emptyList(),
     val inParty: Boolean = true,
-    val sampleOriginId: String = ""
+    val sampleOriginId: String = "",
+    val mountConfig: CharacterMountConfig = CharacterMountConfig(),
+    val golemConfig: CharacterGolemConfig = CharacterGolemConfig(),
+    val familiarConfig: CharacterFamiliarConfig = CharacterFamiliarConfig()
 ) {
     /**
      * 武器・防具・装飾品・所持品・影響表の備考欄から `@` 常時補正を集計
@@ -1335,7 +1338,7 @@ data class CharacterSheet(
 
     fun maxMp(): Int {
         if (hasNoMp()) return 0
-        return mnd() + magicLvSum() * 3 + raceMpBonus() + passiveFeatMpBonus() + dedicatedAccessoryMpBonus() + globalAtMods().mpMod + mpAdd
+        return mnd() + magicLvSum() * 3 + raceMpBonus() + passiveFeatMpBonus() + dedicatedAccessoryMpBonus() + familiarConfig.sharedMpPool + globalAtMods().mpMod + mpAdd
     }
 
     fun vitResist(): Int = adventurerLevel() + vitB() + globalAtMods().vitResMod + vitResistAdd
@@ -1595,7 +1598,36 @@ data class CharacterSheet(
             val skName = SKILL_DEF_MAP[topMagicKey]?.name ?: "魔法"
             parts.add("✦${skName}魔力${magicPower(topMagicKey)}")
         }
+        val comp = companionCompactSummary()
+        if (comp.isNotBlank()) {
+            parts.add(comp)
+        }
         return if (parts.isEmpty()) "装備・魔法未設定" else parts.joinToString(" ｜ ")
+    }
+
+    fun companionCompactSummary(): String {
+        val tags = mutableListOf<String>()
+        if (mountConfig.enabled && mountConfig.mountId.isNotBlank()) {
+            val mLabel = mountConfig.customName.ifBlank {
+                mountConfig.mountId.substringAfterLast("_").replace("-", " ")
+            }
+            tags.add("🐎騎獣:$mLabel")
+        }
+        if (golemConfig.enabled && golemConfig.golemMonsterId.isNotBlank()) {
+            val gInfo = GolemRuleCatalog.materialInfoFor(golemConfig.golemMonsterId)
+            val gLabel = golemConfig.customName.ifBlank { gInfo?.golemName ?: "ゴーレム" }
+            val enhCnt = if (golemConfig.useSuperiorMaterial) golemConfig.enhanceItems.size else 0
+            val enhSuffix = if (enhCnt > 0) "(強化×$enhCnt)" else ""
+            tags.add("🗿$gLabel$enhSuffix")
+        }
+        if (familiarConfig.enabled && familiarConfig.familiarMonsterId.isNotBlank()) {
+            val fLabel = familiarConfig.customName.ifBlank {
+                val tier = if (familiarConfig.isTier2) "Ⅱ" else ""
+                "使い魔$tier(${familiarConfig.animalKind})"
+            }
+            tags.add("🐈$fLabel")
+        }
+        return tags.joinToString(" ")
     }
 
     fun formatOwnedInventorySummary(): String {

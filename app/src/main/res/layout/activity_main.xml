@@ -272,6 +272,14 @@
                     android:layout_marginTop="8dp"
                     android:orientation="vertical" />
 
+                <!-- 3.5 同行フェロー編成（1d6行動表NPC）セクション -->
+                <LinearLayout
+                    android:id="@+id/container_party_fellows"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="vertical" />
+
                 <!-- 4. 待機メンバー（パーティ外ベンチ）折りたたみセクション -->
                 <LinearLayout
                     android:id="@+id/layout_standby_wrapper"

@@ -194,7 +194,7 @@ object Sw25EquipSort {
     val ACCESSORY_SUB_CATEGORIES = listOf("頭", "顔", "耳", "首", "背中", "手", "腰", "足", "他", "任意")
     val POTION_SUB_CATEGORIES = listOf("薬草・薬品", "ポーション類", "修理具")
     val AMMO_SUB_CATEGORIES = listOf("ボウ用矢", "クロスボウ太矢", "矢／太矢共通", "ガン用弾丸")
-    val SKILL_ITEM_SUB_CATEGORIES = listOf("技能用アイテム", "魔動機術具", "魔晶石・強化品", "賦術カード・素材")
+    val SKILL_ITEM_SUB_CATEGORIES = listOf("技能用アイテム", "魔動機術具", "魔晶石・強化品", "賦術カード・素材", "ゴーレム素材・強化品")
     val GEAR_SUB_CATEGORIES = listOf(
         "冒険者セット", "冒険道具", "照明・火起こし", "野営・生活道具",
         "袋・収納具", "衣服・日用品", "騎獣・動物関連", "食料・一般雑貨"
@@ -502,4 +502,48 @@ data class MasterMonster(
     val moveOther: String = ""
 ) {
     override fun toString(): String = "Lv.$level $name [$category / 知能:$intelligence]"
+}
+
+data class MountAttackSpec(
+    val name: String,
+    val hitBase: Int,
+    val dmgBonus: Int,
+    val evaBase: Int,
+    val defPoint: Int
+)
+
+data class MountAbilitySpec(
+    val name: String,
+    val description: String
+)
+
+data class MasterMount(
+    val id: String,
+    val name: String,
+    val subCategory: String, // "Animal" | "Magitech" | "Mythical"
+    val levelRange: String,
+    val minLevel: Int,
+    val maxLevel: Int,
+    val price: Int,
+    val rentalPrice: Int,
+    val intelligence: String,
+    val perception: String,
+    val weakness: String,
+    val moveSpeed: String,
+    val baseVitRes: Int,
+    val baseMndRes: Int,
+    val baseHp: Int,
+    val baseMp: Int,
+    val attacks: List<MountAttackSpec>,
+    val abilities: List<MountAbilitySpec>,
+    val description: String = ""
+) {
+    val categoryJa: String
+        get() = when (subCategory) {
+            "Magitech" -> "魔動機"
+            "Mythical" -> "幻獣"
+            else -> "動物"
+        }
+
+    override fun toString(): String = "[$categoryJa Lv.$levelRange] $name (購入:${price}G / 貸出:${rentalPrice}G)"
 }

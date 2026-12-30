@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
+import org.json.JSONObject
 import java.io.FileOutputStream
 
 /**
@@ -16,7 +17,7 @@ class Sw25Database private constructor(private val appContext: Context) {
 
     companion object {
         private const val MASTER_DB_NAME = "sw25_master.db"
-        private const val MASTER_ASSET_VERSION = 8
+        private const val MASTER_ASSET_VERSION = 9
         private const val PREF_META = "sw25_db_meta"
         private const val PREF_KEY_VER = "master_asset_version"
 
@@ -400,6 +401,7 @@ class Sw25Database private constructor(private val appContext: Context) {
             "gear_other_ammunition_pouch"
         )
 
+        fun descContainsGolem(itemId: String): Boolean = itemId.contains("twig_of_intellect") || itemId.contains("stone_of_life") || itemId.contains("crystal_of_magic") || itemId.startsWith("golem_")
         fun classifyItemKindAndSubCat(
             id: String,
             name: String,
@@ -455,7 +457,8 @@ class Sw25Database private constructor(private val appContext: Context) {
                 "SkillItem" -> "skill_item" to "技能用アイテム"
                 "Magitech" -> "skill_item" to "魔動機術具"
                 "Enhancement" -> "skill_item" to "魔晶石・強化品"
-                "CraftingMaterial" -> "skill_item" to "賦術カード・素材"
+                "CraftingMaterial" -> if (name.contains("ゴーレム") || descContainsGolem(id)) "skill_item" to "ゴーレム素材・強化品" else "skill_item" to "賦術カード・素材"
+                "GolemMaterial", "GolemEnhance" -> "skill_item" to "ゴーレム素材・強化品"
                 "AdventureSet" -> "gear" to "冒険者セット"
                 "AdventuringGear" -> "gear" to "冒険道具"
                 "Lighting" -> "gear" to "照明・火起こし"
@@ -574,6 +577,46 @@ class Sw25Database private constructor(private val appContext: Context) {
                     statsSummary = summary,
                     description = desc,
                     packId = packId
+                )
+            }
+        }
+
+        // 騎獣マスタ（30種）の「レンタル契約」および「購入所有」をショップカタログへ統合
+        for (mnt in loadMounts()) {
+            if (mnt.rentalPrice > 0) {
+                val rentId = "mount_rent_${mnt.id}"
+                val atkPreview = mnt.attacks.firstOrNull()?.let { "${it.name}(命${it.hitBase}/2d+${it.dmgBonus}/防${it.defPoint})" } ?: ""
+                catalog[rentId] = MasterShopItem(
+                    id = rentId,
+                    name = "【騎獣レンタル】${mnt.name}",
+                    kind = "gear",
+                    subCategoryJa = "騎獣・動物関連",
+                    rank = "",
+                    basePrice = mnt.rentalPrice,
+                    reqStr = 0,
+                    isMagical = mnt.subCategory != "Animal",
+                    isForSale = true,
+                    statsSummary = "騎獣貸出［${mnt.categoryJa} 適正Lv.${mnt.levelRange} / HP${mnt.baseHp} / 移動:${mnt.moveSpeed}］$atkPreview",
+                    description = "1回の冒険の間「${mnt.name}」をレンタル契約して騎乗・同行します（購入するとキャラクターの契約騎獣として自動設定されます）。",
+                    packId = "core_companion"
+                )
+            }
+            if (mnt.price > 0) {
+                val buyId = "mount_buy_${mnt.id}"
+                val atkPreview = mnt.attacks.firstOrNull()?.let { "${it.name}(命${it.hitBase}/2d+${it.dmgBonus}/防${it.defPoint})" } ?: ""
+                catalog[buyId] = MasterShopItem(
+                    id = buyId,
+                    name = "【騎獣購入】${mnt.name}",
+                    kind = "gear",
+                    subCategoryJa = "騎獣・動物関連",
+                    rank = "",
+                    basePrice = mnt.price,
+                    reqStr = 0,
+                    isMagical = mnt.subCategory != "Animal",
+                    isForSale = true,
+                    statsSummary = "騎獣所有［${mnt.categoryJa} 適正Lv.${mnt.levelRange} / HP${mnt.baseHp} / 移動:${mnt.moveSpeed}］$atkPreview",
+                    description = "「${mnt.name}」を永続所有の騎獣として購入します（〈騎獣縮小の札〉等での携行対象・購入時に契約騎獣として自動設定）。",
+                    packId = "core_companion"
                 )
             }
         }
@@ -805,6 +848,94 @@ class Sw25Database private constructor(private val appContext: Context) {
             description = "SSランク秘宝まで取り揃える王都の大商会。販売価格5%割引（95%）。"
         )
     )
+
+
+    fun loadMounts(): List<MasterMount> {
+        val out = mutableListOf<MasterMount>()
+        fun parseFirstInt(raw: String, fallback: Int = 0): Int =
+            Regex("-?\\d+").find(raw)?.value?.toIntOrNull() ?: fallback
+
+        openMaster().rawQuery(
+            """
+            SELECT id, name, COALESCE(sub_category, 'Animal'), COALESCE(level_range, '1-3'),
+                   COALESCE(price, 0), COALESCE(rental_price, 0), COALESCE(description, ''),
+                   COALESCE(base_info_json, '{}'), COALESCE(stats_json, '{}'),
+                   COALESCE(attacks_json, '[]'), COALESCE(abilities_json, '[]')
+            FROM mounts
+            ORDER BY price, name
+            """.trimIndent(),
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getString(0)
+                val name = c.getString(1)
+                val subCat = c.getString(2)
+                val lvRange = c.getString(3)
+                val price = c.getInt(4)
+                val rentPrice = c.getInt(5)
+                val desc = c.getString(6)
+                val baseObj = try { JSONObject(c.getString(7)) } catch (_: Exception) { JSONObject() }
+                val statsObj = try { JSONObject(c.getString(8)) } catch (_: Exception) { JSONObject() }
+                val atkArr = try { JSONArray(c.getString(9)) } catch (_: Exception) { JSONArray() }
+                val abArr = try { JSONArray(c.getString(10)) } catch (_: Exception) { JSONArray() }
+
+                val rangeNums = Regex("\\d+").findAll(lvRange).mapNotNull { it.value.toIntOrNull() }.toList()
+                val minLv = rangeNums.firstOrNull() ?: 1
+                val maxLv = rangeNums.getOrNull(1) ?: minLv
+
+                val attacks = mutableListOf<MountAttackSpec>()
+                for (i in 0 until atkArr.length()) {
+                    val ao = atkArr.optJSONObject(i) ?: continue
+                    val dmgRaw = ao.optString("damage", "2d")
+                    val dmgBonus = Regex("2d([+-]\\d+)?", RegexOption.IGNORE_CASE)
+                        .find(dmgRaw)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                    attacks.add(
+                        MountAttackSpec(
+                            name = ao.optString("name", "攻撃"),
+                            hitBase = parseFirstInt(ao.optString("accuracy", "4"), 4),
+                            dmgBonus = dmgBonus,
+                            evaBase = parseFirstInt(ao.optString("evasion", "4"), 4),
+                            defPoint = ao.optInt("defense", 2)
+                        )
+                    )
+                }
+
+                val abilities = mutableListOf<MountAbilitySpec>()
+                for (i in 0 until abArr.length()) {
+                    val abo = abArr.optJSONObject(i) ?: continue
+                    val abName = abo.optString("name", "").trim()
+                    if (abName.isNotBlank()) {
+                        abilities.add(MountAbilitySpec(abName, abo.optString("description", "")))
+                    }
+                }
+
+                out.add(
+                    MasterMount(
+                        id = id,
+                        name = name,
+                        subCategory = subCat,
+                        levelRange = lvRange,
+                        minLevel = minLv,
+                        maxLevel = maxLv,
+                        price = price,
+                        rentalPrice = rentPrice,
+                        intelligence = baseObj.optString("intelligence", "低い"),
+                        perception = baseObj.optString("perception", "五感"),
+                        weakness = baseObj.optString("weakness", ""),
+                        moveSpeed = statsObj.optString("moveSpeed", "20"),
+                        baseVitRes = parseFirstInt(statsObj.optString("lifeResistance", "5"), 5),
+                        baseMndRes = parseFirstInt(statsObj.optString("mentalResistance", "4"), 4),
+                        baseHp = statsObj.optInt("hp", 22),
+                        baseMp = statsObj.optInt("mp", 0),
+                        attacks = attacks,
+                        abilities = abilities,
+                        description = desc
+                    )
+                )
+            }
+        }
+        return out.sortedWith(compareBy<MasterMount>({ it.minLevel }, { it.rentalPrice }, { it.price }, { it.name }))
+    }
 
     fun searchMagics(query: String = "", onlyWithPower: Boolean = false): List<MasterMagic> {
         val result = mutableListOf<MasterMagic>()

@@ -700,6 +700,47 @@ object ShopRecommendationEngine {
                             badge = "MP予備"
                             reason = "中位魔法・魔法拡大のMP消費を肩代わりできる5点魔晶石"
                         }
+                        con >= 3 && item.subCategoryJa == "ゴーレム素材・強化品" && ownedQty == 0 -> {
+                            val sizeWant = when { con >= 9 -> "（大）"; con >= 5 -> "（中）"; else -> "（小）" }
+                            when {
+                                item.name.contains("魔化された樫の枝（上級）") && con in 3..4 && !sheet.golemConfig.enabled -> {
+                                    score = 90
+                                    bucket = NeedBucket.ESSENTIAL_TOOL
+                                    badge = "ゴーレム素材"
+                                    reason = "コンジャラーLv$con：【クリエイト・ゴーレム】で強化枠2個のオークを作成できる基本素材"
+                                }
+                                item.name.contains("魔化された粘土（上級）") && con in 3..4 -> {
+                                    score = 86
+                                    bucket = NeedBucket.ESSENTIAL_TOOL
+                                    badge = "ゴーレム素材"
+                                    reason = "コンジャラーLv$con：高HP・高打撃のロームパペット(Lv3)を作成できる上級素材"
+                                }
+                                item.name.contains("魔化された石（上級）") && con in 5..8 -> {
+                                    score = 91
+                                    bucket = NeedBucket.ESSENTIAL_TOOL
+                                    badge = "主力ゴーレム"
+                                    reason = "コンジャラーLv$con：刃クリティカル無効のストーンサーバント(Lv5・強化3枠)用上級素材"
+                                }
+                                item.name == "黒曜石の盾$sizeWant" -> {
+                                    score = 88
+                                    bucket = NeedBucket.STAT_BREAKPOINT
+                                    badge = "ゴーレム盾役化"
+                                    reason = "使役ゴーレムに《かばう》を習得させ、術者や前衛を護らせる最優先強化アイテム"
+                                }
+                                item.name == "猫目石の鋲$sizeWant" || item.name == "琥珀の目$sizeWant" -> {
+                                    score = 81
+                                    bucket = NeedBucket.STAT_BREAKPOINT
+                                    badge = "ゴーレム命中"
+                                    reason = "使役ゴーレムの命中力判定を引き上げる再利用可能な強化アイテム"
+                                }
+                                item.name == "柘榴石の活力$sizeWant" -> {
+                                    score = 80
+                                    bucket = NeedBucket.STAT_BREAKPOINT
+                                    badge = "ゴーレム耐久"
+                                    reason = "使役ゴーレムの最大HPを底上げし壁役性能を高める強化アイテム"
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -741,11 +782,43 @@ object ShopRecommendationEngine {
                 }
 
                 "gear" -> {
-                    if (item.name == "冒険者セット" && ownedQty == 0) {
-                        score = 99
-                        bucket = NeedBucket.ESSENTIAL_TOOL
-                        badge = "冒険必需品"
-                        reason = "背負い袋・水袋・毛布・たいまつ等が入った全冒険者の基本必需品（未所持）"
+                    when {
+                        item.name == "冒険者セット" && ownedQty == 0 -> {
+                            score = 99
+                            bucket = NeedBucket.ESSENTIAL_TOOL
+                            badge = "冒険必需品"
+                            reason = "背負い袋・水袋・毛布・たいまつ等が入った全冒険者の基本必需品（未所持）"
+                        }
+                        rid > 0 && !sheet.mountConfig.enabled && item.id == "mount_rent_mount_animal_horse" && rid in 1..3 -> {
+                            score = 95
+                            bucket = NeedBucket.ESSENTIAL_TOOL
+                            badge = "推奨騎獣"
+                            reason = "ライダーLv$rid（騎獣未契約）：手頃な250Gで即戦力になる定番レンタル騎獣（ホース）"
+                        }
+                        rid > 0 && !sheet.mountConfig.enabled && item.id == "mount_rent_mount_magitech_magic_minibike" && rid in 1..2 -> {
+                            score = 93
+                            bucket = NeedBucket.ESSENTIAL_TOOL
+                            badge = "魔動騎獣"
+                            reason = "ライダーLv$rid：自律行動（○騎乗者不要）も可能な200Gレンタル魔動ミニバイク"
+                        }
+                        rid >= 4 && item.id == "mount_rent_mount_animal_warhorse" && sheet.mountConfig.mountId != "mount_animal_warhorse" -> {
+                            score = 92
+                            bucket = NeedBucket.ESSENTIAL_TOOL
+                            badge = "上位騎獣"
+                            reason = "ライダーLv$rid：高HP・高防護の前衛向け主力レンタル騎獣（ウォーホース）"
+                        }
+                        rid >= 4 && item.id == "mount_rent_mount_mythical_dragon_infant" && sheet.mountConfig.mountId != "mount_mythical_dragon_infant" -> {
+                            score = 90
+                            bucket = NeedBucket.ESSENTIAL_TOOL
+                            badge = "飛行＆炎ブレス"
+                            reason = "ライダーLv$rid：飛行能力と炎のブレス（特殊能力解放）を備える幻獣騎獣"
+                        }
+                        rid > 0 && sheet.mountConfig.enabled && sheet.mountConfig.armorItemName.isBlank() && item.name == "騎獣用の鎧（レザー）" && ownedQty == 0 -> {
+                            score = 82
+                            bucket = NeedBucket.ARMOR_UPGRADE
+                            badge = "騎獣防護+2"
+                            reason = "契約中の騎獣の防護点を+2点底上げする専用革鎧"
+                        }
                     }
                 }
             }

@@ -36,6 +36,10 @@ import com.example.sw25floating.calc.RatingCalculator
 import com.example.sw25floating.character.CharacterActivity
 import com.example.sw25floating.character.CharacterRepository
 import com.example.sw25floating.character.CharacterSheet
+import com.example.sw25floating.character.FellowRepository
+import com.example.sw25floating.character.FellowProfile
+import com.example.sw25floating.character.FellowGenerator
+import com.example.sw25floating.character.FellowActionOption
 import com.example.sw25floating.character.SampleCharacterCatalog
 import com.example.sw25floating.character.Sw25Calc
 import com.example.sw25floating.combat.CombatActivity
@@ -66,6 +70,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvPartySectionTitle: TextView
     private lateinit var tvPartySummaryBanner: TextView
     private lateinit var containerPartyMembers: LinearLayout
+    private lateinit var containerPartyFellows: LinearLayout
+    private var isStandbyFellowsExpanded: Boolean = false
     private lateinit var layoutStandbyWrapper: LinearLayout
     private lateinit var btnToggleStandby: TextView
     private lateinit var containerStandbyMembers: LinearLayout
@@ -180,6 +186,7 @@ class MainActivity : AppCompatActivity() {
         tvPartySectionTitle = findViewById(R.id.tv_party_section_title)
         tvPartySummaryBanner = findViewById(R.id.tv_party_summary_banner)
         containerPartyMembers = findViewById(R.id.container_party_members)
+        containerPartyFellows = findViewById(R.id.container_party_fellows)
         layoutStandbyWrapper = findViewById(R.id.layout_standby_wrapper)
         btnToggleStandby = findViewById(R.id.btn_toggle_standby)
         containerStandbyMembers = findViewById(R.id.container_standby_members)
@@ -429,6 +436,8 @@ class MainActivity : AppCompatActivity() {
                 containerStandbyMembers.addView(buildCharacterStatusCard(pc, idx + 1, isPartyMember = false, isLinked = pc.id == linkedId))
             }
         }
+
+        renderPartyFellowsSection()
     }
 
     private fun buildCharacterStatusCard(
@@ -591,7 +600,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         actionRow.addView(
-            makeActionBtn("✏️ 編集", Color.WHITE, colorBlue, 1.05f) {
+            makeActionBtn("✏️ 編集", Color.WHITE, colorBlue, 0.95f) {
                 startActivity(
                     Intent(this, CharacterActivity::class.java)
                         .putExtra(CharacterActivity.EXTRA_CHAR_ID, pc.id)
@@ -599,7 +608,16 @@ class MainActivity : AppCompatActivity() {
             }
         )
         actionRow.addView(
-            makeActionBtn("🛒 ショップ", Color.WHITE, colorGreen, 1.1f) {
+            makeActionBtn("🐎 従者", colorAmber, colorSurface, 0.9f) {
+                startActivity(
+                    Intent(this, CharacterActivity::class.java)
+                        .putExtra(CharacterActivity.EXTRA_CHAR_ID, pc.id)
+                        .putExtra(CharacterActivity.EXTRA_OPEN_TAB, 5)
+                )
+            }
+        )
+        actionRow.addView(
+            makeActionBtn("🛒 店舗", Color.WHITE, colorGreen, 0.9f) {
                 startActivity(
                     Intent(this, ShopActivity::class.java)
                         .putExtra(ShopActivity.EXTRA_CHAR_ID, pc.id)
@@ -1345,4 +1363,263 @@ class MainActivity : AppCompatActivity() {
             tvDetail.text = ""
         }
     }
+
+    // =========================================================================
+    // 同行フェロー編成・PCからの生成・サンプルフェロー追加・行動表編集
+    // =========================================================================
+    private fun renderPartyFellowsSection() {
+        if (!::containerPartyFellows.isInitialized) return
+        containerPartyFellows.removeAllViews()
+
+        val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
+        val colorSecondary = ContextCompat.getColor(this, R.color.text_secondary)
+        val colorBlue = ContextCompat.getColor(this, R.color.accent_blue)
+        val colorGreen = ContextCompat.getColor(this, R.color.accent_green)
+        val colorAmber = ContextCompat.getColor(this, R.color.accent_amber)
+        val colorRed = ContextCompat.getColor(this, R.color.accent_red)
+        val colorSurface = ContextCompat.getColor(this, R.color.surface_input)
+
+        val allFellows = FellowRepository.loadAll(this)
+        val partyFellows = allFellows.filter { it.inParty }
+        val standbyFellows = allFellows.filter { !it.inParty }
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.bg_result_panel)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+        }
+
+        box.addView(TextView(this).apply {
+            text = "🤝 同行フェロー（${partyFellows.size}名）｜ 1d6行動表NPC"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(colorPrimary)
+        })
+        box.addView(TextView(this).apply {
+            text = "フェローはHP・MP管理不要で敵の攻撃対象にならず、戦闘中に毎ラウンド1d6を振ってパーティを援護します。"
+            textSize = 10.5f
+            setTextColor(colorSecondary)
+            setPadding(0, dp(2), 0, dp(6))
+        })
+
+        fun makeSmallBtn(label: String, textCol: Int, bgCol: Int, weight: Float = 1f, marginEndDp: Int = 4, onClick: () -> Unit): Button {
+            return Button(this).apply {
+                text = label
+                textSize = 10.5f
+                isSingleLine = true
+                setTextColor(textCol)
+                backgroundTintList = ColorStateList.valueOf(bgCol)
+                minWidth = 0
+                minHeight = 0
+                setPadding(dp(4), 0, dp(4), 0)
+                layoutParams = LinearLayout.LayoutParams(0, dp(32), weight).apply { marginEnd = dp(marginEndDp) }
+                setOnClickListener { onClick() }
+            }
+        }
+
+        val addRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) }
+        }
+        addRow.addView(makeSmallBtn("＋ サンプルフェロー追加", Color.WHITE, colorGreen, 1.15f) {
+            showRecruitStarterFellowDialog()
+        })
+        addRow.addView(makeSmallBtn("＋ PC/サンプルから生成", Color.WHITE, colorBlue, 1.15f, 0) {
+            showGenerateFellowFromPcDialog()
+        })
+        box.addView(addRow)
+
+        fun renderFellowCard(f: FellowProfile, active: Boolean): LinearLayout {
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(R.drawable.bg_stat_cell)
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(5) }
+
+                val posLabel = if (f.preferFrontline) "前線同行" else "後方同行"
+                val rewLabel = if (f.wantsReward) "報酬分配:希望" else "報酬分配:不要"
+                addView(TextView(this@MainActivity).apply {
+                    text = "${f.name} ［Lv.${f.level} / ${f.race} / $posLabel / $rewLabel］"
+                    textSize = 12.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(if (active) colorGreen else colorSecondary)
+                })
+                addView(TextView(this@MainActivity).apply {
+                    text = "技能: ${f.skillsSummary}\n${f.compactTablePreview()}"
+                    textSize = 10.5f
+                    setTextColor(colorPrimary)
+                    setPadding(0, dp(3), 0, dp(5))
+                })
+
+                val btnRow = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
+                btnRow.addView(makeSmallBtn("🎲 1d6試振", colorAmber, colorSurface, 1f) {
+                    val d6 = kotlin.random.Random.nextInt(1, 7)
+                    val r = f.rowFor1d6(d6)
+                    val txt = r.options.mapIndexed { i, opt ->
+                        "候補${i + 1}: ${opt.title}\n  ${opt.dialogue}\n  効果: ${opt.summaryText()}"
+                    }.joinToString("\n\n")
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("🎲 ${f.name} の1d6行動ロール: 出目【$d6】（${r.rollRange}欄）")
+                        .setMessage(txt)
+                        .setPositiveButton("OK", null)
+                        .show()
+                })
+                btnRow.addView(makeSmallBtn("✏️ 設定", colorBlue, colorSurface, 0.9f) {
+                    showEditFellowDialog(f)
+                })
+                if (active) {
+                    btnRow.addView(makeSmallBtn("待機へ", colorSecondary, colorSurface, 0.85f, 0) {
+                        FellowRepository.setPartyMembership(this@MainActivity, f.id, false)
+                        renderPartyFellowsSection()
+                    })
+                } else {
+                    btnRow.addView(makeSmallBtn("＋同行", colorGreen, colorSurface, 0.85f) {
+                        FellowRepository.setPartyMembership(this@MainActivity, f.id, true)
+                        renderPartyFellowsSection()
+                    })
+                    btnRow.addView(makeSmallBtn("削除", colorRed, colorSurface, 0.7f, 0) {
+                        FellowRepository.delete(this@MainActivity, f.id)
+                        renderPartyFellowsSection()
+                    })
+                }
+                addView(btnRow)
+            }
+        }
+
+        if (partyFellows.isEmpty()) {
+            box.addView(TextView(this).apply {
+                text = "現在同行中のフェローはいません（上のボタンから即戦力サンプルフェローや作成済みPCのフェローを追加できます）。"
+                textSize = 11f
+                setTextColor(colorSecondary)
+            })
+        } else {
+            partyFellows.forEach { box.addView(renderFellowCard(it, active = true)) }
+        }
+
+        if (standbyFellows.isNotEmpty()) {
+            box.addView(TextView(this).apply {
+                text = if (isStandbyFellowsExpanded) "▼ 待機中のフェロー（${standbyFellows.size}名）を隠す" else "▶ 待機中のフェロー（${standbyFellows.size}名）を表示"
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(colorSecondary)
+                setPadding(dp(4), dp(8), dp(4), dp(4))
+                setOnClickListener {
+                    isStandbyFellowsExpanded = !isStandbyFellowsExpanded
+                    renderPartyFellowsSection()
+                }
+            })
+            if (isStandbyFellowsExpanded) {
+                standbyFellows.forEach { box.addView(renderFellowCard(it, active = false)) }
+            }
+        }
+
+        containerPartyFellows.addView(box)
+    }
+
+    private fun showRecruitStarterFellowDialog() {
+        val starters = FellowGenerator.STARTER_FELLOWS
+        val labels = starters.map { f ->
+            "${f.name} (Lv.${f.level} ${f.race} / ${f.skillsSummary})\n  ${f.bioNote}"
+        }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("サンプルフェローを同行枠へ追加（全${starters.size}種）")
+            .setItems(labels) { _, idx ->
+                val picked = starters[idx].copy(id = java.util.UUID.randomUUID().toString(), inParty = true)
+                FellowRepository.upsert(this, picked)
+                renderPartyFellowsSection()
+                Toast.makeText(this, "「${picked.name}」を同行フェローに追加しました", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("閉じる", null)
+            .show()
+    }
+
+    private fun showGenerateFellowFromPcDialog() {
+        val candidates = mutableListOf<Pair<String, CharacterSheet>>()
+        savedCharacters.forEach { pc ->
+            val tag = if (pc.inParty) "[作成済/パーティ]" else "[作成済/待機]"
+            candidates.add("$tag ${pc.characterName} (Lv.${pc.adventurerLevel()} ${pc.race} / ${pc.learnedSkillsCompactSummary()})" to pc)
+        }
+        SampleCharacterCatalog.ALL_SAMPLES.forEach { tpl ->
+            candidates.add("[サンプル群] ${tpl.title} (Lv.${tpl.sheet.adventurerLevel()} ${tpl.sheet.race})" to tpl.sheet)
+        }
+        if (candidates.isEmpty()) return
+
+        AlertDialog.Builder(this)
+            .setTitle("フェロー化するキャラクターを選択")
+            .setItems(candidates.map { it.first }.toTypedArray()) { _, which ->
+                val srcSheet = candidates[which].second
+                val generated = FellowGenerator.fromCharacterSheet(srcSheet).copy(inParty = true)
+                FellowRepository.upsert(this, generated)
+                renderPartyFellowsSection()
+                Toast.makeText(this, "「${generated.name}」の1d6行動表を自動生成して同行登録しました", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("キャンセル", null)
+            .show()
+    }
+
+    private fun showEditFellowDialog(f: FellowProfile) {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(10), dp(16), dp(8))
+        }
+        val etFName = EditText(this).apply { setText(f.name); hint = "フェロー名" }
+        val cbFront = android.widget.CheckBox(this).apply {
+            text = "戦闘時は前線エリアに同行する（OFFで自軍後方エリア）"
+            isChecked = f.preferFrontline
+        }
+        val cbReward = android.widget.CheckBox(this).apply {
+            text = "報酬・戦利品の等分分配を希望する（ルールブックⅠ p.262）"
+            isChecked = f.wantsReward
+        }
+        root.addView(etFName)
+        root.addView(cbFront)
+        root.addView(cbReward)
+
+        val rowEditors = f.rows.map { row ->
+            val firstOpt = row.options.firstOrNull() ?: FellowActionOption("援護")
+            val lbl = TextView(this).apply {
+                text = "🎲 出目 ${row.rollRange}（想定出目 ${row.assumedRoll}）主力行動名・セリフ・達成値"
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                setPadding(0, dp(8), 0, dp(2))
+            }
+            val etTitle = EditText(this).apply { setText(firstOpt.title); hint = "行動名" }
+            val etLine = EditText(this).apply { setText(firstOpt.dialogue); hint = "セリフ" }
+            val etAch = EditText(this).apply {
+                setText(firstOpt.achieveVal.toString())
+                hint = "達成値"
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            }
+            root.addView(lbl); root.addView(etTitle); root.addView(etLine); root.addView(etAch)
+            Triple(etTitle, etLine, etAch)
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("フェロー設定・行動表編集")
+            .setView(android.widget.ScrollView(this).apply { addView(root) })
+            .setPositiveButton("保存") { _, _ ->
+                val updatedRows = f.rows.mapIndexed { idx, r ->
+                    val (etT, etL, etA) = rowEditors[idx]
+                    val first = (r.options.firstOrNull() ?: FellowActionOption("援護")).copy(
+                        title = etT.text.toString().trim().ifBlank { "援護" },
+                        dialogue = etL.text.toString().trim(),
+                        achieveVal = etA.text.toString().toIntOrNull() ?: (f.level + 2 + r.assumedRoll)
+                    )
+                    val rest = r.options.drop(1)
+                    r.copy(options = listOf(first) + rest)
+                }
+                val saved = f.copy(
+                    name = etFName.text.toString().trim().ifBlank { f.name },
+                    preferFrontline = cbFront.isChecked,
+                    wantsReward = cbReward.isChecked,
+                    rows = updatedRows
+                )
+                FellowRepository.upsert(this, saved)
+                renderPartyFellowsSection()
+                Toast.makeText(this, "フェロー設定を更新しました", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("キャンセル", null)
+            .show()
+    }
+
 }

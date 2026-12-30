@@ -25,6 +25,9 @@ import androidx.core.content.ContextCompat
 import com.example.sw25floating.R
 import com.example.sw25floating.calc.RatingCalculator
 import com.example.sw25floating.character.CharacterRepository
+import com.example.sw25floating.character.FellowRepository
+import com.example.sw25floating.character.FellowProfile
+import com.example.sw25floating.character.FellowGenerator
 import com.example.sw25floating.character.SampleCharacterCatalog
 import com.example.sw25floating.data.MasterArt
 import com.example.sw25floating.data.MasterMagic
@@ -105,7 +108,12 @@ class CombatActivity : AppCompatActivity() {
                 engine.log("登録済みパーティがないため体験用サンプル3名を仮配置しました（初期画面の「サンプル群」タブから32種の公式サンプルをパーティに加えられます）。")
             }
         }
-        engine.log("編成フェイズ：味方PCと敵魔物を追加して「戦闘開始」を押してください。")
+        val partyFellows = FellowRepository.loadPartyFellows(this)
+        if (partyFellows.isNotEmpty()) {
+            partyFellows.forEach { engine.addFellowUnit(it) }
+            engine.log("同行フェロー ${partyFellows.size} 名（${partyFellows.joinToString("・") { it.name }}）が参加しました。")
+        }
+        engine.log("編成フェイズ：味方PC・騎獣・ゴーレム・フェローと敵魔物を確認して「戦闘開始」を押してください。")
     }
 
     private fun setupListeners() {
@@ -220,8 +228,13 @@ class CombatActivity : AppCompatActivity() {
                 engine.log("味方追加: ${added.name}（${added.race} / 特技:${added.learnedFeats.size}）")
                 refreshUi()
             }
-            .setNeutralButton("📚 サンプル群から追加") { _, _ ->
-                showAddFromSampleCatalogDialog()
+            .setNeutralButton("📚 サンプル/フェロー追加") { _, _ ->
+                AlertDialog.Builder(this)
+                    .setTitle("追加する種別を選択")
+                    .setItems(arrayOf("📚 サンプルキャラクター群（全32種）から追加", "🤝 フェロー（登録済み／スターター6種）から追加")) { _, kindIdx ->
+                        if (kindIdx == 0) showAddFromSampleCatalogDialog() else showAddFellowToBattleDialog()
+                    }
+                    .show()
             }
             .setNegativeButton("閉じる", null)
             .show()
@@ -336,13 +349,19 @@ class CombatActivity : AppCompatActivity() {
             .setTitle("タップして前線／後方を切替")
             .setItems(labels) { _, idx ->
                 val u = allies[idx]
-                u.area = if (u.area == BasicArea.FRONTLINE) BasicArea.ALLY_BACK else BasicArea.FRONTLINE
+                val nextArea = if (u.area == BasicArea.FRONTLINE) BasicArea.ALLY_BACK else BasicArea.FRONTLINE
+                u.area = nextArea
+                if (u.isMounted) {
+                    engine.units.filter { it.companionType == "mount" && it.ownerUnitId == u.id }.forEach { it.area = nextArea }
+                } else if (u.companionType == "mount") {
+                    engine.units.find { it.id == u.ownerUnitId && it.isMounted }?.let { it.area = nextArea }
+                }
                 refreshUi()
             }.show()
     }
 
     private fun showSwitchAllyDialog() {
-        val avail = engine.activeAllies().filter { !it.hasActed }
+        val avail = engine.activeAlliesWithFellows().filter { !it.hasActed }
         if (avail.isEmpty()) return
         AlertDialog.Builder(this)
             .setTitle("行動する味方を選択（同陣営内は任意順）")
@@ -384,6 +403,10 @@ class CombatActivity : AppCompatActivity() {
     // =========================================================================
     private fun showAttackDialog(afterMultiActionMagic: Boolean = false) {
         val u = engine.activeUnit() ?: return
+        if (u.companionType == "fellow") {
+            showFellow1d6TurnDialog(u)
+            return
+        }
         val enemies = engine.activeEnemies()
         if (enemies.isEmpty()) return
 
@@ -393,7 +416,7 @@ class CombatActivity : AppCompatActivity() {
             val weaponLabels = u.weaponOptions.mapIndexed { idx, w ->
                 val sel = if (idx == u.selectedWeaponIndex) "★" else "・"
                 val bulletNote = if (w.attackKind == "gun" && u.loadedBullet != null) " [装填:${u.loadedBullet!!.magicName}]" else ""
-                "$sel ${w.name}(${w.usage}) 命+${w.hitBase} k${w.k}@${w.crit} D+${w.db}$bulletNote"
+                if (u.use2dFlatDamage) "$sel ${w.name} 命+${w.hitBase} 打撃2d+${w.db}" else "$sel ${w.name}(${w.usage}) 命+${w.hitBase} k${w.k}@${w.crit} D+${w.db}$bulletNote"
             }.toMutableList()
             if (hasFireBreath) {
                 weaponLabels.add("🔥 練技【ファイアブレス】（射程1 / エリア5体 威力10+知B）")
@@ -498,7 +521,7 @@ class CombatActivity : AppCompatActivity() {
             "$mark ${it.name} [${it.area.label}] ${it.hpSummary()}"
         }.toTypedArray()
 
-        val titleBullet = if (bullet != null) "【${bullet.magicName}】" else "k${w.k}@${w.crit}"
+        val titleBullet = if (bullet != null) "【${bullet.magicName}】" else if (u.use2dFlatDamage) "2d+${w.db}" else "k${w.k}@${w.crit}"
         val builder = AlertDialog.Builder(this)
             .setTitle("${u.name} の攻撃対象（${w.name} $titleBullet）")
         if (headerBox.childCount > 0) builder.setView(headerBox)
@@ -669,6 +692,10 @@ class CombatActivity : AppCompatActivity() {
     // =========================================================================
     private fun showMagicDialog(fromMultiAction: Boolean = false, isPrep: Boolean = false) {
         val u = engine.activeUnit() ?: return
+        if (!isPrep && u.companionType == "fellow") {
+            showFellow1d6TurnDialog(u)
+            return
+        }
         var usableAll = engine.getUsableMagicsForUnit(u, query = "", onlyPrep = isPrep)
         if (usableAll.isEmpty()) {
             val msg = if (isPrep) "${u.name} が戦闘準備(△)で行使可能な習得魔法はありません"
@@ -1222,7 +1249,8 @@ class CombatActivity : AppCompatActivity() {
             Toast.makeText(this, "この戦闘の報酬は既に反映済みです", Toast.LENGTH_SHORT).show()
             return
         }
-        val validPcs = engine.allies().filter { it.sheetId.isNotBlank() }
+        val validPcs = engine.allies().filter { it.sheetId.isNotBlank() && it.companionType.isEmpty() }.distinctBy { it.sheetId }
+        val rewardFellowCount = engine.allies().count { it.companionType == "fellow" && it.fellowProfile?.wantsReward == true }
         if (validPcs.isEmpty()) {
             Toast.makeText(this, "保存済みキャラクターシートと連動した味方PCがいません", Toast.LENGTH_SHORT).show()
             return
@@ -1235,7 +1263,7 @@ class CombatActivity : AppCompatActivity() {
             setPadding(dp(18), dp(10), dp(18), dp(6))
         }
         box.addView(TextView(this).apply {
-            text = "※ピンゾロ(1ゾロ)ボーナス（今回の戦闘計 +${engine.bonusExpFromFumble} 点）は発生時に各PCへ自動反映・ログ記録済みです。\n撃破魔物(${defeated.size}体)分の獲得EXPや戦利品売却Gを各PCへ加算できます。"
+            text = "※ピンゾロ(1ゾロ)ボーナス（今回の戦闘計 +${engine.bonusExpFromFumble} 点）は発生時に各PCへ自動反映・ログ記録済みです。\n撃破魔物(${defeated.size}体)分の獲得EXPや戦利品売却Gを各PC（${validPcs.size}名${if (rewardFellowCount > 0) "＋報酬希望フェロー${rewardFellowCount}名" else ""}）へ精算できます。"
             textSize = 11.5f
             setTextColor(ContextCompat.getColor(this@CombatActivity, R.color.text_secondary))
         })
@@ -1406,6 +1434,58 @@ class CombatActivity : AppCompatActivity() {
                         })
                     }
                 }
+            }
+        }
+
+        if (!isPrep && u.companionType == "fellow") {
+            showFellow1d6TurnDialog(u)
+            return
+        }
+
+        // 7.2 騎獣・ゴーレム固有特殊能力（火炎ブレス・電光・氷雪ブレス・テイルスイング・渾身攻撃・レーザーガン等）
+        if (!isPrep && (u.companionType == "golem" || u.companionType == "mount")) {
+            for (ca in engine.availableCompanionSpecialActions(u)) {
+                entries.add(ca.label to {
+                    when {
+                        ca.needsEnemyTarget -> {
+                            val foes = engine.activeEnemies()
+                            if (foes.isEmpty()) {
+                                Toast.makeText(this, "対象の敵がいません", Toast.LENGTH_SHORT).show()
+                            } else {
+                                AlertDialog.Builder(this)
+                                    .setTitle("対象を選択")
+                                    .setItems(foes.map { "${it.name} [${it.area.label}] ${it.hpSummary()}" }.toTypedArray()) { _, fIdx ->
+                                        val res = engine.executeCompanionSpecialAction(u, ca.key, targetEnemy = foes[fIdx])
+                                        if (res != "OK") Toast.makeText(this, res, Toast.LENGTH_LONG).show()
+                                        else if (u.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
+                                        refreshUi()
+                                    }.show()
+                            }
+                        }
+                        ca.needsAreaTarget -> {
+                            val areas = listOf(BasicArea.FRONTLINE, BasicArea.ENEMY_BACK, BasicArea.ALLY_BACK)
+                                .filter { a -> engine.activeEnemies().any { it.area == a } }
+                            if (areas.isEmpty()) {
+                                Toast.makeText(this, "敵がいるエリアがありません", Toast.LENGTH_SHORT).show()
+                            } else {
+                                AlertDialog.Builder(this)
+                                    .setTitle("ブレスを放つ対象エリア")
+                                    .setItems(areas.map { a -> "${a.label} (敵${engine.activeEnemies().count { it.area == a }}体)" }.toTypedArray()) { _, aIdx ->
+                                        val res = engine.executeCompanionSpecialAction(u, ca.key, targetArea = areas[aIdx])
+                                        if (res != "OK") Toast.makeText(this, res, Toast.LENGTH_LONG).show()
+                                        else if (u.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
+                                        refreshUi()
+                                    }.show()
+                            }
+                        }
+                        else -> {
+                            val res = engine.executeCompanionSpecialAction(u, ca.key)
+                            if (res != "OK") Toast.makeText(this, res, Toast.LENGTH_LONG).show()
+                            else if (u.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
+                            refreshUi()
+                        }
+                    }
+                })
             }
         }
 
@@ -1692,4 +1772,92 @@ class CombatActivity : AppCompatActivity() {
             intelligence = "低い"
         )
     )
+
+    private fun showAddFellowToBattleDialog() {
+        val savedFellows = FellowRepository.loadAll(this)
+        val starters = FellowGenerator.STARTER_FELLOWS
+        val merged = mutableListOf<Pair<String, FellowProfile>>()
+        savedFellows.forEach { f ->
+            val tag = if (f.inParty) "[同行登録]" else "[待機登録]"
+            merged.add("$tag ${f.name} (Lv.${f.level} ${f.race} / ${f.skillsSummary})" to f)
+        }
+        starters.forEach { f ->
+            merged.add("[サンプルフェロー] ${f.name} (Lv.${f.level} ${f.race} / ${f.skillsSummary})" to f)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("戦闘に参加させるフェローを選択")
+            .setItems(merged.map { it.first }.toTypedArray()) { _, idx ->
+                val added = engine.addFellowUnit(merged[idx].second)
+                engine.log("フェロー参加: ${added.name}（1d6行動表NPC・被弾なし）")
+                refreshUi()
+            }
+            .setNegativeButton("閉じる", null)
+            .show()
+    }
+
+    private fun showFellow1d6TurnDialog(fellowUnit: CombatUnit) {
+        val rolled = engine.rollFellowRow(fellowUnit) ?: return
+        val (d6, row) = rolled
+        val opts = row.options
+        val labels = opts.mapIndexed { idx, opt ->
+            val line = if (opt.dialogue.isNotBlank()) "\n  ${opt.dialogue}" else ""
+            "行動${idx + 1}: 【${opt.title}】\n  効果: ${opt.summaryText()}（消費:${opt.costNote}）$line"
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("🎲 ${fellowUnit.name} の1d6行動ロール → 出目【$d6】（${row.rollRange}欄）")
+            .setItems(labels) { _, idx ->
+                val chosen = opts[idx]
+                when (chosen.actionKind) {
+                    "phys_melee", "phys_ranged", "mag_attack_single", "debuff_enemy" -> {
+                        val foes = if (chosen.actionKind == "phys_melee") {
+                            engine.activeEnemies().filter { it.area == fellowUnit.area }.ifEmpty { engine.activeEnemies() }
+                        } else {
+                            engine.activeEnemies()
+                        }
+                        if (foes.size <= 1) {
+                            engine.executeFellowAction(fellowUnit, d6, row, chosen, foes.firstOrNull())
+                            if (fellowUnit.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
+                            refreshUi()
+                        } else {
+                            AlertDialog.Builder(this)
+                                .setTitle("【${chosen.title}】の対象敵を選択")
+                                .setItems(foes.map { "${it.name} [${it.area.label}] ${it.hpSummary()}" }.toTypedArray()) { _, fIdx ->
+                                    engine.executeFellowAction(fellowUnit, d6, row, chosen, foes[fIdx])
+                                    if (fellowUnit.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
+                                    refreshUi()
+                                }.show()
+                        }
+                    }
+                    "heal_single", "cover_ally" -> {
+                        val allies = engine.activeAllies()
+                        if (allies.size <= 1) {
+                            engine.executeFellowAction(fellowUnit, d6, row, chosen, allies.firstOrNull())
+                            if (fellowUnit.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
+                            refreshUi()
+                        } else {
+                            AlertDialog.Builder(this)
+                                .setTitle("【${chosen.title}】の対象味方を選択")
+                                .setItems(allies.map { "${it.name} [${it.area.label}] ${it.hpSummary()}" }.toTypedArray()) { _, aIdx ->
+                                    engine.executeFellowAction(fellowUnit, d6, row, chosen, allies[aIdx])
+                                    if (fellowUnit.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
+                                    refreshUi()
+                                }.show()
+                        }
+                    }
+                    else -> {
+                        engine.executeFellowAction(fellowUnit, d6, row, chosen, null)
+                        if (fellowUnit.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
+                        refreshUi()
+                    }
+                }
+            }
+            .setNeutralButton("待機して手番終了") { _, _ ->
+                engine.log("  ${fellowUnit.name}: 出目[$d6] 待機を選択")
+                engine.finishCurrentUnitTurn()
+                refreshUi()
+            }
+            .show()
+    }
+
 }

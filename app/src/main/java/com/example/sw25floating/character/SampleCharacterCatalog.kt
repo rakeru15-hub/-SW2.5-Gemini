@@ -1023,7 +1023,41 @@ object SampleCharacterCatalog {
             }
         }
 
-        val logged = withEquipInv.copy(ownedInventory = inv).withAppendedAssetLog(
+        // ライダー技能習得サンプルには所持品または初期適正に応じた契約騎獣を自動セットアップ
+        val autoMountCfg = when {
+            withEquipInv.mountConfig.enabled -> withEquipInv.mountConfig
+            inv.any { it.name.contains("ミニバイク") } -> CharacterMountConfig(
+                enabled = true,
+                mountId = "mount_magitech_magic_minibike",
+                customName = "魔動ミニバイク",
+                contractType = "rental",
+                defaultMounted = true
+            )
+            withEquipInv.skillLevel("lvRid") > 0 -> CharacterMountConfig(
+                enabled = true,
+                mountId = "mount_animal_horse",
+                customName = "ホース",
+                contractType = "rental",
+                defaultMounted = true
+            )
+            else -> withEquipInv.mountConfig
+        }
+        val autoGolemCfg = if (!withEquipInv.golemConfig.enabled && withEquipInv.skillLevel("lvCon") >= 3) {
+            CharacterGolemConfig(
+                enabled = true,
+                golemMonsterId = "mon_ゴーレム_lv2_オーク",
+                customName = "オーク",
+                useSuperiorMaterial = true
+            )
+        } else {
+            withEquipInv.golemConfig
+        }
+
+        val logged = withEquipInv.copy(
+            ownedInventory = inv,
+            mountConfig = autoMountCfg,
+            golemConfig = autoGolemCfg
+        ).withAppendedAssetLog(
             timestamp = CharacterRepository.nowTimestamp(),
             source = "サンプル加入",
             expDelta = 0,

@@ -50,6 +50,7 @@ class CharacterActivity : AppCompatActivity() {
         const val EXTRA_CHAR_ID = "extra_char_id"
         const val EXTRA_CREATE_NEW = "extra_create_new"
         const val EXTRA_OPEN_RACE_PICKER = "extra_open_race_picker"
+        const val EXTRA_OPEN_TAB = "extra_open_tab"
     }
 
     private lateinit var db: Sw25Database
@@ -224,6 +225,12 @@ class CharacterActivity : AppCompatActivity() {
     private lateinit var etRaceAbility: EditText
     private var inPartyState: Boolean = true
     private var sampleOriginIdState: String = ""
+    private var mountConfigState: CharacterMountConfig = CharacterMountConfig()
+    private var golemConfigState: CharacterGolemConfig = CharacterGolemConfig()
+    private var familiarConfigState: CharacterFamiliarConfig = CharacterFamiliarConfig()
+    private lateinit var containerCompanionsDynamic: LinearLayout
+    private var cachedMasterMounts: List<com.example.sw25floating.data.MasterMount> = emptyList()
+    private var cachedMasterGolems: List<com.example.sw25floating.data.MasterMonster> = emptyList()
     private lateinit var btnToggleProfileMore: TextView
     private lateinit var layoutProfileMore: LinearLayout
     private lateinit var etAka: EditText
@@ -490,6 +497,10 @@ class CharacterActivity : AppCompatActivity() {
             }
         }
         refreshSavedCountUi()
+        val reqTab = intent.getIntExtra(EXTRA_OPEN_TAB, -1)
+        if (reqTab in tabButtons.indices) {
+            switchTab(reqTab)
+        }
         if (reqCreateNew || reqOpenRace) {
             window.decorView.post { showArcaneRelicRacePickerDialog() }
         }
@@ -515,7 +526,9 @@ class CharacterActivity : AppCompatActivity() {
                             latest.fumbleExp != fumbleExpState
                         val moneyOrInvChanged = latest.money != moneyState ||
                             latest.assetLogs.size != assetLogList.size ||
-                            latest.ownedInventory != ownedInventoryList
+                            latest.ownedInventory != ownedInventoryList ||
+                            latest.mountConfig != mountConfigState ||
+                            latest.golemConfig != golemConfigState
                         if (expChanged || moneyOrInvChanged) {
                             isBindingUi = true
                             try {
@@ -527,6 +540,9 @@ class CharacterActivity : AppCompatActivity() {
                                 assetLogList.addAll(latest.assetLogs)
                                 ownedInventoryList.clear()
                                 ownedInventoryList.addAll(latest.ownedInventory)
+                                mountConfigState = latest.mountConfig
+                                golemConfigState = latest.golemConfig
+                                familiarConfigState = latest.familiarConfig
                                 etExp.setText(fmtNum(initialExpState + earnedExpState + fumbleExpState))
                                 etMoney.setText(fmtNum(moneyState))
                             } finally {
@@ -603,15 +619,20 @@ class CharacterActivity : AppCompatActivity() {
             findViewById(R.id.tab_btn_skills),
             findViewById(R.id.tab_btn_checks),
             findViewById(R.id.tab_btn_equip),
-            findViewById(R.id.tab_btn_assets)
+            findViewById(R.id.tab_btn_assets),
+            findViewById(R.id.tab_btn_companions)
         )
         tabPanels = listOf(
             findViewById(R.id.panel_tab_basic),
             findViewById(R.id.panel_tab_skills),
             findViewById(R.id.panel_tab_checks),
             findViewById(R.id.panel_tab_equip),
-            findViewById(R.id.panel_tab_assets)
+            findViewById(R.id.panel_tab_assets),
+            findViewById(R.id.panel_tab_companions)
         )
+        containerCompanionsDynamic = findViewById(R.id.container_companions_dynamic)
+        cachedMasterMounts = db.loadMounts()
+        cachedMasterGolems = db.searchMonsters(category = "ゴーレム", minLv = 0, maxLv = 25, includeDetails = true)
 
         etName = findViewById(R.id.et_char_name)
         spRacePicker = findViewById(R.id.sp_race_picker)
@@ -4020,6 +4041,9 @@ class CharacterActivity : AppCompatActivity() {
             currentId = s.id
             inPartyState = s.inParty
             sampleOriginIdState = s.sampleOriginId
+            mountConfigState = s.mountConfig
+            golemConfigState = s.golemConfig
+            familiarConfigState = s.familiarConfig
 
             etName.setText(s.characterName)
             etGroup.setText(s.group)
@@ -4400,7 +4424,10 @@ class CharacterActivity : AppCompatActivity() {
             fumbleExp = fumbleExpState,
             assetLogs = assetLogList.toList(),
             inParty = inPartyState,
-            sampleOriginId = sampleOriginIdState
+            sampleOriginId = sampleOriginIdState,
+            mountConfig = mountConfigState,
+            golemConfig = golemConfigState,
+            familiarConfig = familiarConfigState
         )
 
         val syncedFeats = tempSheet.effectiveCombatFeats()
@@ -4425,6 +4452,7 @@ class CharacterActivity : AppCompatActivity() {
             ?: matchedRace?.let { parseStringSetFromJson(it.unselectableSkillsJson) }
             ?: emptySet()
         updateArcaneRelicRaceCardUi(s, matchedVariant)
+        renderCompanionsPanelUi(s)
 
         val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
         val colorSecondary = ContextCompat.getColor(this, R.color.text_secondary)
@@ -6062,5 +6090,666 @@ class CharacterActivity : AppCompatActivity() {
             .create()
         dialog.show()
     }
-}
 
+    // =========================================================================
+    // Tab 6: 騎獣（ライダー）・クリエイトゴーレム（コンジャラー）・使い魔・フェロー出力 UI
+    // =========================================================================
+    private fun renderCompanionsPanelUi(s: CharacterSheet) {
+        if (!::containerCompanionsDynamic.isInitialized) return
+        containerCompanionsDynamic.removeAllViews()
+
+        val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
+        val colorSecondary = ContextCompat.getColor(this, R.color.text_secondary)
+        val colorBlue = ContextCompat.getColor(this, R.color.accent_blue)
+        val colorGreen = ContextCompat.getColor(this, R.color.accent_green)
+        val colorAmber = ContextCompat.getColor(this, R.color.accent_amber)
+        val colorRed = ContextCompat.getColor(this, R.color.accent_red)
+        val colorSurface = ContextCompat.getColor(this, R.color.surface_input)
+
+        fun makeCard(): LinearLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.bg_result_panel)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+        }
+
+        fun makeBtn(label: String, textCol: Int, bgCol: Int, weight: Float = 1f, marginEndDp: Int = 4, onClick: () -> Unit): Button {
+            return Button(this).apply {
+                text = label
+                textSize = 11f
+                isSingleLine = true
+                setTextColor(textCol)
+                backgroundTintList = android.content.res.ColorStateList.valueOf(bgCol)
+                minWidth = 0
+                minHeight = 0
+                setPadding(dp(6), 0, dp(6), 0)
+                layoutParams = LinearLayout.LayoutParams(0, dp(34), weight).apply { marginEnd = dp(marginEndDp) }
+                setOnClickListener { onClick() }
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // 1. 🐎 騎獣（ライダー技能）カード
+        // ---------------------------------------------------------------------
+        val mountCard = makeCard()
+        val ridLv = s.skillLevel("lvRid")
+        val rideArts = s.effectiveLearnedArts("騎芸")
+        mountCard.addView(TextView(this).apply {
+            text = "🐎 騎獣・騎乗管理（ライダー技能 Lv.$ridLv）"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(colorPrimary)
+        })
+        mountCard.addView(TextView(this).apply {
+            val artsLabel = if (rideArts.isEmpty()) "未習得" else rideArts.joinToString("・")
+            text = "所持金: ${fmtNum(s.money)}G ｜ 習得騎芸(${rideArts.size}): $artsLabel"
+            textSize = 11f
+            setTextColor(colorSecondary)
+            setPadding(0, dp(2), 0, dp(6))
+        })
+
+        val activeMount = cachedMasterMounts.firstOrNull { it.id == mountConfigState.mountId }
+        if (mountConfigState.enabled && activeMount != null) {
+            val computed = MountRuleCalculator.compute(s, activeMount, mountConfigState, rideArts)
+            val statusBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(R.drawable.bg_stat_cell)
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+            }
+            val contractLabel = if (mountConfigState.contractType == "owned") "所有(永続)" else "レンタル契約"
+            val deployLabel = if (mountConfigState.defaultMounted) "戦闘開始時:騎乗" else "戦闘開始時:下馬同行"
+            val eligColor = if (computed.isEligibleLevel) colorGreen else colorRed
+            val eligText = if (computed.isEligibleLevel) "実効Lv.${computed.effectiveLevel} (適正Lv.${activeMount.levelRange})"
+            else "⚠適正不足(要ライダーLv.${activeMount.minLevel} / 現在Lv.$ridLv)"
+
+            statusBox.addView(TextView(this).apply {
+                text = "★ 契約中: ${computed.displayName} ［${computed.categoryJa} / $contractLabel / $deployLabel］"
+                textSize = 12.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(colorGreen)
+            })
+            statusBox.addView(TextView(this).apply {
+                text = "$eligText ｜ 移動:${computed.moveText} ｜ 生抵:${computed.vitResBase}(${computed.vitResBase + 7}) 精抵:${computed.mndResBase}(${computed.mndResBase + 7})"
+                textSize = 11f
+                setTextColor(eligColor)
+                setPadding(0, dp(2), 0, dp(4))
+            })
+
+            val partsLines = computed.parts.joinToString("\n") { p ->
+                val cNote = if (p.critMod < 0) " C${10 + p.critMod}" else ""
+                "・[${p.partName}] ${p.attackMethod}: 命中${p.hitBase}(${p.hitBase + 7}) / 打撃2d+${p.dmgBonus}$cNote / 回避${p.evaBase}(${p.evaBase + 7}) / 防護${p.defPoint} / HP${p.maxHp} MP${p.maxMp}"
+            }
+            val equipLines = buildList {
+                if (mountConfigState.armorItemName.isNotBlank()) add("鎧:${mountConfigState.armorItemName}")
+                if (mountConfigState.addonItemNames.isNotEmpty()) add("追加装備:${mountConfigState.addonItemNames.joinToString("・")}")
+            }.joinToString(" ／ ").ifBlank { "騎獣装備: なし" }
+            val specLines = computed.specials.filter { !it.name.contains("信頼") }.joinToString("\n") { sp ->
+                val badge = if (sp.unlocked) "✅" else "🔒(${sp.unlockNote})"
+                "$badge ${sp.name}: ${sp.description.take(48)}"
+            }
+            statusBox.addView(TextView(this).apply {
+                val extraSp = if (specLines.isNotBlank()) "\n$specLines" else ""
+                text = "$partsLines\n$equipLines$extraSp"
+                textSize = 11f
+                setTextColor(colorPrimary)
+            })
+            mountCard.addView(statusBox)
+
+            val mRow1 = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
+            }
+            mRow1.addView(makeBtn("🐎 騎獣変更", Color.WHITE, colorBlue, 1.1f) { showMountSelectionDialog(s) })
+            mRow1.addView(makeBtn("🛡 騎獣装備", colorAmber, colorSurface, 1.05f) { showMountEquipmentDialog(s) })
+            mRow1.addView(makeBtn(if (mountConfigState.defaultMounted) "開始:騎乗" else "開始:下馬", colorPrimary, colorSurface, 0.95f) {
+                mountConfigState = mountConfigState.copy(defaultMounted = !mountConfigState.defaultMounted)
+                setDirty(true)
+                recalculateAll()
+            })
+            mRow1.addView(makeBtn("愛馬名", colorPrimary, colorSurface, 0.75f, 0) { showRenameCompanionDialog("騎獣の愛称", mountConfigState.customName, activeMount.name) { newName ->
+                mountConfigState = mountConfigState.copy(customName = newName)
+                setDirty(true)
+                recalculateAll()
+            } })
+            mountCard.addView(mRow1)
+
+            val mRow2 = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) }
+            }
+            mRow2.addView(makeBtn("🛒 騎獣・装備ショップ", Color.WHITE, colorGreen, 1.4f) { openShopForCurrentCharacter("gear") })
+            mRow2.addView(makeBtn("同行解除", colorRed, colorSurface, 0.8f, 0) {
+                mountConfigState = mountConfigState.copy(enabled = false)
+                setDirty(true)
+                recalculateAll()
+            })
+            mountCard.addView(mRow2)
+        } else {
+            mountCard.addView(TextView(this).apply {
+                text = "現在契約・同行中の騎獣はありません（全30種の動物・魔動機・幻獣からレンタルまたは購入して同行できます）。"
+                textSize = 11.5f
+                setTextColor(colorSecondary)
+                setPadding(0, 0, 0, dp(6))
+            })
+            val mRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            mRow.addView(makeBtn("🐎 騎獣を契約・選択（全30種）", Color.WHITE, colorBlue, 1.3f) { showMountSelectionDialog(s) })
+            mRow.addView(makeBtn("🛒 ショップ", Color.WHITE, colorGreen, 0.85f, 0) { openShopForCurrentCharacter("gear") })
+            mountCard.addView(mRow)
+        }
+        containerCompanionsDynamic.addView(mountCard)
+
+        // ---------------------------------------------------------------------
+        // 2. 🗿 クリエイト・ゴーレム（コンジャラー技能）＆使い魔カード
+        // ---------------------------------------------------------------------
+        val golemCard = makeCard()
+        val conLv = s.skillLevel("lvCon")
+        val sorLv = s.skillLevel("lvSor")
+        golemCard.addView(TextView(this).apply {
+            text = "🗿 クリエイト・ゴーレム＆使い魔（操霊 Lv.$conLv / 真語 Lv.$sorLv）"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(colorPrimary)
+        })
+        val spellBadges = buildList {
+            add(if (conLv >= 3) "✅【クリエイト・ゴーレム】(Lv${conLv}以下作成可)" else "🔒【クリエイト・ゴーレム】(要コンジャラーLv3)")
+            if (conLv >= 5) add("✅【インテンス・コントロール】(命回+2/D+2/被D-2)")
+            if (conLv >= 3 && sorLv >= 3) add("✅深智【インスタント・ゴーレム】(戦闘中召喚可)")
+        }.joinToString(" ｜ ")
+        golemCard.addView(TextView(this).apply {
+            text = spellBadges
+            textSize = 10.5f
+            setTextColor(if (conLv >= 3) colorGreen else colorSecondary)
+            setPadding(0, dp(2), 0, dp(6))
+        })
+
+        val activeGolem = cachedMasterGolems.firstOrNull { it.id == golemConfigState.golemMonsterId }
+        if (golemConfigState.enabled && activeGolem != null) {
+            val computedG = GolemRuleCatalog.compute(s, activeGolem, golemConfigState)
+            val gBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(R.drawable.bg_stat_cell)
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+            }
+            val matQuality = if (golemConfigState.useSuperiorMaterial) "上級素材(強化枠 ${computedG.validEnhancements.size}/${computedG.maxSlots})" else "基本素材(強化枠 0)"
+            gBox.addView(TextView(this).apply {
+                text = "★ 使役中: ${computedG.displayName} ［Lv.${activeGolem.level} ゴーレム(${computedG.info.sizeTier}) / $matQuality］"
+                textSize = 12.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(if (computedG.isEligibleLevel) colorAmber else colorRed)
+            })
+            if (!computedG.isEligibleLevel) {
+                gBox.addView(TextView(this).apply {
+                    text = "⚠ 作成にはコンジャラーLv.${activeGolem.level.coerceAtLeast(3)}以上が必要です（現在Lv.$conLv）"
+                    textSize = 10.5f
+                    setTextColor(colorRed)
+                })
+            }
+            val gPartsText = computedG.parts.joinToString("\n") { p ->
+                "・[${p.partName}] ${p.attackMethod}: 命中${p.hitBase}(${p.hitBase + 7}) / 打撃2d+${p.dmgBonus} / 回避${p.evaBase}(${p.evaBase + 7}) / 防護${p.defPoint} / HP${p.maxHp}"
+            }
+            val enhText = if (computedG.validEnhancements.isEmpty()) "強化アイテム: 未装着"
+            else "強化アイテム: " + computedG.validEnhancements.joinToString("、") { "${it.itemName}[${it.summary}]" }
+            gBox.addView(TextView(this).apply {
+                text = "生抵:${computedG.vitResBase}(${computedG.vitResBase + 7}) 精抵:${computedG.mndResBase}(${computedG.mndResBase + 7}) ｜ ○毒・病気・精神効果無効\n$gPartsText\n$enhText"
+                textSize = 11f
+                setTextColor(colorPrimary)
+                setPadding(0, dp(3), 0, 0)
+            })
+            golemCard.addView(gBox)
+
+            val gRow1 = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
+            }
+            gRow1.addView(makeBtn("🗿 機体変更", Color.WHITE, colorBlue, 1f) { showGolemSelectionDialog(s) })
+            gRow1.addView(makeBtn("💎 強化アイテム(${computedG.validEnhancements.size}/${computedG.maxSlots})", colorAmber, colorSurface, 1.35f) {
+                showGolemEnhanceDialog(s, computedG)
+            })
+            gRow1.addView(makeBtn("名称", colorPrimary, colorSurface, 0.65f) {
+                showRenameCompanionDialog("ゴーレムの愛称", golemConfigState.customName, activeGolem.name) { newName ->
+                    golemConfigState = golemConfigState.copy(customName = newName)
+                    setDirty(true)
+                    recalculateAll()
+                }
+            })
+            gRow1.addView(makeBtn("解除", colorRed, colorSurface, 0.65f, 0) {
+                golemConfigState = golemConfigState.copy(enabled = false)
+                setDirty(true)
+                recalculateAll()
+            })
+            golemCard.addView(gRow1)
+        } else {
+            golemCard.addView(TextView(this).apply {
+                text = "現在作成・同行中のゴーレムはありません（オークLv2〜ドラコ・プラチニジウムLv13の全16種と強化アイテムに対応）。"
+                textSize = 11.5f
+                setTextColor(colorSecondary)
+                setPadding(0, 0, 0, dp(6))
+            })
+            val gRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            gRow.addView(makeBtn("🗿 ゴーレムを作成・選択（全16種）", Color.WHITE, colorBlue, 1.35f) { showGolemSelectionDialog(s) })
+            gRow.addView(makeBtn("🛒 素材ショップ", Color.WHITE, colorGreen, 0.85f, 0) { openShopForCurrentCharacter("skill_item") })
+            golemCard.addView(gRow)
+        }
+
+        // 使い魔（ファミリア）サブバー
+        val famRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+        }
+        val famStatusText = if (familiarConfigState.enabled && familiarConfigState.familiarMonsterId.isNotBlank()) {
+            val tierStr = if (familiarConfigState.isTier2) "ファミリアⅡ" else "ファミリア"
+            "🐈 契約使い魔: $tierStr・${familiarConfigState.animalKind}（共用MP+${familiarConfigState.sharedMpPool} 適用中）"
+        } else {
+            "🐈 使い魔（真語Lv4【ファミリア】/ Lv11【ファミリアⅡ】）: 未契約"
+        }
+        famRow.addView(TextView(this).apply {
+            text = famStatusText
+            textSize = 11f
+            setTextColor(if (familiarConfigState.enabled) colorGreen else colorSecondary)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        famRow.addView(makeBtn(if (familiarConfigState.enabled) "使い魔変更/解除" else "＋使い魔契約", colorBlue, colorSurface, 0.65f, 0) {
+            showFamiliarPickerDialog(s)
+        })
+        golemCard.addView(famRow)
+        containerCompanionsDynamic.addView(golemCard)
+
+        // ---------------------------------------------------------------------
+        // 3. 🤝 フェロー（1d6行動表NPC）出力・登録カード
+        // ---------------------------------------------------------------------
+        val fellowCard = makeCard()
+        val previewFellow = FellowGenerator.fromCharacterSheet(s)
+        fellowCard.addView(TextView(this).apply {
+            text = "🤝 このキャラクターの「フェロー行動表（1d6）」"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(colorPrimary)
+        })
+        fellowCard.addView(TextView(this).apply {
+            text = "現在の能力値・装備・習得魔法・特技から公式ルール（想定出目7/8/9/10）の1d6フェロー表を自動生成します。フェローとして登録するとパーティ同行枠や基本戦闘で1d6行動できます。"
+            textSize = 10.5f
+            setTextColor(colorSecondary)
+            setPadding(0, dp(2), 0, dp(6))
+        })
+        fellowCard.addView(TextView(this).apply {
+            text = previewFellow.compactTablePreview()
+            textSize = 11f
+            setTextColor(colorPrimary)
+            setBackgroundResource(R.drawable.bg_stat_cell)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+        })
+
+        val fRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
+        }
+        fRow.addView(makeBtn("🤝 パーティの同行フェローに登録", Color.WHITE, colorGreen, 1.45f) {
+            val existing = FellowRepository.loadAll(this).firstOrNull { it.sourceCharId == s.id }
+            val toSave = if (existing != null) previewFellow.copy(id = existing.id) else previewFellow
+            FellowRepository.upsert(this, toSave)
+            Toast.makeText(this, "「${toSave.name}」を同行フェローに登録しました（初期画面・戦闘画面で使用可能）", Toast.LENGTH_LONG).show()
+        })
+        fRow.addView(makeBtn("🎲 1d6試振", colorAmber, colorSurface, 0.75f, 0) {
+            val d6 = kotlin.random.Random.nextInt(1, 7)
+            val row = previewFellow.rowFor1d6(d6)
+            val msg = row.options.mapIndexed { idx, opt ->
+                "候補${idx + 1}: ${opt.title}\n  ${opt.dialogue}\n  効果: ${opt.summaryText()}（消費:${opt.costNote}）"
+            }.joinToString("\n\n")
+            AlertDialog.Builder(this)
+                .setTitle("🎲 フェロー1d6ロール結果: 出目【$d6】（${row.rollRange}欄）")
+                .setMessage(msg)
+                .setPositiveButton("OK", null)
+                .show()
+        })
+        fellowCard.addView(fRow)
+        containerCompanionsDynamic.addView(fellowCard)
+    }
+
+    private fun showRenameCompanionDialog(title: String, current: String, placeholder: String, onApply: (String) -> Unit) {
+        val et = EditText(this).apply {
+            setText(current)
+            hint = placeholder
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(et)
+            .setPositiveButton("決定") { _, _ -> onApply(et.text.toString().trim()) }
+            .setNeutralButton("標準名に戻す") { _, _ -> onApply("") }
+            .setNegativeButton("キャンセル", null)
+            .show()
+    }
+
+    private fun showMountSelectionDialog(s: CharacterSheet) {
+        val ridLv = s.skillLevel("lvRid")
+        val mounts = cachedMasterMounts
+        if (mounts.isEmpty()) return
+        val labels = mounts.map { m ->
+            val eligTag = if (ridLv >= m.minLevel) "✅適正" else "🔒要Lv${m.minLevel}"
+            "[$eligTag / ${m.categoryJa} Lv.${m.levelRange}] ${m.name}（貸出:${fmtNum(m.rentalPrice)}G / 購入:${fmtNum(m.price)}G）"
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("騎獣を選択（現在ライダーLv.$ridLv / 所持金 ${fmtNum(s.money)}G）")
+            .setItems(labels) { _, which ->
+                val picked = mounts[which]
+                val modes = arrayOf(
+                    "💰 レンタル料金 ${fmtNum(picked.rentalPrice)}G を支払って契約（推奨）",
+                    "💰 購入価格 ${fmtNum(picked.price)}G を支払って永続所有",
+                    "📝 所持金消費なしで設定（購入済み・GM貸与・スフィア所持）"
+                )
+                AlertDialog.Builder(this)
+                    .setTitle("「${picked.name}」の契約方法")
+                    .setItems(modes) { _, modeIdx ->
+                        when (modeIdx) {
+                            0 -> {
+                                if (moneyState < picked.rentalPrice) {
+                                    Toast.makeText(this, "所持金が不足しています（必要:${fmtNum(picked.rentalPrice)}G）", Toast.LENGTH_LONG).show()
+                                    return@setItems
+                                }
+                                moneyState -= picked.rentalPrice
+                                etMoney.setText(fmtNum(moneyState))
+                                assetLogList.add(0, AssetLogEntry(timestamp = CharacterRepository.nowTimestamp(), source = "自動/騎獣レンタル", expDelta = 0, expAfter = initialExpState + earnedExpState + fumbleExpState, moneyDelta = -picked.rentalPrice, moneyAfter = moneyState, reason = "騎獣「${picked.name}」をレンタル契約"))
+                                mountConfigState = mountConfigState.copy(enabled = true, mountId = picked.id, customName = picked.name, contractType = "rental")
+                                renderAssetLogsSection()
+                            }
+                            1 -> {
+                                if (moneyState < picked.price) {
+                                    Toast.makeText(this, "所持金が不足しています（必要:${fmtNum(picked.price)}G）", Toast.LENGTH_LONG).show()
+                                    return@setItems
+                                }
+                                moneyState -= picked.price
+                                etMoney.setText(fmtNum(moneyState))
+                                assetLogList.add(0, AssetLogEntry(timestamp = CharacterRepository.nowTimestamp(), source = "自動/騎獣購入", expDelta = 0, expAfter = initialExpState + earnedExpState + fumbleExpState, moneyDelta = -picked.price, moneyAfter = moneyState, reason = "騎獣「${picked.name}」を購入所有"))
+                                mountConfigState = mountConfigState.copy(enabled = true, mountId = picked.id, customName = picked.name, contractType = "owned")
+                                renderAssetLogsSection()
+                            }
+                            else -> {
+                                mountConfigState = mountConfigState.copy(enabled = true, mountId = picked.id, customName = picked.name)
+                            }
+                        }
+                        setDirty(true)
+                        recalculateAll()
+                        Toast.makeText(this, "騎獣「${picked.name}」を同行設定しました", Toast.LENGTH_SHORT).show()
+                    }
+                    .show()
+            }
+            .setNegativeButton("閉じる", null)
+            .show()
+    }
+
+    private fun showMountEquipmentDialog(s: CharacterSheet) {
+        val ownedNames = s.ownedInventory.filter { it.quantity > 0 }.map { it.name }.toSet()
+        val armorChoices = listOf("", "騎獣用の鎧（レザー）", "騎獣用の鎧（チェイン）", "騎獣用の鎧（プレート）")
+        val addonCatalog = listOf(
+            "騎獣用の盾" to 500,
+            "騎獣用増加装甲" to 3000,
+            "角当て" to 300,
+            "爪" to 400,
+            "牙" to 500,
+            "蹄鉄" to 20,
+            "騎獣用増加エンジン" to 5000,
+            "側車" to 9000,
+            "信頼の側車" to 60000
+        )
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(8))
+        }
+        box.addView(TextView(this).apply {
+            text = "騎獣用鎧（所持品にある鎧を選択、またはショップで購入可能）"
+            textSize = 11.5f
+        })
+        val spArmor = Spinner(this)
+        val armorLabels = armorChoices.map { nm ->
+            if (nm.isEmpty()) "なし（防護+0）"
+            else {
+                val b = MountRuleCalculator.MOUNT_ARMOR_BONUSES[nm] ?: 0
+                val ownTag = if (nm in ownedNames) " [所持済]" else " [未所持:ショップ購入可]"
+                "$nm (防護+$b)$ownTag"
+            }
+        }
+        spArmor.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, armorLabels)
+        spArmor.setSelection(armorChoices.indexOf(mountConfigState.armorItemName).coerceAtLeast(0))
+        box.addView(spArmor)
+
+        box.addView(TextView(this).apply {
+            text = "追加騎獣装備（複数装着可）"
+            textSize = 11.5f
+            setPadding(0, dp(10), 0, dp(4))
+        })
+        val currentAddons = mountConfigState.addonItemNames.toMutableSet()
+        val checkBoxes = addonCatalog.map { (nm, price) ->
+            CheckBox(this).apply {
+                val ownTag = if (nm in ownedNames) "[所持済]" else "[${fmtNum(price)}G]"
+                text = "$nm $ownTag"
+                isChecked = nm in currentAddons
+            } to nm
+        }
+        checkBoxes.forEach { box.addView(it.first) }
+
+        AlertDialog.Builder(this)
+            .setTitle("騎獣装備の設定")
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("適用") { _, _ ->
+                val pickedArmor = armorChoices[spArmor.selectedItemPosition]
+                if (pickedArmor.isNotEmpty() && pickedArmor !in ownedNames) {
+                    Toast.makeText(this, "※「$pickedArmor」は未所持のためショップでの購入も推奨します", Toast.LENGTH_SHORT).show()
+                }
+                val pickedAddons = checkBoxes.filter { it.first.isChecked }.map { it.second }
+                mountConfigState = mountConfigState.copy(armorItemName = pickedArmor, addonItemNames = pickedAddons)
+                setDirty(true)
+                recalculateAll()
+            }
+            .setNeutralButton("🛒 ショップで購入") { _, _ -> openShopForCurrentCharacter("gear") }
+            .setNegativeButton("キャンセル", null)
+            .show()
+    }
+
+    private fun showGolemSelectionDialog(s: CharacterSheet) {
+        val conLv = s.skillLevel("lvCon")
+        val golems = cachedMasterGolems
+        if (golems.isEmpty()) return
+        val labels = golems.map { g ->
+            val info = GolemRuleCatalog.materialInfoFor(g.id)
+            val eligTag = if (conLv >= 3 && conLv >= g.level) "✅作成可" else "🔒要操霊Lv${g.level.coerceAtLeast(3)}"
+            val matTxt = info?.let { "${it.materialName} 基本${fmtNum(it.basePrice)}G/上級${fmtNum(it.superiorPrice)}G(枠${it.maxEnhanceSlots})" } ?: ""
+            "[$eligTag] Lv.${g.level} ${g.name} ｜ $matTxt"
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("【クリエイト・ゴーレム】機体選択（操霊Lv.$conLv / 所持金 ${fmtNum(s.money)}G）")
+            .setItems(labels) { _, which ->
+                val g = golems[which]
+                val info = GolemRuleCatalog.materialInfoFor(g.id)
+                val baseCost = info?.basePrice ?: 100
+                val supCost = info?.superiorPrice ?: 200
+                val supOwned = info != null && ownedInventoryList.any { it.name == info.superiorItemName && it.quantity > 0 }
+                val baseOwned = info != null && ownedInventoryList.any { it.name == info.basicItemName && it.quantity > 0 }
+
+                val opts = arrayOf(
+                    if (supOwned) "🎒 所持中の「${info?.superiorItemName}」を1個消費して作成（強化枠${info?.maxEnhanceSlots ?: 2}）"
+                    else "💰 上級素材 ${fmtNum(supCost)}G を購入して作成（強化枠${info?.maxEnhanceSlots ?: 2}・推奨）",
+                    if (baseOwned) "🎒 所持中の「${info?.basicItemName}」を1個消費して作成（強化枠0）"
+                    else "💰 基本素材 ${fmtNum(baseCost)}G を購入して作成（強化枠0）",
+                    "📝 素材・所持金消費なしで設定（作成済み引き継ぎ）"
+                )
+                AlertDialog.Builder(this)
+                    .setTitle("Lv.${g.level}「${g.name}」の素材選択")
+                    .setItems(opts) { _, mIdx ->
+                        when (mIdx) {
+                            0 -> {
+                                if (supOwned && info != null) {
+                                    consumeOwnedItemByName(info.superiorItemName, 1)
+                                } else {
+                                    if (moneyState < supCost) {
+                                        Toast.makeText(this, "所持金が不足しています（必要:${fmtNum(supCost)}G）", Toast.LENGTH_LONG).show()
+                                        return@setItems
+                                    }
+                                    moneyState -= supCost
+                                    etMoney.setText(fmtNum(moneyState))
+                                    assetLogList.add(0, AssetLogEntry(timestamp = CharacterRepository.nowTimestamp(), source = "自動/ゴーレム作成", expDelta = 0, expAfter = initialExpState + earnedExpState + fumbleExpState, moneyDelta = -supCost, moneyAfter = moneyState, reason = "「${g.name}」上級素材(${info?.materialName})を購入作成"))
+                                    renderAssetLogsSection()
+                                }
+                                golemConfigState = golemConfigState.copy(enabled = true, golemMonsterId = g.id, customName = g.name, useSuperiorMaterial = true)
+                            }
+                            1 -> {
+                                if (baseOwned && info != null) {
+                                    consumeOwnedItemByName(info.basicItemName, 1)
+                                } else {
+                                    if (moneyState < baseCost) {
+                                        Toast.makeText(this, "所持金が不足しています（必要:${fmtNum(baseCost)}G）", Toast.LENGTH_LONG).show()
+                                        return@setItems
+                                    }
+                                    moneyState -= baseCost
+                                    etMoney.setText(fmtNum(moneyState))
+                                    assetLogList.add(0, AssetLogEntry(timestamp = CharacterRepository.nowTimestamp(), source = "自動/ゴーレム作成", expDelta = 0, expAfter = initialExpState + earnedExpState + fumbleExpState, moneyDelta = -baseCost, moneyAfter = moneyState, reason = "「${g.name}」基本素材(${info?.materialName})を購入作成"))
+                                    renderAssetLogsSection()
+                                }
+                                golemConfigState = golemConfigState.copy(enabled = true, golemMonsterId = g.id, customName = g.name, useSuperiorMaterial = false, enhanceItems = emptyList())
+                            }
+                            else -> {
+                                golemConfigState = golemConfigState.copy(enabled = true, golemMonsterId = g.id, customName = g.name, useSuperiorMaterial = true)
+                            }
+                        }
+                        renderOwnedInventorySection()
+                        setDirty(true)
+                        recalculateAll()
+                        Toast.makeText(this, "ゴーレム「${g.name}」を作成・同行設定しました", Toast.LENGTH_SHORT).show()
+                    }
+                    .show()
+            }
+            .setNegativeButton("閉じる", null)
+            .show()
+    }
+
+    private fun consumeOwnedItemByName(targetName: String, amount: Int) {
+        val idx = ownedInventoryList.indexOfFirst { it.name == targetName && it.quantity >= amount }
+        if (idx >= 0) {
+            val cur = ownedInventoryList[idx]
+            if (cur.quantity <= amount) ownedInventoryList.removeAt(idx)
+            else ownedInventoryList[idx] = cur.copy(quantity = cur.quantity - amount)
+        }
+    }
+
+    private fun showGolemEnhanceDialog(s: CharacterSheet, computedG: ComputedGolemStats) {
+        if (!golemConfigState.useSuperiorMaterial || computedG.maxSlots <= 0) {
+            Toast.makeText(this, "基本素材で作成されたゴーレムには強化アイテムを装着できません（機体変更から上級素材を選択してください）", Toast.LENGTH_LONG).show()
+            return
+        }
+        val sizePool = GolemRuleCatalog.enhanceItemsForSize(computedG.info.sizeTier)
+        val ownedNames = ownedInventoryList.filter { it.quantity > 0 }.map { it.name }.toSet()
+        val currentSelected = golemConfigState.enhanceItems.toMutableList()
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(8))
+        }
+        val tvCount = TextView(this).apply {
+            text = "サイズ「${computedG.info.sizeTier}」対応強化アイテム（最大 ${computedG.maxSlots} 個まで／同系統は重複不可・破壊時も回収可能）"
+            textSize = 11f
+            setPadding(0, 0, 0, dp(6))
+        }
+        root.addView(tvCount)
+
+        val checkPairs = mutableListOf<Pair<CheckBox, GolemEnhanceSpec>>()
+        for (spec in sizePool) {
+            val isOwned = spec.itemName in ownedNames
+            val cb = CheckBox(this).apply {
+                val tag = if (isOwned) "[所持済]" else "[未所持:${fmtNum(spec.price)}G]"
+                text = "${spec.itemName} $tag\n  効果: ${spec.summary}"
+                textSize = 11.5f
+                isChecked = spec.itemName in currentSelected
+            }
+            checkPairs.add(cb to spec)
+            root.addView(cb)
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("${computedG.displayName} の強化アイテム装着")
+            .setView(ScrollView(this).apply { addView(root) })
+            .setPositiveButton("装着（未所持品は自動購入）") { _, _ ->
+                val chosen = checkPairs.filter { it.first.isChecked }.map { it.second }
+                if (chosen.size > computedG.maxSlots) {
+                    Toast.makeText(this, "強化アイテムは最大${computedG.maxSlots}個までです（選択数:${chosen.size}）", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val dupFamily = chosen.groupBy { it.familyKey }.values.firstOrNull { it.size > 1 }
+                if (dupFamily != null) {
+                    Toast.makeText(this, "同系統の強化アイテム（${dupFamily.joinToString("・") { it.itemName }}）は重複装着できません", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val toBuy = chosen.filter { it.itemName !in ownedNames }
+                val buyCost = toBuy.sumOf { it.price }
+                if (buyCost > moneyState) {
+                    Toast.makeText(this, "未所持強化アイテムの購入費用（${fmtNum(buyCost)}G）に対して所持金（${fmtNum(moneyState)}G）が不足しています", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                if (buyCost > 0) {
+                    moneyState -= buyCost
+                    etMoney.setText(fmtNum(moneyState))
+                    for (sp in toBuy) {
+                        ownedInventoryList.add(
+                            OwnedItemEntry(
+                                itemId = "golem_enh_${sp.itemName}",
+                                name = sp.itemName,
+                                kind = "skill_item",
+                                subCategory = "ゴーレム素材・強化品",
+                                unitPrice = sp.price,
+                                quantity = 1
+                            )
+                        )
+                    }
+                    assetLogList.add(0, AssetLogEntry(timestamp = CharacterRepository.nowTimestamp(), source = "自動/ゴーレム強化購入", expDelta = 0, expAfter = initialExpState + earnedExpState + fumbleExpState, moneyDelta = -buyCost, moneyAfter = moneyState, reason = "ゴーレム強化品（${toBuy.joinToString("・") { it.itemName }}）を購入"))
+                    renderOwnedInventorySection()
+                    renderAssetLogsSection()
+                }
+                golemConfigState = golemConfigState.copy(enhanceItems = chosen.map { it.itemName })
+                setDirty(true)
+                recalculateAll()
+                Toast.makeText(this, "強化アイテム ${chosen.size} 個を装着しました", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("購入せず装着のみ") { _, _ ->
+                val chosen = checkPairs.filter { it.first.isChecked }.map { it.second }.take(computedG.maxSlots)
+                golemConfigState = golemConfigState.copy(enhanceItems = chosen.distinctBy { it.familyKey }.map { it.itemName })
+                setDirty(true)
+                recalculateAll()
+            }
+            .setNegativeButton("キャンセル", null)
+            .show()
+    }
+
+    private fun showFamiliarPickerDialog(s: CharacterSheet) {
+        val sorLv = s.skillLevel("lvSor")
+        val options = listOf(
+            "" to "❌ 使い魔契約を解除",
+            "mon_ファミリア_lv0_ファミリア・猫" to "🐈 ファミリア・猫（真語Lv4+ / 共用MP+10・主に暗視付与）",
+            "mon_ファミリア_lv0_ファミリア・蛇" to "🐍 ファミリア・蛇（真語Lv4+ / 共用MP+10・主の近接命中に毒魔法D+1）",
+            "mon_ファミリア_lv0_ファミリア・鳥" to "🐦 ファミリア・鳥（真語Lv4+ / 共用MP+10・飛行偵察）",
+            "mon_ファミリア_lv0_ファミリア・蛙" to "🐸 ファミリア・蛙（真語Lv4+ / 共用MP+10・水中活動）",
+            "mon_ファミリア_lv0_ファミリア・蜘蛛" to "🕷 ファミリア・蜘蛛（真語Lv4+ / 共用MP+10・壁天井移動）",
+            "mon_ファミリア_lv7_ファミリアⅡ・猫" to "🐈 ファミリアⅡ・猫（真語Lv11+ / 共用MP+15・暗視付与）",
+            "mon_ファミリア_lv7_ファミリアⅡ・蛇" to "🐍 ファミリアⅡ・蛇（真語Lv11+ / 共用MP+15・近接毒確定D+1）",
+            "mon_ファミリア_lv7_ファミリアⅡ・鳥" to "🐦 ファミリアⅡ・鳥（真語Lv11+ / 共用MP+15・高速飛行）"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("使い魔（ファミリア）の選択（現在ソーサラーLv.$sorLv）")
+            .setItems(options.map { it.second }.toTypedArray()) { _, idx ->
+                val (fId, _) = options[idx]
+                familiarConfigState = if (fId.isEmpty()) {
+                    CharacterFamiliarConfig(enabled = false)
+                } else {
+                    CharacterFamiliarConfig(enabled = true, familiarMonsterId = fId)
+                }
+                setDirty(true)
+                recalculateAll()
+            }
+            .show()
+    }
+
+}
