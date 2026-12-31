@@ -4,6 +4,7 @@ import com.example.sw25floating.calc.RatingCalculator
 import com.example.sw25floating.character.ArmorEntry
 import com.example.sw25floating.character.CharacterSheet
 import com.example.sw25floating.character.EpicTreasuryCatalog
+import com.example.sw25floating.combat.ExpertCombatRules.setHexCoord
 import com.example.sw25floating.combat.ExpertCombatRules.syncIntPosAndBasicArea
 import com.example.sw25floating.character.MountRuleCalculator
 import com.example.sw25floating.character.GolemRuleCatalog
@@ -193,6 +194,14 @@ data class CombatUnit(
     var area: BasicArea,
     var posX: Int = 0,
     var posY: Int = 0,
+    var hexQ: Int = 0,
+    var hexR: Int = 0,
+    var displayHexQ: Int = 0,
+    var displayHexR: Int = 0,
+    var turnStartHexQ: Int = 0,
+    var turnStartHexR: Int = 0,
+    var turnMovedHexPath: List<HexCoord> = emptyList(),
+    val pixelIconId: String = "",
     var expertX: Double = 0.0,
     var expertY: Double = 0.0,
     var moveSpeedMeters: Int = 15,
@@ -690,7 +699,7 @@ class BasicCombatEngine(
     fun unitLocationLabel(u: CombatUnit): String {
         return if (isExpertCombatMode) {
             val st = if (u.skirmishAreaId != null) "⚔乱戦" else "独立"
-            "(${ExpertCombatRules.fmtCoord(u.expertX)},${ExpertCombatRules.fmtCoord(u.expertY)})[$st]"
+            "Hex(${u.hexQ},${u.hexR})[$st]"
         } else {
             areaDisplayName(u.area)
         }
@@ -935,6 +944,7 @@ class BasicCombatEngine(
             magicPower = maxMagicPwr,
             magicSkillLv = maxMagicLv,
             weaponName = mainW.name,
+            pixelIconId = sheet.pixelIconId,
             moveSpeedMeters = sheet.moveSpeed().coerceAtLeast(3),
             hasMeasuringWandItem = allOwnedAndEquippedNames.any { it.contains("測量のワンド") },
             hasNoEscapeGlassesItem = allOwnedAndEquippedNames.any { it.contains("逃さずの眼鏡") },
@@ -1212,22 +1222,27 @@ class BasicCombatEngine(
     }
 
     fun setAllyInitial2dPosition(unit: CombatUnit, newX: Double, newY: Double): String? {
-        if (!unit.isAlly) return "味方キャラクターのみ初期座標を変更できます。"
+        if (!unit.isAlly) return "味方キャラクターのみ初期ヘクスを変更できます。"
+        val nq = kotlin.math.round(newX).toInt()
+        val nr = kotlin.math.round(newY).toInt()
         for (e in enemies()) {
-            val d = ExpertCombatRules.distanceMetersCeil(newX, newY, e.expertX, e.expertY)
+            val d = HexCoord.distance(nq, nr, e.hexQ, e.hexR)
             if (d < expertEncounterDistanceM) {
-                return "初期配置では全ての敵から遭遇距離(${expertEncounterDistanceM}m)以上離れる必要があります（${e.name} まで ${d}m：ET p.70）。"
+                return "初期配置では全ての敵から遭遇距離(${expertEncounterDistanceM}m＝${expertEncounterDistanceM}ヘクス)以上離れる必要があります（${e.name} まで ${d}m：ET p.70）。"
             }
         }
-        unit.expertX = newX
-        unit.expertY = newY
-        unit.syncIntPosAndBasicArea(expertEncounterDistanceM.toDouble())
+        if (units.any { it.id != unit.id && it.isActiveOnField() && it.companionType != "fellow" && it.hexQ == nq && it.hexR == nr }) {
+            return "そのヘクス Hex($nq,$nr) には既に他の味方が配置されています。"
+        }
+        unit.setHexCoord(nq, nr, expertEncounterDistanceM)
+        unit.turnStartHexQ = nq; unit.turnStartHexR = nr
         if (unit.isMounted) {
             units.filter { it.companionType == "mount" && it.ownerUnitId == unit.id }.forEach {
-                it.expertX = newX; it.expertY = newY; it.syncIntPosAndBasicArea(expertEncounterDistanceM.toDouble())
+                it.setHexCoord(nq, nr, expertEncounterDistanceM)
             }
         }
-        log("  📍 初期座標変更: ${unit.name} → (${ExpertCombatRules.fmtCoord(newX)}, ${ExpertCombatRules.fmtCoord(newY)})")
+        ExpertCombatRules.assignSnappedDisplayHexes(units, expertSkirmishAreas)
+        log("  📍 初期ヘクス変更: ${unit.name} → Hex($nq, $nr)")
         return null
     }
 
@@ -1496,6 +1511,9 @@ class BasicCombatEngine(
         unit.loadedBullet = null
         unit.movedThisTurn = MoveType.NONE
         unit.actualMovedMetersThisTurn = 0
+        unit.turnStartHexQ = unit.displayHexQ
+        unit.turnStartHexR = unit.displayHexR
+        unit.turnMovedHexPath = emptyList()
 
         // 《ファストアクション》（スカウトLv7）：先攻第1ラウンドのみ主動作2回！
         val isFirstSide = (allyFirst && unit.isAlly) || (!allyFirst && !unit.isAlly)
@@ -1641,18 +1659,16 @@ class BasicCombatEngine(
         // 騎乗中なら騎獣の2D座標も同期
         if (unit.isMounted) {
             units.filter { it.companionType == "mount" && it.ownerUnitId == unit.id }.forEach { m ->
-                m.expertX = unit.expertX
-                m.expertY = unit.expertY
                 m.skirmishAreaId = unit.skirmishAreaId
-                m.syncIntPosAndBasicArea(expertEncounterDistanceM.toDouble())
+                m.setHexCoord(unit.hexQ, unit.hexR, expertEncounterDistanceM)
             }
+            ExpertCombatRules.assignSnappedDisplayHexes(units, expertSkirmishAreas)
         } else if (unit.companionType == "mount") {
             units.find { it.id == unit.ownerUnitId && it.isMounted }?.let { r ->
-                r.expertX = unit.expertX
-                r.expertY = unit.expertY
                 r.skirmishAreaId = unit.skirmishAreaId
-                r.syncIntPosAndBasicArea(expertEncounterDistanceM.toDouble())
+                r.setHexCoord(unit.hexQ, unit.hexR, expertEncounterDistanceM)
             }
+            ExpertCombatRules.assignSnappedDisplayHexes(units, expertSkirmishAreas)
         }
         return "OK"
     }
@@ -1662,10 +1678,14 @@ class BasicCombatEngine(
      */
     fun useChickenBeltEscape(unit: CombatUnit): String {
         if (!unit.hasChickenBeltItem) return "〈チキンベルト〉を装備・所持していません。"
-        val dirY = if (unit.isAlly) -20.0 else 20.0
+        val dR = if (unit.isAlly) -20 else 20
+        val nextQ = unit.hexQ - (dR / 2)
+        val nextR = unit.hexR + dR
+        val startH = HexCoord(unit.displayHexQ, unit.displayHexR)
         unit.skirmishAreaId = null
-        unit.expertY += dirY
-        unit.syncIntPosAndBasicArea(expertEncounterDistanceM.toDouble())
+        unit.setHexCoord(nextQ, nextR, expertEncounterDistanceM)
+        unit.actualMovedMetersThisTurn = 20
+        unit.turnMovedHexPath = HexCoord.buildStepPath(startH.q, startH.r, nextQ, nextR)
         if (!isExpertCombatMode) {
             unit.area = if (unit.isAlly) BasicArea.ALLY_BACK else BasicArea.ENEMY_BACK
         }
@@ -3895,12 +3915,14 @@ class BasicCombatEngine(
                         logFn = ::log
                     )
                     if (geom.shapeKind == "breakthrough") {
+                        val bq = kotlin.math.round(tx).toInt()
+                        val br = kotlin.math.round(ty).toInt()
+                        val stH = HexCoord(caster.displayHexQ, caster.displayHexR)
                         caster.skirmishAreaId = null
-                        caster.expertX = tx
-                        caster.expertY = ty
-                        caster.syncIntPosAndBasicArea(expertEncounterDistanceM.toDouble())
+                        caster.setHexCoord(bq, br, expertEncounterDistanceM)
+                        caster.turnMovedHexPath = HexCoord.buildStepPath(stH.q, stH.r, bq, br)
                         ExpertCombatRules.reconcileSkirmishAreas(units, expertSkirmishAreas, ::log)
-                        log("  ⚡ 【形状：突破】により ${caster.name} は移動妨害を無視して (${ExpertCombatRules.fmtCoord(tx)},${ExpertCombatRules.fmtCoord(ty)}) へ突破移動！（ET p.73）")
+                        log("  ⚡ 【形状：突破】により ${caster.name} は移動妨害を無視して Hex($bq,$br) へ突破移動！（ET p.73）")
                     }
                     hits.ifEmpty { if (customTargetCoord == null) listOf(target) else emptyList() }
                 }
@@ -6267,7 +6289,7 @@ class BasicCombatEngine(
 
     fun formatBattlefieldText(): String {
         val sb = StringBuilder()
-        val modeBadge = if (isExpertCombatMode) "[熟練戦闘2D / 遭遇${expertEncounterDistanceM}m]" else "[基本戦闘]"
+        val modeBadge = if (isExpertCombatMode) "[熟練ヘクスマップ(1マス=1m) / 遭遇${expertEncounterDistanceM}m]" else "[基本戦闘]"
         sb.append("【第${round}ラウンド】 ${phase.label} $modeBadge ")
         sb.append(if (useMonsterFixedValue) "[魔物:固定値]" else "[魔物:2d6]")
         if (earnedTreasurePoints > 0) sb.append(" [💎TP:${remainingTreasurePoints()}/${earnedTreasurePoints}]")
@@ -6295,7 +6317,7 @@ class BasicCombatEngine(
                 for (u in indep) {
                     val mark = if (u.id == activeUnitId) "▶" else " "
                     val side = if (u.isAlly) "[味]" else "[敵]"
-                    sb.append("$mark $side ${u.name} (${ExpertCombatRules.fmtCoord(u.expertX)},${ExpertCombatRules.fmtCoord(u.expertY)}) ${u.hpSummary()}${u.statusFlags()}\n")
+                    sb.append("$mark $side ${u.name} Hex(${u.hexQ},${u.hexR}) ${u.hpSummary()}${u.statusFlags()}\n")
                 }
             }
             return sb.toString().trimEnd()

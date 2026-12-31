@@ -36,6 +36,8 @@ import com.example.sw25floating.data.MasterArmor
 import com.example.sw25floating.data.MasterRace
 import com.example.sw25floating.data.MasterWeapon
 import com.example.sw25floating.data.Sw25Database
+import android.widget.ImageView
+import com.example.sw25floating.ui.PixelArtIconRenderer
 import com.example.sw25floating.ui.StyledChoiceDialog
 import com.example.sw25floating.data.Sw25EquipSort
 import com.example.sw25floating.shop.ShopActivity
@@ -246,6 +248,8 @@ class CharacterActivity : AppCompatActivity() {
     private var swordGraceEnabledState: Boolean = false
     private var swordGraceAvailableState: Boolean = false
     private var swordGracePhraseState: String = ""
+    private var pixelIconIdState: String = ""
+    private lateinit var ivCharPixelIcon: ImageView
     private lateinit var btnRollRandomName: Button
     private lateinit var btnOpenOpbWorkshop: Button
     private lateinit var btnRestoreSwordGrace: Button
@@ -637,6 +641,7 @@ class CharacterActivity : AppCompatActivity() {
     }
 
     private fun bindViews() {
+        ivCharPixelIcon = findViewById(R.id.iv_char_pixel_icon)
         tvHeaderTitle = findViewById(R.id.tv_header_title)
         tvHeaderSubtitle = findViewById(R.id.tv_header_subtitle)
         tvUnsavedBadge = findViewById(R.id.tv_unsaved_badge)
@@ -3229,6 +3234,25 @@ class CharacterActivity : AppCompatActivity() {
     }
 
     private fun setupButtonActions() {
+        ivCharPixelIcon.setOnClickListener {
+            val previewSheet = buildSheetFromUi().copy(pixelIconId = "")
+            val autoId = PixelArtIconRenderer.resolveForCharacterSheet(previewSheet)
+            PixelArtIconRenderer.showSpritePickerDialog(
+                context = this,
+                currentCustomId = pixelIconIdState,
+                autoDetectedId = autoId
+            ) { chosenId ->
+                pixelIconIdState = chosenId
+                setDirty(true)
+                recalculateAll()
+                Toast.makeText(
+                    this,
+                    if (chosenId.isEmpty()) "ドット絵アイコンを自動判定に設定しました" else "ドット絵アイコンを変更しました",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+
         findViewById<Button>(R.id.btn_char_back).setOnClickListener {
             onBackPressedDispatcher.onBackPressed()
         }
@@ -4236,6 +4260,7 @@ class CharacterActivity : AppCompatActivity() {
             swordGraceEnabledState = s.swordGraceEnabled
             swordGraceAvailableState = s.swordGraceAvailable
             swordGracePhraseState = s.swordGracePhrase
+            pixelIconIdState = s.pixelIconId
 
             etName.setText(s.characterName)
             etGroup.setText(s.group)
@@ -4635,7 +4660,8 @@ class CharacterActivity : AppCompatActivity() {
             neighborRelation = neighborRelationState,
             swordGraceEnabled = swordGraceEnabledState,
             swordGraceAvailable = swordGraceAvailableState,
-            swordGracePhrase = swordGracePhraseState
+            swordGracePhrase = swordGracePhraseState,
+            pixelIconId = pixelIconIdState
         )
 
         val syncedFeats = tempSheet.effectiveCombatFeats()
@@ -4676,6 +4702,7 @@ class CharacterActivity : AppCompatActivity() {
 
         // 1. 固定ヘッダー更新
         val rawName = etName.text.toString().trim()
+        PixelArtIconRenderer.updateAvatarImageView(this, ivCharPixelIcon, PixelArtIconRenderer.resolveForCharacterSheet(s))
         tvHeaderTitle.text = if (rawName.isEmpty()) "（名称未入力）" else rawName
         tvHeaderSubtitle.text = "Lv.$advLv / ${s.race}  |  所持金 ${fmtNum(s.money)}G  |  残EXP ${fmtNum(remExp)}"
         tvHeaderSubtitle.setTextColor(if (remExp < 0) colorRed else colorSecondary)

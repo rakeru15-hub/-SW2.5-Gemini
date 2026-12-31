@@ -393,13 +393,11 @@ object MonsterAiEngine {
                         // 通常移動で届かない遠距離かつ魔法・遠隔手段がない場合は全力移動で一気に間合いを詰める
                         val hasRangedFallback = magicSpecs.isNotEmpty() || specials.any { it.maxTargets > 1 || it.rangeAreas >= 1 }
                         val useFull = !hasRangedFallback && distM > normCap
-                        val maxStep = (if (useFull) normCap * 3 else normCap).toDouble()
-                        val rawD = ExpertCombatRules.rawDistance(enemy.expertX, enemy.expertY, targetPc.expertX, targetPc.expertY).coerceAtLeast(1.0)
-                        val ratio = (maxStep / rawD).coerceAtMost(1.0)
-                        val stepX = kotlin.math.round(enemy.expertX + (targetPc.expertX - enemy.expertX) * ratio)
-                        val stepY = kotlin.math.round(enemy.expertY + (targetPc.expertY - enemy.expertY) * ratio)
+                        val maxSteps = if (useFull) normCap * 3 else normCap
+                        val path = HexCoord.buildStepPath(enemy.hexQ, enemy.hexR, targetPc.hexQ, targetPc.hexR)
+                        val destHex = path.getOrElse(maxSteps.coerceAtMost(path.lastIndex)) { path.last() }
                         val mvType = if (useFull) MoveType.FULL else MoveType.NORMAL
-                        val res = engine.moveUnit2d(enemy, mvType, stepX, stepY)
+                        val res = engine.moveUnit2d(enemy, mvType, destHex.q.toDouble(), destHex.r.toDouble())
                         if (res == "OK") {
                             if (ExpertCombatRules.unitDistanceCeil(enemy, targetPc, engine.expertSkirmishAreas) == 0) {
                                 ExpertCombatRules.engageInSkirmish(enemy, targetPc, engine.units, engine.expertSkirmishAreas, engine::log)

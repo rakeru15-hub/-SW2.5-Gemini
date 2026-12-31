@@ -169,7 +169,7 @@
             android:background="#D90F172A"
             android:paddingHorizontal="9dp"
             android:paddingVertical="5dp"
-            android:text="💡 マスタップで2D移動 ／ 敵・味方トークンタップで距離・射線確認＆攻撃・魔法ターゲット"
+            android:text="⬢ 1ヘクス＝1m（水色:制限3m / 緑:通常移動力m）｜ マスタップで1m刻み経路表示＆移動 ／ ドット絵駒タップで距離・攻撃"
             android:textColor="#BAE6FD"
             android:textSize="10.2sp" />
     </FrameLayout>

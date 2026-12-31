@@ -1,5 +1,6 @@
 package com.example.sw25floating
 
+import com.example.sw25floating.ui.PixelArtIconRenderer
 import com.example.sw25floating.ui.StyledChoiceDialog
 import android.Manifest
 import android.content.Intent
@@ -529,6 +530,18 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
         val roleColor = if (pc.isFrontlinePreferred()) colorRed else colorBlue
+        val spriteId = PixelArtIconRenderer.resolveForCharacterSheet(pc)
+        headerRow.addView(
+            PixelArtIconRenderer.createAvatarImageView(
+                context = this,
+                spriteId = spriteId,
+                sizeDp = 34,
+                bgHex = "#0B1120",
+                borderHex = if (pc.isFrontlinePreferred()) "#F87171" else "#38BDF8"
+            ).apply {
+                (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8)
+            }
+        )
         headerRow.addView(TextView(this).apply {
             text = pc.partyRoleBadge()
             textSize = 10f
@@ -839,6 +852,17 @@ class MainActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
+            hRow.addView(
+                PixelArtIconRenderer.createAvatarImageView(
+                    context = this,
+                    spriteId = PixelArtIconRenderer.resolveForCharacterSheet(s),
+                    sizeDp = 32,
+                    bgHex = "#0B1120",
+                    borderHex = "#60A5FA"
+                ).apply {
+                    (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8)
+                }
+            )
             hRow.addView(TextView(this).apply {
                 text = tpl.title
                 textSize = 14.5f

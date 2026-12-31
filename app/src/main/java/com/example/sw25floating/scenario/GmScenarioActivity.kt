@@ -30,6 +30,7 @@ import com.example.sw25floating.data.WorldRegion
 import com.example.sw25floating.shop.ShopActivity
 import com.example.sw25floating.world.RaxiaWorldRepository
 import com.example.sw25floating.world.WorldCombatPayload
+import com.example.sw25floating.ui.PixelArtIconRenderer
 import com.example.sw25floating.ui.StyledChoiceDialog
 import com.example.sw25floating.world.WorldMapActivity
 import org.json.JSONObject
@@ -521,23 +522,39 @@ class GmScenarioActivity : AppCompatActivity() {
             val tagSuffix = if (tags.isEmpty()) "" else " " + tags.joinToString("")
             val lowHp = st.currentHp <= st.maxHp / 3
 
-            val chip = TextView(this).apply {
-                text = "${pc.characterName}(Lv${pc.adventurerLevel()}) HP:${st.currentHp}/${st.maxHp} MP:${st.currentMp}/${st.maxMp}$tagSuffix"
-                textSize = 10.5f
-                setTextColor(if (lowHp) Color.parseColor("#FCA5A5") else Color.parseColor("#E2E8F0"))
+            val chipBox = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = dp(8).toFloat()
                     setColor(Color.parseColor(if (lowHp) "#451A1A" else "#1E293B"))
                     setStroke(dp(1), Color.parseColor(if (tags.isNotEmpty()) "#F59E0B" else "#334155"))
                 }
-                setPadding(dp(8), dp(4), dp(8), dp(4))
+                setPadding(dp(5), dp(3), dp(8), dp(3))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { marginEnd = dp(6) }
             }
-            containerPartyHud.addView(chip)
+            chipBox.addView(
+                PixelArtIconRenderer.createAvatarImageView(
+                    context = this,
+                    spriteId = PixelArtIconRenderer.resolveForCharacterSheet(pc),
+                    sizeDp = 24,
+                    bgHex = "#0B1120",
+                    borderHex = "#38BDF8"
+                ).apply {
+                    setPadding(dp(2), dp(2), dp(2), dp(2))
+                    (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(5)
+                }
+            )
+            chipBox.addView(TextView(this).apply {
+                text = "${pc.characterName}(Lv${pc.adventurerLevel()}) HP:${st.currentHp}/${st.maxHp} MP:${st.currentMp}/${st.maxMp}$tagSuffix"
+                textSize = 10.5f
+                setTextColor(if (lowHp) Color.parseColor("#FCA5A5") else Color.parseColor("#E2E8F0"))
+            })
+            containerPartyHud.addView(chipBox)
         }
     }
 

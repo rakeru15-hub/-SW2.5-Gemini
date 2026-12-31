@@ -482,12 +482,12 @@ class CombatActivity : AppCompatActivity() {
                     val u = allies[idx]
                     srpgBoardView.selectedUnitId = u.id
                     val presets = listOf(
-                        "前衛中央 (0m, 0m)" to (0.0 to 0.0),
-                        "前衛左翼 (-3m, 0m)" to (-3.0 to 0.0),
-                        "前衛右翼 (+3m, 0m)" to (3.0 to 0.0),
-                        "中衛支援 (0m, -3m)" to (0.0 to -3.0),
-                        "後衛射撃/魔法 (-2m, -5m)" to (-2.0 to -5.0),
-                        "後衛射撃/魔法 (+2m, -5m)" to (2.0 to -5.0)
+                        "前衛中央ヘクス Hex(0, 0)" to (0.0 to 0.0),
+                        "前衛左翼ヘクス Hex(-2, 0)" to (-2.0 to 0.0),
+                        "前衛右翼ヘクス Hex(+2, 0)" to (2.0 to 0.0),
+                        "中衛支援ヘクス Hex(+1, -2)［後方2m］" to (1.0 to -2.0),
+                        "後衛左ヘクス Hex(0, -4)［後方4m］" to (0.0 to -4.0),
+                        "後衛右ヘクス Hex(+3, -4)［後方4m］" to (3.0 to -4.0)
                     )
                     StyledChoiceDialog.show(
                         context = this,
@@ -1928,8 +1928,8 @@ class CombatActivity : AppCompatActivity() {
 
     private fun refreshUi() {
         val expert = engine.isExpertCombatMode
-        tvCombatModeTitle.text = if (expert) "SW2.5 熟練戦闘 [2D SRPG盤面 / ET]" else "SW2.5 基本戦闘（MA準拠）"
-        btnToggleCombatRule.text = if (expert) "📋 基本戦闘へ切替" else "🗺 熟練SRPGへ切替"
+        tvCombatModeTitle.text = if (expert) "SW2.5 熟練戦闘 [⬢ヘクスSRPG / 1マス=1m]" else "SW2.5 基本戦闘（MA準拠）"
+        btnToggleCombatRule.text = if (expert) "📋 基本戦闘へ切替" else "⬢ 熟練ヘクスへ切替"
         btnExpertDistance.visibility = if (expert) View.VISIBLE else View.GONE
         btnExpertDistance.text = "📏 遭遇:${engine.expertEncounterDistanceM}m"
         btnSrpgFit.visibility = if (expert) View.VISIBLE else View.GONE
@@ -1987,7 +1987,11 @@ class CombatActivity : AppCompatActivity() {
                         tvTurnPrompt.text = "⛔ ${u.name} は行動不能状態です（「たいき」で次へ）"
                     } else {
                         val wStr = u?.currentWeapon()?.name ?: ""
-                        tvTurnPrompt.text = if (u != null) "▶ ${u.name} [$wStr / 移動:${u.movedThisTurn.label}]" else "行動する味方を選択"
+                        val mvDetail = if (u != null && expert) {
+                            if (u.movedThisTurn == MoveType.NONE) "未移動(上限:${u.moveSpeedMeters}m)"
+                            else "${u.movedThisTurn.label}(${u.actualMovedMetersThisTurn}m移動済)"
+                        } else u?.movedThisTurn?.label ?: ""
+                        tvTurnPrompt.text = if (u != null) "▶ ${u.name} [$wStr / 移動:$mvDetail]" else "行動する味方を選択"
                     }
                 } else {
                     panelEnemyCommand.visibility = View.VISIBLE
@@ -2349,47 +2353,54 @@ class CombatActivity : AppCompatActivity() {
                     tvSrpgTapHint.text = "ℹ ${u.name} は既に移動済み（${u.movedThisTurn.label}）です。敵トークンをタップして攻撃・魔法を行えます。"
                     return
                 }
-                val distM = ExpertCombatRules.distanceMetersCeil(u.expertX, u.expertY, gx, gy)
+                val hq = gx.toInt()
+                val hr = gy.toInt()
+                val distM = HexCoord.distance(u.hexQ, u.hexR, hq, hr)
                 val limCap = min(3, u.moveSpeedMeters)
                 val normCap = u.moveSpeedMeters
                 val fullCap = u.moveSpeedMeters * 3
 
                 srpgBoardView.overlayPreview = ExpertBoardOverlayPreview(
-                    originX = u.expertX,
-                    originY = u.expertY,
-                    targetX = gx,
-                    targetY = gy,
+                    originQ = u.displayHexQ,
+                    originR = u.displayHexR,
+                    targetQ = hq,
+                    targetR = hr,
                     maxRangeMeters = normCap,
                     shapeKind = "move",
                     blockedReason = if (distM > fullCap) "移動力超過" else null,
-                    label = "移動先(${gx.toInt()}m,${gy.toInt()}m) 距離:${distM}m"
+                    label = "👣 ${distM}ヘクス ＝ ${distM}m"
                 )
+                tvSrpgTapHint.text = "👣 選択ヘクス Hex($hq,$hr) まで 【 ${distM}ヘクス ＝ ${distM}m 】（制限${limCap}m / 通常${normCap}m / 全力${fullCap}m）"
                 srpgBoardView.invalidate()
 
                 val moveChoices = mutableListOf<Pair<String, MoveType>>()
                 if (distM <= limCap) {
-                    moveChoices.add("👣 制限移動で (${gx.toInt()}m, ${gy.toInt()}m) へ移動［距離${distM}m≦${limCap}m：魔法・射撃・呪歌が可能］" to MoveType.LIMITED)
+                    moveChoices.add("👣 制限移動で 【 ${distM}m（${distM}ヘクス）】進む［上限${limCap}m：魔法・射撃・呪歌が可能］" to MoveType.LIMITED)
                 }
                 if (distM <= normCap) {
-                    moveChoices.add("🏃 通常移動で (${gx.toInt()}m, ${gy.toInt()}m) へ移動［距離${distM}m≦${normCap}m：近接攻撃・練技・賦術が可能］" to MoveType.NORMAL)
+                    moveChoices.add("🏃 通常移動で 【 ${distM}m（${distM}ヘクス）】進む［上限${normCap}m：近接攻撃・練技・賦術が可能］" to MoveType.NORMAL)
                 }
                 if (distM <= fullCap) {
-                    moveChoices.add("⚡ 全力移動で (${gx.toInt()}m, ${gy.toInt()}m) へ移動［距離${distM}m≦${fullCap}m：回避-4・主動作終了］" to MoveType.FULL)
+                    moveChoices.add("⚡ 全力移動で 【 ${distM}m（${distM}ヘクス）】進む［上限${fullCap}m：回避-4・主動作終了］" to MoveType.FULL)
                 }
                 if (moveChoices.isEmpty()) {
-                    Toast.makeText(this, "指定座標まで ${distM}m あります（${u.name} の全力移動上限は ${fullCap}m）", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "選択ヘクスまで ${distM}ヘクス（${distM}m）あります（${u.name} の全力移動上限は ${fullCap}m）", Toast.LENGTH_SHORT).show()
                     return
                 }
                 StyledChoiceDialog.show(
                     context = this,
-                    title = "🗺 (${gx.toInt()}m, ${gy.toInt()}m) への2D移動（距離 ${distM}m）",
-                    subtitle = "経路上に敵の移動妨害圏（赤点線円）や敵乱戦エリアがある場合、自動的に移動妨害ルール（ET p.74〜75）が判定されます。",
+                    title = "⬢ ヘクス移動：${distM}ヘクス ＝ ${distM}m 移動",
+                    subtitle = "盤面上に 1 → 2 → … → ${distM}m のステップ経路を表示中です。赤枠ヘクスを通過すると敵の移動妨害（ET p.74〜75）が発生します。",
                     options = moveChoices.map { it.first }
                 ) { cIdx ->
-                    val res = engine.moveUnit2d(u, moveChoices[cIdx].second, gx, gy)
+                    val res = engine.moveUnit2d(u, moveChoices[cIdx].second, hq.toDouble(), hr.toDouble())
                     srpgBoardView.overlayPreview = null
-                    if (res != "OK") Toast.makeText(this, res, Toast.LENGTH_LONG).show()
-                    else if (u.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
+                    if (res != "OK") {
+                        Toast.makeText(this, res, Toast.LENGTH_LONG).show()
+                    } else {
+                        tvSrpgTapHint.text = "✅ ${u.name}: ${u.movedThisTurn.label}で 【 ${u.actualMovedMetersThisTurn}ヘクス ＝ ${u.actualMovedMetersThisTurn}m 】移動しました！"
+                        if (u.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
+                    }
                     refreshUi()
                 }
             }
@@ -2516,16 +2527,30 @@ class CombatActivity : AppCompatActivity() {
         }
 
         if (limCap > 0) {
-            acts.add("👣 後方へ ${limCap}m 制限移動（座標 ${u.expertX.toInt()}m, ${(u.expertY - limCap).toInt()}m へ間合い調整）" to {
-                engine.moveUnit2d(u, MoveType.LIMITED, u.expertX, u.expertY - limCap)
+            val rq = u.hexQ + (limCap / 2)
+            val rr = u.hexR - limCap
+            val exactD = HexCoord.distance(u.hexQ, u.hexR, rq, rr)
+            acts.add("👣 後方へ ${exactD}m（${exactD}ヘクス）制限移動（射撃・魔法の間合い調整）" to {
+                engine.moveUnit2d(u, MoveType.LIMITED, rq.toDouble(), rr.toDouble())
             })
         }
-        acts.add("🏃 後方へ ${normCap}m 通常移動（後退・乱戦離脱）" to {
-            engine.moveUnit2d(u, MoveType.NORMAL, u.expertX, u.expertY - normCap)
-        })
-        acts.add("⚡ 後方へ ${normCap * 2}m 全力移動（緊急退避・超過乱戦からの無準備離脱：ET p.81）" to {
-            engine.moveUnit2d(u, MoveType.FULL, u.expertX, u.expertY - normCap * 2)
-        })
+        run {
+            val rq = u.hexQ + (normCap / 2)
+            val rr = u.hexR - normCap
+            val exactD = HexCoord.distance(u.hexQ, u.hexR, rq, rr)
+            acts.add("🏃 後方へ ${exactD}m（${exactD}ヘクス）通常移動（後退・乱戦離脱）" to {
+                engine.moveUnit2d(u, MoveType.NORMAL, rq.toDouble(), rr.toDouble())
+            })
+        }
+        run {
+            val fullStep = normCap * 2
+            val rq = u.hexQ + (fullStep / 2)
+            val rr = u.hexR - fullStep
+            val exactD = HexCoord.distance(u.hexQ, u.hexR, rq, rr)
+            acts.add("⚡ 後方へ ${exactD}m（${exactD}ヘクス）全力移動（緊急退避・超過乱戦からの無準備離脱：ET p.81）" to {
+                engine.moveUnit2d(u, MoveType.FULL, rq.toDouble(), rr.toDouble())
+            })
+        }
 
         if (u.hasChickenBeltItem && u.skirmishAreaId != null) {
             acts.add("🐔 〈チキンベルト〉起動（離脱準備なしで後方20mへ緊急射出脱出／落下20点D：ET p.146）" to {

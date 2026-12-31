@@ -330,6 +330,7 @@ object YutoSheetConverter {
         put("sw25SwordGraceEnabled", s.swordGraceEnabled)
         put("sw25SwordGraceAvailable", s.swordGraceAvailable)
         put("sw25SwordGracePhrase", s.swordGracePhrase)
+        put("sw25PixelIconId", s.pixelIconId)
     }
 
     fun fromJsonString(raw: String): CharacterSheet = fromJson(JSONObject(raw))
@@ -848,7 +849,8 @@ object YutoSheetConverter {
             neighborRelation = obj.optString("sw25NeighborRelation", ""),
             swordGraceEnabled = obj.optBoolean("sw25SwordGraceEnabled", false),
             swordGraceAvailable = obj.optBoolean("sw25SwordGraceAvailable", false),
-            swordGracePhrase = obj.optString("sw25SwordGracePhrase", "")
+            swordGracePhrase = obj.optString("sw25SwordGracePhrase", ""),
+            pixelIconId = obj.optString("sw25PixelIconId", "")
         )
     }
 }

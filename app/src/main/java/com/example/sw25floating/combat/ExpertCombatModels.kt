@@ -1,32 +1,161 @@
 package com.example.sw25floating.combat
 
 import com.example.sw25floating.data.MasterMagic
-import kotlin.math.ceil
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import kotlin.random.Random
 
 /**
- * 初期遭遇距離プリセット（エピックトレジャリー p.70「1.5 位置と距離の決定」）
+ * 1ヘクス ＝ 1m のアキシャル（軸）ヘクス座標 (q, r)［キューブ座標 s = -q - r］
+ * - 隣接する6方向すべてのヘクスへの移動が厳密に「1ヘクス ＝ 1m」となる直感的なSRPGヘクス座標系
  */
-enum class ExpertEncounterPreset(val label: String, val distanceMeters: Int, val summary: String) {
-    NARROW_INDOOR("狭い室内・通路 (5m)", 5, "屋内・迷宮の小部屋や狭い通路での接敵"),
-    WIDE_OR_FOREST("広い室内・森・悪天候 (10m)", 10, "大広間・森林・夜間・雨雪など視界制限下"),
-    STANDARD_OUTDOOR("見通しの良い屋外標準 (20m)", 20, "平原・街道・広場など標準的な屋外戦闘"),
-    LONG_MOUNTED("騎乗・大型魔物・遠距離 (30m)", 30, "騎乗中(+10〜20m)や多部位大型魔物(+5〜10m)との遭遇")
+data class HexCoord(val q: Int, val r: Int) {
+    val s: Int get() = -q - r
+
+    /**
+     * 中心間距離 = 1.0m の尖頭（Pointy-Top）ヘクス平面における実メートル直交座標 (mx, my)
+     * （視線遮蔽・幅2m貫通射線の幾何判定に使用）
+     */
+    fun toMeterCartesian(): Pair<Double, Double> {
+        val mx = q + 0.5 * r
+        val my = (SQRT3 / 2.0) * r
+        return mx to my
+    }
+
+    override fun toString(): String = "($q,$r)"
+
+    companion object {
+        val SQRT3: Double = sqrt(3.0)
+
+        val DIRECTIONS_6: List<HexCoord> = listOf(
+            HexCoord(+1, 0),
+            HexCoord(+1, -1),
+            HexCoord(0, -1),
+            HexCoord(-1, 0),
+            HexCoord(-1, +1),
+            HexCoord(0, +1)
+        )
+
+        /**
+         * 2つのヘクス間の最短ステップ距離（1ヘクス ＝ 1m）
+         */
+        fun distance(q1: Int, r1: Int, q2: Int, r2: Int): Int {
+            val dq = q1 - q2
+            val dr = r1 - r2
+            val ds = (q1 + r1) - (q2 + r2)
+            return (abs(dq) + abs(dr) + abs(ds)) / 2
+        }
+
+        fun distance(a: HexCoord, b: HexCoord): Int = distance(a.q, a.r, b.q, b.r)
+
+        /**
+         * 連続値のアキシャル座標 (qf, rf) を最近傍の整数ヘクス座標へ厳密丸め（グリッド完全吸着用）
+         */
+        fun axialRound(qf: Double, rf: Double): HexCoord {
+            val sf = -qf - rf
+            var rq = qf.roundToInt()
+            var rr = rf.roundToInt()
+            val rs = sf.roundToInt()
+
+            val qDiff = abs(rq - qf)
+            val rDiff = abs(rr - rf)
+            val sDiff = abs(rs - sf)
+
+            if (qDiff > rDiff && qDiff > sDiff) {
+                rq = -rr - rs
+            } else if (rDiff > sDiff) {
+                rr = -rq - rs
+            }
+            return HexCoord(rq, rr)
+        }
+
+        /**
+         * 実メートル直交座標 (mx, my) から整数ヘクス座標へ変換
+         */
+        fun fromMeterCartesian(mx: Double, my: Double): HexCoord {
+            val rf = my / (SQRT3 / 2.0)
+            val qf = mx - 0.5 * rf
+            return axialRound(qf, rf)
+        }
+
+        /**
+         * 始点 (q0, r0) から終点 (q1, r1) までの 1ヘクス(1m)刻みの最短ヘクス経路リスト（始点含む N+1 要素）を生成
+         */
+        fun buildStepPath(q0: Int, r0: Int, q1: Int, r1: Int): List<HexCoord> {
+            val n = distance(q0, r0, q1, r1)
+            if (n == 0) return listOf(HexCoord(q0, r0))
+            val out = ArrayList<HexCoord>(n + 1)
+            val s0 = -q0 - r0
+            val s1 = -q1 - r1
+            for (i in 0..n) {
+                val t = i.toDouble() / n.toDouble()
+                // 境界上のタイブレークぶれを防ぐ微小オフセット
+                val qf = q0 + (q1 - q0) * t + 1e-6
+                val rf = r0 + (r1 - r0) * t + 1e-6
+                val sf = s0 + (s1 - s0) * t - 2e-6
+                var rq = qf.roundToInt()
+                var rr = rf.roundToInt()
+                val rs = sf.roundToInt()
+                val qDiff = abs(rq - qf)
+                val rDiff = abs(rr - rf)
+                val sDiff = abs(rs - sf)
+                if (qDiff > rDiff && qDiff > sDiff) rq = -rr - rs
+                else if (rDiff > sDiff) rr = -rq - rs
+                out.add(HexCoord(rq, rr))
+            }
+            return out
+        }
+
+        /**
+         * 中心 (cq, cr) から半径 radius ヘクス以内の全ヘクス一覧を返す
+         */
+        fun hexesInRange(cq: Int, cr: Int, radius: Int): List<HexCoord> {
+            val out = mutableListOf<HexCoord>()
+            for (dq in -radius..radius) {
+                val rMin = max(-radius, -dq - radius)
+                val rMax = min(radius, -dq + radius)
+                for (dr in rMin..rMax) {
+                    out.add(HexCoord(cq + dq, cr + dr))
+                }
+            }
+            return out
+        }
+    }
 }
 
 /**
- * 熟練戦闘における円形「乱戦エリア」（エピックトレジャリー p.71「乱戦エリア範囲表」・p.76結合・p.80超過乱戦）
+ * 初期遭遇距離プリセット（エピックトレジャリー p.70「1.5 位置と距離の決定」：1ヘクス＝1m）
+ */
+enum class ExpertEncounterPreset(val label: String, val distanceMeters: Int, val summary: String) {
+    NARROW_INDOOR("狭い室内・通路 (5m = 5ヘクス)", 5, "屋内・迷宮の小部屋や狭い通路での接敵"),
+    WIDE_OR_FOREST("広い室内・森・悪天候 (10m = 10ヘクス)", 10, "大広間・森林・夜間・雨雪など視界制限下"),
+    STANDARD_OUTDOOR("見通しの良い屋外標準 (20m = 20ヘクス)", 20, "平原・街道・広場など標準的な屋外戦闘"),
+    LONG_MOUNTED("騎乗・大型魔物・遠距離 (30m = 30ヘクス)", 30, "騎乗中(+10〜20m)や多部位大型魔物(+5〜10m)との遭遇")
+}
+
+/**
+ * 熟練戦闘におけるヘクス「乱戦エリア」（ET p.71「乱戦エリア範囲表」：中心ヘクスから半径 3〜6 ヘクス圏）
  */
 data class ExpertSkirmishArea(
     val id: String,
-    var centerX: Double,
-    var centerY: Double,
+    var centerQ: Int,
+    var centerR: Int,
     var maxPartsCap: Int = 20
 ) {
+    // 旧来互換プロパティ
+    var centerX: Double
+        get() = centerQ.toDouble()
+        set(value) { centerQ = value.roundToInt() }
+    var centerY: Double
+        get() = centerR.toDouble()
+        set(value) { centerR = value.roundToInt() }
+
+    val centerHex: HexCoord get() = HexCoord(centerQ, centerR)
+
     fun participants(allUnits: List<CombatUnit>): List<CombatUnit> =
         allUnits.filter { it.isActiveOnField() && it.companionType != "fellow" && it.skirmishAreaId == id }
 
@@ -35,7 +164,7 @@ data class ExpertSkirmishArea(
 
     /**
      * 乱戦エリア範囲表（ET p.71）:
-     * 2〜5部位 -> 半径3m / 6〜10部位 -> 半径4m / 11〜15部位 -> 半径5m / 16〜20部位(以上) -> 半径6m
+     * 2〜5部位 -> 半径3m(3ヘクス圏) / 6〜10部位 -> 半径4m / 11〜15部位 -> 半径5m / 16〜20部位(以上) -> 半径6m
      */
     fun radiusMeters(allUnits: List<CombatUnit>): Int {
         val parts = totalSkirmishParts(allUnits)
@@ -52,48 +181,74 @@ data class ExpertSkirmishArea(
 }
 
 /**
- * 魔法・特殊能力の熟練戦闘ジオメトリ解析結果（射程m・形状・範囲半径m）
+ * 魔法・特殊能力の熟練戦闘ジオメトリ解析結果（射程m＝ヘクス数・形状・範囲半径m＝ヘクス数）
  */
 data class ExpertSpellGeometry(
     val baseRangeMeters: Int,
     val isSelfOrigin: Boolean,
     val isTouch: Boolean,
     val shapeKind: String, // "shoot" | "point" | "pierce" | "breakthrough" | "self" | "touch"
-    val aoeRadiusMeters: Int, // 0 = 個体対象, >=3 = 半径Xm空間対象
-    val maxTargetsCap: Int // 例: 1エリア(半径3m)/5 -> 5 (熟練戦闘では空間内すべて対象が原則だが情報保持)
+    val aoeRadiusMeters: Int, // 0 = 個体対象, >=3 = 半径Xヘクス空間対象
+    val maxTargetsCap: Int
 )
 
 /**
- * 2D SRPG盤面上に描画する射程・視線・範囲（円形AoE／幅2m貫通帯）プレビュー情報
+ * ヘクスマップ盤面上に描画する移動ステップ経路・射程・視線・範囲（ヘクスAoE／幅2m貫通ヘクス帯）プレビュー
  */
 data class ExpertBoardOverlayPreview(
-    val originX: Double,
-    val originY: Double,
-    val targetX: Double,
-    val targetY: Double,
+    val originQ: Int,
+    val originR: Int,
+    val targetQ: Int,
+    val targetR: Int,
     val maxRangeMeters: Int,
     val shapeKind: String, // "move" | "shoot" | "point" | "pierce" | "breakthrough" | "melee"
     val aoeRadiusMeters: Int = 0,
     val blockedReason: String? = null,
     val strayShotWarning: Boolean = false,
-    val label: String = ""
-)
+    val label: String = "",
+    val stepPath: List<HexCoord> = HexCoord.buildStepPath(originQ, originR, targetQ, targetR)
+) {
+    constructor(
+        originX: Double,
+        originY: Double,
+        targetX: Double,
+        targetY: Double,
+        maxRangeMeters: Int,
+        shapeKind: String,
+        aoeRadiusMeters: Int = 0,
+        blockedReason: String? = null,
+        strayShotWarning: Boolean = false,
+        label: String = ""
+    ) : this(
+        originQ = originX.roundToInt(),
+        originR = originY.roundToInt(),
+        targetQ = targetX.roundToInt(),
+        targetR = targetY.roundToInt(),
+        maxRangeMeters = maxRangeMeters,
+        shapeKind = shapeKind,
+        aoeRadiusMeters = aoeRadiusMeters,
+        blockedReason = blockedReason,
+        strayShotWarning = strayShotWarning,
+        label = label
+    )
+}
 
 /**
- * 2D移動＋移動妨害の解決結果
+ * ヘクス移動＋移動妨害の解決結果（踏破した全ヘクス経路 stepPath と実移動メートル数を含む）
  */
 data class ExpertMoveOutcome(
     val ok: Boolean,
     val errorMsg: String? = null,
-    val finalX: Double = 0.0,
-    val finalY: Double = 0.0,
+    val finalQ: Int = 0,
+    val finalR: Int = 0,
     val actualMovedMeters: Int = 0,
+    val traversedPath: List<HexCoord> = emptyList(),
     val interceptedByNames: List<String> = emptyList(),
     val logLines: List<String> = emptyList()
 )
 
 /**
- * エピックトレジャリー p.68〜81『熟練戦闘』完全準拠の空間・視線・乱戦・移動妨害・範囲計算エンジン
+ * エピックトレジャリー p.68〜81『熟練戦闘』ヘクスマップ（1ヘクス＝1m）空間・視線・乱戦・移動妨害・範囲計算エンジン
  */
 object ExpertCombatRules {
 
@@ -103,26 +258,31 @@ object ExpertCombatRules {
     }
 
     /**
-     * ET p.69: 端数距離は切り上げ（例: 斜め 4.24m -> 5m）
+     * ヘクス距離（1ヘクス ＝ 1m）：隣接6方向のいずれへ進んでもぴったり 1m として直感的にカウント
      */
-    fun distanceMetersCeil(x1: Double, y1: Double, x2: Double, y2: Double): Int {
-        val raw = hypot(x2 - x1, y2 - y1)
-        if (raw < 0.05) return 0
-        return ceil(raw - 1e-6).toInt()
-    }
+    fun hexDistanceMeters(q1: Int, r1: Int, q2: Int, r2: Int): Int =
+        HexCoord.distance(q1, r1, q2, r2)
+
+    fun distanceMetersCeil(x1: Double, y1: Double, x2: Double, y2: Double): Int =
+        HexCoord.distance(x1.roundToInt(), y1.roundToInt(), x2.roundToInt(), y2.roundToInt())
 
     fun rawDistance(x1: Double, y1: Double, x2: Double, y2: Double): Double =
-        hypot(x2 - x1, y2 - y1)
+        HexCoord.distance(x1.roundToInt(), y1.roundToInt(), x2.roundToInt(), y2.roundToInt()).toDouble()
 
     /**
-     * 範囲攻撃・範囲魔法におけるユニットの実効判定座標（ET p.78: 乱戦状態なら「乱戦エリアの中心座標」、独立状態なら「本人の座標」）
+     * 範囲攻撃・範囲魔法におけるユニットの実効判定ヘクス（ET p.78: 乱戦状態なら「乱戦エリアの中心ヘクス」、独立状態なら「本人のヘクス」）
      */
-    fun effectiveAoeCoord(u: CombatUnit, skirmishes: List<ExpertSkirmishArea>): Pair<Double, Double> {
+    fun effectiveAoeHex(u: CombatUnit, skirmishes: List<ExpertSkirmishArea>): HexCoord {
         val skId = u.skirmishAreaId
         if (skId != null) {
-            skirmishes.firstOrNull { it.id == skId }?.let { return it.centerX to it.centerY }
+            skirmishes.firstOrNull { it.id == skId }?.let { return HexCoord(it.centerQ, it.centerR) }
         }
-        return u.expertX to u.expertY
+        return HexCoord(u.hexQ, u.hexR)
+    }
+
+    fun effectiveAoeCoord(u: CombatUnit, skirmishes: List<ExpertSkirmishArea>): Pair<Double, Double> {
+        val h = effectiveAoeHex(u, skirmishes)
+        return h.q.toDouble() to h.r.toDouble()
     }
 
     fun unitDistanceCeil(
@@ -131,13 +291,13 @@ object ExpertCombatRules {
         skirmishes: List<ExpertSkirmishArea> = emptyList()
     ): Int {
         if (a.skirmishAreaId != null && a.skirmishAreaId == b.skirmishAreaId) return 0
-        val (ax, ay) = effectiveAoeCoord(a, skirmishes)
-        val (bx, by) = effectiveAoeCoord(b, skirmishes)
-        return distanceMetersCeil(ax, ay, bx, by)
+        val ha = effectiveAoeHex(a, skirmishes)
+        val hb = effectiveAoeHex(b, skirmishes)
+        return HexCoord.distance(ha, hb)
     }
 
     /**
-     * 線分 AB と点 P の最短距離および線分上の最近接パラメータ t in [0, 1]
+     * 実メートル直交空間での線分 AB と点 P の最短距離(m)およびパラメータ t in [0, 1]
      */
     fun pointToSegmentDistanceAndParam(
         px: Double,
@@ -157,9 +317,6 @@ object ExpertCombatRules {
         return hypot(px - cx, py - cy) to t
     }
 
-    /**
-     * 魔物DBの移動速度文字列（例: "14", "15/30(飛行)", "20(四足)", "-"）からメートル移動力を抽出
-     */
     fun parseMonsterMoveMeters(moveGround: String, moveOther: String, fallbackLevel: Int): Int {
         val nums = mutableListOf<Int>()
         val re = Regex("(\\d+)")
@@ -168,9 +325,6 @@ object ExpertCombatRules {
         return nums.maxOrNull()?.coerceIn(0, 80) ?: (12 + fallbackLevel.coerceAtMost(15))
     }
 
-    /**
-     * DB武器射程文字列（例: "1(10m)", "2(30m)", "2(60m)"）および武器種別から正確な射程(m)を算出
-     */
     fun parseWeaponRangeMeters(rawDbRange: String?, attackKind: String, weaponName: String, weaponCategory: String): Int {
         if (attackKind == "melee") return 0
         if (!rawDbRange.isNullOrBlank()) {
@@ -188,9 +342,6 @@ object ExpertCombatRules {
         }
     }
 
-    /**
-     * MasterMagic の rangeShape / target から熟練戦闘の射程(m)・形状・範囲半径(m)を厳密解析
-     */
     fun parseSpellGeometry(
         magic: MasterMagic,
         rangeMultiplier: Int = 1,
@@ -246,84 +397,185 @@ object ExpertCombatRules {
     }
 
     /**
-     * 初期配置：遭遇距離 D (m) に応じて味方(y<=0)・敵(y>=D)を2D座標へ自動展開（ET p.70: どの敵味方ペアも D 未満にならない）
+     * 初期ヘクス展開（1ヘクス＝1m）：
+     * - 味方前衛を r = 0、味方後衛を r = -2 に配置
+     * - 敵前衛を r = D（ちょうど画面真北方向 q = -D/2 中心）、敵後衛を r = D + 2 に配置
+     * - 全ての駒が独立した整数ヘクスに完全吸着し、どの敵味方ペアもヘクス距離 D(m) 未満にならない！
      */
     fun deployInitial2dFormation(units: List<CombatUnit>, encounterDistanceM: Int) {
-        val d = encounterDistanceM.coerceIn(3, 60).toDouble()
+        val d = encounterDistanceM.coerceIn(3, 60)
         val allies = units.filter { it.isAlly }
         val enemies = units.filter { !it.isAlly }
 
         val frontAllies = allies.filter { it.companionType != "fellow" && it.currentWeapon().attackKind == "melee" && it.magicPower <= it.level }
         val backAllies = allies.filter { it !in frontAllies }
 
-        fun spreadX(idx: Int, total: Int): Double {
-            if (total <= 1) return 0.0
-            val step = 2.0
-            val start = -((total - 1) * step) / 2.0
-            return (start + idx * step).roundToInt().toDouble()
+        fun centeredOffsets(total: Int): List<Int> {
+            if (total <= 0) return emptyList()
+            val out = mutableListOf(0)
+            var step = 1
+            while (out.size < total) {
+                out.add(-step)
+                if (out.size < total) out.add(+step)
+                step++
+            }
+            return out
         }
 
+        val frontAllyOffs = centeredOffsets(frontAllies.size)
         frontAllies.forEachIndexed { i, u ->
-            u.expertX = spreadX(i, frontAllies.size)
-            u.expertY = 0.0
-            u.syncIntPosAndBasicArea(d)
+            val r = 0
+            val baseQ = 0
+            u.setHexCoord(baseQ + frontAllyOffs[i], r, d)
             u.skirmishAreaId = null
+            u.turnStartHexQ = u.hexQ; u.turnStartHexR = u.hexR
+            u.turnMovedHexPath = emptyList()
         }
+
+        val backAllyOffs = centeredOffsets(backAllies.size)
         backAllies.forEachIndexed { i, u ->
-            u.expertX = spreadX(i, backAllies.size)
-            u.expertY = if (frontAllies.isEmpty()) 0.0 else -3.0
-            u.syncIntPosAndBasicArea(d)
+            val r = if (frontAllies.isEmpty()) 0 else -2
+            val baseQ = -r / 2 // r=-2 -> baseQ=+1 (mx = 1 - 1 = 0 で真南に整列！)
+            u.setHexCoord(baseQ + backAllyOffs[i], r, d)
             u.skirmishAreaId = null
+            u.turnStartHexQ = u.hexQ; u.turnStartHexR = u.hexR
+            u.turnMovedHexPath = emptyList()
         }
 
         val frontEnemies = enemies.filter { it.attackKind == "melee" }
         val backEnemies = enemies.filter { it !in frontEnemies }
 
-        frontEnemies.forEachIndexed { i, e ->
-            e.expertX = spreadX(i, frontEnemies.size)
-            e.expertY = d
-            e.syncIntPosAndBasicArea(d)
-            e.skirmishAreaId = null
+        fun placeEnemyRow(list: List<CombatUnit>, rowR: Int) {
+            val baseQ = -(rowR / 2) // mx ≈ 0 で味方陣の真北に整列
+            val offs = centeredOffsets(list.size)
+            val used = HashSet<HexCoord>()
+            list.forEachIndexed { i, e ->
+                var candQ = baseQ + offs[i]
+                var candR = rowR
+                // すべての味方からのヘクス距離が d 以上になることを保証
+                while (allies.any { a -> a.companionType != "fellow" && HexCoord.distance(a.hexQ, a.hexR, candQ, candR) < d } ||
+                    !used.add(HexCoord(candQ, candR))
+                ) {
+                    candR += 1
+                    candQ = -(candR / 2) + offs[i]
+                }
+                e.setHexCoord(candQ, candR, d)
+                e.skirmishAreaId = null
+                e.turnStartHexQ = e.hexQ; e.turnStartHexR = e.hexR
+                e.turnMovedHexPath = emptyList()
+            }
         }
-        backEnemies.forEachIndexed { i, e ->
-            e.expertX = spreadX(i, backEnemies.size)
-            e.expertY = if (frontEnemies.isEmpty()) d else d + 3.0
-            e.syncIntPosAndBasicArea(d)
-            e.skirmishAreaId = null
-        }
+
+        placeEnemyRow(frontEnemies, d)
+        placeEnemyRow(backEnemies, if (frontEnemies.isEmpty()) d else d + 2)
+        assignSnappedDisplayHexes(units, emptyList())
     }
 
-    fun CombatUnit.syncIntPosAndBasicArea(encounterDist: Double = 20.0) {
-        this.posX = this.expertX.roundToInt()
-        this.posY = this.expertY.roundToInt()
+    fun CombatUnit.setHexCoord(q: Int, r: Int, encounterDist: Int = 20) {
+        this.hexQ = q
+        this.hexR = r
+        this.displayHexQ = q
+        this.displayHexR = r
+        this.expertX = q.toDouble()
+        this.expertY = r.toDouble()
+        this.posX = q
+        this.posY = r
         this.area = when {
             this.skirmishAreaId != null -> BasicArea.FRONTLINE
-            this.expertY <= 2.0 -> BasicArea.ALLY_BACK
-            this.expertY >= encounterDist - 2.0 -> BasicArea.ENEMY_BACK
+            r <= 2 -> BasicArea.ALLY_BACK
+            r >= encounterDist - 2 -> BasicArea.ENEMY_BACK
             else -> BasicArea.FRONTLINE
         }
     }
 
+    fun CombatUnit.syncIntPosAndBasicArea(encounterDist: Double = 20.0) {
+        val q = this.expertX.roundToInt()
+        val r = this.expertY.roundToInt()
+        setHexCoord(q, r, encounterDist.roundToInt())
+    }
+
     /**
-     * 乱戦エリアの整合性維持（ET p.71〜81）：
-     * - 気絶・撃破・睡眠状態になったユニットは即座に独立状態へ移行
-     * - 片側陣営のみになった乱戦エリアは即座に消滅し、残存者は独立状態へ戻る
-     * - 一方の乱戦エリアの中心が他方の乱戦エリア半径内に入った場合、中間点で「結合」（ET p.76）
+     * 全キャラクターの駒が必ず「1つのヘクスマスのど真ん中」に吸い付くよう表示ヘクス (displayHexQ, displayHexR) を割り当てる！
+     * - 独立状態のユニットは自身の論理ヘクス (hexQ, hexR) にそのまま吸着（同座標重複があれば隣接空きヘクスへ吸着）
+     * - 乱戦状態のユニットは論理的には乱戦中心 (sk.centerQ, sk.centerR) を共有しつつ、
+     *   乱戦ヘクス領域内の個別ヘクス（味方は中心〜南側ヘクス、敵は北側ヘクス）へ重ならず綺麗に整列吸着！
+     */
+    fun assignSnappedDisplayHexes(units: List<CombatUnit>, skirmishes: List<ExpertSkirmishArea>) {
+        val occupied = HashSet<HexCoord>()
+        val activeUnits = units.filter { it.isActiveOnField() && it.companionType != "fellow" }
+
+        // 1. まず乱戦状態のユニットを各乱戦エリア内のヘクスへ整列吸着
+        for (sk in skirmishes) {
+            val members = sk.participants(units)
+            if (members.isEmpty()) continue
+            val rad = sk.radiusMeters(units).coerceAtLeast(2)
+            val clusterHexes = HexCoord.hexesInRange(sk.centerQ, sk.centerR, rad)
+
+            val alliesInSk = members.filter { it.isAlly }
+            val enemiesInSk = members.filter { !it.isAlly }
+
+            // 味方は中心および南寄り（r <= centerR）の近いヘクスから順に吸着
+            val allyCandidates = clusterHexes.sortedWith(
+                compareBy<HexCoord> { if (it.r <= sk.centerR) 0 else 1 }
+                    .thenBy { HexCoord.distance(sk.centerQ, sk.centerR, it.q, it.r) }
+                    .thenByDescending { it.r }
+                    .thenBy { abs(it.q - sk.centerQ) }
+            )
+            for (a in alliesInSk) {
+                val pick = allyCandidates.firstOrNull { it !in occupied } ?: HexCoord(sk.centerQ, sk.centerR)
+                occupied.add(pick)
+                a.displayHexQ = pick.q
+                a.displayHexR = pick.r
+            }
+
+            // 敵は北寄り（r > centerR）の近いヘクスから順に吸着（味方と向かい合うSRPG構図！）
+            val enemyCandidates = clusterHexes.sortedWith(
+                compareBy<HexCoord> { if (it.r > sk.centerR) 0 else 1 }
+                    .thenBy { HexCoord.distance(sk.centerQ, sk.centerR, it.q, it.r) }
+                    .thenBy { it.r }
+                    .thenBy { abs(it.q - sk.centerQ) }
+            )
+            for (e in enemiesInSk) {
+                val pick = enemyCandidates.firstOrNull { it !in occupied } ?: HexCoord(sk.centerQ, sk.centerR + 1)
+                occupied.add(pick)
+                e.displayHexQ = pick.q
+                e.displayHexR = pick.r
+            }
+        }
+
+        // 2. 独立状態のユニットを自身のヘクス（すでに他駒が占有中なら最近傍空きヘクス）へ吸着
+        for (u in activeUnits.filter { it.skirmishAreaId == null }) {
+            val own = HexCoord(u.hexQ, u.hexR)
+            val pick = if (occupied.add(own)) {
+                own
+            } else {
+                HexCoord.hexesInRange(u.hexQ, u.hexR, 2)
+                    .sortedBy { HexCoord.distance(u.hexQ, u.hexR, it.q, it.r) }
+                    .firstOrNull { occupied.add(it) } ?: own
+            }
+            u.displayHexQ = pick.q
+            u.displayHexR = pick.r
+        }
+    }
+
+    /**
+     * 乱戦エリアの整合性維持（ET p.71〜81）：気絶離脱・中間ヘクス結合・片側全滅時の消滅＋グリッド吸着再計算
      */
     fun reconcileSkirmishAreas(
         units: List<CombatUnit>,
         skirmishes: MutableList<ExpertSkirmishArea>,
         logFn: ((String) -> Unit)? = null
     ) {
-        // 1. 戦闘不能・睡眠・フェローは乱戦状態から外れて独立状態へ
         for (u in units) {
             val sleeping = u.effects.any { it.label.contains("睡眠") }
             if (u.skirmishAreaId != null && (!u.isActiveOnField() || sleeping || u.companionType == "fellow")) {
+                // 気絶・撃破時は現在表示されていたヘクスに独立状態で倒れる
+                u.setHexCoord(u.displayHexQ, u.displayHexR)
                 u.skirmishAreaId = null
             }
         }
 
-        // 2. 結合チェック（ET p.76: 一方の中心座標がもう一方の乱戦エリア半径内に入ったら中間点で結合）
+        // 結合チェック（ET p.76: 一方の中心ヘクスが他方の乱戦半径ヘクス以内に入ったら中間ヘクスへ丸めて結合）
         var mergedAny = true
         while (mergedAny) {
             mergedAny = false
@@ -331,18 +583,19 @@ object ExpertCombatRules {
                 for (j in i + 1 until skirmishes.size) {
                     val a = skirmishes[i]
                     val b = skirmishes[j]
-                    val ra = a.radiusMeters(units).toDouble()
-                    val rb = b.radiusMeters(units).toDouble()
-                    val dist = rawDistance(a.centerX, a.centerY, b.centerX, b.centerY)
-                    if (dist <= max(ra, rb) + 1e-6) {
-                        val midX = ((a.centerX + b.centerX) / 2.0 * 2.0).roundToInt() / 2.0
-                        val midY = ((a.centerY + b.centerY) / 2.0 * 2.0).roundToInt() / 2.0
-                        a.centerX = midX
-                        a.centerY = midY
+                    val ra = a.radiusMeters(units)
+                    val rb = b.radiusMeters(units)
+                    val dist = HexCoord.distance(a.centerQ, a.centerR, b.centerQ, b.centerR)
+                    if (dist <= max(ra, rb)) {
+                        val (amx, amy) = a.centerHex.toMeterCartesian()
+                        val (bmx, bmy) = b.centerHex.toMeterCartesian()
+                        val midHex = HexCoord.fromMeterCartesian((amx + bmx) / 2.0, (amy + bmy) / 2.0)
+                        a.centerQ = midHex.q
+                        a.centerR = midHex.r
                         a.maxPartsCap = max(a.maxPartsCap, b.maxPartsCap)
                         units.filter { it.skirmishAreaId == b.id }.forEach { it.skirmishAreaId = a.id }
                         skirmishes.removeAt(j)
-                        logFn?.invoke("  ⚔ 2つの乱戦エリアが接近し、中間座標 (${fmtCoord(midX)}, ${fmtCoord(midY)}) で1つの乱戦エリアに【結合】しました！（ET p.76）")
+                        logFn?.invoke("  ⚔ 2つの乱戦エリアが接近し、中間ヘクス ${fmtHex(midHex.q, midHex.r)} で1つの乱戦エリアに【結合】しました！（ET p.76）")
                         mergedAny = true
                         break@outer
                     }
@@ -350,33 +603,38 @@ object ExpertCombatRules {
             }
         }
 
-        // 3. 敵対陣営がいなくなった乱戦エリアは消滅、有効な乱戦エリアの参加者は中心座標へ同期
         val toRemove = mutableListOf<ExpertSkirmishArea>()
         for (sk in skirmishes) {
             val members = sk.participants(units)
             val hasAlly = members.any { it.isAlly }
             val hasEnemy = members.any { !it.isAlly }
             if (!hasAlly || !hasEnemy || members.size < 2) {
-                members.forEach { it.skirmishAreaId = null }
+                members.forEach {
+                    it.skirmishAreaId = null
+                    it.setHexCoord(it.displayHexQ, it.displayHexR)
+                }
                 toRemove.add(sk)
                 if (members.isNotEmpty()) {
-                    logFn?.invoke("  🔓 座標 (${fmtCoord(sk.centerX)}, ${fmtCoord(sk.centerY)}) の乱戦エリアが解消され、独立状態へ戻りました。")
+                    logFn?.invoke("  🔓 ヘクス ${fmtHex(sk.centerQ, sk.centerR)} の乱戦エリアが解消され、各駒は現在のヘクスで独立状態へ戻りました。")
                 }
             } else {
                 members.forEach {
-                    it.expertX = sk.centerX
-                    it.expertY = sk.centerY
-                    it.posX = sk.centerX.roundToInt()
-                    it.posY = sk.centerY.roundToInt()
+                    it.hexQ = sk.centerQ
+                    it.hexR = sk.centerR
+                    it.expertX = sk.centerQ.toDouble()
+                    it.expertY = sk.centerR.toDouble()
+                    it.posX = sk.centerQ
+                    it.posY = sk.centerR
                     it.area = BasicArea.FRONTLINE
                 }
             }
         }
         skirmishes.removeAll(toRemove)
+        assignSnappedDisplayHexes(units, skirmishes)
     }
 
     /**
-     * 近接攻撃・接触効果・移動妨害により2ユニット間で乱戦発生／参加（ET p.71, p.77）
+     * 近接攻撃・接触効果・移動妨害による乱戦発生／参加（ET p.71, p.77）
      */
     fun engageInSkirmish(
         actor: CombatUnit,
@@ -395,49 +653,90 @@ object ExpertCombatRules {
         when {
             actorSk != null && targetSk != null -> {
                 if (actorSk.id != targetSk.id) {
-                    val midX = ((actorSk.centerX + targetSk.centerX) / 2.0 * 2.0).roundToInt() / 2.0
-                    val midY = ((actorSk.centerY + targetSk.centerY) / 2.0 * 2.0).roundToInt() / 2.0
-                    actorSk.centerX = midX
-                    actorSk.centerY = midY
+                    val (amx, amy) = actorSk.centerHex.toMeterCartesian()
+                    val (bmx, bmy) = targetSk.centerHex.toMeterCartesian()
+                    val mid = HexCoord.fromMeterCartesian((amx + bmx) / 2.0, (amy + bmy) / 2.0)
+                    actorSk.centerQ = mid.q
+                    actorSk.centerR = mid.r
                     units.filter { it.skirmishAreaId == targetSk.id }.forEach { it.skirmishAreaId = actorSk.id }
                     skirmishes.remove(targetSk)
-                    logFn?.invoke("  ⚔ 乱戦エリア同士が接触し (${fmtCoord(midX)}, ${fmtCoord(midY)}) で結合しました！")
+                    logFn?.invoke("  ⚔ 乱戦エリア同士が接触し、ヘクス ${fmtHex(mid.q, mid.r)} で結合しました！")
                 }
             }
             targetSk != null -> {
                 actor.skirmishAreaId = targetSk.id
-                actor.expertX = targetSk.centerX
-                actor.expertY = targetSk.centerY
-                logFn?.invoke("  ⚔ ${actor.name} が既存の乱戦エリア（半径${targetSk.radiusMeters(units)}m）に参加し【乱戦状態】になりました！")
+                actor.setHexCoord(targetSk.centerQ, targetSk.centerR)
+                logFn?.invoke("  ⚔ ${actor.name} が既存の乱戦エリア（半径${targetSk.radiusMeters(units)}m＝${targetSk.radiusMeters(units)}ヘクス圏）に参加し【乱戦状態】になりました！")
             }
             actorSk != null -> {
                 target.skirmishAreaId = actorSk.id
-                target.expertX = actorSk.centerX
-                target.expertY = actorSk.centerY
-                logFn?.invoke("  ⚔ 独立状態だった ${target.name} が乱戦中心 (${fmtCoord(actorSk.centerX)}, ${fmtCoord(actorSk.centerY)}) へ巻き込まれ【乱戦状態】になりました！（ET p.77）")
+                target.setHexCoord(actorSk.centerQ, actorSk.centerR)
+                logFn?.invoke("  ⚔ 独立状態だった ${target.name} が乱戦中心ヘクス ${fmtHex(actorSk.centerQ, actorSk.centerR)} へ巻き込まれ【乱戦状態】になりました！（ET p.77）")
             }
             else -> {
-                val cx = target.expertX
-                val cy = target.expertY
+                val cq = target.hexQ
+                val cr = target.hexR
                 val newId = "sk_${System.nanoTime()}"
-                val newSk = ExpertSkirmishArea(id = newId, centerX = cx, centerY = cy)
+                val newSk = ExpertSkirmishArea(id = newId, centerQ = cq, centerR = cr)
                 skirmishes.add(newSk)
                 actor.skirmishAreaId = newId
                 target.skirmishAreaId = newId
-                actor.expertX = cx; actor.expertY = cy
-                logFn?.invoke("  ⚔ 座標 (${fmtCoord(cx)}, ${fmtCoord(cy)}) に新たな【乱戦エリア（半径${newSk.radiusMeters(units)}m）】が発生！（${actor.name} ＆ ${target.name}）")
+                actor.setHexCoord(cq, cr)
+                target.setHexCoord(cq, cr)
+                logFn?.invoke("  ⚔ ヘクス ${fmtHex(cq, cr)} に新たな【乱戦エリア（半径${newSk.radiusMeters(units)}m＝${newSk.radiusMeters(units)}ヘクス圏）】が発生！（${actor.name} ＆ ${target.name}）")
             }
         }
         reconcileSkirmishAreas(units, skirmishes, logFn)
     }
 
     /**
-     * 熟練戦闘における視線・遮蔽チェック（ET p.73「遮蔽」）：
-     * 1. 乱戦エリアを「はさんで向こう」への遠隔攻撃・射撃魔法は不可（《鷹の目》で無視）
-     *    ※ 乱戦エリアの外から、その乱戦エリア内のキャラクターを狙うのは遮蔽にならない！
-     * 2. 独立状態の敵キャラクターの周囲「半径1m」を通過する射線は遮蔽となり不可（《鷹の目》で無視）
-     *    ※ 味方キャラクターは遮蔽にならない！
+     * 視線・遮蔽チェック（ET p.73「遮蔽」）：
+     * ヘクス中心の実メートル座標 (mx, my) 間の射線が、
+     * 1. 無関係な乱戦エリア（半径R m）をはさんで向こう側へ抜ける場合
+     * 2. 独立状態の敵の周囲「半径1m（敵ヘクス中心から1.0m）」を通過する場合
+     * に遮蔽と判定（《鷹の目》で無視・味方は遮蔽にならない）
      */
+    fun checkLineOfSightCover(
+        attacker: CombatUnit,
+        targetQ: Int,
+        targetR: Int,
+        targetUnit: CombatUnit?,
+        units: List<CombatUnit>,
+        skirmishes: List<ExpertSkirmishArea>
+    ): String? {
+        if (attacker.hasHawkEye || attacker.hasFeat("鷹の目")) return null
+        val (ax, ay) = HexCoord(attacker.displayHexQ, attacker.displayHexR).toMeterCartesian()
+        val (tx, ty) = HexCoord(targetQ, targetR).toMeterCartesian()
+        if (hypot(tx - ax, ty - ay) < 0.5) return null
+
+        // 1. 乱戦エリアをはさんで向こう側への射線チェック
+        for (sk in skirmishes) {
+            if (attacker.skirmishAreaId == sk.id) continue
+            if (targetUnit != null && targetUnit.skirmishAreaId == sk.id) continue
+            val rad = sk.radiusMeters(units)
+            if (HexCoord.distance(targetQ, targetR, sk.centerQ, sk.centerR) <= rad) continue
+            val (skx, sky) = sk.centerHex.toMeterCartesian()
+            val (perpDist, t) = pointToSegmentDistanceAndParam(skx, sky, ax, ay, tx, ty)
+            if (t in 0.03..0.97 && perpDist <= rad.toDouble() - 0.1) {
+                return "射線上に乱戦エリア（中心 ${fmtHex(sk.centerQ, sk.centerR)} / 半径${rad}m）が遮蔽となっています（《鷹の目》が必要：ET p.73）。"
+            }
+        }
+
+        // 2. 独立状態の敵キャラクター（半径1m＝1ヘクス幅）による遮蔽チェック
+        for (e in units) {
+            if (!e.isActiveOnField() || e.companionType == "fellow") continue
+            if (e.isAlly == attacker.isAlly) continue
+            if (e.id == targetUnit?.id) continue
+            if (e.skirmishAreaId != null) continue
+            val (ex, ey) = HexCoord(e.displayHexQ, e.displayHexR).toMeterCartesian()
+            val (perpDist, t) = pointToSegmentDistanceAndParam(ex, ey, ax, ay, tx, ty)
+            if (t in 0.04..0.96 && perpDist <= 0.98) {
+                return "射線上に敵「${e.name}」（ヘクス ${fmtHex(e.hexQ, e.hexR)} 半径1m圏）が立ち塞がり遮蔽となっています（《鷹の目》が必要：ET p.73）。"
+            }
+        }
+        return null
+    }
+
     fun checkLineOfSightCover(
         attacker: CombatUnit,
         targetX: Double,
@@ -446,43 +745,13 @@ object ExpertCombatRules {
         units: List<CombatUnit>,
         skirmishes: List<ExpertSkirmishArea>
     ): String? {
-        if (attacker.hasHawkEye || attacker.hasFeat("鷹の目")) return null
-        val ax = attacker.expertX
-        val ay = attacker.expertY
-        val totalLen = rawDistance(ax, ay, targetX, targetY)
-        if (totalLen < 0.5) return null
-
-        // 1. 乱戦エリアをはさんで向こうへの射線チェック
-        for (sk in skirmishes) {
-            if (attacker.skirmishAreaId == sk.id) continue
-            if (targetUnit != null && targetUnit.skirmishAreaId == sk.id) continue
-            val rad = sk.radiusMeters(units).toDouble()
-            // ターゲット自体がその乱戦エリア円の内部にいる独立ユニットの場合は「乱戦の向こう」ではない
-            if (rawDistance(targetX, targetY, sk.centerX, sk.centerY) <= rad + 0.05) continue
-            val (perpDist, t) = pointToSegmentDistanceAndParam(sk.centerX, sk.centerY, ax, ay, targetX, targetY)
-            if (t in 0.02..0.98 && perpDist <= rad - 0.05) {
-                return "射線上に乱戦エリア（中心 ${fmtCoord(sk.centerX)},${fmtCoord(sk.centerY)} / 半径${rad.toInt()}m）が遮蔽となっています（《鷹の目》が必要：ET p.73）。"
-            }
-        }
-
-        // 2. 独立状態の敵キャラクター（半径1m）による遮蔽チェック
-        for (e in units) {
-            if (!e.isActiveOnField() || e.companionType == "fellow") continue
-            if (e.isAlly == attacker.isAlly) continue // 味方は遮蔽にならない（ET p.73）
-            if (e.id == targetUnit?.id) continue
-            if (e.skirmishAreaId != null) continue // 乱戦状態の敵は上の乱戦エリア遮蔽で判定済み
-            val (perpDist, t) = pointToSegmentDistanceAndParam(e.expertX, e.expertY, ax, ay, targetX, targetY)
-            if (t in 0.03..0.97 && perpDist <= 1.0) {
-                return "射線上に敵「${e.name}」（半径1m圏）が立ち塞がり遮蔽となっています（《鷹の目》が必要：ET p.73）。"
-            }
-        }
-        return null
+        val tq = targetUnit?.displayHexQ ?: targetX.roundToInt()
+        val tr = targetUnit?.displayHexR ?: targetY.roundToInt()
+        return checkLineOfSightCover(attacker, tq, tr, targetUnit, units, skirmishes)
     }
 
     /**
-     * 誤射（ET p.73）の発生チェック＆対象抽選：
-     * 乱戦エリアの外から乱戦エリア内（または複数ユニット同座標）へ遠隔攻撃／形状:射撃魔法を行う際、
-     * 《ターゲッティング》がなければ無作為に対象を決定する。
+     * 誤射（ET p.73）判定
      */
     fun resolveStrayShotTargetIfApplicable(
         attacker: CombatUnit,
@@ -500,16 +769,16 @@ object ExpertCombatRules {
         }
         val coLocated = units.filter {
             it.isActiveOnField() && it.companionType != "fellow" &&
-                rawDistance(it.expertX, it.expertY, intendedTarget.expertX, intendedTarget.expertY) < 0.4
+                it.hexQ == intendedTarget.hexQ && it.hexR == intendedTarget.hexR
         }
-        if (coLocated.size > 1 && rawDistance(attacker.expertX, attacker.expertY, intendedTarget.expertX, intendedTarget.expertY) >= 0.5) {
+        if (coLocated.size > 1 && !(attacker.hexQ == intendedTarget.hexQ && attacker.hexR == intendedTarget.hexR)) {
             return coLocated[random.nextInt(coLocated.size)] to true
         }
         return intendedTarget to false
     }
 
     /**
-     * 円形範囲（半径Xm）に含まれる対象ユニットを抽出（ET p.78：乱戦状態は乱戦エリアの中心座標で判定！）
+     * ヘクス範囲（半径Rヘクス＝半径Rm）に含まれる対象ユニットを抽出（ET p.78：乱戦状態は乱戦エリアの中心ヘクスで判定！）
      */
     fun collectCircularAoeTargets(
         caster: CombatUnit,
@@ -518,23 +787,46 @@ object ExpertCombatRules {
         radiusMeters: Int,
         units: List<CombatUnit>,
         skirmishes: List<ExpertSkirmishArea>,
-        excludeSide: Boolean? = null // true = 味方除外, false = 敵除外, null = すべて巻き込む
+        excludeSide: Boolean? = null
     ): List<CombatUnit> {
-        val r = radiusMeters.toDouble() + 0.05
+        val cq = centerX.roundToInt()
+        val cr = centerY.roundToInt()
         return units.filter { u ->
             if (!u.isActiveOnField() || u.companionType == "fellow") return@filter false
             if (excludeSide == true && u.isAlly == caster.isAlly) return@filter false
             if (excludeSide == false && u.isAlly != caster.isAlly) return@filter false
-            val (ux, uy) = effectiveAoeCoord(u, skirmishes)
-            rawDistance(centerX, centerY, ux, uy) <= r
+            val uh = effectiveAoeHex(u, skirmishes)
+            HexCoord.distance(cq, cr, uh.q, uh.r) <= radiusMeters
         }
     }
 
     /**
-     * 「形状：貫通」「形状：突破」（幅2m＝中心線から左右1mの長方形領域、ET p.73）の対象解決！
-     * - プライマリ対象（または〈逃さずの眼鏡〉指定1体）は確定で巻き込む
-     * - 領域内の他キャラクターは 1d6 を振り、1〜3（〈幸運の羽〉所持者は 1〜2）で対象に含まれる
-     * - 《魔法制御》があれば任意のキャラクター（味方など）を事前除外可能
+     * 幅2m（左右1m）の貫通・突破ヘクス帯に含まれる全ヘクスを計算（盤面ハイライト＆対象判定共通）
+     */
+    fun collectPiercingCorridorHexes(
+        originQ: Int,
+        originR: Int,
+        endQ: Int,
+        endR: Int
+    ): Set<HexCoord> {
+        val (ox, oy) = HexCoord(originQ, originR).toMeterCartesian()
+        val (ex, ey) = HexCoord(endQ, endR).toMeterCartesian()
+        val span = HexCoord.distance(originQ, originR, endQ, endR) + 2
+        val midHex = HexCoord.fromMeterCartesian((ox + ex) / 2.0, (oy + ey) / 2.0)
+        val out = LinkedHashSet<HexCoord>()
+        for (h in HexCoord.hexesInRange(midHex.q, midHex.r, (span / 2) + 2)) {
+            val (hx, hy) = h.toMeterCartesian()
+            val (perpDist, t) = pointToSegmentDistanceAndParam(hx, hy, ox, oy, ex, ey)
+            if (t in 0.0..1.0 && perpDist <= 1.05) {
+                out.add(h)
+            }
+        }
+        out.add(HexCoord(endQ, endR))
+        return out
+    }
+
+    /**
+     * 「形状：貫通」「形状：突破」（幅2m＝左右1mヘクス帯、ET p.73）の対象解決
      */
     fun resolvePiercingCorridorTargets(
         caster: CombatUnit,
@@ -550,6 +842,10 @@ object ExpertCombatRules {
         random: Random,
         logFn: (String) -> Unit
     ): List<CombatUnit> {
+        val corridorHexes = collectPiercingCorridorHexes(
+            originX.roundToInt(), originY.roundToInt(),
+            endX.roundToInt(), endY.roundToInt()
+        )
         val hitList = mutableListOf<CombatUnit>()
         var glassesUsed = false
 
@@ -560,28 +856,27 @@ object ExpertCombatRules {
                 hitList.add(u)
                 continue
             }
-            val (ux, uy) = effectiveAoeCoord(u, skirmishes)
-            val (perpDist, t) = pointToSegmentDistanceAndParam(ux, uy, originX, originY, endX, endY)
-            if (t in 0.0..1.0 && perpDist <= 1.05) {
+            val uh = effectiveAoeHex(u, skirmishes)
+            val dispH = HexCoord(u.displayHexQ, u.displayHexR)
+            if (uh in corridorHexes || (u.skirmishAreaId == null && dispH in corridorHexes)) {
                 if (useControlExcludeAllies && u.isAlly == caster.isAlly) {
-                    logFn("  ✨ 《魔法制御》により幅2m射線内の味方 ${u.name} を対象から除外！")
+                    logFn("  ✨ 《魔法制御》により幅2m貫通ヘクス帯内の味方 ${u.name} を対象から除外！")
                     continue
                 }
                 if (hasNoEscapeGlasses && !glassesUsed && u.isAlly != caster.isAlly) {
                     glassesUsed = true
                     hitList.add(u)
-                    logFn("  👓 〈逃さずの眼鏡〉効果発動！射線内の ${u.name} を1d判定なしで確実に対象へ追加！（ET p.140）")
+                    logFn("  👓 〈逃さずの眼鏡〉効果発動！射線ヘクス内の ${u.name} を1d判定なしで確実に対象へ追加！（ET p.140）")
                     continue
                 }
-                val hasLuckyFeather = u.hasLuckyFeatherItem
-                val threshold = if (hasLuckyFeather) 2 else 3
+                val threshold = if (u.hasLuckyFeatherItem) 2 else 3
                 val d = random.nextInt(1, 7)
-                val featherNote = if (hasLuckyFeather) "〈幸運の羽:1〜2のみ被弾〉" else "1〜3で被弾"
+                val featherNote = if (u.hasLuckyFeatherItem) "〈幸運の羽:1〜2のみ被弾〉" else "1〜3で被弾"
                 if (d <= threshold) {
                     hitList.add(u)
-                    logFn("  ⚡ 貫通射線(幅2m)内の ${u.name}: 1d=[$d] ($featherNote) → 【巻き込まれ発生！】")
+                    logFn("  ⚡ 貫通ヘクス帯(幅2m)内の ${u.name}: 1d=[$d] ($featherNote) → 【巻き込まれ発生！】")
                 } else {
-                    logFn("  💨 貫通射線(幅2m)内の ${u.name}: 1d=[$d] ($featherNote) → 回避（対象外）")
+                    logFn("  💨 貫通ヘクス帯(幅2m)内の ${u.name}: 1d=[$d] ($featherNote) → 回避（対象外）")
                 }
             }
         }
@@ -589,7 +884,8 @@ object ExpertCombatRules {
     }
 
     /**
-     * 熟練戦闘における2D移動＆「移動妨害」（ET p.70, 72, 74〜75, 80〜81）の一括解決
+     * ヘクスマップにおける移動（1ヘクス＝1m）＆ 経路ヘクスごとの「移動妨害」（ET p.70, 72, 74〜75, 80〜81）一括解決
+     * - 実際に踏んだ1m刻みのヘクス経路を `mover.turnMovedHexPath` に保存し、盤面上で何m歩いたか一目瞭然にする！
      */
     fun execute2dMovement(
         mover: CombatUnit,
@@ -600,24 +896,30 @@ object ExpertCombatRules {
         skirmishes: MutableList<ExpertSkirmishArea>,
         ignoreInterception: Boolean = false
     ): ExpertMoveOutcome {
+        val destQ = destX.roundToInt()
+        val destR = destY.roundToInt()
         val logs = mutableListOf<String>()
+
         if (mover.companionType == "fellow") {
-            mover.expertX = destX
-            mover.expertY = destY
+            mover.setHexCoord(destQ, destR)
             mover.movedThisTurn = moveType
-            return ExpertMoveOutcome(true, finalX = destX, finalY = destY, actualMovedMeters = 0, logLines = listOf("  🤝 ${mover.name}: (${fmtCoord(destX)}, ${fmtCoord(destY)}) へ同行移動"))
+            return ExpertMoveOutcome(
+                true, finalQ = destQ, finalR = destR, actualMovedMeters = 0,
+                traversedPath = listOf(HexCoord(destQ, destR)),
+                logLines = listOf("  🤝 ${mover.name}: ヘクス ${fmtHex(destQ, destR)} へ同行移動")
+            )
         }
         if (mover.isActionLocked()) {
             return ExpertMoveOutcome(false, "行動不能状態のため移動できません。")
         }
         if (mover.geographDeployed && moveType != MoveType.LIMITED) {
-            return ExpertMoveOutcome(false, "〈ジオグラフ〉展開中は「制限移動(3m)」しか行えません。")
+            return ExpertMoveOutcome(false, "〈ジオグラフ〉展開中は「制限移動(3m＝3ヘクス)」しか行えません。")
         }
         if (moveType == MoveType.FULL && (mover.enhancerUsedThisTurn || mover.alchemyUsedThisTurn)) {
             return ExpertMoveOutcome(false, "練技または賦術を使用した手番には「全力移動」を選択できません。")
         }
         if (mover.movedThisTurn != MoveType.NONE) {
-            return ExpertMoveOutcome(false, "この手番は既に移動済みです（${mover.movedThisTurn.label}）。")
+            return ExpertMoveOutcome(false, "この手番は既に移動済みです（${mover.movedThisTurn.label} / ${mover.actualMovedMetersThisTurn}m）。")
         }
 
         val maxMeters = when (moveType) {
@@ -627,11 +929,17 @@ object ExpertCombatRules {
             MoveType.NONE -> 0
         }
 
-        val startX = mover.expertX
-        val startY = mover.expertY
-        val reqMeters = distanceMetersCeil(startX, startY, destX, destY)
+        // 乱戦中なら論理起点は乱戦中心、独立状態なら現在のヘクス
+        val startQ = mover.hexQ
+        val startR = mover.hexR
+        val visualStart = HexCoord(mover.displayHexQ, mover.displayHexR)
+        val reqMeters = HexCoord.distance(startQ, startR, destQ, destR)
+
         if (reqMeters > maxMeters) {
-            return ExpertMoveOutcome(false, "${moveType.label}の上限は ${maxMeters}m です（指定地点まで ${reqMeters}m）。")
+            return ExpertMoveOutcome(
+                false,
+                "${moveType.label}の上限は ${maxMeters}m（${maxMeters}ヘクス）です（選択ヘクスまで ${reqMeters}ヘクス ＝ ${reqMeters}m）。"
+            )
         }
 
         val hasShadowRun = ignoreInterception || mover.hasFeat("影走り")
@@ -640,13 +948,13 @@ object ExpertCombatRules {
         // 1. 現在「乱戦状態」にある場合の離脱可否チェック（ET p.72, p.75, p.81）
         val currentSk = mover.skirmishAreaId?.let { id -> skirmishes.firstOrNull { it.id == id } }
         if (currentSk != null && reqMeters > 0) {
-            val rad = currentSk.radiusMeters(units).toDouble()
+            val rad = currentSk.radiusMeters(units)
             val alliedSkirmishPartsExSelf = currentSk.participants(units)
                 .filter { it.isAlly == mover.isAlly && it.id != mover.id }
                 .sumOf { unitPartCount(it) }
             val allEnemyPartsInArea = units.filter {
                 it.isActiveOnField() && it.companionType != "fellow" && it.isAlly != mover.isAlly &&
-                    (it.skirmishAreaId == currentSk.id || rawDistance(it.expertX, it.expertY, currentSk.centerX, currentSk.centerY) <= rad + 0.05)
+                    (it.skirmishAreaId == currentSk.id || HexCoord.distance(it.hexQ, it.hexR, currentSk.centerQ, currentSk.centerR) <= rad)
             }.sumOf { unitPartCount(it) }
 
             val outnumberDisengage = allEnemyPartsInArea > 0 && alliedSkirmishPartsExSelf > allEnemyPartsInArea * 2
@@ -657,116 +965,115 @@ object ExpertCombatRules {
                     "乱戦状態からは移動できません（前手番の「離脱準備」、《影走り》、味方乱戦部位(${alliedSkirmishPartsExSelf})＞敵全部位(${allEnemyPartsInArea})×2、または超過乱戦からの全力移動が必要：ET p.72/75）。"
                 )
             }
-            if (reqMeters.toDouble() <= rad && rawDistance(destX, destY, currentSk.centerX, currentSk.centerY) <= rad) {
-                logs.add("  🔓 ${mover.name} は乱戦エリアから離脱し、エリア内の独立状態へ移行します。")
-            } else {
-                logs.add("  🔓 ${mover.name} が乱戦エリア（半径${rad.toInt()}m）から離脱！")
-            }
+            logs.add("  🔓 ${mover.name} が乱戦エリア（半径${rad}m）から離脱！")
             mover.skirmishAreaId = null
             mover.withdrawPrepared = false
             reconcileSkirmishAreas(units, skirmishes, { logs.add(it) })
         } else if (reqMeters == 0) {
             mover.movedThisTurn = moveType
+            mover.actualMovedMetersThisTurn = 0
+            mover.turnStartHexQ = visualStart.q
+            mover.turnStartHexR = visualStart.r
+            mover.turnMovedHexPath = listOf(visualStart)
             if (moveType == MoveType.FULL) {
                 mover.fullMovePenalty = true
                 mover.remainingMainActions = 0
                 mover.hasActed = true
             }
-            logs.add("  👣 ${mover.name}: その場で${moveType.label}（座標 ${fmtCoord(startX)}, ${fmtCoord(startY)}）")
-            return ExpertMoveOutcome(true, finalX = startX, finalY = startY, actualMovedMeters = 0, logLines = logs)
+            logs.add("  👣 ${mover.name}: その場で${moveType.label}（移動 0m / ヘクス ${fmtHex(startQ, startR)} 維持）")
+            return ExpertMoveOutcome(
+                true, finalQ = startQ, finalR = startR, actualMovedMeters = 0,
+                traversedPath = listOf(visualStart), logLines = logs
+            )
         }
 
-        var finalX = destX
-        var finalY = destY
+        // 1m(1ヘクス)刻みのステップ経路を構築
+        val fullStepPath = HexCoord.buildStepPath(startQ, startR, destQ, destR)
+        var finalQ = destQ
+        var finalR = destR
+        var stoppedStepIdx = fullStepPath.lastIndex
         val interceptors = mutableListOf<CombatUnit>()
 
-        // 2. 移動経路上の「移動妨害」判定（《影走り》がない場合、ET p.74〜75）
-        if (!hasShadowRun && reqMeters > 0) {
-            // (A) 既存の乱戦エリアを通過・脱出する際の移動妨害（ET p.75表：通過・脱出は (自身+味方乱戦部位) > 敵全部位×2 でない限り妨害可能）
-            for (sk in skirmishes.toList()) {
-                if (sk.id == currentSk?.id) continue
-                val rad = sk.radiusMeters(units).toDouble()
-                val (perpDist, t) = pointToSegmentDistanceAndParam(sk.centerX, sk.centerY, startX, startY, destX, destY)
-                if (perpDist <= rad + 0.05 && t > 0.01) {
-                    val enemiesInSk = sk.participants(units).filter { it.isAlly != mover.isAlly }
-                    if (enemiesInSk.isNotEmpty()) {
-                        val allySkParts = sk.participants(units).filter { it.isAlly == mover.isAlly }.sumOf { unitPartCount(it) }
-                        val allEnemyParts = units.filter {
-                            it.isActiveOnField() && it.companionType != "fellow" && it.isAlly != mover.isAlly &&
-                                (it.skirmishAreaId == sk.id || rawDistance(it.expertX, it.expertY, sk.centerX, sk.centerY) <= rad + 0.05)
-                        }.sumOf { unitPartCount(it) }
-                        if (moverParts + allySkParts <= allEnemyParts * 2) {
-                            finalX = sk.centerX
-                            finalY = sk.centerY
-                            interceptors.addAll(enemiesInSk)
-                            mover.skirmishAreaId = sk.id
-                            logs.add("  🛑 【移動妨害】乱戦エリア（半径${rad.toInt()}m）を通過しようとした ${mover.name} を ${enemiesInSk.first().name} らが阻止！乱戦エリアへ引きずり込まれた！（ET p.75）")
-                            break
+        // 2. 1ヘクス(1m)進むごとに経路上の「移動妨害」を判定（ET p.74〜75）
+        if (!hasShadowRun && fullStepPath.size > 1) {
+            val freeEnemies = units.filter {
+                it.isActiveOnField() && it.companionType != "fellow" &&
+                    it.isAlly != mover.isAlly && it.skirmishAreaId == null && !it.isActionLocked()
+            }
+
+            stepLoop@ for (stepIdx in 1..fullStepPath.lastIndex) {
+                val stepHex = fullStepPath[stepIdx]
+
+                // (A) 既存の乱戦エリアへの進入・通過妨害（ET p.75）
+                for (sk in skirmishes.toList()) {
+                    if (sk.id == currentSk?.id) continue
+                    val rad = sk.radiusMeters(units)
+                    if (HexCoord.distance(stepHex.q, stepHex.r, sk.centerQ, sk.centerR) <= rad) {
+                        val enemiesInSk = sk.participants(units).filter { it.isAlly != mover.isAlly }
+                        if (enemiesInSk.isNotEmpty()) {
+                            val allySkParts = sk.participants(units).filter { it.isAlly == mover.isAlly }.sumOf { unitPartCount(it) }
+                            val allEnemyParts = units.filter {
+                                it.isActiveOnField() && it.companionType != "fellow" && it.isAlly != mover.isAlly &&
+                                    (it.skirmishAreaId == sk.id || HexCoord.distance(it.hexQ, it.hexR, sk.centerQ, sk.centerR) <= rad)
+                            }.sumOf { unitPartCount(it) }
+                            if (moverParts + allySkParts <= allEnemyParts * 2) {
+                                finalQ = sk.centerQ
+                                finalR = sk.centerR
+                                stoppedStepIdx = stepIdx
+                                interceptors.addAll(enemiesInSk)
+                                mover.skirmishAreaId = sk.id
+                                logs.add("  🛑 【移動妨害(${stepIdx}m地点)】乱戦エリア（半径${rad}m）を通過しようとした ${mover.name} を ${enemiesInSk.first().name} らが阻止！乱戦エリアへ引きずり込まれた！（ET p.75）")
+                                break@stepLoop
+                            }
                         }
                     }
                 }
-            }
 
-            // (B) 乱戦エリア外の独立状態の敵による移動妨害（ET p.74: 制限移動3m［《足さばき》所持者は通常移動］で経路上へ到達でき、部位数×2 >= 移動者部位数）
-            if (interceptors.isEmpty()) {
-                val freeEnemies = units.filter {
-                    it.isActiveOnField() && it.companionType != "fellow" &&
-                        it.isAlly != mover.isAlly && it.skirmishAreaId == null && !it.isActionLocked()
+                // (B) 乱戦エリア外の独立状態の敵による移動妨害（ET p.74: 3ヘクス=3m［《足さばき》は通常移動ヘクス］で到達でき、部位数×2 >= 移動者部位数）
+                val insideExistingSk = skirmishes.any { sk ->
+                    HexCoord.distance(stepHex.q, stepHex.r, sk.centerQ, sk.centerR) <= sk.radiusMeters(units)
                 }
-                if (freeEnemies.isNotEmpty()) {
-                    val steps = max(1, (rawDistance(startX, startY, destX, destY) * 2.0).roundToInt())
-                    for (s in 1..steps) {
-                        val ratio = s.toDouble() / steps.toDouble()
-                        val px = startX + (destX - startX) * ratio
-                        val py = startY + (destY - startY) * ratio
-                        // 既存の乱戦エリア内では新たな外部移動妨害は発生しない（ET p.74）
-                        val insideExistingSk = skirmishes.any { sk ->
-                            rawDistance(px, py, sk.centerX, sk.centerY) <= sk.radiusMeters(units).toDouble()
+                if (!insideExistingSk && freeEnemies.isNotEmpty()) {
+                    val reachingEnemies = freeEnemies.filter { e ->
+                        val reach = if (e.hasFeat("足さばき") || e.rawAbilities.any { a -> a.name.contains("足さばき") }) {
+                            e.moveSpeedMeters
+                        } else {
+                            min(3, e.moveSpeedMeters)
                         }
-                        if (insideExistingSk) continue
-
-                        // もし移動者の目的地そのものに敵がいるなら接敵なので終点で合流
-                        val reachingEnemies = freeEnemies.filter { e ->
-                            val reach = if (e.hasFeat("足さばき") || e.rawAbilities.any { a -> a.name.contains("足さばき") }) {
-                                e.moveSpeedMeters
-                            } else {
-                                min(3, e.moveSpeedMeters)
-                            }
-                            // 敵の知能が後衛術師で既に距離を取っている場合は自ら前に出て移動妨害しない
-                            val wantsToIntercept = e.attackKind == "melee" || rawDistance(e.expertX, e.expertY, px, py) < 0.8
-                            wantsToIntercept && distanceMetersCeil(e.expertX, e.expertY, px, py) <= reach
+                        val wantsToIntercept = e.attackKind == "melee" || (e.hexQ == stepHex.q && e.hexR == stepHex.r)
+                        wantsToIntercept && HexCoord.distance(e.hexQ, e.hexR, stepHex.q, stepHex.r) <= reach
+                    }
+                    val totalInterceptorParts = reachingEnemies.sumOf { unitPartCount(it) }
+                    if (reachingEnemies.isNotEmpty() && totalInterceptorParts * 2 >= moverParts) {
+                        finalQ = stepHex.q
+                        finalR = stepHex.r
+                        stoppedStepIdx = stepIdx
+                        interceptors.addAll(reachingEnemies)
+                        val newSkId = "sk_${System.nanoTime()}"
+                        val newSk = ExpertSkirmishArea(id = newSkId, centerQ = finalQ, centerR = finalR)
+                        skirmishes.add(newSk)
+                        mover.skirmishAreaId = newSkId
+                        reachingEnemies.forEach { e ->
+                            e.setHexCoord(finalQ, finalR)
+                            e.skirmishAreaId = newSkId
                         }
-                        val totalInterceptorParts = reachingEnemies.sumOf { unitPartCount(it) }
-                        if (reachingEnemies.isNotEmpty() && totalInterceptorParts * 2 >= moverParts) {
-                            finalX = (px * 2.0).roundToInt() / 2.0
-                            finalY = (py * 2.0).roundToInt() / 2.0
-                            interceptors.addAll(reachingEnemies)
-                            val newSkId = "sk_${System.nanoTime()}"
-                            val newSk = ExpertSkirmishArea(id = newSkId, centerX = finalX, centerY = finalY)
-                            skirmishes.add(newSk)
-                            mover.skirmishAreaId = newSkId
-                            reachingEnemies.forEach { e ->
-                                e.expertX = finalX
-                                e.expertY = finalY
-                                e.skirmishAreaId = newSkId
-                            }
-                            val names = reachingEnemies.joinToString("・") { it.name }
-                            if (s < steps) {
-                                logs.add("  🛑 【移動妨害】$names が経路上の座標 (${fmtCoord(finalX)}, ${fmtCoord(finalY)}) へ踏み込み、${mover.name} の移動を妨害して乱戦に持ち込んだ！（ET p.74）")
-                            } else {
-                                logs.add("  ⚔ ${mover.name} が座標 (${fmtCoord(finalX)}, ${fmtCoord(finalY)}) で $names と接敵し、乱戦エリアを形成！")
-                            }
-                            break
+                        val names = reachingEnemies.joinToString("・") { it.name }
+                        if (stepIdx < fullStepPath.lastIndex) {
+                            logs.add("  🛑 【移動妨害(${stepIdx}m地点)】$names がヘクス ${fmtHex(finalQ, finalR)} へ踏み込み、${mover.name} の移動を ${stepIdx}m 地点で阻止して乱戦に持ち込んだ！（ET p.74）")
+                        } else {
+                            logs.add("  ⚔ ${mover.name} が ${stepIdx}m 移動してヘクス ${fmtHex(finalQ, finalR)} で $names と接敵し、乱戦エリアを形成！")
                         }
+                        break@stepLoop
                     }
                 }
             }
         }
 
-        val actualDist = distanceMetersCeil(startX, startY, finalX, finalY)
-        mover.expertX = finalX
-        mover.expertY = finalY
-        mover.actualMovedMetersThisTurn = actualDist
+        val actualSteps = stoppedStepIdx.coerceAtLeast(0)
+        mover.turnStartHexQ = startQ
+        mover.turnStartHexR = startR
+        mover.setHexCoord(finalQ, finalR)
+        mover.actualMovedMetersThisTurn = actualSteps
         mover.movedThisTurn = moveType
         if (moveType == MoveType.FULL) {
             mover.fullMovePenalty = true
@@ -774,34 +1081,39 @@ object ExpertCombatRules {
             mover.hasActed = true
         }
         reconcileSkirmishAreas(units, skirmishes, { logs.add(it) })
-        units.forEach { it.syncIntPosAndBasicArea() }
+
+        // 実際に踏破したヘクス軌跡（最後のマスは吸着後の表示ヘクスに繋ぐので視覚的に100%ズレなし！）
+        val traversed = fullStepPath.take(stoppedStepIdx + 1).toMutableList()
+        val snappedEnd = HexCoord(mover.displayHexQ, mover.displayHexR)
+        if (traversed.isNotEmpty() && traversed.last() != snappedEnd && HexCoord.distance(traversed.last(), snappedEnd) <= 2) {
+            traversed[traversed.lastIndex] = snappedEnd
+        }
+        mover.turnMovedHexPath = traversed
 
         logs.add(
             0,
-            "  👣 ${mover.name}: ${moveType.label} (${fmtCoord(startX)},${fmtCoord(startY)}) → (${fmtCoord(finalX)},${fmtCoord(finalY)}) [実移動 ${actualDist}m]" +
+            "  👣 ${mover.name}: ${moveType.label}で 【 ${actualSteps}ヘクス ＝ ${actualSteps}m 】移動 ${fmtHex(startQ, startR)} → ${fmtHex(finalQ, finalR)}" +
                 if (moveType == MoveType.FULL) "（次手番まで回避-4・主動作不可）" else ""
         )
 
         return ExpertMoveOutcome(
             ok = true,
-            finalX = finalX,
-            finalY = finalY,
-            actualMovedMeters = actualDist,
+            finalQ = finalQ,
+            finalR = finalR,
+            actualMovedMeters = actualSteps,
+            traversedPath = traversed,
             interceptedByNames = interceptors.map { it.name },
             logLines = logs
         )
     }
 
     /**
-     * PCによる不意打ち判定（ET p.80）：
-     * - 味方全員が隠密判定（スカウトorレンジャー＋敏捷度B、制限移動/移動なし+2、全力移動-4）
-     * - 敵全員が危険感知判定（先制値基準、距離10m以内+4 / 11〜20m+2 / 21〜30m±0 / 31m以上-2）
-     * - PC側の最小達成値 > 敵側の最大達成値 なら「不意打ち成功」（第1ラウンド敵は回避・移動・行動不可！）
+     * PCによる不意打ち判定（ET p.80）
      */
     fun executePcAmbushCheck(
         units: List<CombatUnit>,
         encounterDistM: Int,
-        pcMoveBonus: Int, // +2 (制限移動/待機), 0 (通常移動), -4 (全力移動)
+        pcMoveBonus: Int,
         useEnemyFixed: Boolean,
         random: Random,
         onFumble: (CombatUnit) -> Unit
@@ -817,7 +1129,7 @@ object ExpertCombatRules {
             encounterDistM <= 30 -> 0
             else -> -2
         }
-        logs.add("--- 🥷 【PCによる不意打ち判定（ET p.80 / 距離${encounterDistM}m: 敵危険感知${if (distMod >= 0) "+$distMod" else "$distMod"}）】 ---")
+        logs.add("--- 🥷 【PCによる不意打ち判定（ET p.80 / 距離${encounterDistM}m＝${encounterDistM}ヘクス: 敵危険感知${if (distMod >= 0) "+$distMod" else "$distMod"}）】 ---")
 
         var minPcAch = Int.MAX_VALUE
         for (pc in pcs) {
@@ -859,8 +1171,7 @@ object ExpertCombatRules {
         return success to logs
     }
 
-    fun fmtCoord(v: Double): String {
-        val rounded = (v * 2.0).roundToInt() / 2.0
-        return if (rounded == rounded.toInt().toDouble()) "${rounded.toInt()}m" else "${rounded}m"
-    }
+    fun fmtHex(q: Int, r: Int): String = "Hex($q,$r)"
+
+    fun fmtCoord(v: Double): String = "${v.roundToInt()}m"
 }

@@ -937,7 +937,8 @@ data class CharacterSheet(
     val neighborRelation: String = "",
     val swordGraceEnabled: Boolean = false,
     val swordGraceAvailable: Boolean = false,
-    val swordGracePhrase: String = ""
+    val swordGracePhrase: String = "",
+    val pixelIconId: String = ""
 ) {
     /**
      * 武器・防具・装飾品・所持品・影響表の備考欄から `@` 常時補正を集計
