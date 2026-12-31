@@ -36,6 +36,7 @@ import com.example.sw25floating.data.MasterArmor
 import com.example.sw25floating.data.MasterRace
 import com.example.sw25floating.data.MasterWeapon
 import com.example.sw25floating.data.Sw25Database
+import com.example.sw25floating.ui.StyledChoiceDialog
 import com.example.sw25floating.data.Sw25EquipSort
 import com.example.sw25floating.shop.ShopActivity
 import org.json.JSONArray
@@ -482,7 +483,7 @@ class CharacterActivity : AppCompatActivity() {
 
         db = Sw25Database.getInstance(this)
         races = db.loadRaces()
-        generalSkillNames = db.loadGeneralSkillNames()
+        generalSkillNames = (EpicTreasuryCatalog.GENERAL_SKILLS_72.map { it.skillName } + db.loadGeneralSkillNames()).distinct()
         godNames = db.loadGodNames()
         allMasterWeapons = db.searchWeapons(limit = 500)
         allMasterArmors = db.searchArmors(limit = 200)
@@ -933,8 +934,16 @@ class CharacterActivity : AppCompatActivity() {
         }
 
         if (godNames.isNotEmpty()) {
+            val godMaxims = db.loadGodEtMaximsMap()
             etFaith.setAdapter(ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, godNames))
             etFaith.setOnClickListener { etFaith.showDropDown() }
+            etFaith.setOnItemClickListener { _, _, position, _ ->
+                val picked = etFaith.adapter?.getItem(position)?.toString().orEmpty()
+                val maxims = godMaxims[picked] ?: godMaxims.entries.firstOrNull { picked.contains(it.key) || it.key.contains(picked) }?.value
+                if (!maxims.isNullOrEmpty()) {
+                    Toast.makeText(this, "🙏 ${picked}の格言(ET): ${maxims.first()}", Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
 
@@ -1064,7 +1073,7 @@ class CharacterActivity : AppCompatActivity() {
                         }
                         "Lv.$lv （累計 ${fmtNum(cost)} 点）$status"
                     }.toTypedArray()
-                    AlertDialog.Builder(this@CharacterActivity)
+                    StyledChoiceDialog.Builder(this@CharacterActivity)
                         .setTitle("${def.name} のレベルを選択（残EXP: ${fmtNum(rem)}点）")
                         .setItems(options) { _, which ->
                             val targetCost = Sw25Calc.cumulativeExp(def.expTable, which)
@@ -1286,11 +1295,16 @@ class CharacterActivity : AppCompatActivity() {
                     setBackgroundResource(R.drawable.bg_stepper_btn)
                     layoutParams = LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(4) }
                     setOnClickListener {
-                        if (item.level < 10) {
-                            item.level += 1
-                            tvLv.text = item.level.toString()
-                            setDirty(true)
-                            updateCommonSkillTotalLabel()
+                        val totalNow = commonSkillItems.filter { it.name.isNotBlank() || it === item }.sumOf { it.level }
+                        when {
+                            item.level >= 5 -> Toast.makeText(this@CharacterActivity, "ET規則: 1つの一般技能の上限は5レベルです", Toast.LENGTH_SHORT).show()
+                            totalNow >= 10 -> Toast.makeText(this@CharacterActivity, "ET規則: 一般技能の合計レベル上限は10レベルです", Toast.LENGTH_SHORT).show()
+                            else -> {
+                                item.level += 1
+                                tvLv.text = item.level.toString()
+                                setDirty(true)
+                                updateCommonSkillTotalLabel()
+                            }
                         }
                     }
                 }
@@ -1320,7 +1334,14 @@ class CharacterActivity : AppCompatActivity() {
 
     private fun updateCommonSkillTotalLabel() {
         val total = commonSkillItems.filter { it.name.isNotBlank() }.sumOf { it.level }
-        tvCommonSkillTotal.text = "合計レベル: $total"
+        val overIndividual = commonSkillItems.any { it.name.isNotBlank() && it.level > 5 }
+        tvCommonSkillTotal.text = "合計: $total / 10" + if (overIndividual) " (⚠単体Lv5超)" else ""
+        tvCommonSkillTotal.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (total > 10 || overIndividual) R.color.accent_red else R.color.accent_green
+            )
+        )
     }
 
     // =========================================================================
@@ -3343,6 +3364,42 @@ class CharacterActivity : AppCompatActivity() {
             Toast.makeText(this, "ETポイント割り振り初期値をセットしました", Toast.LENGTH_SHORT).show()
         }
 
+        findViewById<Button>(R.id.btn_open_et_dialog).setOnClickListener {
+            val race = currentMatchedMasterRace() ?: races.firstOrNull()
+            val raceName = etRace.text.toString().ifBlank { race?.name ?: "人間" }
+            val isHumanAdv = spPointBuyMode.selectedItemPosition == 1
+            val specs = race?.diceList() ?: listOf("2d", "2d", "2d", "2d", "2d", "2d")
+            val curAf = listOf(etA, etB, etC, etD, etE, etF).map { it.text.toString().toIntOrNull() ?: 7 }
+            val curBase = Triple(
+                etTec.text.toString().toIntOrNull() ?: (race?.baseTec ?: 7),
+                etPhy.text.toString().toIntOrNull() ?: (race?.basePhy ?: 7),
+                etSpi.text.toString().toIntOrNull() ?: (race?.baseSpi ?: 7)
+            )
+            EpicTreasuryCatalog.showInteractivePointBuyDialog(
+                context = this,
+                raceName = raceName,
+                isHumanAdventurerBirth = isHumanAdv,
+                diceSpecs = specs,
+                currentAf = curAf,
+                currentBaseTps = curBase
+            ) { newAf, newBase ->
+                val afInputs = listOf(etA, etB, etC, etD, etE, etF)
+                newAf.forEachIndexed { idx, v -> afInputs[idx].setText(v.toString()) }
+                if (newBase != null) {
+                    etTec.setText(newBase.first.toString())
+                    etPhy.setText(newBase.second.toString())
+                    etSpi.setText(newBase.third.toString())
+                } else if (race != null && !isHumanAdv) {
+                    etTec.setText(race.baseTec.toString())
+                    etPhy.setText(race.basePhy.toString())
+                    etSpi.setText(race.baseSpi.toString())
+                }
+                setDirty(true)
+                recalculateAll()
+                Toast.makeText(this, "ETポイント割り振りを能力値へ反映しました", Toast.LENGTH_SHORT).show()
+            }
+        }
+
         findViewById<Button>(R.id.btn_toggle_et_pad).setOnClickListener {
             layoutEtPad.visibility = if (layoutEtPad.visibility == View.VISIBLE) View.GONE else View.VISIBLE
         }
@@ -3476,9 +3533,116 @@ class CharacterActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.btn_add_common_skill).setOnClickListener {
+            val totalNow = commonSkillItems.filter { it.name.isNotBlank() }.sumOf { it.level }
+            if (totalNow >= 10) {
+                Toast.makeText(this, "ET規則: 一般技能の合計レベル上限(10)に達しています", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
             commonSkillItems.add(MutableCommonSkill("", 1))
             setDirty(true)
             renderCommonSkillRows()
+        }
+
+        findViewById<Button>(R.id.btn_roll_random_common_skill).setOnClickListener {
+            val totalNow = commonSkillItems.filter { it.name.isNotBlank() }.sumOf { it.level }
+            if (totalNow >= 10) {
+                Toast.makeText(this, "ET規則: 一般技能の合計レベル上限(10)に達しています", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            val (rollFormula, def) = EpicTreasuryCatalog.rollRandomGeneralSkill()
+            val existing = commonSkillItems.firstOrNull { it.name == def.skillName }
+            val msg = if (existing != null) {
+                if (existing.level < 5) {
+                    existing.level += 1
+                    "🎲 $rollFormula ⇒ 【${def.skillName}】(${def.tableGroup}表 / 代表職:${def.jobTitle}) が Lv.${existing.level} に上昇しました！"
+                } else {
+                    "🎲 $rollFormula ⇒ 【${def.skillName}】は既に上限Lv.5のため維持しました。"
+                }
+            } else {
+                commonSkillItems.add(MutableCommonSkill(def.skillName, 1))
+                "🎲 $rollFormula ⇒ 【${def.skillName} Lv.1】(${def.tableGroup}表 / 代表職:${def.jobTitle}) を習得しました！"
+            }
+            setDirty(true)
+            renderCommonSkillRows()
+            AlertDialog.Builder(this)
+                .setTitle("🎲 一般技能無作為決定表（ET p.56）")
+                .setMessage("$msg\n\n解説: ${def.summary}")
+                .setPositiveButton("OK", null)
+                .show()
+        }
+
+        findViewById<Button>(R.id.btn_roll_common_skill_check).setOnClickListener {
+            val learned = commonSkillItems.filter { it.name.isNotBlank() && it.level > 0 }
+            val s = buildSheetFromUi()
+            val candidates = if (learned.isNotEmpty()) {
+                learned.map { "${it.name} (Lv.${it.level})" to (it.name to it.level) }
+            } else {
+                listOf("平目判定（一般技能Lv.0）" to ("一般技能なし(平目)" to 0))
+            }
+            StyledChoiceDialog.show(
+                context = this,
+                title = "🎲 一般技能判定：使用する一般技能を選択",
+                subtitle = "ET p.55: 達成値 ＝ 一般技能レベル ＋ GM指定能力値ボーナス ＋ 2d6",
+                options = candidates.map { it.first }
+            ) { cIdx ->
+                val (skName, skLv) = candidates[cIdx].second
+                val statOpts = listOf(
+                    "器用度ボーナス (+${s.dexB()}) [手仕事・細工・調理など]" to ("器用度B" to s.dexB()),
+                    "敏捷度ボーナス (+${s.agiB()}) [身のこなし・操縦・芸能など]" to ("敏捷度B" to s.agiB()),
+                    "筋力ボーナス (+${s.strB()}) [力仕事・鍛冶・農作業など]" to ("筋力B" to s.strB()),
+                    "生命力ボーナス (+${s.vitB()}) [持久作業・過酷労働など]" to ("生命力B" to s.vitB()),
+                    "知力ボーナス (+${s.intB()}) [知識・学術・商談・鑑定など]" to ("知力B" to s.intB()),
+                    "精神力ボーナス (+${s.mndB()}) [交渉・接客・信仰・芸術など]" to ("精神力B" to s.mndB())
+                )
+                StyledChoiceDialog.show(
+                    context = this,
+                    title = "組み合わせる能力値ボーナス（$skName Lv.$skLv）",
+                    options = statOpts.map { it.first }
+                ) { stIdx ->
+                    val (bLabel, bVal) = statOpts[stIdx].second
+                    val d1 = kotlin.random.Random.nextInt(1, 7)
+                    val d2 = kotlin.random.Random.nextInt(1, 7)
+                    val sum2d = d1 + d2
+                    val isAutoFail = d1 == 1 && d2 == 1
+                    val isAutoSuccess = d1 == 6 && d2 == 6
+                    val total = if (isAutoFail) 0 else skLv + bVal + sum2d
+                    val special = when {
+                        isAutoFail -> "\n💥 自動失敗（1ゾロ）！経験点 +50点 を自動記帳しました！"
+                        isAutoSuccess -> "\n🌟 自動成功（6ゾロ）！"
+                        else -> ""
+                    }
+                    if (isAutoFail && currentId.isNotBlank()) {
+                        val saved = buildSheetFromUi()
+                        CharacterRepository.upsert(this, saved)
+                        val updated = CharacterRepository.recordCombatFumbleExp(this, saved.id, "一般技能判定($skName)で1ゾロ")
+                        if (updated != null) {
+                            characters = CharacterRepository.loadAll(this)
+                            applySheetToUi(updated, markDirty = false)
+                        }
+                    }
+                    AlertDialog.Builder(this)
+                        .setTitle("🎲 一般技能判定結果：$skName")
+                        .setMessage("基準値: Lv.$skLv + $bLabel($bVal) = ${skLv + bVal}\nダイス: 2d6 = ($d1, $d2) = $sum2d\n▶ 達成値: 【 $total 】$special")
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
+            }
+        }
+
+        findViewById<Button>(R.id.btn_roll_et_daily_event).setOnClickListener {
+            val saved = buildSheetFromUi()
+            CharacterRepository.upsert(this, saved)
+            val resultMsg = EpicTreasuryCatalog.executeDailyLifeEventForPc(this, saved)
+            characters = CharacterRepository.loadAll(this)
+            val reloaded = characters.firstOrNull { it.id == saved.id }
+            if (reloaded != null) {
+                applySheetToUi(reloaded, markDirty = false)
+            }
+            AlertDialog.Builder(this)
+                .setTitle("☀ 冒険の合間に：日常のイベント表（ET p.66〜67）")
+                .setMessage(resultMsg)
+                .setPositiveButton("OK", null)
+                .show()
         }
 
         findViewById<Button>(R.id.btn_add_language).setOnClickListener {
@@ -3515,7 +3679,7 @@ class CharacterActivity : AppCompatActivity() {
                 "鎧枠を追加（購入した別の非金属鎧／金属鎧を切替登録）",
                 "盾枠を追加（購入した別の盾を切替登録）"
             )
-            AlertDialog.Builder(this)
+            StyledChoiceDialog.Builder(this)
                 .setTitle("追加する防具枠の種類を選択")
                 .setItems(options) { _, which ->
                     val (role, defaultCat) = if (which == 0) "鎧" to "非金属鎧" else "盾" to "盾" 
@@ -4036,7 +4200,7 @@ class CharacterActivity : AppCompatActivity() {
         val names = characters.map {
             "${it.characterName}（Lv.${it.adventurerLevel()} / ${it.race} / 残EXP ${fmtNum(it.remainingExp())}）"
         }.toTypedArray()
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle("キャラクター選択")
             .setItems(names) { _, which ->
                 applySheetToUi(characters[which], markDirty = false)
@@ -4541,12 +4705,16 @@ class CharacterActivity : AppCompatActivity() {
 
         tvGrowSum.text = s.growthTotal().toString()
 
-        if (at.isEmpty() && s.dedicatedAccessoryHpBonus() == 0 && s.dedicatedAccessoryMpBonus() == 0) {
+        if (at.isEmpty() && s.dedicatedAccessoryHpBonus() == 0 && s.dedicatedAccessoryMpBonus() == 0 &&
+            s.brandVitBonus() == 0 && s.brandMndBonus() == 0
+        ) {
             tvGlobalAtBanner.visibility = View.GONE
         } else {
             val dedParts = mutableListOf<String>()
             if (s.dedicatedAccessoryHpBonus() > 0) dedParts.add("専用装飾HP+2")
             if (s.dedicatedAccessoryMpBonus() > 0) dedParts.add("専用装飾MP+2")
+            if (s.brandVitBonus() > 0) dedParts.add("スマルティエ生命力+${s.brandVitBonus()}")
+            if (s.brandMndBonus() > 0) dedParts.add("ラル＝ヴェイネ精神力+${s.brandMndBonus()}")
             if (!at.isEmpty()) dedParts.add("@補正: ${at.toSummaryText()}")
             tvGlobalAtBanner.visibility = View.VISIBLE
             tvGlobalAtBanner.text = dedParts.joinToString("  |  ")
@@ -5940,7 +6108,7 @@ class CharacterActivity : AppCompatActivity() {
         val options = mutableListOf("🎲 ランダムに生まれを決定（ダイス自動振り）")
         options.addAll(births.map { "[${it.rollLabel}] ${it.summaryLabel()}" })
 
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle("🎲 ${variant.displayName} の生まれ表を選択")
             .setItems(options.toTypedArray()) { _, which ->
                 val chosen = if (which == 0) births.random() else births[which - 1]
@@ -6002,7 +6170,7 @@ class CharacterActivity : AppCompatActivity() {
         }
 
         fun promptRollMode(chosenSkills: List<String>) {
-            AlertDialog.Builder(this)
+            StyledChoiceDialog.Builder(this)
                 .setTitle("能力値（A〜F）の決定方法")
                 .setItems(
                     arrayOf(
@@ -6033,7 +6201,7 @@ class CharacterActivity : AppCompatActivity() {
             val labels = candidateSkillGroups.map { grp ->
                 grp.mapNotNull { CharacterSheet.SKILL_DEF_MAP[it]?.name }.joinToString("＆") + " Lv.1"
             }.toTypedArray()
-            AlertDialog.Builder(this)
+            StyledChoiceDialog.Builder(this)
                 .setTitle("「${birth.birthName}」の初期所有技能を選択")
                 .setItems(labels) { _, idx -> promptRollMode(candidateSkillGroups[idx]) }
                 .show()
@@ -6510,7 +6678,7 @@ class CharacterActivity : AppCompatActivity() {
             "[$eligTag / ${m.categoryJa} Lv.${m.levelRange}] ${m.name}（貸出:${fmtNum(m.rentalPrice)}G / 購入:${fmtNum(m.price)}G）"
         }.toTypedArray()
 
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle("騎獣を選択（現在ライダーLv.$ridLv / 所持金 ${fmtNum(s.money)}G）")
             .setItems(labels) { _, which ->
                 val picked = mounts[which]
@@ -6519,7 +6687,7 @@ class CharacterActivity : AppCompatActivity() {
                     "💰 購入価格 ${fmtNum(picked.price)}G を支払って永続所有",
                     "📝 所持金消費なしで設定（購入済み・GM貸与・スフィア所持）"
                 )
-                AlertDialog.Builder(this)
+                StyledChoiceDialog.Builder(this)
                     .setTitle("「${picked.name}」の契約方法")
                     .setItems(modes) { _, modeIdx ->
                         when (modeIdx) {
@@ -6639,7 +6807,7 @@ class CharacterActivity : AppCompatActivity() {
             "[$eligTag] Lv.${g.level} ${g.name} ｜ $matTxt"
         }.toTypedArray()
 
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle("【クリエイト・ゴーレム】機体選択（操霊Lv.$conLv / 所持金 ${fmtNum(s.money)}G）")
             .setItems(labels) { _, which ->
                 val g = golems[which]
@@ -6656,7 +6824,7 @@ class CharacterActivity : AppCompatActivity() {
                     else "💰 基本素材 ${fmtNum(baseCost)}G を購入して作成（強化枠0）",
                     "📝 素材・所持金消費なしで設定（作成済み引き継ぎ）"
                 )
-                AlertDialog.Builder(this)
+                StyledChoiceDialog.Builder(this)
                     .setTitle("Lv.${g.level}「${g.name}」の素材選択")
                     .setItems(opts) { _, mIdx ->
                         when (mIdx) {
@@ -6814,7 +6982,7 @@ class CharacterActivity : AppCompatActivity() {
             "mon_ファミリア_lv7_ファミリアⅡ・蛇" to "🐍 ファミリアⅡ・蛇（真語Lv11+ / 共用MP+15・近接毒確定D+1）",
             "mon_ファミリア_lv7_ファミリアⅡ・鳥" to "🐦 ファミリアⅡ・鳥（真語Lv11+ / 共用MP+15・高速飛行）"
         )
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle("使い魔（ファミリア）の選択（現在ソーサラーLv.$sorLv）")
             .setItems(options.map { it.second }.toTypedArray()) { _, idx ->
                 val (fId, _) = options[idx]

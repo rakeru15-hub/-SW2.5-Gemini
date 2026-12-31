@@ -1,5 +1,6 @@
 package com.example.sw25floating.character
 
+import com.example.sw25floating.ui.StyledChoiceDialog
 import android.content.Context
 import android.text.Editable
 import android.text.TextWatcher
@@ -822,7 +823,7 @@ object CharacterPickers {
             }
         }.toTypedArray()
 
-        AlertDialog.Builder(context)
+        StyledChoiceDialog.Builder(context)
             .setTitle("$templateName のカテゴリ選択")
             .setItems(labels) { _, which ->
                 val chosenCat = validCats[which]
@@ -1026,7 +1027,7 @@ object CharacterPickers {
             "${mark}枠${idx + 1}: $curInfo"
         }.toTypedArray()
 
-        AlertDialog.Builder(context)
+        StyledChoiceDialog.Builder(context)
             .setTitle("連動登録する枠を選択 (命中+$effHit / k$effK @$effC db$effDb)")
             .setItems(labels) { _, which ->
                 PresetRepository.assignWeaponToSlot(

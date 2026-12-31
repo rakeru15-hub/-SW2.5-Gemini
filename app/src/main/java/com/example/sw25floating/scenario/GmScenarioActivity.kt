@@ -30,6 +30,7 @@ import com.example.sw25floating.data.WorldRegion
 import com.example.sw25floating.shop.ShopActivity
 import com.example.sw25floating.world.RaxiaWorldRepository
 import com.example.sw25floating.world.WorldCombatPayload
+import com.example.sw25floating.ui.StyledChoiceDialog
 import com.example.sw25floating.world.WorldMapActivity
 import org.json.JSONObject
 
@@ -74,6 +75,8 @@ class GmScenarioActivity : AppCompatActivity() {
     private var isMapPanelVisible: Boolean = true
     private var isMapPanelExpanded: Boolean = false
     private var currentChoices: List<ScenarioChoiceOption> = emptyList()
+    private var lastRenderedChatCount: Int = 0
+    private var inlineChoiceSectionView: View? = null
 
     private val scenarioBattleLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -420,12 +423,12 @@ class GmScenarioActivity : AppCompatActivity() {
                 )
                 if (party.isEmpty() || tiers.isEmpty()) return
                 val tierLabels = tiers.map { "${it.first}（消費名誉点: ${it.second}点）" }.toTypedArray()
-                AlertDialog.Builder(this)
+                StyledChoiceDialog.Builder(this)
                     .setTitle("🤝 ${npc.name} と結ぶ関係段階")
                     .setItems(tierLabels) { _, tIdx ->
                         val (tName, cost) = tiers[tIdx]
                         val pcLabels = party.map { "${it.characterName}（残名誉点: ${it.remainingHonorPoints()}点）" }.toTypedArray()
-                        AlertDialog.Builder(this)
+                        StyledChoiceDialog.Builder(this)
                             .setTitle("コネクションを取得するPCを選択")
                             .setItems(pcLabels) { _, pIdx ->
                                 val (ok, msg) = RaxiaWorldRepository.acquireNpcConnection(this, party[pIdx], npc, tName, cost)
@@ -486,13 +489,23 @@ class GmScenarioActivity : AppCompatActivity() {
             }
         }
 
+        val prevCount = lastRenderedChatCount
         renderPartyHudBar(party)
         renderDungeonMapSection()
-        renderChatTimeline()
+        val firstNewMsgView = renderChatTimeline(prevCount)
         renderChoiceDock()
+        lastRenderedChatCount = state.chatHistory.size
 
         if (scrollToBottom) {
-            scrollChat.post { scrollChat.fullScroll(View.FOCUS_DOWN) }
+            scrollChat.post {
+                val targetAnchor = firstNewMsgView ?: inlineChoiceSectionView
+                if (targetAnchor != null && prevCount > 0 && state.chatHistory.size > prevCount) {
+                    val anchorY = (targetAnchor.top - dp(12)).coerceAtLeast(0)
+                    scrollChat.smoothScrollTo(0, anchorY)
+                } else {
+                    scrollChat.fullScroll(View.FOCUS_DOWN)
+                }
+            }
         }
     }
 
@@ -568,9 +581,10 @@ class GmScenarioActivity : AppCompatActivity() {
         dungeonMapView.invalidate()
     }
 
-    private fun renderChatTimeline() {
+    private fun renderChatTimeline(previousCount: Int): View? {
         containerChat.removeAllViews()
-        for (entry in state.chatHistory) {
+        var firstAddedView: View? = null
+        state.chatHistory.forEachIndexed { idx, entry ->
             val view = when (entry.role) {
                 ChatSpeakerRole.GM_NARRATION -> buildGmNarrationCard(entry)
                 ChatSpeakerRole.NPC_LEFT -> buildNpcSpeechBubble(entry)
@@ -578,7 +592,12 @@ class GmScenarioActivity : AppCompatActivity() {
                 ChatSpeakerRole.SYSTEM_CHIP -> buildSystemChipView(entry)
             }
             containerChat.addView(view)
+            // プレイヤー自身が選んだ吹き出しの直後に返ってきた最初のNPC返答/描写へ視線を合わせる
+            if (idx >= previousCount && firstAddedView == null && entry.role != ChatSpeakerRole.PLAYER_RIGHT) {
+                firstAddedView = view
+            }
         }
+        return firstAddedView
     }
 
     private fun buildGmNarrationCard(entry: ScenarioChatEntry): View {
@@ -742,58 +761,136 @@ class GmScenarioActivity : AppCompatActivity() {
 
     private fun renderChoiceDock() {
         containerChoices.removeAllViews()
-        tvChoicePrompt.text = "💬 選択肢をタップして進行（${currentChoices.size}件）"
+        scrollChoices.visibility = View.GONE
 
-        val scrollLp = scrollChoices.layoutParams
-        scrollLp.height = if (currentChoices.size >= 4) dp(185) else ViewGroup.LayoutParams.WRAP_CONTENT
-        scrollChoices.layoutParams = scrollLp
+        tvChoicePrompt.text = "💬 チャット内の選択肢をタップして会話・行動を進行（全${currentChoices.size}件 ｜ ⬇ タップで選択肢へ移動）"
+        tvChoicePrompt.setOnClickListener {
+            inlineChoiceSectionView?.let { section ->
+                scrollChat.post {
+                    scrollChat.smoothScrollTo(0, (section.top - dp(10)).coerceAtLeast(0))
+                }
+            }
+        }
 
-        for (opt in currentChoices) {
-            val (bgHex, strokeHex) = when (opt.accentStyle) {
-                "combat" -> "#7F1D1D" to "#EF4444"
-                "check" -> "#1E3A5F" to "#38BDF8"
-                "move" -> "#1E293B" to "#64748B"
-                "warn" -> "#451A03" to "#F59E0B"
-                "sub" -> "#172033" to "#475569"
-                else -> "#0C4A6E" to "#38BDF8"
+        if (currentChoices.isEmpty()) {
+            inlineChoiceSectionView = null
+            return
+        }
+
+        // チャットタイムライン末尾へ直接インライン選択肢ブロックを配置（狭い下部窓での行切れを完全解消）
+        val inlineBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(14).toFloat()
+                setColor(Color.parseColor("#0B1526"))
+                setStroke(dp(1), Color.parseColor("#1E3A8A"))
+            }
+            setPadding(dp(11), dp(10), dp(11), dp(11))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(8)
+                marginStart = dp(14)
+                bottomMargin = dp(8)
+            }
+        }
+
+        inlineBox.addView(TextView(this).apply {
+            text = "💬 あなたの返答・行動を選択（${currentChoices.size}件）"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#7DD3FC"))
+            setPadding(dp(2), 0, dp(2), dp(8))
+        })
+
+        currentChoices.forEachIndexed { idx, opt ->
+            val (bgHex, pressedHex, strokeHex, badgeHex) = when (opt.accentStyle) {
+                "combat" -> listOf("#2E1219", "#4C1D24", "#EF4444", "#DC2626")
+                "check" -> listOf("#132A4A", "#1E3A66", "#38BDF8", "#0284C7")
+                "move" -> listOf("#1B2538", "#27354F", "#64748B", "#475569")
+                "warn" -> listOf("#2E1F0F", "#452E14", "#F59E0B", "#D97706")
+                "sub" -> listOf("#172033", "#22304C", "#475569", "#334155")
+                else -> listOf("#102E4A", "#184168", "#38BDF8", "#0284C7")
             }
 
             val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 isClickable = true
                 isFocusable = true
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dp(10).toFloat()
-                    setColor(Color.parseColor(bgHex))
-                    setStroke(dp(1), Color.parseColor(strokeHex))
-                }
-                setPadding(dp(11), dp(7), dp(11), dp(7))
+                minimumHeight = dp(48)
+                background = StyledChoiceDialog.buildSelectableCardDrawable(
+                    this@GmScenarioActivity,
+                    bgHex,
+                    pressedHex,
+                    strokeHex,
+                    cornerDp = 11,
+                    strokeWidthDp = 1
+                )
+                setPadding(dp(11), dp(10), dp(11), dp(10))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(5) }
+                ).apply {
+                    if (idx < currentChoices.lastIndex) bottomMargin = dp(8)
+                }
                 setOnClickListener {
                     onPlayerChoiceSelected(opt)
                 }
             }
 
-            card.addView(TextView(this).apply {
-                text = "${opt.categoryIcon} ${opt.label}"
-                textSize = 12f
-                setTypeface(null, Typeface.BOLD)
+            val badge = TextView(this).apply {
+                text = opt.categoryIcon.ifBlank { "${idx + 1}" }
+                textSize = 13f
+                gravity = Gravity.CENTER
                 setTextColor(Color.WHITE)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(Color.parseColor(badgeHex))
+                }
+                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply {
+                    marginEnd = dp(10)
+                }
+            }
+            card.addView(badge)
+
+            val textCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            textCol.addView(TextView(this).apply {
+                text = opt.label
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                setLineSpacing(dp(2).toFloat(), 1f)
+                setTextColor(Color.parseColor("#F8FAFC"))
             })
             if (opt.subHint.isNotBlank()) {
-                card.addView(TextView(this).apply {
+                textCol.addView(TextView(this).apply {
                     text = opt.subHint
-                    textSize = 10f
-                    setTextColor(Color.parseColor("#CBD5E1"))
-                    setPadding(dp(16), dp(1), 0, 0)
+                    textSize = 11.2f
+                    setLineSpacing(dp(1).toFloat(), 1f)
+                    setTextColor(Color.parseColor("#BAE6FD"))
+                    setPadding(0, dp(3), 0, 0)
                 })
             }
-            containerChoices.addView(card)
+            card.addView(textCol)
+
+            card.addView(TextView(this).apply {
+                text = "›"
+                textSize = 18f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#7DD3FC"))
+                setPadding(dp(6), 0, dp(2), 0)
+            })
+
+            inlineBox.addView(card)
         }
+
+        inlineChoiceSectionView = inlineBox
+        containerChat.addView(inlineBox)
     }
 
     private fun onPlayerChoiceSelected(choice: ScenarioChoiceOption) {
@@ -1164,7 +1261,7 @@ class GmScenarioActivity : AppCompatActivity() {
             "・${pc.characterName}（Lv.${pc.adventurerLevel()} ${pc.race}）: HP ${st.currentHp}/${st.maxHp} ｜ MP ${st.currentMp}/${st.maxMp} ［$tags］"
         }
 
-        val builder = AlertDialog.Builder(this)
+        val builder = StyledChoiceDialog.Builder(this)
             .setTitle("🎒 パーティ探索メニュー（所持金計:${ScenarioPartyHelper.totalPartyGold(party)}G）")
         if (actions.isEmpty()) {
             builder.setMessage("$statusReport\n\n現在この場で使用できるポーションや回復MPがありません。")
@@ -1180,7 +1277,7 @@ class GmScenarioActivity : AppCompatActivity() {
             val st = state.pcStatuses[pc.id] ?: PcScenarioStatus.fromSheet(pc)
             "${pc.characterName}（HP ${st.currentHp}/${st.maxHp} ／ MP ${st.currentMp}/${st.maxMp}）${st.statusTags().joinToString(" ")}"
         }.toTypedArray()
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle(title)
             .setItems(labels) { _, idx -> onPicked(party[idx]) }
             .setNegativeButton("キャンセル", null)

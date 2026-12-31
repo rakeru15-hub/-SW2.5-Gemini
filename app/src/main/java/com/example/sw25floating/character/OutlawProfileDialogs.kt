@@ -1,5 +1,6 @@
 package com.example.sw25floating.character
 
+import com.example.sw25floating.ui.StyledChoiceDialog
 import android.content.Context
 import android.graphics.Typeface
 import android.text.InputType
@@ -460,7 +461,7 @@ object OutlawProfileDialogs {
             "⑦ 選択ルール『剣の恩寵』（現在: $graceStr ／ 名乗りゼリフ・恩寵回復）"
         )
 
-        AlertDialog.Builder(context)
+        StyledChoiceDialog.Builder(context)
             .setTitle("📜 OPB経歴・パーソナリティ・剣の恩寵（${variant.displayName}）")
             .setItems(menuItems) { _, which ->
                 when (which) {
@@ -529,7 +530,7 @@ object OutlawProfileDialogs {
         val labels = mutableListOf("🎲 D66でランダムに環境を決定する")
         labels.addAll(list.map { "[${it.rollKey}] ${it.environment} — ${it.description}" })
 
-        AlertDialog.Builder(context)
+        StyledChoiceDialog.Builder(context)
             .setTitle("生まれた環境表（${variant.displayName}）$badge")
             .setItems(labels.toTypedArray()) { _, idx ->
                 val item = if (idx == 0) list.random() else list[idx - 1]
@@ -555,7 +556,7 @@ object OutlawProfileDialogs {
         }
         val catLabels = categories.map { "${it.label}の『幼少期の経験』表を開く" }.toTypedArray()
 
-        AlertDialog.Builder(context)
+        StyledChoiceDialog.Builder(context)
             .setTitle("幼少期の経験：カテゴリを選択（${variant.displayName}）")
             .setItems(catLabels) { _, cIdx ->
                 val cat = categories[cIdx]
@@ -567,7 +568,7 @@ object OutlawProfileDialogs {
                         "[1d:${r.roll}] ${r.title}［${r.tendency}］\n  能力値: ${r.previewStats(variant)}"
                     }
                 )
-                AlertDialog.Builder(context)
+                StyledChoiceDialog.Builder(context)
                     .setTitle("${variant.displayName}・${cat.label} $badge")
                     .setItems(rowLabels.toTypedArray()) { _, rIdx ->
                         val picked = if (rIdx == 0) rows.random() else rows[rIdx - 1]
@@ -617,7 +618,7 @@ object OutlawProfileDialogs {
         val opts = mutableListOf("🎲 D66でランダムに決定する")
         opts.addAll(entries.map { "[${it.first}] ${it.second}" })
 
-        AlertDialog.Builder(context)
+        StyledChoiceDialog.Builder(context)
             .setTitle("$tableTitle 表（全${entries.size}項目）")
             .setItems(opts.toTypedArray()) { _, idx ->
                 val chosen = if (idx == 0) entries.random() else entries[idx - 1]
@@ -717,7 +718,7 @@ object OutlawProfileDialogs {
             val labels = creedRows.flatMap { r ->
                 listOf("${r.creed}［肯定］", "${r.creed}［否定］")
             }.toTypedArray()
-            AlertDialog.Builder(context)
+            StyledChoiceDialog.Builder(context)
                 .setTitle("「信条」決定表（肯定／否定）")
                 .setItems(labels) { _, i -> targetEd.setText(labels[i]) }
                 .show()
@@ -727,14 +728,14 @@ object OutlawProfileDialogs {
         addField("信条②（肯定／否定）", etCreed2, "表から選択") { pickCreedInto(etCreed2) }
         addField("矜持／執着", etPride, "表から選択") {
             val labels = prideRows.map { "[${it.first}] ${it.second}" }.toTypedArray()
-            AlertDialog.Builder(context)
+            StyledChoiceDialog.Builder(context)
                 .setTitle("「矜持／執着」決定表")
                 .setItems(labels) { _, i -> etPride.setText(prideRows[i].second) }
                 .show()
         }
         addField(neighborHint, etRelation, "表から選択") {
             val labels = relRows.map { "[${it.first}] ${it.second}" }.toTypedArray()
-            AlertDialog.Builder(context)
+            StyledChoiceDialog.Builder(context)
                 .setTitle("左隣のキャラクターとの関係性表")
                 .setItems(labels) { _, i -> etRelation.setText(relRows[i].second) }
                 .show()

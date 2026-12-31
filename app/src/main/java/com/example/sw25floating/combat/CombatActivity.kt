@@ -1,5 +1,6 @@
 package com.example.sw25floating.combat
 
+import com.example.sw25floating.ui.StyledChoiceDialog
 import android.os.Bundle
 import android.graphics.Color
 import android.graphics.Typeface
@@ -24,7 +25,10 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import com.example.sw25floating.R
 import com.example.sw25floating.calc.RatingCalculator
+import android.widget.FrameLayout
 import com.example.sw25floating.character.CharacterRepository
+import com.example.sw25floating.character.EpicTreasuryCatalog
+import kotlin.math.min
 import com.example.sw25floating.character.FellowRepository
 import com.example.sw25floating.character.FellowProfile
 import com.example.sw25floating.character.FellowGenerator
@@ -60,13 +64,24 @@ class CombatActivity : AppCompatActivity() {
     private lateinit var svCombatLog: ScrollView
     private lateinit var tvTurnPrompt: TextView
 
+    private lateinit var tvCombatModeTitle: TextView
+    private lateinit var btnToggleCombatRule: Button
+    private lateinit var btnExpertDistance: Button
+    private lateinit var btnSrpgFit: Button
+    private lateinit var svBasicField: ScrollView
+    private lateinit var frameSrpgBoard: FrameLayout
+    private lateinit var srpgBoardView: ExpertSrpgBoardView
+    private lateinit var tvSrpgTapHint: TextView
+
     private lateinit var panelSetup: LinearLayout
     private lateinit var panelPrep: LinearLayout
     private lateinit var panelDeploy: LinearLayout
+    private lateinit var panelSecondPrep: LinearLayout
     private lateinit var panelAllyCommand: LinearLayout
     private lateinit var panelEnemyCommand: LinearLayout
     private lateinit var panelFinished: LinearLayout
     private lateinit var btnToggleFixed: Button
+    private lateinit var btnExpertAmbush: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -98,6 +113,16 @@ class CombatActivity : AppCompatActivity() {
     }
 
     private fun bindViews() {
+        tvCombatModeTitle = findViewById(R.id.tv_combat_mode_title)
+        btnToggleCombatRule = findViewById(R.id.btn_toggle_combat_rule)
+        btnExpertDistance = findViewById(R.id.btn_expert_distance)
+        btnSrpgFit = findViewById(R.id.btn_srpg_fit)
+        svBasicField = findViewById(R.id.sv_basic_field)
+        frameSrpgBoard = findViewById(R.id.frame_srpg_board)
+        srpgBoardView = findViewById(R.id.srpg_board_view)
+        tvSrpgTapHint = findViewById(R.id.tv_srpg_tap_hint)
+        srpgBoardView.engine = engine
+
         tvBattlefield = findViewById(R.id.tv_combat_field)
         tvCombatLog = findViewById(R.id.tv_combat_log)
         svCombatLog = findViewById(R.id.sv_combat_log)
@@ -106,10 +131,12 @@ class CombatActivity : AppCompatActivity() {
         panelSetup = findViewById(R.id.panel_setup)
         panelPrep = findViewById(R.id.panel_prep)
         panelDeploy = findViewById(R.id.panel_deploy)
+        panelSecondPrep = findViewById(R.id.panel_second_prep)
         panelAllyCommand = findViewById(R.id.panel_ally_command)
         panelEnemyCommand = findViewById(R.id.panel_enemy_command)
         panelFinished = findViewById(R.id.panel_finished)
         btnToggleFixed = findViewById(R.id.btn_toggle_monster_fixed)
+        btnExpertAmbush = findViewById(R.id.btn_expert_ambush)
     }
 
     private fun initDefaultRoster() {
@@ -162,6 +189,58 @@ class CombatActivity : AppCompatActivity() {
         btnToggleFixed.setOnClickListener {
             engine.useMonsterFixedValue = !engine.useMonsterFixedValue
             refreshUi()
+        }
+
+        btnToggleCombatRule.setOnClickListener {
+            engine.isExpertCombatMode = !engine.isExpertCombatMode
+            if (engine.isExpertCombatMode) {
+                if (engine.units.all { it.expertX == 0.0 && it.expertY == 0.0 }) {
+                    ExpertCombatRules.deployInitial2dFormation(engine.units, engine.expertEncounterDistanceM)
+                }
+                srpgBoardView.overlayPreview = null
+                srpgBoardView.fitAllUnits()
+                engine.log("🗺 【熟練戦闘モード(ET p.68〜81 / 2D SRPG盤面)】へ切り替えました（初期遭遇距離:${engine.expertEncounterDistanceM}m）。")
+            } else {
+                srpgBoardView.overlayPreview = null
+                engine.log("📋 【基本戦闘モード(3エリア制)】へ切り替えました。")
+            }
+            refreshUi()
+        }
+
+        btnExpertDistance.setOnClickListener {
+            showExpertEncounterDistanceDialog()
+        }
+
+        btnSrpgFit.setOnClickListener {
+            srpgBoardView.overlayPreview = null
+            srpgBoardView.fitAllUnits()
+        }
+
+        srpgBoardView.onGridCoordinateTapped = { gx, gy ->
+            handleSrpgGridCoordinateTapped(gx, gy)
+        }
+        srpgBoardView.onUnitTapped = { tappedUnit ->
+            handleSrpgUnitTokenTapped(tappedUnit)
+        }
+
+        findViewById<Button>(R.id.btn_et_treasure_setup).setOnClickListener {
+            showEtTreasureSetupDialog()
+        }
+
+        btnExpertAmbush.setOnClickListener {
+            showExpertPcAmbushDialog()
+        }
+
+        findViewById<Button>(R.id.btn_second_prep_cover).setOnClickListener { showPrepCoverDialog() }
+        findViewById<Button>(R.id.btn_second_prep_buff).setOnClickListener { showPrepBuffDialog() }
+        findViewById<Button>(R.id.btn_confirm_second_prep).setOnClickListener {
+            engine.confirmSecondPrepAndBeginRound1()
+            srpgBoardView.fitAllUnits()
+            refreshUi()
+        }
+
+        findViewById<Button>(R.id.btn_roll_et_treasure_drop).setOnClickListener {
+            showEtTreasureDropDialog()
         }
 
         findViewById<Button>(R.id.btn_add_ally).setOnClickListener { showAddAllyDialog() }
@@ -218,7 +297,7 @@ class CombatActivity : AppCompatActivity() {
             refreshUi()
         }
         findViewById<Button>(R.id.btn_cmd_retreat).setOnClickListener {
-            AlertDialog.Builder(this)
+            StyledChoiceDialog.Builder(this)
                 .setTitle("戦闘を終了しますか？")
                 .setItems(arrayOf("撤退・逃走で終了", "敵降伏・勝利扱いで終了")) { _, which ->
                     engine.endCombatManually(if (which == 0) "撤退" else "終了")
@@ -270,7 +349,7 @@ class CombatActivity : AppCompatActivity() {
             val skSummary = CharacterSheetSkillsPreview(s)
             "$partyTag ${s.characterName} (Lv.${s.adventurerLevel()} ${s.race}) $skSummary"
         }.toTypedArray()
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle("味方PCを戦闘に追加")
             .setItems(names) { _, which ->
                 val added = engine.addAllyFromSheet(sortedSaved[which])
@@ -278,7 +357,7 @@ class CombatActivity : AppCompatActivity() {
                 refreshUi()
             }
             .setNeutralButton("📚 サンプル/フェロー追加") { _, _ ->
-                AlertDialog.Builder(this)
+                StyledChoiceDialog.Builder(this)
                     .setTitle("追加する種別を選択")
                     .setItems(arrayOf("📚 サンプルキャラクター群（全32種）から追加", "🤝 フェロー（登録済み／スターター6種）から追加")) { _, kindIdx ->
                         if (kindIdx == 0) showAddFromSampleCatalogDialog() else showAddFellowToBattleDialog()
@@ -294,7 +373,7 @@ class CombatActivity : AppCompatActivity() {
         val labels = samples.map { tpl ->
             "${tpl.title} (Lv.${tpl.sheet.adventurerLevel()} / ${tpl.sheet.race}) [${tpl.sheet.learnedSkillsCompactSummary()}]"
         }.toTypedArray()
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle("サンプルキャラクター群から味方追加（全${samples.size}種）")
             .setItems(labels) { _, idx ->
                 val tpl = samples[idx]
@@ -345,7 +424,7 @@ class CombatActivity : AppCompatActivity() {
                 val labels = shown.map {
                     "Lv.${it.level} ${it.name} [${it.category}/知能:${it.intelligence}] (${it.parts.size}部位/能力${it.abilities.size})"
                 }.toTypedArray()
-                AlertDialog.Builder(this)
+                StyledChoiceDialog.Builder(this)
                     .setTitle("追加する魔物を選択（${cnt}体 / かけら${shards}個）")
                     .setItems(labels) { _, which ->
                         val chosen = shown[which]
@@ -367,13 +446,13 @@ class CombatActivity : AppCompatActivity() {
             Toast.makeText(this, "《かばう》を習得している味方PCがいません", Toast.LENGTH_LONG).show()
             return
         }
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle("《かばう》を実行する味方（習得者のみ）")
             .setItems(coverers.map { it.name }.toTypedArray()) { _, aIdx ->
                 val actor = coverers[aIdx]
                 val others = engine.allies().filter { it.id != actor.id }
                 if (others.isEmpty()) return@setItems
-                AlertDialog.Builder(this)
+                StyledChoiceDialog.Builder(this)
                     .setTitle("${actor.name} がかばう対象")
                     .setItems(others.map { it.name }.toTypedArray()) { _, tIdx ->
                         engine.declareCover(actor, others[tIdx])
@@ -384,7 +463,7 @@ class CombatActivity : AppCompatActivity() {
 
     private fun showPrepBuffDialog() {
         val allies = engine.allies()
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle("△戦闘準備を行う味方を選択")
             .setItems(allies.map { "${it.name} (${it.hpSummary()})" }.toTypedArray()) { _, idx ->
                 showSubActionMenuFor(allies[idx], isPrep = true)
@@ -392,9 +471,40 @@ class CombatActivity : AppCompatActivity() {
     }
 
     private fun showDeployToggleDialog() {
-        val allies = engine.allies()
+        val allies = engine.allies().filter { it.companionType != "fellow" }
+        if (engine.isExpertCombatMode) {
+            val labels = allies.map {
+                "${it.name} : 現在座標 (${ExpertCombatRules.fmtCoord(it.expertX)}, ${ExpertCombatRules.fmtCoord(it.expertY)})"
+            }.toTypedArray()
+            StyledChoiceDialog.Builder(this)
+                .setTitle("📍 初期2D座標を調整する味方を選択（盤面タップでも変更可）")
+                .setItems(labels) { _, idx ->
+                    val u = allies[idx]
+                    srpgBoardView.selectedUnitId = u.id
+                    val presets = listOf(
+                        "前衛中央 (0m, 0m)" to (0.0 to 0.0),
+                        "前衛左翼 (-3m, 0m)" to (-3.0 to 0.0),
+                        "前衛右翼 (+3m, 0m)" to (3.0 to 0.0),
+                        "中衛支援 (0m, -3m)" to (0.0 to -3.0),
+                        "後衛射撃/魔法 (-2m, -5m)" to (-2.0 to -5.0),
+                        "後衛射撃/魔法 (+2m, -5m)" to (2.0 to -5.0)
+                    )
+                    StyledChoiceDialog.show(
+                        context = this,
+                        title = "${u.name} の初期座標を選択（敵から${engine.expertEncounterDistanceM}m以上）",
+                        options = presets.map { it.first }
+                    ) { pIdx ->
+                        val (nx, ny) = presets[pIdx].second
+                        val err = engine.setAllyInitial2dPosition(u, nx, ny)
+                        if (err != null) Toast.makeText(this, err, Toast.LENGTH_LONG).show()
+                        srpgBoardView.fitAllUnits()
+                        refreshUi()
+                    }
+                }.show()
+            return
+        }
         val labels = allies.map { "${it.name} : 現在【${it.area.label}】" }.toTypedArray()
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle("タップして前線／後方を切替")
             .setItems(labels) { _, idx ->
                 val u = allies[idx]
@@ -412,9 +522,9 @@ class CombatActivity : AppCompatActivity() {
     private fun showSwitchAllyDialog() {
         val avail = engine.activeAlliesWithFellows().filter { !it.hasActed }
         if (avail.isEmpty()) return
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle("行動する味方を選択（同陣営内は任意順）")
-            .setItems(avail.map { "${it.name} [${it.area.label}] ${it.hpSummary()}" }.toTypedArray()) { _, idx ->
+            .setItems(avail.map { "${it.name} [${engine.unitLocationLabel(it)}] ${it.hpSummary()}" }.toTypedArray()) { _, idx ->
                 engine.selectActiveUnit(avail[idx])
                 refreshUi()
             }.show()
@@ -425,6 +535,10 @@ class CombatActivity : AppCompatActivity() {
     // =========================================================================
     private fun showMoveDialog() {
         val u = engine.activeUnit() ?: return
+        if (engine.isExpertCombatMode) {
+            showExpert2dMoveDialog(u)
+            return
+        }
         val options = mutableListOf<Pair<String, () -> String>>()
         options.add("制限移動（${u.area.label}に留まる：魔法・射撃・呪歌が可能）" to { engine.moveUnit(u, MoveType.LIMITED, u.area) })
         if (u.area == BasicArea.ALLY_BACK) {
@@ -437,7 +551,7 @@ class CombatActivity : AppCompatActivity() {
             options.add("通常移動 → 前線エリア（後退）" to { engine.moveUnit(u, MoveType.NORMAL, BasicArea.FRONTLINE) })
             options.add("全力移動 → 自軍後方エリア（回避-4・主動作不可）" to { engine.moveUnit(u, MoveType.FULL, BasicArea.ALLY_BACK) })
         }
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle("${u.name} の移動を選択")
             .setItems(options.map { it.first }.toTypedArray()) { _, which ->
                 val res = options[which].second.invoke()
@@ -470,7 +584,7 @@ class CombatActivity : AppCompatActivity() {
             if (hasFireBreath) {
                 weaponLabels.add("🔥 練技【ファイアブレス】（射程1 / エリア5体 威力10+知B）")
             }
-            AlertDialog.Builder(this)
+            StyledChoiceDialog.Builder(this)
                 .setTitle("${u.name} の使用武器・攻撃手段")
                 .setItems(weaponLabels.toTypedArray()) { _, wIdx ->
                     if (hasFireBreath && wIdx == u.weaponOptions.size) {
@@ -486,13 +600,20 @@ class CombatActivity : AppCompatActivity() {
     }
 
     private fun showFireBreathAreaPicker(u: CombatUnit) {
+        if (engine.isExpertCombatMode) {
+            val res = engine.performEnhancerFireBreath(u, BasicArea.FRONTLINE)
+            if (res !in listOf("OK", "FUMBLE")) Toast.makeText(this, res, Toast.LENGTH_LONG).show()
+            else if (u.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
+            refreshUi()
+            return
+        }
         val areas = listOf(BasicArea.FRONTLINE, BasicArea.ENEMY_BACK, BasicArea.ALLY_BACK)
             .filter { abs(it.ordinal - u.area.ordinal) <= 1 && engine.activeEnemies().any { e -> e.area == it } }
         if (areas.isEmpty()) {
             Toast.makeText(this, "射程内に敵がいるエリアがありません", Toast.LENGTH_SHORT).show()
             return
         }
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle("【ファイアブレス】を放つエリア")
             .setItems(areas.map { "${it.label} (敵${engine.activeEnemies().count { e -> e.area == it }}体)" }.toTypedArray()) { _, idx ->
                 val res = engine.performEnhancerFireBreath(u, areas[idx])
@@ -509,7 +630,7 @@ class CombatActivity : AppCompatActivity() {
         // 回復弾装填中は味方を対象選択
         if (bullet != null && bullet.isHeal) {
             val allies = engine.allies()
-            AlertDialog.Builder(this)
+            StyledChoiceDialog.Builder(this)
                 .setTitle("回復弾【${bullet.magicName}】の対象味方")
                 .setItems(allies.map { "${it.name} [${it.area.label}] ${it.hpSummary()}" }.toTypedArray()) { _, idx ->
                     val res = engine.performWeaponAttack(u, allies[idx], 0)
@@ -542,7 +663,7 @@ class CombatActivity : AppCompatActivity() {
                 setPadding(24, 16, 24, 16)
                 setOnClickListener {
                     val opts = (listOf("宣言なし") + declFeats).toTypedArray()
-                    AlertDialog.Builder(this@CombatActivity)
+                    StyledChoiceDialog.Builder(this@CombatActivity)
                         .setTitle("宣言する戦闘特技（習得済みのみ）")
                         .setItems(opts) { _, dIdx ->
                             chosenDecl = if (dIdx == 0) "" else declFeats[dIdx - 1]
@@ -567,11 +688,17 @@ class CombatActivity : AppCompatActivity() {
         val labels = enemies.map {
             val reachErr = engine.canWeaponReach(u, it, w)
             val mark = if (reachErr == null) "○" else "×"
-            "$mark ${it.name} [${it.area.label}] ${it.hpSummary()}"
+            val locInfo = if (engine.isExpertCombatMode) {
+                val dm = ExpertCombatRules.unitDistanceCeil(u, it, engine.expertSkirmishAreas)
+                val wRangeStr = if (w.attackKind == "melee") "近接0m" else "射程${w.rangeMeters}m"
+                "${engine.unitLocationLabel(it)} 距離:${dm}m/$wRangeStr"
+            } else it.area.label
+            val errHint = if (reachErr != null && engine.isExpertCombatMode) "（${reachErr.take(24)}…）" else ""
+            "$mark ${it.name} [$locInfo] ${it.hpSummary()}$errHint"
         }.toTypedArray()
 
         val titleBullet = if (bullet != null) "【${bullet.magicName}】" else if (u.use2dFlatDamage) "2d+${w.db}" else "k${w.k}@${w.crit}"
-        val builder = AlertDialog.Builder(this)
+        val builder = StyledChoiceDialog.Builder(this)
             .setTitle("${u.name} の攻撃対象（${w.name} $titleBullet）")
         if (headerBox.childCount > 0) builder.setView(headerBox)
 
@@ -612,7 +739,7 @@ class CombatActivity : AppCompatActivity() {
                     val prefix = if (obsErr == null) "○" else "⛔攻撃障害 "
                     "$prefix${p.name} (HP ${p.currentHp}/${p.maxHp} / 防護${p.defPoint})"
                 }.toTypedArray()
-                AlertDialog.Builder(this)
+                StyledChoiceDialog.Builder(this)
                     .setTitle("${target.name} の狙う部位を選択")
                     .setItems(partLabels) { _, pChoice ->
                         val chosenPartIdx = liveParts[pChoice].first
@@ -1173,6 +1300,7 @@ class CombatActivity : AppCompatActivity() {
 
                     val metaParts = mutableListOf("${m.skillCategory}(魔力$pwr)")
                     if (formulaBadge.isNotEmpty()) metaParts.add(formulaBadge)
+                    if (m.rangeShape.isNotBlank()) metaParts.add("射程:${m.rangeShape}")
                     if (m.target.isNotBlank()) metaParts.add("対象:${m.target}")
                     if (m.resistance.isNotBlank() && m.resistance != "なし") metaParts.add("抵抗:${m.resistance}")
                     card.addView(TextView(this).apply {
@@ -1249,7 +1377,10 @@ class CombatActivity : AppCompatActivity() {
             val checked = BooleanArray(candidates.size) { it == 0 }
             val names = candidates.map {
                 val mark = if (it.id == lastTid) "★前回 " else ""
-                "$mark${it.name} [${it.area.label}] ${it.hpSummary()}"
+                val distTag = if (engine.isExpertCombatMode) {
+                    " ${engine.unitLocationLabel(it)} 距離:${ExpertCombatRules.unitDistanceCeil(caster, it, engine.expertSkirmishAreas)}m"
+                } else " [${it.area.label}]"
+                "$mark${it.name}$distTag ${it.hpSummary()}"
             }.toTypedArray()
             AlertDialog.Builder(this)
                 .setTitle("【${magic.name}】対象選択（《魔法拡大/数》複数選択可）")
@@ -1272,11 +1403,15 @@ class CombatActivity : AppCompatActivity() {
                 .setNegativeButton("キャンセル", null)
                 .show()
         } else {
-            val labels = candidates.map {
+            if (engine.isExpertCombatMode && !isPrep) {
+            promptExpert2dMagicTargetAndCast(caster, magic, candidates, lastTid)
+            return
+        }
+        val labels = candidates.map {
                 val mark = if (it.id == lastTid) "★前回対象 " else ""
-                "$mark${it.name} [${it.area.label}] ${it.hpSummary()}"
+                "$mark${it.name} [${engine.unitLocationLabel(it)}] ${it.hpSummary()}"
             }.toTypedArray()
-            AlertDialog.Builder(this)
+            StyledChoiceDialog.Builder(this)
                 .setTitle("【${magic.name}】の対象を選択")
                 .setItems(labels) { _, tIdx ->
                     val chosenTarget = candidates[tIdx]
@@ -1418,7 +1553,7 @@ class CombatActivity : AppCompatActivity() {
                     } else {
                         val isHeal = clean.contains("夏の生命") || clean.contains("秋の実り") || clean.contains("草原の息吹") || clean.contains("華の宴") || clean.contains("蒼月の光") || clean.contains("白日の暖")
                         val cands = if (isHeal) engine.allies() else engine.activeEnemies()
-                        AlertDialog.Builder(this)
+                        StyledChoiceDialog.Builder(this)
                             .setTitle("【$clean】の中心対象を選択")
                             .setItems(cands.map { "${it.name} (${it.hpSummary()})" }.toTypedArray()) { _, idx ->
                                 val res = engine.performBardArt(u, song, cands[idx])
@@ -1509,7 +1644,7 @@ class CombatActivity : AppCompatActivity() {
                             if (foes.isEmpty()) {
                                 Toast.makeText(this, "対象の敵がいません", Toast.LENGTH_SHORT).show()
                             } else {
-                                AlertDialog.Builder(this)
+                                StyledChoiceDialog.Builder(this)
                                     .setTitle("対象を選択")
                                     .setItems(foes.map { "${it.name} [${it.area.label}] ${it.hpSummary()}" }.toTypedArray()) { _, fIdx ->
                                         val res = engine.executeCompanionSpecialAction(u, ca.key, targetEnemy = foes[fIdx])
@@ -1525,7 +1660,7 @@ class CombatActivity : AppCompatActivity() {
                             if (areas.isEmpty()) {
                                 Toast.makeText(this, "敵がいるエリアがありません", Toast.LENGTH_SHORT).show()
                             } else {
-                                AlertDialog.Builder(this)
+                                StyledChoiceDialog.Builder(this)
                                     .setTitle("ブレスを放つ対象エリア")
                                     .setItems(areas.map { a -> "${a.label} (敵${engine.activeEnemies().count { it.area == a }}体)" }.toTypedArray()) { _, aIdx ->
                                         val res = engine.executeCompanionSpecialAction(u, ca.key, targetArea = areas[aIdx])
@@ -1559,7 +1694,7 @@ class CombatActivity : AppCompatActivity() {
                     if (candidates.isEmpty()) {
                         Toast.makeText(this, "対象にできる敵がいません", Toast.LENGTH_SHORT).show()
                     } else {
-                        AlertDialog.Builder(this)
+                        StyledChoiceDialog.Builder(this)
                             .setTitle("${ra.label.substringAfter("] ").substringBefore("（")} の対象選択")
                             .setItems(candidates.map { "${it.name} (${engine.areaDisplayName(it.area)} / ${it.hpSummary()})" }.toTypedArray()) { _, eIdx ->
                                 val res = engine.executeRacialCombatAction(u, ra.key, candidates[eIdx], isPrep)
@@ -1589,7 +1724,7 @@ class CombatActivity : AppCompatActivity() {
             val otherAllies = engine.allies().filter { it.id != u.id && it.companionType != "fellow" }
             if (otherAllies.isNotEmpty()) {
                 entries.add("🤝 [剣の恩寵] 仲間を支援（味方1人の次の判定+2・重複不可・消費）" to {
-                    AlertDialog.Builder(this)
+                    StyledChoiceDialog.Builder(this)
                         .setTitle("${u.name} の「剣の恩寵(+2)」を託す味方")
                         .setItems(otherAllies.map { "${it.name} (${it.hpSummary()})" }.toTypedArray()) { _, idx ->
                             val res = engine.grantAllySwordGrace(u, otherAllies[idx])
@@ -1607,7 +1742,7 @@ class CombatActivity : AppCompatActivity() {
                 if (others.isEmpty()) {
                     Toast.makeText(this, "他にかばう対象の味方がいません", Toast.LENGTH_SHORT).show()
                 } else {
-                    AlertDialog.Builder(this)
+                    StyledChoiceDialog.Builder(this)
                         .setTitle("${u.name} がかばう対象")
                         .setItems(others.map { it.name }.toTypedArray()) { _, tIdx ->
                             val res = engine.declareCover(u, others[tIdx])
@@ -1619,7 +1754,7 @@ class CombatActivity : AppCompatActivity() {
         }
         if (!isPrep && u.hasFeat("ディフェンススタンス")) {
             entries.add("🛡 《ディフェンススタンス》（回避力+4 または 防護点+4）" to {
-                AlertDialog.Builder(this)
+                StyledChoiceDialog.Builder(this)
                     .setTitle("《ディフェンススタンス》強化項目")
                     .setItems(arrayOf("回避力判定+4（その他判定-4）", "防護点+4（あらゆる判定-4）", "解除")) { _, idx ->
                         val mode = when (idx) { 0 -> "eva"; 1 -> "def"; else -> "" }
@@ -1642,7 +1777,7 @@ class CombatActivity : AppCompatActivity() {
                 if (qty <= 0) continue
                 entries.add("🧪 [$modeTag] 〈$pName〉×$qty を使用" to {
                     val sameAreaAllies = engine.allies().filter { it.area == u.area }
-                    AlertDialog.Builder(this)
+                    StyledChoiceDialog.Builder(this)
                         .setTitle("〈$pName〉を使用する対象")
                         .setItems(sameAreaAllies.map { "${it.name} (${it.hpSummary()})" }.toTypedArray()) { _, idx ->
                             val res = engine.useCombatPotion(u, pName, sameAreaAllies[idx])
@@ -1663,7 +1798,7 @@ class CombatActivity : AppCompatActivity() {
             return
         }
 
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle("${u.name} の習得技・補助・宣言（${entries.size}件）")
             .setItems(entries.map { it.first }.toTypedArray()) { _, which ->
                 entries[which].second.invoke()
@@ -1698,11 +1833,11 @@ class CombatActivity : AppCompatActivity() {
             }
         }
 
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle("賦術【$clean】のカードランクと動作（消費:${color}×$amt）")
             .setItems(options.map { it.first }.toTypedArray()) { _, oIdx ->
                 val (_, rank, asAux) = options[oIdx]
-                AlertDialog.Builder(this)
+                StyledChoiceDialog.Builder(this)
                     .setTitle("【$clean($rank)】の対象")
                     .setItems(candidates.map { "${it.name} (${it.hpSummary()})" }.toTypedArray()) { _, cIdx ->
                         val res = engine.performAlchemyArt(alchemist, art, rank, asAux, candidates[cIdx], isPrep)
@@ -1727,7 +1862,7 @@ class CombatActivity : AppCompatActivity() {
         }
         val maxSpend = minOf(4, curPts)
         val labels = (1..maxSpend).map { "${aspect}の命脈点を $it 点消費して発動" }.toTypedArray()
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle("相域【$clean】（現在 ${aspect}:$curPts 点）")
             .setItems(labels) { _, idx ->
                 val res = engine.activateGeomancy(geo, art, idx + 1)
@@ -1792,6 +1927,19 @@ class CombatActivity : AppCompatActivity() {
     }
 
     private fun refreshUi() {
+        val expert = engine.isExpertCombatMode
+        tvCombatModeTitle.text = if (expert) "SW2.5 熟練戦闘 [2D SRPG盤面 / ET]" else "SW2.5 基本戦闘（MA準拠）"
+        btnToggleCombatRule.text = if (expert) "📋 基本戦闘へ切替" else "🗺 熟練SRPGへ切替"
+        btnExpertDistance.visibility = if (expert) View.VISIBLE else View.GONE
+        btnExpertDistance.text = "📏 遭遇:${engine.expertEncounterDistanceM}m"
+        btnSrpgFit.visibility = if (expert) View.VISIBLE else View.GONE
+        btnExpertAmbush.visibility = if (expert) View.VISIBLE else View.GONE
+
+        svBasicField.visibility = if (expert) View.GONE else View.VISIBLE
+        frameSrpgBoard.visibility = if (expert) View.VISIBLE else View.GONE
+        if (expert) {
+            srpgBoardView.invalidate()
+        }
         tvBattlefield.text = engine.formatBattlefieldText()
         tvCombatLog.text = engine.logs.joinToString("\n")
         svCombatLog.post { svCombatLog.fullScroll(View.FOCUS_DOWN) }
@@ -1800,6 +1948,7 @@ class CombatActivity : AppCompatActivity() {
         panelSetup.visibility = View.GONE
         panelPrep.visibility = View.GONE
         panelDeploy.visibility = View.GONE
+        panelSecondPrep.visibility = View.GONE
         panelAllyCommand.visibility = View.GONE
         panelEnemyCommand.visibility = View.GONE
         panelFinished.visibility = View.GONE
@@ -1815,7 +1964,18 @@ class CombatActivity : AppCompatActivity() {
             }
             CombatPhase.CHECK_KNOWLEDGE_INIT, CombatPhase.DEPLOY_FIRST, CombatPhase.DEPLOY_SECOND -> {
                 panelDeploy.visibility = View.VISIBLE
-                tvTurnPrompt.text = if (engine.allyFirst) "初期配置（PC先攻）：自由に前線／後方を決定" else "初期配置（PC後攻）：規定数以上を前線に配置"
+                findViewById<Button>(R.id.btn_toggle_deploy).text = if (expert) "📍 初期2D座標調整" else "前線／後方 切替"
+                tvTurnPrompt.text = if (expert) {
+                    "初期2D配置（遭遇距離${engine.expertEncounterDistanceM}m）：盤面タップで味方座標を調整できます"
+                } else if (engine.allyFirst) {
+                    "初期配置（PC先攻）：自由に前線／後方を決定"
+                } else {
+                    "初期配置（PC後攻）：規定数以上を前線に配置"
+                }
+            }
+            CombatPhase.SECOND_PREP -> {
+                panelSecondPrep.visibility = View.VISIBLE
+                tvTurnPrompt.text = "【1.6 第二戦闘準備(ET p.70)】敵の2D配置を見て追加の△準備・かばうを実行できます"
             }
             CombatPhase.TURN_FIRST, CombatPhase.TURN_SECOND -> {
                 val isAllyTurn = (engine.phase == CombatPhase.TURN_FIRST && engine.allyFirst) ||
@@ -2044,7 +2204,7 @@ class CombatActivity : AppCompatActivity() {
         starters.forEach { f ->
             merged.add("[サンプルフェロー] ${f.name} (Lv.${f.level} ${f.race} / ${f.skillsSummary})" to f)
         }
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle("戦闘に参加させるフェローを選択")
             .setItems(merged.map { it.first }.toTypedArray()) { _, idx ->
                 val added = engine.addFellowUnit(merged[idx].second)
@@ -2058,13 +2218,20 @@ class CombatActivity : AppCompatActivity() {
     private fun showFellow1d6TurnDialog(fellowUnit: CombatUnit) {
         val rolled = engine.rollFellowRow(fellowUnit) ?: return
         val (d6, row) = rolled
-        val opts = row.options
+        // 基本の第一行動欄 ＋ エピックトレジャリー p.82「フェロー拡張行動表：第二行動欄（想定出目 6/5/4/3）」を両方提示！
+        val secAssumed = EpicTreasuryCatalog.secondColumnAssumedRoll(row.assumedRoll)
+        val secondColOpts = row.options.map { baseOpt ->
+            EpicTreasuryCatalog.buildSecondColumnOption(row.assumedRoll, baseOpt)
+        }
+        val opts = row.options + secondColOpts
         val labels = opts.mapIndexed { idx, opt ->
+            val isSecond = idx >= row.options.size
+            val colTag = if (isSecond) "［ET拡張:第二行動欄(想定出目$secAssumed)］" else "［第一行動欄(想定出目${row.assumedRoll})］"
             val line = if (opt.dialogue.isNotBlank()) "\n  ${opt.dialogue}" else ""
-            "行動${idx + 1}: 【${opt.title}】\n  効果: ${opt.summaryText()}（消費:${opt.costNote}）$line"
+            "$colTag 【${opt.title}】\n  効果: ${opt.summaryText()}（消費:${opt.costNote}）$line"
         }.toTypedArray()
 
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle("🎲 ${fellowUnit.name} の1d6行動ロール → 出目【$d6】（${row.rollRange}欄）")
             .setItems(labels) { _, idx ->
                 val chosen = opts[idx]
@@ -2080,7 +2247,7 @@ class CombatActivity : AppCompatActivity() {
                             if (fellowUnit.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
                             refreshUi()
                         } else {
-                            AlertDialog.Builder(this)
+                            StyledChoiceDialog.Builder(this)
                                 .setTitle("【${chosen.title}】の対象敵を選択")
                                 .setItems(foes.map { "${it.name} [${it.area.label}] ${it.hpSummary()}" }.toTypedArray()) { _, fIdx ->
                                     engine.executeFellowAction(fellowUnit, d6, row, chosen, foes[fIdx])
@@ -2096,7 +2263,7 @@ class CombatActivity : AppCompatActivity() {
                             if (fellowUnit.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
                             refreshUi()
                         } else {
-                            AlertDialog.Builder(this)
+                            StyledChoiceDialog.Builder(this)
                                 .setTitle("【${chosen.title}】の対象味方を選択")
                                 .setItems(allies.map { "${it.name} [${it.area.label}] ${it.hpSummary()}" }.toTypedArray()) { _, aIdx ->
                                     engine.executeFellowAction(fellowUnit, d6, row, chosen, allies[aIdx])
@@ -2118,6 +2285,532 @@ class CombatActivity : AppCompatActivity() {
                 refreshUi()
             }
             .show()
+    }
+
+
+    // =========================================================================
+    // エピックトレジャリー：熟練戦闘 (2D SRPG盤面) ＆ トレジャードロップ専用ダイアログ群
+    // =========================================================================
+    private fun showExpertEncounterDistanceDialog() {
+        val presets = ExpertEncounterPreset.entries
+        StyledChoiceDialog.show(
+            context = this,
+            title = "📏 熟練戦闘の初期遭遇距離を選択（ET p.70）",
+            subtitle = "指揮官同士をこの距離に配置し、どの敵味方ペアもこれより近くならないよう2D展開します。",
+            options = presets.map { "${it.label}\n${it.summary}" }
+        ) { idx ->
+            engine.expertEncounterDistanceM = presets[idx].distanceMeters
+            if (engine.phase in setOf(CombatPhase.SETUP, CombatPhase.PREP, CombatPhase.DEPLOY_FIRST, CombatPhase.DEPLOY_SECOND)) {
+                ExpertCombatRules.deployInitial2dFormation(engine.units, engine.expertEncounterDistanceM)
+                srpgBoardView.fitAllUnits()
+            }
+            engine.log("📏 初期遭遇距離を ${engine.expertEncounterDistanceM}m（${presets[idx].label}）に設定しました。")
+            refreshUi()
+        }
+    }
+
+    private fun showExpertPcAmbushDialog() {
+        val modes = listOf(
+            "制限移動またはその場で待機して奇襲（隠密判定 +2）" to 2,
+            "通常移動しながら接近して奇襲（隠密判定 ±0）" to 0,
+            "全力移動で強襲を試みる（隠密判定 -4）" to -4
+        )
+        StyledChoiceDialog.show(
+            context = this,
+            title = "🥷 PCによる不意打ち（ET p.80 選択ルール）",
+            subtitle = "味方全員の隠密判定 vs 敵全員の危険感知判定（現在距離${engine.expertEncounterDistanceM}m）。全員成功で1R敵は行動・回避不能！",
+            options = modes.map { it.first }
+        ) { idx ->
+            engine.runExpertPcAmbush(modes[idx].second)
+            srpgBoardView.fitAllUnits()
+            refreshUi()
+        }
+    }
+
+    private fun handleSrpgGridCoordinateTapped(gx: Double, gy: Double) {
+        if (!engine.isExpertCombatMode) return
+        when (engine.phase) {
+            CombatPhase.SETUP, CombatPhase.PREP, CombatPhase.DEPLOY_FIRST, CombatPhase.DEPLOY_SECOND -> {
+                val targetAlly = engine.units.firstOrNull { it.id == srpgBoardView.selectedUnitId && it.isAlly && it.companionType != "fellow" }
+                    ?: engine.combatantAllies().firstOrNull()
+                    ?: return
+                val err = engine.setAllyInitial2dPosition(targetAlly, gx, gy)
+                if (err != null) {
+                    Toast.makeText(this, err, Toast.LENGTH_SHORT).show()
+                } else {
+                    tvSrpgTapHint.text = "📍 ${targetAlly.name} を (${ExpertCombatRules.fmtCoord(gx)}, ${ExpertCombatRules.fmtCoord(gy)}) に初期配置しました"
+                }
+                refreshUi()
+            }
+            CombatPhase.TURN_FIRST, CombatPhase.TURN_SECOND -> {
+                val u = engine.activeUnit() ?: return
+                if (!u.isAlly || u.companionType == "fellow") return
+                if (u.movedThisTurn != MoveType.NONE) {
+                    tvSrpgTapHint.text = "ℹ ${u.name} は既に移動済み（${u.movedThisTurn.label}）です。敵トークンをタップして攻撃・魔法を行えます。"
+                    return
+                }
+                val distM = ExpertCombatRules.distanceMetersCeil(u.expertX, u.expertY, gx, gy)
+                val limCap = min(3, u.moveSpeedMeters)
+                val normCap = u.moveSpeedMeters
+                val fullCap = u.moveSpeedMeters * 3
+
+                srpgBoardView.overlayPreview = ExpertBoardOverlayPreview(
+                    originX = u.expertX,
+                    originY = u.expertY,
+                    targetX = gx,
+                    targetY = gy,
+                    maxRangeMeters = normCap,
+                    shapeKind = "move",
+                    blockedReason = if (distM > fullCap) "移動力超過" else null,
+                    label = "移動先(${gx.toInt()}m,${gy.toInt()}m) 距離:${distM}m"
+                )
+                srpgBoardView.invalidate()
+
+                val moveChoices = mutableListOf<Pair<String, MoveType>>()
+                if (distM <= limCap) {
+                    moveChoices.add("👣 制限移動で (${gx.toInt()}m, ${gy.toInt()}m) へ移動［距離${distM}m≦${limCap}m：魔法・射撃・呪歌が可能］" to MoveType.LIMITED)
+                }
+                if (distM <= normCap) {
+                    moveChoices.add("🏃 通常移動で (${gx.toInt()}m, ${gy.toInt()}m) へ移動［距離${distM}m≦${normCap}m：近接攻撃・練技・賦術が可能］" to MoveType.NORMAL)
+                }
+                if (distM <= fullCap) {
+                    moveChoices.add("⚡ 全力移動で (${gx.toInt()}m, ${gy.toInt()}m) へ移動［距離${distM}m≦${fullCap}m：回避-4・主動作終了］" to MoveType.FULL)
+                }
+                if (moveChoices.isEmpty()) {
+                    Toast.makeText(this, "指定座標まで ${distM}m あります（${u.name} の全力移動上限は ${fullCap}m）", Toast.LENGTH_SHORT).show()
+                    return
+                }
+                StyledChoiceDialog.show(
+                    context = this,
+                    title = "🗺 (${gx.toInt()}m, ${gy.toInt()}m) への2D移動（距離 ${distM}m）",
+                    subtitle = "経路上に敵の移動妨害圏（赤点線円）や敵乱戦エリアがある場合、自動的に移動妨害ルール（ET p.74〜75）が判定されます。",
+                    options = moveChoices.map { it.first }
+                ) { cIdx ->
+                    val res = engine.moveUnit2d(u, moveChoices[cIdx].second, gx, gy)
+                    srpgBoardView.overlayPreview = null
+                    if (res != "OK") Toast.makeText(this, res, Toast.LENGTH_LONG).show()
+                    else if (u.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
+                    refreshUi()
+                }
+            }
+            else -> {}
+        }
+    }
+
+    private fun handleSrpgUnitTokenTapped(tapped: CombatUnit) {
+        if (!engine.isExpertCombatMode) return
+        val active = engine.activeUnit()
+        if (engine.phase in setOf(CombatPhase.SETUP, CombatPhase.PREP, CombatPhase.DEPLOY_FIRST, CombatPhase.DEPLOY_SECOND)) {
+            if (tapped.isAlly) {
+                tvSrpgTapHint.text = "📍 ${tapped.name} を選択中：盤面の空マスをタップすると初期座標を変更できます"
+            } else {
+                tvSrpgTapHint.text = "👁 敵『${tapped.name}』座標(${ExpertCombatRules.fmtCoord(tapped.expertX)},${ExpertCombatRules.fmtCoord(tapped.expertY)}) ${tapped.hpSummary()}"
+            }
+            return
+        }
+        if (active == null || !active.isAlly || engine.phase !in setOf(CombatPhase.TURN_FIRST, CombatPhase.TURN_SECOND)) {
+            tvSrpgTapHint.text = "📊 ${tapped.name} ${engine.unitLocationLabel(tapped)} ${tapped.hpSummary()}"
+            return
+        }
+        if (tapped.id == active.id) {
+            tvSrpgTapHint.text = "▶ 手番中：${active.name} ${engine.unitLocationLabel(active)} 移動力:${active.moveSpeedMeters}m"
+            return
+        }
+
+        val distM = ExpertCombatRules.unitDistanceCeil(active, tapped, engine.expertSkirmishAreas)
+        val w = active.currentWeapon()
+        val coverErr = ExpertCombatRules.checkLineOfSightCover(active, tapped.expertX, tapped.expertY, tapped, engine.units, engine.expertSkirmishAreas)
+        val strayWarn = !tapped.isAlly && w.attackKind != "melee" && tapped.skirmishAreaId != null &&
+            active.skirmishAreaId != tapped.skirmishAreaId && !active.hasTargeting
+
+        srpgBoardView.overlayPreview = ExpertBoardOverlayPreview(
+            originX = active.expertX,
+            originY = active.expertY,
+            targetX = tapped.expertX,
+            targetY = tapped.expertY,
+            maxRangeMeters = if (w.attackKind == "melee") 0 else w.rangeMeters,
+            shapeKind = if (w.attackKind == "melee") "melee" else "shoot",
+            blockedReason = if (w.attackKind != "melee") coverErr else null,
+            strayShotWarning = strayWarn,
+            label = "${tapped.name} (${distM}m)"
+        )
+        srpgBoardView.invalidate()
+
+        val coverTxt = if (coverErr != null) "⛔遮蔽あり" else "視線良好"
+        tvSrpgTapHint.text = "🎯 ${tapped.name} まで ${distM}m ｜ $coverTxt${if (strayWarn) " ｜ ⚠誤射注意" else ""}"
+
+        if (!tapped.isAlly) {
+            val quickActs = mutableListOf<Pair<String, () -> Unit>>()
+            val reachErr = engine.canWeaponReach(active, tapped, w)
+            if (reachErr == null) {
+                quickActs.add("⚔ 武器『${w.name}』で ${tapped.name} を攻撃する（距離${distM}m）" to {
+                    val res = engine.performWeaponAttack(active, tapped, 0)
+                    srpgBoardView.overlayPreview = null
+                    if (res !in listOf("HIT", "MISS", "FUMBLE")) Toast.makeText(this, res, Toast.LENGTH_LONG).show()
+                    else if (active.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
+                    refreshUi()
+                })
+            } else if (w.attackKind == "melee" && active.movedThisTurn == MoveType.NONE && distM <= active.moveSpeedMeters) {
+                val mvKind = if (distM <= min(3, active.moveSpeedMeters)) MoveType.LIMITED else MoveType.NORMAL
+                quickActs.add("🏃⚔ ${tapped.name} へ${mvKind.label}(${distM}m)で接敵し、そのまま『${w.name}』で近接攻撃！" to {
+                    val mvRes = engine.moveUnit2d(active, mvKind, tapped.expertX, tapped.expertY)
+                    if (mvRes != "OK") {
+                        Toast.makeText(this, mvRes, Toast.LENGTH_LONG).show()
+                    } else {
+                        val atkTarget = if (engine.canWeaponReach(active, tapped, w) == null) tapped
+                        else engine.activeEnemies().firstOrNull { engine.canWeaponReach(active, it, w) == null }
+                        if (atkTarget != null) {
+                            val atkRes = engine.performWeaponAttack(active, atkTarget, 0)
+                            if (atkRes !in listOf("HIT", "MISS", "FUMBLE")) Toast.makeText(this, atkRes, Toast.LENGTH_LONG).show()
+                        }
+                        if (active.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
+                    }
+                    srpgBoardView.overlayPreview = null
+                    refreshUi()
+                })
+            }
+            if (engine.getUsableMagicsForUnit(active).isNotEmpty()) {
+                quickActs.add("✨ ${tapped.name}（距離${distM}m）を優先対象にして魔法を選ぶ" to {
+                    lastTargetIdByCaster[casterHistoryKey(active)] = tapped.id
+                    showMagicDialog()
+                })
+            }
+            if (quickActs.isNotEmpty()) {
+                StyledChoiceDialog.show(
+                    context = this,
+                    title = "🎯 ターゲット：${tapped.name}（距離 ${distM}m）",
+                    subtitle = "${tapped.hpSummary()} ｜ $coverTxt${if (reachErr != null && w.attackKind != "melee") "\n※武器射撃: $reachErr" else ""}",
+                    options = quickActs.map { it.first }
+                ) { qIdx ->
+                    quickActs[qIdx].second.invoke()
+                }
+            }
+        }
+    }
+
+    private fun showExpert2dMoveDialog(u: CombatUnit) {
+        val limCap = min(3, u.moveSpeedMeters)
+        val normCap = u.moveSpeedMeters
+        val fullCap = u.moveSpeedMeters * 3
+        val acts = mutableListOf<Pair<String, () -> String>>()
+
+        acts.add("📍 その場で制限移動（0m・座標維持：魔法・射撃・呪歌が可能）" to {
+            engine.moveUnit2d(u, MoveType.LIMITED, u.expertX, u.expertY)
+        })
+
+        for (e in engine.activeEnemies()) {
+            val d = ExpertCombatRules.unitDistanceCeil(u, e, engine.expertSkirmishAreas)
+            if (d in 1..limCap) {
+                acts.add("⚔ 敵『${e.name}』へ制限移動(${d}m)で接敵（魔法・マルチアクションも可！）" to {
+                    engine.moveUnit2d(u, MoveType.LIMITED, e.expertX, e.expertY)
+                })
+            } else if (d in (limCap + 1)..normCap) {
+                acts.add("🏃⚔ 敵『${e.name}』へ通常移動(${d}m≦${normCap}m)で接敵・乱戦突入" to {
+                    engine.moveUnit2d(u, MoveType.NORMAL, e.expertX, e.expertY)
+                })
+            } else if (d in (normCap + 1)..fullCap) {
+                acts.add("⚡ 敵『${e.name}』へ全力移動(${d}m≦${fullCap}m)で肉薄（主動作終了・回避-4）" to {
+                    engine.moveUnit2d(u, MoveType.FULL, e.expertX, e.expertY)
+                })
+            }
+        }
+
+        if (limCap > 0) {
+            acts.add("👣 後方へ ${limCap}m 制限移動（座標 ${u.expertX.toInt()}m, ${(u.expertY - limCap).toInt()}m へ間合い調整）" to {
+                engine.moveUnit2d(u, MoveType.LIMITED, u.expertX, u.expertY - limCap)
+            })
+        }
+        acts.add("🏃 後方へ ${normCap}m 通常移動（後退・乱戦離脱）" to {
+            engine.moveUnit2d(u, MoveType.NORMAL, u.expertX, u.expertY - normCap)
+        })
+        acts.add("⚡ 後方へ ${normCap * 2}m 全力移動（緊急退避・超過乱戦からの無準備離脱：ET p.81）" to {
+            engine.moveUnit2d(u, MoveType.FULL, u.expertX, u.expertY - normCap * 2)
+        })
+
+        if (u.hasChickenBeltItem && u.skirmishAreaId != null) {
+            acts.add("🐔 〈チキンベルト〉起動（離脱準備なしで後方20mへ緊急射出脱出／落下20点D：ET p.146）" to {
+                engine.useChickenBeltEscape(u)
+            })
+        }
+
+        StyledChoiceDialog.show(
+            context = this,
+            title = "👣 ${u.name} の2D移動（現在 ${engine.unitLocationLabel(u)}）",
+            subtitle = "移動力: 制限${limCap}m / 通常${normCap}m / 全力${fullCap}m（2D盤面の空マスを直接タップしても自由な座標へ移動できます）",
+            options = acts.map { it.first }
+        ) { idx ->
+            val res = acts[idx].second.invoke()
+            srpgBoardView.overlayPreview = null
+            if (res != "OK") Toast.makeText(this, res, Toast.LENGTH_LONG).show()
+            else if (u.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
+            refreshUi()
+        }
+    }
+
+    private fun promptExpert2dMagicTargetAndCast(
+        caster: CombatUnit,
+        magic: MasterMagic,
+        candidates: List<CombatUnit>,
+        lastTid: String?
+    ) {
+        val baseGeom = ExpertCombatRules.parseSpellGeometry(magic)
+        val canExpandRange = !magic.isAuxiliaryMagic && baseGeom.baseRangeMeters in 1..100 &&
+            (caster.hasFeat("魔法拡大/距離") || caster.hasFeat("魔法拡大／距離") || caster.hasFeat("魔法拡大すべて"))
+        val canExpandArea = !magic.isAuxiliaryMagic && baseGeom.aoeRadiusMeters > 0 &&
+            (caster.hasFeat("魔法拡大/範囲") || caster.hasFeat("魔法拡大／範囲") || caster.hasFeat("魔法拡大すべて"))
+        val canUseMeasuringWand = caster.hasMeasuringWandItem && baseGeom.shapeKind in setOf("pierce", "breakthrough")
+
+        var rangeMult = 1
+        var areaPlus = 0
+        var customWandOrigin: Pair<Double, Double>? = null
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+
+        val tvGeomInfo = TextView(this).apply {
+            textSize = 11.2f
+            setTextColor(Color.parseColor("#BAE6FD"))
+            setPadding(dp(4), dp(2), dp(4), dp(6))
+        }
+        fun refreshGeomSummary() {
+            val g = ExpertCombatRules.parseSpellGeometry(magic, rangeMult, areaPlus)
+            val shapeJa = when (g.shapeKind) {
+                "shoot" -> "形状:射撃（遮蔽・誤射判定あり）"
+                "point" -> "形状:起点指定（誤射なし・遮蔽判定あり）"
+                "pierce" -> "形状:貫通（幅2m直線・巻き込み1d6）"
+                "breakthrough" -> "形状:突破（幅2m直線＋術者が終点へ移動）"
+                "touch" -> "射程:接触（0m／乱戦）"
+                else -> "術者起点"
+            }
+            val aoeJa = if (g.aoeRadiusMeters > 0) " ｜ 範囲:半径${g.aoeRadiusMeters}m" else ""
+            val wandJa = customWandOrigin?.let { " ｜ 🪄起点(${it.first.toInt()}m,${it.second.toInt()}m)" } ?: ""
+            tvGeomInfo.text = "📐 実効射程:${g.baseRangeMeters}m ｜ $shapeJa$aoeJa$wandJa"
+        }
+        refreshGeomSummary()
+        header.addView(tvGeomInfo)
+
+        if (canExpandRange) {
+            header.addView(CheckBox(this).apply {
+                text = "《魔法拡大／距離》射程を2倍（${baseGeom.baseRangeMeters * 2}m）に拡大（消費MP×2）"
+                textSize = 11.2f
+                setTextColor(Color.WHITE)
+                setOnCheckedChangeListener { _, checked ->
+                    rangeMult = if (checked) 2 else 1
+                    refreshGeomSummary()
+                }
+            })
+        }
+        if (canExpandArea) {
+            header.addView(CheckBox(this).apply {
+                text = "《魔法拡大／範囲》効果半径を +1m（半径${baseGeom.aoeRadiusMeters + 1}m）に拡大（消費MP×2）"
+                textSize = 11.2f
+                setTextColor(Color.WHITE)
+                setOnCheckedChangeListener { _, checked ->
+                    areaPlus = if (checked) 1 else 0
+                    refreshGeomSummary()
+                }
+            })
+        }
+        if (canUseMeasuringWand) {
+            header.addView(CheckBox(this).apply {
+                text = "🪄 〈測量のワンド〉使用：術者の横3m（側面角度）を貫通起点にする（ET p.127）"
+                textSize = 11.2f
+                setTextColor(Color.parseColor("#FDE047"))
+                setOnCheckedChangeListener { _, checked ->
+                    customWandOrigin = if (checked) (caster.expertX + 3.0 to caster.expertY) else null
+                    refreshGeomSummary()
+                }
+            })
+        }
+
+        val labels = candidates.map { t ->
+            val mark = if (t.id == lastTid) "★前回 " else ""
+            val d = ExpertCombatRules.unitDistanceCeil(caster, t, engine.expertSkirmishAreas)
+            val cover = if (!baseGeom.isTouch && !baseGeom.isSelfOrigin) {
+                ExpertCombatRules.checkLineOfSightCover(caster, t.expertX, t.expertY, t, engine.units, engine.expertSkirmishAreas)
+            } else null
+            val statusBadge = when {
+                d > baseGeom.baseRangeMeters * 2 -> "×射程外(${d}m)"
+                d > baseGeom.baseRangeMeters -> "△拡大距離で可(${d}m)"
+                cover != null -> "⛔遮蔽(${d}m)"
+                else -> "○射程内(${d}m)"
+            }
+            "$mark${t.name} [$statusBadge] ${engine.unitLocationLabel(t)} ${t.hpSummary()}"
+        }
+
+        StyledChoiceDialog.show(
+            context = this,
+            title = "✨ 【${magic.name}】熟練2Dターゲット選択",
+            headerView = header,
+            options = labels
+        ) { tIdx ->
+            val chosenTarget = candidates[tIdx]
+            val g = ExpertCombatRules.parseSpellGeometry(magic, rangeMult, areaPlus)
+            val (ox, oy) = customWandOrigin ?: (caster.expertX to caster.expertY)
+            val (tx, ty) = ExpertCombatRules.effectiveAoeCoord(chosenTarget, engine.expertSkirmishAreas)
+
+            srpgBoardView.overlayPreview = ExpertBoardOverlayPreview(
+                originX = ox,
+                originY = oy,
+                targetX = tx,
+                targetY = ty,
+                maxRangeMeters = g.baseRangeMeters,
+                shapeKind = g.shapeKind,
+                aoeRadiusMeters = g.aoeRadiusMeters,
+                label = "✨${magic.name}"
+            )
+            srpgBoardView.invalidate()
+
+            recordRecentMagicUse(caster, magic, chosenTarget.id)
+            val res = engine.castMagic(
+                caster = caster,
+                magic = magic,
+                target = chosenTarget,
+                isPrep = false,
+                rangeExpandMult = rangeMult,
+                areaExpandSteps = areaPlus,
+                customOriginCoord = customWandOrigin
+            )
+            if (res !in listOf("OK", "FUMBLE")) Toast.makeText(this, res, Toast.LENGTH_LONG).show()
+            else if (caster.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
+            refreshUi()
+        }
+    }
+
+    private fun showEtTreasureSetupDialog() {
+        val foes = engine.enemies()
+        if (foes.isEmpty()) {
+            Toast.makeText(this, "先に「＋敵魔物(DB)」で敵を追加してください", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val partySumLv = engine.combatantAllies().sumOf { it.level }.coerceAtLeast(1)
+        val recRange = EpicTreasuryCatalog.recommendedTreasurePoints(partySumLv)
+        val curTotalTp = foes.sumOf { e -> e.treasureEnhancements.sumOf { it.points } }
+
+        val topChoices = mutableListOf<String>()
+        topChoices.add("⚡ パーティ総Lv($partySumLv)の推奨目安【${recRange.first}〜${recRange.last}pt】で敵を自動トレジャー強化")
+        foes.forEach { e ->
+            val cur = if (e.treasureEnhancements.isEmpty()) "未強化"
+            else e.treasureEnhancements.joinToString(" / ") { it.displayBadge() }
+            topChoices.add("👹 ${e.name} (Lv.${e.level}) にトレジャー強化を追加・編集\n現在: $cur")
+        }
+        if (curTotalTp > 0) {
+            topChoices.add("🧹 すべてのトレジャー強化を解除（現在計 ${curTotalTp}pt）")
+        }
+
+        StyledChoiceDialog.show(
+            context = this,
+            title = "💎 ETトレジャー強化（エピックトレジャリー p.59〜60）",
+            subtitle = "強化した魔物を撃破すると消費ポイント分のTPを獲得し、戦闘終了後に全13種トレジャードロップ表(A1〜L)を振れます！（現在設定計: ${curTotalTp}pt）",
+            options = topChoices
+        ) { pick ->
+            when {
+                pick == 0 -> {
+                    foes.forEach { it.treasureEnhancements.clear() }
+                    var budget = ((recRange.first + recRange.last) / 2).coerceAtLeast(2)
+                    val kinds = EpicTreasuryCatalog.TreasureEnhanceKind.entries
+                    var guard = 0
+                    while (budget > 0 && guard < 20) {
+                        guard++
+                        val targetFoe = foes.maxByOrNull { it.level } ?: foes.first()
+                        val k = kinds.random()
+                        val tier = k.validPoints.filter { it <= budget }.maxOrNull() ?: break
+                        targetFoe.treasureEnhancements.add(EpicTreasuryCatalog.MonsterTreasureEnhancement(k, tier))
+                        budget -= tier
+                    }
+                    val totalNow = foes.sumOf { e -> e.treasureEnhancements.sumOf { it.points } }
+                    engine.log("💎 敵陣営へ計 ${totalNow}pt のETトレジャー強化を付与しました！")
+                    refreshUi()
+                }
+                curTotalTp > 0 && pick == topChoices.lastIndex -> {
+                    foes.forEach { it.treasureEnhancements.clear() }
+                    engine.log("🧹 敵のETトレジャー強化をすべて解除しました。")
+                    refreshUi()
+                }
+                else -> {
+                    val foe = foes[pick - 1]
+                    val kinds = EpicTreasuryCatalog.TreasureEnhanceKind.entries
+                    StyledChoiceDialog.show(
+                        context = this,
+                        title = "${foe.name} に付与するトレジャー強化能力（全8種）",
+                        options = kinds.map { "${it.label}（選択可能pt: ${it.validPoints.joinToString("/")}）" }
+                    ) { kIdx ->
+                        val chosenKind = kinds[kIdx]
+                        StyledChoiceDialog.show(
+                            context = this,
+                            title = "${chosenKind.label} の強化ポイント段階を選択",
+                            options = chosenKind.validPoints.map { pt -> chosenKind.summaryForPoints(pt) }
+                        ) { tIdx ->
+                            val pt = chosenKind.validPoints[tIdx]
+                            foe.treasureEnhancements.add(EpicTreasuryCatalog.MonsterTreasureEnhancement(chosenKind, pt))
+                            engine.log("💎 ${foe.name} に【${chosenKind.summaryForPoints(pt)}】を付与しました！")
+                            refreshUi()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun showEtTreasureDropDialog() {
+        val remTp = engine.remainingTreasurePoints()
+        val tableSpecs = listOf(
+            Triple("A", 1, "トレジャードロップA表（1pt：1dでA1[売却品]/A2[消耗品]を自動振分）"),
+            Triple("B", 2, "トレジャードロップB表（2pt：消耗品・マナチャージクリスタル等）"),
+            Triple("C", 3, "トレジャードロップC表（3pt：魔香草・魔晶石5点・魔符+1等）"),
+            Triple("D", 4, "トレジャードロップD表（4pt：スカーレットポーション・武器防具等）"),
+            Triple("E", 6, "トレジャードロップE表（6pt：ポイントガード・知性の指輪等）"),
+            Triple("F", 8, "トレジャードロップF表（8pt：魔晶石10点・ひらめき眼鏡・アイアンボックス等）"),
+            Triple("G", 10, "トレジャードロップG表（10pt：デクスタリティP・信念のリング等）"),
+            Triple("H", 12, "トレジャードロップH表（12pt：チンクエディア・ブラックベルト・ラル＝ヴェイネ等）"),
+            Triple("I", 16, "トレジャードロップI表（16pt：魔晶石15点・魔符+3・アイソアーマスク等）"),
+            Triple("J", 20, "トレジャードロップJ表（20pt：魔法の＋1武器・スピードP・熱狂の酒等）"),
+            Triple("K", 25, "トレジャードロップK表（25pt：大きな手袋・女神のヴェール・ラル＝ヴェイネ金鎖等）"),
+            Triple("L", 40, "トレジャードロップL表（40pt：イグニダイト加工武器・マナタイト鎧・真ブラックベルト等）")
+        )
+
+        val labels = tableSpecs.map { (_, cost, desc) ->
+            val affordMark = if (remTp >= cost) "💎消費可" else "🎲GMボーナス試振"
+            "[$affordMark / ${cost}pt] $desc"
+        }
+
+        StyledChoiceDialog.show(
+            context = this,
+            title = "🎁 ETトレジャードロップ表（保有TP: ${remTp}pt / 累計獲得: ${engine.earnedTreasurePoints}pt）",
+            subtitle = "エピックトレジャリー p.61〜65 全13表（A1/A2〜L）完全収録。獲得した財宝はそのまま味方PCの所持品へ自動付与できます！",
+            options = labels
+        ) { idx ->
+            val (code, cost, _) = tableSpecs[idx]
+            if (remTp >= cost) {
+                engine.spentTreasurePoints += cost
+            }
+            val rolled = EpicTreasuryCatalog.rollTreasureTable(code)
+            engine.log("🎁 [ETトレジャードロップ] ${rolled.rollText} ⇒ 〈${rolled.resolvedItemName}〉×${rolled.quantity}（${rolled.categoryLabel}）")
+
+            val pcs = CharacterRepository.loadPartyMembers(this).ifEmpty { CharacterRepository.loadAll(this) }
+            if (pcs.isEmpty()) {
+                AlertDialog.Builder(this)
+                    .setTitle("🎁 トレジャードロップ結果")
+                    .setMessage("${rolled.rollText}\n\n獲得財宝: 〈${rolled.resolvedItemName}〉×${rolled.quantity}（${rolled.categoryLabel}）")
+                    .setPositiveButton("OK", null)
+                    .show()
+                refreshUi()
+                return@show
+            }
+
+            StyledChoiceDialog.show(
+                context = this,
+                title = "🎁 〈${rolled.resolvedItemName}〉×${rolled.quantity} を誰の所持品へ追加しますか？",
+                subtitle = "${rolled.rollText}（分類: ${rolled.categoryLabel}）",
+                options = pcs.map { "🎒 ${it.characterName}（Lv.${it.adventurerLevel()} / 所持金 ${it.money}G）に付与" }
+            ) { pcIdx ->
+                val msg = EpicTreasuryCatalog.grantRolledTreasureToPc(this, db, pcs[pcIdx], rolled)
+                engine.log("  $msg")
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                refreshUi()
+            }
+        }
     }
 
 }

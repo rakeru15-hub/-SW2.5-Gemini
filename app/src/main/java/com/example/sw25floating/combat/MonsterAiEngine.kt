@@ -364,6 +364,57 @@ object MonsterAiEngine {
         magicSpecs: List<MonsterMagicSpec>,
         specials: List<MonsterSpecialAttackSpec>
     ): Boolean {
+        if (engine.isExpertCombatMode) {
+            val inSkirmishWithPc = enemy.skirmishAreaId != null &&
+                engine.activeAllies().any { it.skirmishAreaId == enemy.skirmishAreaId }
+            val isPureRangedOrCaster = (enemy.attackKind != "melee" || (magicSpecs.isNotEmpty() && enemy.parts.size == 1 && (enemy.primaryPart().maxHp <= enemy.level * 7 + 12)))
+            val frontGuardsExist = engine.activeEnemies().any { it.id != enemy.id && it.attackKind == "melee" }
+
+            if (isPureRangedOrCaster && !inSkirmishWithPc && frontGuardsExist && profile !in setOf(IntelProfile.NONE, IntelProfile.ANIMAL)) {
+                if (enemy.movedThisTurn == MoveType.NONE) {
+                    enemy.movedThisTurn = MoveType.LIMITED
+                    engine.log("  🧠 [知能:${profile.label}/2D盤面] ${enemy.name}: 射線を保ちその場で制限移動（魔法・遠隔攻撃態勢）")
+                }
+                return false
+            }
+
+            if (!inSkirmishWithPc && enemy.attackKind == "melee") {
+                val targetPc = chooseTargetByIntelligence(engine, enemy, engine.activeAllies(), profile)
+                val distM = ExpertCombatRules.unitDistanceCeil(enemy, targetPc, engine.expertSkirmishAreas)
+                if (distM > 0) {
+                    val normCap = enemy.moveSpeedMeters.coerceAtLeast(3)
+                    if (distM <= normCap) {
+                        val res = engine.moveUnit2d(enemy, MoveType.NORMAL, targetPc.expertX, targetPc.expertY)
+                        if (res == "OK") {
+                            ExpertCombatRules.engageInSkirmish(enemy, targetPc, engine.units, engine.expertSkirmishAreas, engine::log)
+                            return true
+                        }
+                    } else {
+                        // 通常移動で届かない遠距離かつ魔法・遠隔手段がない場合は全力移動で一気に間合いを詰める
+                        val hasRangedFallback = magicSpecs.isNotEmpty() || specials.any { it.maxTargets > 1 || it.rangeAreas >= 1 }
+                        val useFull = !hasRangedFallback && distM > normCap
+                        val maxStep = (if (useFull) normCap * 3 else normCap).toDouble()
+                        val rawD = ExpertCombatRules.rawDistance(enemy.expertX, enemy.expertY, targetPc.expertX, targetPc.expertY).coerceAtLeast(1.0)
+                        val ratio = (maxStep / rawD).coerceAtMost(1.0)
+                        val stepX = kotlin.math.round(enemy.expertX + (targetPc.expertX - enemy.expertX) * ratio)
+                        val stepY = kotlin.math.round(enemy.expertY + (targetPc.expertY - enemy.expertY) * ratio)
+                        val mvType = if (useFull) MoveType.FULL else MoveType.NORMAL
+                        val res = engine.moveUnit2d(enemy, mvType, stepX, stepY)
+                        if (res == "OK") {
+                            if (ExpertCombatRules.unitDistanceCeil(enemy, targetPc, engine.expertSkirmishAreas) == 0) {
+                                ExpertCombatRules.engageInSkirmish(enemy, targetPc, engine.units, engine.expertSkirmishAreas, engine::log)
+                            }
+                            return mvType == MoveType.NORMAL
+                        }
+                    }
+                }
+            }
+            if (magicSpecs.isNotEmpty() && enemy.movedThisTurn == MoveType.NONE) {
+                enemy.movedThisTurn = MoveType.LIMITED
+            }
+            return enemy.movedThisTurn == MoveType.NORMAL
+        }
+
         val allyInSameArea = engine.activeAllies().any { it.area == enemy.area }
         val isPureRangedOrCaster = (enemy.attackKind != "melee" || (magicSpecs.isNotEmpty() && enemy.parts.size == 1 && (enemy.primaryPart().maxHp <= enemy.level * 7 + 12)))
         val hasCharge = specials.any { it.requiresNormalMove }

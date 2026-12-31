@@ -1,5 +1,6 @@
 package com.example.sw25floating.scenario
 
+import com.example.sw25floating.ui.StyledChoiceDialog
 import android.content.Context
 import androidx.appcompat.app.AlertDialog
 import com.example.sw25floating.character.CharacterSheet
@@ -1191,7 +1192,7 @@ object Scenario1ShardEaterEngine {
                     val sips = state.pcStatuses[pc.id]?.fairySpringSips ?: 0
                     "${pc.characterName}（現在飲んだ回数: ${sips}回）"
                 }.toTypedArray()
-                AlertDialog.Builder(context)
+                StyledChoiceDialog.Builder(context)
                     .setTitle("💧 #9 妖精の泉を飲むメンバーを選択")
                     .setItems(names) { _, idx ->
                         val pc = party[idx]
@@ -1328,7 +1329,7 @@ object Scenario1ShardEaterEngine {
                     "③ 礼拝堂のファントム対策（50G）",
                     "④ ディノス3頭の巣と隠し扉の噂（50G）"
                 )
-                AlertDialog.Builder(context)
+                StyledChoiceDialog.Builder(context)
                     .setTitle("💰 ミック＆アマリアから攻略情報を購入（各50G）")
                     .setItems(tipOptions) { _, idx ->
                         if (!ScenarioPartyHelper.payPartyGold(context, 50, "迷宮内でミック＆アマリアから情報購入")) {
@@ -2134,7 +2135,7 @@ object Scenario1ShardEaterEngine {
             return
         }
 
-        AlertDialog.Builder(context)
+        StyledChoiceDialog.Builder(context)
             .setTitle("🔒 ${doorId} の解錠方法を選択")
             .setItems(opts.map { it.first }.toTypedArray()) { _, idx -> opts[idx].second.invoke() }
             .setNegativeButton("やめる", null)
@@ -2193,7 +2194,7 @@ object Scenario1ShardEaterEngine {
             "🔑 " + c.joinToString(" ＋ ") { "〈${"★".repeat(it)}の鍵〉" } + " を差し込んで開ける（計★${requiredStars}）"
         }.toTypedArray()
 
-        AlertDialog.Builder(context)
+        StyledChoiceDialog.Builder(context)
             .setTitle("🔑 ${doorId} 大理石の扉（${"★".repeat(requiredStars)}）解錠")
             .setItems(labels) { _, idx ->
                 val chosen = comboList[idx]
@@ -2230,7 +2231,7 @@ object Scenario1ShardEaterEngine {
             "⑥ 現在地の通常錠/魔法錠/罠を1つ自動解除（※大理石扉は不可・かけら×1）"
         )
 
-        AlertDialog.Builder(context)
+        StyledChoiceDialog.Builder(context)
             .setTitle("⚔ 迷宮の案内人（所持〈剣のかけら〉: ${shards}個）")
             .setItems(options) { _, which ->
                 if (shards <= 0) {
@@ -2274,7 +2275,7 @@ object Scenario1ShardEaterEngine {
                     "${pc.characterName}（HP ${st.currentHp}/${st.maxHp}・MP ${st.currentMp}/${st.maxMp}）$tags"
                 }.toTypedArray()
 
-                AlertDialog.Builder(context)
+                StyledChoiceDialog.Builder(context)
                     .setTitle("恩恵を受けるキャラクターを1名選択")
                     .setItems(pcNames) { _, pIdx ->
                         if (!ScenarioPartyHelper.consumeItem(context, "gear_dx_sword_shard", "剣のかけら", 1)) return@setItems

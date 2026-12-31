@@ -35,6 +35,7 @@ import com.example.sw25floating.scenario.ScenarioSaveRepository
 import com.example.sw25floating.scenario.ViceCityCampaignEngine
 import org.json.JSONObject
 import com.example.sw25floating.shop.ShopActivity
+import com.example.sw25floating.ui.StyledChoiceDialog
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -582,11 +583,15 @@ class WorldMapActivity : AppCompatActivity() {
             }
 
             fCard.addView(Button(this).apply {
+                minHeight = dp(42)
+                minimumHeight = dp(42)
+                isAllCaps = false
+                setPadding(dp(10), dp(8), dp(10), dp(8))
                 text = actionLabel
                 textSize = 11.5f
                 setTextColor(if (btnColor == colAmber) Color.BLACK else Color.WHITE)
                 backgroundTintList = ColorStateList.valueOf(btnColor)
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 setOnClickListener {
                     handleFacilityAction(region, fac, isHere)
                 }
@@ -653,11 +658,15 @@ class WorldMapActivity : AppCompatActivity() {
                     else -> "#4F46E5"
                 }
                 scCard.addView(Button(this).apply {
+                minHeight = dp(42)
+                minimumHeight = dp(42)
+                isAllCaps = false
+                setPadding(dp(10), dp(8), dp(10), dp(8))
                     text = "🎭 ${statusBadge(entry.scenarioId)} 『${entry.title}』(推奨Lv.${entry.recommendedLv})"
                     textSize = 11f
                     setTextColor(Color.WHITE)
                     backgroundTintList = ColorStateList.valueOf(Color.parseColor(tintHex))
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply { bottomMargin = dp(5) }
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(5) }
                     setOnClickListener {
                         startActivity(
                             Intent(this@WorldMapActivity, GmScenarioActivity::class.java)
@@ -679,12 +688,16 @@ class WorldMapActivity : AppCompatActivity() {
                 setPadding(0, dp(4), 0, dp(8))
             })
             scCard.addView(Button(this).apply {
+                minHeight = dp(42)
+                minimumHeight = dp(42)
+                isAllCaps = false
+                setPadding(dp(10), dp(8), dp(10), dp(8))
                 text = "🧭 移動タブを開いて「${region.name.substringBefore("（")}」へ向かう（到着時に発生）"
                 textSize = 11.5f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.WHITE)
                 backgroundTintList = ColorStateList.valueOf(colBlue)
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 setOnClickListener {
                     activeTabIndex = 1
                     refreshAllUi()
@@ -845,22 +858,30 @@ class WorldMapActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(7) }
         }
         ctrlRow.addView(Button(this).apply {
+                minHeight = dp(42)
+                minimumHeight = dp(42)
+                isAllCaps = false
+                setPadding(dp(10), dp(8), dp(10), dp(8))
             text = if (splitMode) "💳 精算: パーティ割り勘" else "💳 精算: 代表PC一括払い"
             textSize = 10.5f
             setTextColor(colAmber)
             backgroundTintList = ColorStateList.valueOf(colSurface)
-            layoutParams = LinearLayout.LayoutParams(0, dp(34), 1.15f).apply { marginEnd = dp(5) }
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f).apply { marginEnd = dp(5) }
             setOnClickListener {
                 RaxiaWorldRepository.setSplitFareEnabled(this@WorldMapActivity, !splitMode)
                 renderActiveTabContent()
             }
         })
         ctrlRow.addView(Button(this).apply {
+                minHeight = dp(42)
+                minimumHeight = dp(42)
+                isAllCaps = false
+                setPadding(dp(10), dp(8), dp(10), dp(8))
             text = "🍖 保存食1週分購入(50G×人数)"
             textSize = 10f
             setTextColor(Color.WHITE)
             backgroundTintList = ColorStateList.valueOf(colGreen)
-            layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener {
                 quickBuyPartyRations(party)
             }
@@ -1045,11 +1066,15 @@ class WorldMapActivity : AppCompatActivity() {
             else -> colGreen
         }
         card.addView(Button(this).apply {
+                minHeight = dp(42)
+                minimumHeight = dp(42)
+                isAllCaps = false
+                setPadding(dp(10), dp(8), dp(10), dp(8))
             text = "${route.transportIcon()} 「${toReg.name.substringBefore("（")}」へ出発（${route.durationLabel()}）"
             textSize = 11.5f
             setTextColor(Color.WHITE)
             backgroundTintList = ColorStateList.valueOf(btnCol)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             setOnClickListener {
                 executeTravel(
                     destRegion = toReg,
@@ -1093,11 +1118,15 @@ class WorldMapActivity : AppCompatActivity() {
             setPadding(0, dp(3), 0, dp(7))
         })
         card.addView(Button(this).apply {
+                minHeight = dp(42)
+                minimumHeight = dp(42)
+                isAllCaps = false
+                setPadding(dp(10), dp(8), dp(10), dp(8))
             text = "🧭 この乗継ルートで「${toReg.name.substringBefore("（")}」へ移動"
             textSize = 11.5f
             setTextColor(Color.WHITE)
             backgroundTintList = ColorStateList.valueOf(colBlue)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             setOnClickListener {
                 val combinedTags = plan.legs.flatMap { it.route.encounterTags }.distinct()
                 executeTravel(
@@ -1339,11 +1368,15 @@ class WorldMapActivity : AppCompatActivity() {
         scopeLabels.forEachIndexed { idx, lbl ->
             val sel = npcScopeMode == idx
             scopeRow.addView(Button(this).apply {
+                minHeight = dp(42)
+                minimumHeight = dp(42)
+                isAllCaps = false
+                setPadding(dp(10), dp(8), dp(10), dp(8))
                 text = lbl
                 textSize = 10.5f
                 setTextColor(if (sel) Color.WHITE else colSecondary)
                 backgroundTintList = ColorStateList.valueOf(if (sel) colBlue else colSurface)
-                layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply { if (idx < 2) marginEnd = dp(4) }
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { if (idx < 2) marginEnd = dp(4) }
                 setOnClickListener {
                     npcScopeMode = idx
                     renderActiveTabContent()
@@ -1424,18 +1457,28 @@ class WorldMapActivity : AppCompatActivity() {
                 isAtNpcRegion -> "💬 ${npc.name}に話しかける（会話・情報収集）"
                 else -> "🧭 ${locName}へ移動して『${npc.name}』と話す"
             }
-            val talkBtnColor = if (isKeyNpc) Color.parseColor("#4F46E5") else colBlue
-            card.addView(Button(this).apply {
-                text = talkBtnText
-                textSize = 11.5f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                backgroundTintList = ColorStateList.valueOf(talkBtnColor)
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38)).apply { topMargin = dp(8) }
-                setOnClickListener {
+            val (talkHead, talkSub) = StyledChoiceDialog.splitChoiceHeadlineAndSub(talkBtnText)
+            val talkBgHex = if (isKeyNpc) "#4338CA" else "#0284C7"
+            val talkPressedHex = if (isKeyNpc) "#3730A3" else "#0369A1"
+            val talkBorderHex = if (isKeyNpc) "#A5B4FC" else "#7DD3FC"
+            card.addView(
+                StyledChoiceDialog.makeActionCardButton(
+                    context = this,
+                    title = talkHead,
+                    subtitle = talkSub,
+                    bgHex = talkBgHex,
+                    pressedHex = talkPressedHex,
+                    borderHex = talkBorderHex,
+                    minHeightDp = 48
+                ) {
                     handleTalkToWorldNpc(npc, locName, scenarioTriggerId, altScenarioId, viceFocusTarget)
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(9) }
                 }
-            })
+            )
 
             if (npc.isConnectable) {
                 val existingHolders = party.mapNotNull { pc ->
@@ -1444,16 +1487,26 @@ class WorldMapActivity : AppCompatActivity() {
                 if (existingHolders.isNotEmpty()) {
                     card.addView(TextView(this).apply {
                         text = "✅ 取得済: ${existingHolders.joinToString("、")}"
-                        textSize = 11f
+                        textSize = 11.2f
                         setTypeface(null, Typeface.BOLD)
                         setTextColor(colGreen)
-                        setPadding(0, dp(5), 0, 0)
+                        setPadding(0, dp(6), 0, 0)
                     })
                 }
 
+                card.addView(TextView(this).apply {
+                    text = "🤝 名誉点コネクション取得（タップで取得PC選択）"
+                    textSize = 10.5f
+                    setTextColor(colAmber)
+                    setPadding(0, dp(7), 0, dp(4))
+                })
+
                 val tierRow = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(7) }
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    )
                 }
                 val tiers = listOfNotNull(
                     npc.honorAcquaintance?.let { "顔見知り" to it },
@@ -1461,16 +1514,24 @@ class WorldMapActivity : AppCompatActivity() {
                     npc.honorCloseFriend?.let { "貴重な友人" to it }
                 )
                 tiers.forEachIndexed { tIdx, (tName, cost) ->
-                    tierRow.addView(Button(this).apply {
-                        text = "$tName\n(${cost}点)"
-                        textSize = 10f
-                        setTextColor(colPrimary)
-                        backgroundTintList = ColorStateList.valueOf(colSurface)
-                        layoutParams = LinearLayout.LayoutParams(0, dp(42), 1f).apply { if (tIdx < tiers.lastIndex) marginEnd = dp(4) }
-                        setOnClickListener {
-                            promptAcquireConnectionForPartyMember(npc, tName, cost)
-                        }
-                    })
+                    val tierCard = StyledChoiceDialog.makeTwoLineTierCard(
+                        context = this,
+                        topLabel = tName,
+                        bottomBadge = "名誉 ${cost}点",
+                        bgHex = "#172033",
+                        borderHex = "#F59E0B",
+                        topColorHex = "#F8FAFC",
+                        bottomColorHex = "#FBBF24"
+                    ) {
+                        promptAcquireConnectionForPartyMember(npc, tName, cost)
+                    }.apply {
+                        layoutParams = LinearLayout.LayoutParams(
+                            0,
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            1f
+                        ).apply { if (tIdx < tiers.lastIndex) marginEnd = dp(6) }
+                    }
+                    tierRow.addView(tierCard)
                 }
                 card.addView(tierRow)
             }
@@ -1552,7 +1613,7 @@ class WorldMapActivity : AppCompatActivity() {
                     "⚔ 『魔剣の迷宮〈欠片喰らい〉の冒険』の依頼について話す" + (if (s1Done) "［クリア済］" else ""),
                     "🌙 『夜の目を追え』（違法魔香草事件）について話す"
                 )
-                AlertDialog.Builder(this)
+                StyledChoiceDialog.Builder(this)
                     .setTitle("💬 ${npc.fullDisplayName}との会話")
                     .setItems(opts) { _, which ->
                         val chosen = if (which == 0) scenarioTriggerId else altScenarioId
@@ -1588,7 +1649,7 @@ class WorldMapActivity : AppCompatActivity() {
             "${pc.characterName}（残名誉点: ${pc.remainingHonorPoints()}点 / 総名誉:${pc.honor}点）"
         }.toTypedArray()
 
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle("🤝 ${npc.name}［$tierLabel: ${honorCost}点］を取得するPC")
             .setItems(labels) { _, idx ->
                 val (ok, msg) = RaxiaWorldRepository.acquireNpcConnection(this, party[idx], npc, tierLabel, honorCost)
@@ -1632,11 +1693,15 @@ class WorldMapActivity : AppCompatActivity() {
             setTextColor(colPrimary)
         })
         headerCard.addView(Button(this).apply {
+                minHeight = dp(42)
+                minimumHeight = dp(42)
+                isAllCaps = false
+                setPadding(dp(10), dp(8), dp(10), dp(8))
             text = "🕳 武具のアビス強化を行う（1回目シャード×3 / 2回目×6）"
             textSize = 11.5f
             setTextColor(Color.WHITE)
             backgroundTintList = ColorStateList.valueOf(colPurple)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38)).apply { topMargin = dp(7) }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(7) }
             setOnClickListener {
                 val curReg = currentRegion() ?: region
                 val localForge = db.loadWorldFacilities(curReg.id).firstOrNull { it.facilityType in setOf("abyss_forge", "forge") }
@@ -1679,11 +1744,15 @@ class WorldMapActivity : AppCompatActivity() {
         // 血盤による脅威度判別ボタン（未判別時）
         if (!abyss.isAppraised && abyss.stage < 2) {
             abCard.addView(Button(this).apply {
+                minHeight = dp(42)
+                minimumHeight = dp(42)
+                isAllCaps = false
+                setPadding(dp(10), dp(8), dp(10), dp(8))
                 text = "🩸 血盤／血晶盤を使用して脅威度を判別する"
                 textSize = 11f
                 setTextColor(colAmber)
                 backgroundTintList = ColorStateList.valueOf(colSurface)
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36)).apply { bottomMargin = dp(6) }
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) }
                 setOnClickListener {
                     showBloodDiscSelectDialog(abyss, disc1, disc2, disc3)
                 }
@@ -1693,11 +1762,15 @@ class WorldMapActivity : AppCompatActivity() {
         when (abyss.stage) {
             0 -> {
                 abCard.addView(Button(this).apply {
+                minHeight = dp(42)
+                minimumHeight = dp(42)
+                isAllCaps = false
+                setPadding(dp(10), dp(8), dp(10), dp(8))
                     text = "🚪 魔域内部へ突入する（外縁突破判定）"
                     textSize = 12f
                     setTextColor(Color.WHITE)
                     backgroundTintList = ColorStateList.valueOf(colBlue)
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                     setOnClickListener {
                         if (region.id != currentPartyRegionId) {
                             Toast.makeText(this@WorldMapActivity, "先にこの地域（${region.name}）へ移動してから突入してください", Toast.LENGTH_LONG).show()
@@ -1724,11 +1797,15 @@ class WorldMapActivity : AppCompatActivity() {
             }
             1 -> {
                 abCard.addView(Button(this).apply {
+                minHeight = dp(42)
+                minimumHeight = dp(42)
+                isAllCaps = false
+                setPadding(dp(10), dp(8), dp(10), dp(8))
                     text = "⚔ 守護魔神「${abyss.guardianMonsterName}」と決戦！（戦闘画面へ）"
                     textSize = 12f
                     setTextColor(Color.WHITE)
                     backgroundTintList = ColorStateList.valueOf(colRed)
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                     setOnClickListener {
                         val payload = WorldCombatPayload(
                             sourceKind = if (region.id == "kolgana_the_abyss") "northern_abyss" else "abyss_guardian",
@@ -1748,11 +1825,15 @@ class WorldMapActivity : AppCompatActivity() {
                     }
                 })
                 abCard.addView(Button(this).apply {
+                minHeight = dp(42)
+                minimumHeight = dp(42)
+                isAllCaps = false
+                setPadding(dp(10), dp(8), dp(10), dp(8))
                     text = "⚡ テーブルセッション用：勝利済として〈奈落の核〉露出へ進める"
                     textSize = 10.5f
                     setTextColor(colGreen)
                     backgroundTintList = ColorStateList.valueOf(colSurface)
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34)).apply { topMargin = dp(5) }
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(5) }
                     setOnClickListener {
                         val map = RaxiaWorldRepository.loadActiveShallowAbysses(this@WorldMapActivity)
                         map[region.id] = abyss.copy(stage = 2, isAppraised = true)
@@ -1764,11 +1845,15 @@ class WorldMapActivity : AppCompatActivity() {
             }
             2 -> {
                 abCard.addView(Button(this).apply {
+                minHeight = dp(42)
+                minimumHeight = dp(42)
+                isAllCaps = false
+                setPadding(dp(10), dp(8), dp(10), dp(8))
                     text = "💥 〈奈落の核〉を破壊してアビスシャード回収！"
                     textSize = 12.5f
                     setTextColor(Color.WHITE)
                     backgroundTintList = ColorStateList.valueOf(colGreen)
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                     setOnClickListener {
                         val resultMsg = RaxiaWorldRepository.destroyAbyssCoreAndClaimShards(this@WorldMapActivity, abyss)
                         reloadWorldData()
@@ -1784,11 +1869,15 @@ class WorldMapActivity : AppCompatActivity() {
         }
 
         abCard.addView(Button(this).apply {
+                minHeight = dp(42)
+                minimumHeight = dp(42)
+                isAllCaps = false
+                setPadding(dp(10), dp(8), dp(10), dp(8))
             text = "🔄 新たな“奈落の魔域”を探索・再発生させる"
             textSize = 10.5f
             setTextColor(colSecondary)
             backgroundTintList = ColorStateList.valueOf(colSurface)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34)).apply { topMargin = dp(6) }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
             setOnClickListener {
                 RaxiaWorldRepository.spawnNewShallowAbyss(this@WorldMapActivity, region)
                 reloadWorldData()
@@ -1822,11 +1911,15 @@ class WorldMapActivity : AppCompatActivity() {
         for ((spotId, label) in famousAbyssSpots) {
             if (allRegions.any { it.id == spotId }) {
                 jumpCard.addView(Button(this).apply {
+                minHeight = dp(42)
+                minimumHeight = dp(42)
+                isAllCaps = false
+                setPadding(dp(10), dp(8), dp(10), dp(8))
                     text = label
                     textSize = 11f
                     setTextColor(colPrimary)
                     backgroundTintList = ColorStateList.valueOf(colSurface)
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(36)).apply { bottomMargin = dp(4) }
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(4) }
                     setOnClickListener {
                         selectedRegionId = spotId
                         mapView.selectedRegionId = spotId
@@ -1855,7 +1948,7 @@ class WorldMapActivity : AppCompatActivity() {
             "gear_adventuring_gear_demons_blood_scryer",
             "gear_dx_archdemon_blood_crystal_disc"
         )
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle("🩸 使用する血盤を選択（使用時に砕け散ります）")
             .setItems(items) { _, which ->
                 val (_, msg) = RaxiaWorldRepository.appraiseAbyssWithBloodDisc(this, abyss, ids[which])
@@ -1900,7 +1993,7 @@ class WorldMapActivity : AppCompatActivity() {
             .setNegativeButton("追加パック削除 / 閉じる") { _, _ ->
                 val custom = packs.filter { !it.isMaster }
                 if (custom.isNotEmpty()) {
-                    AlertDialog.Builder(this)
+                    StyledChoiceDialog.Builder(this)
                         .setTitle("削除する追加データパックを選択")
                         .setItems(custom.map { "${it.name} (${it.packId})" }.toTypedArray()) { _, idx ->
                             DataPackImporter.deletePack(db, custom[idx].packId)

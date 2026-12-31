@@ -3,6 +3,8 @@ package com.example.sw25floating.combat
 import com.example.sw25floating.calc.RatingCalculator
 import com.example.sw25floating.character.ArmorEntry
 import com.example.sw25floating.character.CharacterSheet
+import com.example.sw25floating.character.EpicTreasuryCatalog
+import com.example.sw25floating.combat.ExpertCombatRules.syncIntPosAndBasicArea
 import com.example.sw25floating.character.MountRuleCalculator
 import com.example.sw25floating.character.GolemRuleCatalog
 import com.example.sw25floating.character.GolemEnhanceSpec
@@ -45,6 +47,7 @@ enum class CombatPhase(val label: String) {
     CHECK_KNOWLEDGE_INIT("3. 魔物知識・先制"),
     DEPLOY_FIRST("4. 初期配置（先攻）"),
     DEPLOY_SECOND("5. 初期配置（後攻）"),
+    SECOND_PREP("6. 第二戦闘準備（ET熟練）"),
     TURN_FIRST("先攻側ターン"),
     TURN_SECOND("後攻側ターン"),
     FINISHED("戦闘終了・戦利品")
@@ -76,6 +79,7 @@ data class CombatWeaponOption(
     val db: Int,
     val attackKind: String, // "melee" | "shoot" | "gun" | "throw"
     val range: Int,
+    val rangeMeters: Int = if (attackKind == "melee") 0 else if (range == 1) 10 else 20,
     val isMagical: Boolean = false,
     val isSilver: Boolean = false,
     val isBladed: Boolean = true,
@@ -189,6 +193,19 @@ data class CombatUnit(
     var area: BasicArea,
     var posX: Int = 0,
     var posY: Int = 0,
+    var expertX: Double = 0.0,
+    var expertY: Double = 0.0,
+    var moveSpeedMeters: Int = 15,
+    var skirmishAreaId: String? = null,
+    var actualMovedMetersThisTurn: Int = 0,
+    val hasMeasuringWandItem: Boolean = false,
+    val hasNoEscapeGlassesItem: Boolean = false,
+    val hasLuckyFeatherItem: Boolean = false,
+    val hasChickenBeltItem: Boolean = false,
+    val hasReflectorShieldItem: Boolean = false,
+    val hasTotalReflectorItem: Boolean = false,
+    val treasureEnhancements: MutableList<EpicTreasuryCatalog.MonsterTreasureEnhancement> = mutableListOf(),
+    val treasureUsedFlags: MutableSet<String> = mutableSetOf(),
     val category: String = "人族",
     val race: String = "人間",
     val raceAbility: String = "",
@@ -386,6 +403,7 @@ data class CombatUnit(
         db = db,
         attackKind = attackKind,
         range = range,
+        rangeMeters = if (attackKind == "melee") 0 else if (range == 1) 10 else 20,
         skillKey = if (isFencer) "lvFen" else "lvFig"
     )
 
@@ -658,6 +676,35 @@ class BasicCombatEngine(
     fun activeEnemies(): List<CombatUnit> = units.filter { !it.isAlly && it.isActiveOnField() }
     fun activeUnit(): CombatUnit? = units.find { it.id == activeUnitId }
 
+    // ==================== エピックトレジャリー：熟練戦闘(2D SRPG) ＆ トレジャー強化状態 ====================
+    var isExpertCombatMode: Boolean = false
+    var expertEncounterDistanceM: Int = 20
+    val expertSkirmishAreas: MutableList<ExpertSkirmishArea> = mutableListOf()
+    var pcAmbushActiveRound1: Boolean = false
+    var earnedTreasurePoints: Int = 0
+    var spentTreasurePoints: Int = 0
+    private val weaponRangeRawCache: Map<String, String> by lazy { db?.loadWeaponRangeMetersMap() ?: emptyMap() }
+
+    fun remainingTreasurePoints(): Int = (earnedTreasurePoints - spentTreasurePoints).coerceAtLeast(0)
+
+    fun unitLocationLabel(u: CombatUnit): String {
+        return if (isExpertCombatMode) {
+            val st = if (u.skirmishAreaId != null) "⚔乱戦" else "独立"
+            "(${ExpertCombatRules.fmtCoord(u.expertX)},${ExpertCombatRules.fmtCoord(u.expertY)})[$st]"
+        } else {
+            areaDisplayName(u.area)
+        }
+    }
+
+    fun areUnitsCoLocatedForCoverOrSupport(a: CombatUnit, b: CombatUnit): Boolean {
+        return if (isExpertCombatMode) {
+            (a.skirmishAreaId != null && a.skirmishAreaId == b.skirmishAreaId) ||
+                ExpertCombatRules.distanceMetersCeil(a.expertX, a.expertY, b.expertX, b.expertY) <= 3
+        } else {
+            a.area == b.area
+        }
+    }
+
     fun isMeleeArea(area: BasicArea): Boolean {
         val hasAlly = units.any { it.isAlly && it.companionType != "fellow" && it.isActiveOnField() && it.area == area }
         val hasEnemy = units.any { !it.isAlly && it.isActiveOnField() && it.area == area }
@@ -726,6 +773,8 @@ class BasicCombatEngine(
                 !w.name.contains("クラブ") && !w.name.contains("スリング") && !w.name.contains("ストーン")
             val isMag = w.name.contains("+1") || w.name.contains("＋1") || w.note.contains("魔法の武器") || isGun
             val isSilv = w.name.contains("銀") || w.note.contains("銀製")
+            val rawRangeDb = weaponRangeRawCache[w.name]
+            val parsedRangeM = ExpertCombatRules.parseWeaponRangeMeters(rawRangeDb, atkKind, w.name, w.category)
             CombatWeaponOption(
                 name = w.name,
                 category = w.category,
@@ -736,6 +785,7 @@ class BasicCombatEngine(
                 db = sheet.calcWeaponDb(w),
                 attackKind = atkKind,
                 range = range,
+                rangeMeters = parsedRangeM,
                 isMagical = isMag,
                 isSilver = isSilv,
                 isBladed = isBladed,
@@ -885,6 +935,13 @@ class BasicCombatEngine(
             magicPower = maxMagicPwr,
             magicSkillLv = maxMagicLv,
             weaponName = mainW.name,
+            moveSpeedMeters = sheet.moveSpeed().coerceAtLeast(3),
+            hasMeasuringWandItem = allOwnedAndEquippedNames.any { it.contains("測量のワンド") },
+            hasNoEscapeGlassesItem = allOwnedAndEquippedNames.any { it.contains("逃さずの眼鏡") },
+            hasLuckyFeatherItem = allOwnedAndEquippedNames.any { it.contains("幸運の羽") },
+            hasChickenBeltItem = allOwnedAndEquippedNames.any { it.contains("チキンベルト") },
+            hasReflectorShieldItem = allOwnedAndEquippedNames.any { it.contains("リフレクターシールド") },
+            hasTotalReflectorItem = allOwnedAndEquippedNames.any { it.contains("トータルリフレクター") },
             weaponCategory = mainW.category,
             weaponK = mainW.k,
             weaponC = mainW.crit,
@@ -1050,6 +1107,7 @@ class BasicCombatEngine(
                 name = "${monster.name}$suffix",
                 level = monster.level,
                 area = if (isRangedOrBackCaster) BasicArea.ENEMY_BACK else BasicArea.FRONTLINE,
+                moveSpeedMeters = ExpertCombatRules.parseMonsterMoveMeters(monster.moveGround, monster.moveOther, monster.level),
                 category = monster.category.ifBlank { "魔物" },
                 intelligence = monster.intelligence.ifBlank { "人間並み" },
                 perception = monster.perception.ifBlank { "五感" },
@@ -1098,9 +1156,15 @@ class BasicCombatEngine(
     fun startCombatPreparation() {
         round = 1
         bonusExpFromFumble = 0
+        pcAmbushActiveRound1 = false
+        earnedTreasurePoints = 0
+        spentTreasurePoints = 0
+        expertSkirmishAreas.clear()
         phase = CombatPhase.PREP
         units.forEach {
             it.prepUsedKeys.clear()
+            it.treasureUsedFlags.clear()
+            it.skirmishAreaId = null
             it.effects.clear()
             it.jinki = 0
             it.prevKohoRank = 0
@@ -1113,12 +1177,66 @@ class BasicCombatEngine(
             it.activeGeomancies.clear()
             it.loadedBullet = null
         }
-        log("========== 戦闘開始 ==========")
-        log("【1.1 陣営確認】味方 ${allies().size}名 vs 敵 ${enemies().size}体")
+        if (isExpertCombatMode) {
+            ExpertCombatRules.deployInitial2dFormation(units, expertEncounterDistanceM)
+            log("========== 熟練戦闘開始（2D SRPG盤面 / ET p.68〜81） ==========")
+            log("【1.1 陣営確認】味方 ${allies().size}名 vs 敵 ${enemies().size}体 ｜ 初期遭遇距離: ${expertEncounterDistanceM}m")
+        } else {
+            log("========== 戦闘開始 ==========")
+            log("【1.1 陣営確認】味方 ${allies().size}名 vs 敵 ${enemies().size}体")
+        }
+        val enhancedEnemies = enemies().filter { it.treasureEnhancements.isNotEmpty() }
+        if (enhancedEnemies.isNotEmpty()) {
+            val sumTp = enhancedEnemies.sumOf { e -> e.treasureEnhancements.sumOf { it.points } }
+            log("💎 【ETトレジャー強化魔物】${enhancedEnemies.joinToString("、") { "${it.name}(${it.treasureEnhancements.joinToString("/") { enh -> enh.displayBadge() }})" }} [撃破時計 ${sumTp}TP]")
+        }
         log("【1.2 戦闘準備】△戦闘準備で使える練技・魔法・賦術や《かばう》宣言を行い、「魔物知識・先制判定を実行」を押してください。")
     }
 
-    fun runKnowledgeAndInitiative() {
+    /**
+     * 熟練戦闘選択ルール：PCによる不意打ち（ET p.80）
+     */
+    fun runExpertPcAmbush(pcMoveBonus: Int): Boolean {
+        val (ok, lines) = ExpertCombatRules.executePcAmbushCheck(
+            units = units,
+            encounterDistM = expertEncounterDistanceM,
+            pcMoveBonus = pcMoveBonus,
+            useEnemyFixed = useMonsterFixedValue,
+            random = random,
+            onFumble = { pc -> awardPcFumbleExp(pc, "不意打ち隠密判定") }
+        )
+        lines.forEach { log(it) }
+        pcAmbushActiveRound1 = ok
+        runKnowledgeAndInitiative(forceAllyFirstByAmbush = ok)
+        return ok
+    }
+
+    fun setAllyInitial2dPosition(unit: CombatUnit, newX: Double, newY: Double): String? {
+        if (!unit.isAlly) return "味方キャラクターのみ初期座標を変更できます。"
+        for (e in enemies()) {
+            val d = ExpertCombatRules.distanceMetersCeil(newX, newY, e.expertX, e.expertY)
+            if (d < expertEncounterDistanceM) {
+                return "初期配置では全ての敵から遭遇距離(${expertEncounterDistanceM}m)以上離れる必要があります（${e.name} まで ${d}m：ET p.70）。"
+            }
+        }
+        unit.expertX = newX
+        unit.expertY = newY
+        unit.syncIntPosAndBasicArea(expertEncounterDistanceM.toDouble())
+        if (unit.isMounted) {
+            units.filter { it.companionType == "mount" && it.ownerUnitId == unit.id }.forEach {
+                it.expertX = newX; it.expertY = newY; it.syncIntPosAndBasicArea(expertEncounterDistanceM.toDouble())
+            }
+        }
+        log("  📍 初期座標変更: ${unit.name} → (${ExpertCombatRules.fmtCoord(newX)}, ${ExpertCombatRules.fmtCoord(newY)})")
+        return null
+    }
+
+    fun confirmSecondPrepAndBeginRound1() {
+        log("【1.6 第二戦闘準備完了】2D盤面での位置確定後の準備を終え、第1ラウンドを開始します！")
+        beginRound(1)
+    }
+
+    fun runKnowledgeAndInitiative(forceAllyFirstByAmbush: Boolean = false) {
         phase = CombatPhase.CHECK_KNOWLEDGE_INIT
         log("--- 【1.3 魔物知識判定】 ---")
         val loreCheckers = allies().filter { it.isActiveOnField() && (it.skillLv("lvSag") > 0 || it.skillLv("lvRid") > 0 || it.knowledgeBase > 0) }
@@ -1147,7 +1265,11 @@ class BasicCombatEngine(
                     allies().any { u -> u.prepUsedKeys.contains("magic:ディスクローズ・デーモン") }
                 ) 2 else 0
                 val known = rolls.any { it.isSixZoro || it.achieved + demonBonus >= e.notoriety }
-                val weakRolls = rolls.filter { it.canWeak && e.weaknessVal != null && (it.isSixZoro || it.achieved + demonBonus >= e.weaknessVal) }
+                val etWeakAdd = e.treasureEnhancements
+                    .filter { it.kind == EpicTreasuryCatalog.TreasureEnhanceKind.WEAKNESS_UP }
+                    .sumOf { it.kind.effectMagnitude(it.points) }
+                val effWeakVal = e.weaknessVal?.let { it + etWeakAdd }
+                val weakRolls = rolls.filter { it.canWeak && effWeakVal != null && (it.isSixZoro || it.achieved + demonBonus >= effWeakVal) }
                 val weak = weakRolls.isNotEmpty()
                 val exploit = weakRolls.any { it.hasExploit }
                 e.knowledgeKnown = known
@@ -1164,7 +1286,12 @@ class BasicCombatEngine(
 
         log("--- 【1.4 先制判定】 ---")
         val initCheckers = allies().filter { it.isActiveOnField() }
-        val enemyMaxInit = enemies().maxOfOrNull { it.initiativeBase } ?: 10
+        val enemyMaxInit = enemies().maxOfOrNull { e ->
+            val etInitAdd = e.treasureEnhancements
+                .filter { it.kind == EpicTreasuryCatalog.TreasureEnhanceKind.INITIATIVE_UP }
+                .sumOf { it.kind.effectMagnitude(it.points) }
+            e.initiativeBase + etInitAdd
+        } ?: 10
         var bestAchieved = -99
         var anySixZoro = false
         val winners = mutableListOf<CombatUnit>()
@@ -1189,8 +1316,12 @@ class BasicCombatEngine(
             log("  ${u.name}: 基準値${u.initiativeBase + prepInit}+($d1,$d2) = $rollStr")
         }
         // メイガスアーツ p.24: 魔物データの先制値「以上」で先制獲得
-        allyFirst = anySixZoro || bestAchieved >= enemyMaxInit
-        log("  敵陣営先制値 $enemyMaxInit → " + if (allyFirst) "PC陣営が【先攻】を獲得！" else "敵陣営が【先攻】を獲得！")
+        allyFirst = forceAllyFirstByAmbush || anySixZoro || bestAchieved >= enemyMaxInit
+        log("  敵陣営先制値 $enemyMaxInit → " + when {
+            forceAllyFirstByAmbush -> "🥷 不意打ち成功によりPC陣営が【自動先攻】（1R敵行動不能）！"
+            allyFirst -> "PC陣営が【先攻】を獲得！"
+            else -> "敵陣営が【先攻】を獲得！"
+        })
 
         // △《先陣の才覚》（メイガスアーツ p.24）：先制勝利したウォーリーダーに陣気+2
         if (allyFirst) {
@@ -1208,7 +1339,11 @@ class BasicCombatEngine(
         }
 
         phase = CombatPhase.DEPLOY_FIRST
-        if (!allyFirst) {
+        if (isExpertCombatMode) {
+            ExpertCombatRules.deployInitial2dFormation(units, expertEncounterDistanceM)
+            if (!allyFirst) phase = CombatPhase.DEPLOY_SECOND
+            log("【1.5 位置と距離の決定（熟練戦闘）】遭遇距離 ${expertEncounterDistanceM}m で初期2D座標へ展開しました。盤面の空マスをタップして味方の初期座標を調整できます（敵から${expertEncounterDistanceM}m以上）。")
+        } else if (!allyFirst) {
             autoDeployEnemies(isFirstSide = true, opponentFrontCount = 0)
             phase = CombatPhase.DEPLOY_SECOND
             val reqFront = requiredSecondSideFrontCount(enemies().count { it.area == BasicArea.FRONTLINE })
@@ -1247,6 +1382,20 @@ class BasicCombatEngine(
     }
 
     fun confirmAllyDeployment(): String? {
+        if (isExpertCombatMode) {
+            for (a in combatantAllies()) {
+                for (e in enemies()) {
+                    val d = ExpertCombatRules.distanceMetersCeil(a.expertX, a.expertY, e.expertX, e.expertY)
+                    if (d < expertEncounterDistanceM) {
+                        return "${a.name} と ${e.name} の距離(${d}m)が遭遇距離(${expertEncounterDistanceM}m)未満です。"
+                    }
+                }
+            }
+            log("【1.5 2D配置確定】初期遭遇距離 ${expertEncounterDistanceM}m で両陣営の2D座標が確定しました。")
+            phase = CombatPhase.SECOND_PREP
+            log("【1.6 第二戦闘準備（ET p.70）】配置確定後に追加の△戦闘準備（1.2と合わせて各能力1回まで）や《かばう》を行えます。準備完了後「第1ラウンド開始」を押してください。")
+            return null
+        }
         val allyFront = combatantAllies().count { it.area == BasicArea.FRONTLINE }
         if (!allyFirst) {
             val req = requiredSecondSideFrontCount(enemies().count { it.area == BasicArea.FRONTLINE })
@@ -1289,6 +1438,12 @@ class BasicCombatEngine(
                 }
             }
         }
+        if (r == 1 && pcAmbushActiveRound1) {
+            enemies().forEach { e ->
+                e.upsertEffect(TimedEffect("et:ambush", "不意打ち驚愕(1R行動・回避不可)", "ambush", 1, isHarmful = true, actionLocked = true, evaMod = -99))
+            }
+        }
+        if (r > 1) pcAmbushActiveRound1 = false
         log("========== 第 $round ラウンド開始 ==========")
         phase = CombatPhase.TURN_FIRST
         val firstList = if (allyFirst) activeAlliesWithFellows() else activeEnemies()
@@ -1340,6 +1495,7 @@ class BasicCombatEngine(
         unit.extraAttackUsedThisTurn = false
         unit.loadedBullet = null
         unit.movedThisTurn = MoveType.NONE
+        unit.actualMovedMetersThisTurn = 0
 
         // 《ファストアクション》（スカウトLv7）：先攻第1ラウンドのみ主動作2回！
         val isFirstSide = (allyFirst && unit.isAlly) || (!allyFirst && !unit.isAlly)
@@ -1378,14 +1534,14 @@ class BasicCombatEngine(
             log("  ☯ ${unit.name}: 〈${unit.geographName}〉展開維持により命脈点+1（天${unit.myakuTen}/地${unit.myakuChi}/人${unit.myakuJin}）")
         }
 
-        // 6. 第1ラウンド前衛配置ユニットの通常移動扱い（《ランアンドガン》ない限り魔法・射撃制限）
-        if (round == 1 && unit.area == BasicArea.FRONTLINE && !unit.geographDeployed) {
+        // 6. 基本戦闘の第1ラウンド前衛配置ユニットは通常移動扱い（熟練戦闘では遭遇距離を隔てた独立状態で始まるため自由移動！）
+        if (!isExpertCombatMode && round == 1 && unit.area == BasicArea.FRONTLINE && !unit.geographDeployed) {
             unit.movedThisTurn = MoveType.NORMAL
             val faTag = if (unit.remainingMainActions > 1) "【ファストアクション:主動作2回】" else ""
             log("▶ ${unit.name} の手番$faTag（1R前線配置＝通常移動扱い：練技・鼓咆・賦術は可、魔法・射撃は制限移動が必要）")
         } else {
             val faTag = if (unit.remainingMainActions > 1) "【ファストアクション:主動作2回】" else ""
-            log("▶ ${unit.name} の手番$faTag（現在地: ${areaDisplayName(unit.area)}）")
+            log("▶ ${unit.name} の手番$faTag（現在地: ${unitLocationLabel(unit)} / 移動力:${unit.moveSpeedMeters}m）")
         }
 
         if (unit.isActionLocked()) {
@@ -1464,6 +1620,60 @@ class BasicCombatEngine(
         unit.movedThisTurn = moveType
         log("  ${unit.name}: ${moveType.label} → ${areaDisplayName(targetArea)}" +
             if (moveType == MoveType.FULL) "（次手番まで回避-4・主動作不可）" else "")
+        return "OK"
+    }
+
+    /**
+     * 熟練戦闘：2D座標 (destX, destY) への移動 ＆ 移動妨害・乱戦参加/離脱解決
+     */
+    fun moveUnit2d(unit: CombatUnit, moveType: MoveType, destX: Double, destY: Double, ignoreInterception: Boolean = false): String {
+        val outcome = ExpertCombatRules.execute2dMovement(
+            mover = unit,
+            moveType = moveType,
+            destX = destX,
+            destY = destY,
+            units = units,
+            skirmishes = expertSkirmishAreas,
+            ignoreInterception = ignoreInterception
+        )
+        if (!outcome.ok) return outcome.errorMsg ?: "移動できません。"
+        outcome.logLines.forEach { log(it) }
+        // 騎乗中なら騎獣の2D座標も同期
+        if (unit.isMounted) {
+            units.filter { it.companionType == "mount" && it.ownerUnitId == unit.id }.forEach { m ->
+                m.expertX = unit.expertX
+                m.expertY = unit.expertY
+                m.skirmishAreaId = unit.skirmishAreaId
+                m.syncIntPosAndBasicArea(expertEncounterDistanceM.toDouble())
+            }
+        } else if (unit.companionType == "mount") {
+            units.find { it.id == unit.ownerUnitId && it.isMounted }?.let { r ->
+                r.expertX = unit.expertX
+                r.expertY = unit.expertY
+                r.skirmishAreaId = unit.skirmishAreaId
+                r.syncIntPosAndBasicArea(expertEncounterDistanceM.toDouble())
+            }
+        }
+        return "OK"
+    }
+
+    /**
+     * 〈チキンベルト〉（ET p.146）：補助動作で離脱準備なしに乱戦から後方20mへ緊急射出脱出（落下20点確定ダメージ）
+     */
+    fun useChickenBeltEscape(unit: CombatUnit): String {
+        if (!unit.hasChickenBeltItem) return "〈チキンベルト〉を装備・所持していません。"
+        val dirY = if (unit.isAlly) -20.0 else 20.0
+        unit.skirmishAreaId = null
+        unit.expertY += dirY
+        unit.syncIntPosAndBasicArea(expertEncounterDistanceM.toDouble())
+        if (!isExpertCombatMode) {
+            unit.area = if (unit.isAlly) BasicArea.ALLY_BACK else BasicArea.ENEMY_BACK
+        }
+        ExpertCombatRules.reconcileSkirmishAreas(units, expertSkirmishAreas, ::log)
+        val p = unit.primaryPart()
+        p.currentHp -= 20
+        log("🐔 ${unit.name} が〈チキンベルト〉を起動！ 離脱準備なしで後方20mへ吹き飛び緊急離脱！（落下確定ダメージ20点 → 残HP ${p.currentHp}/${p.maxHp}：ET p.146）")
+        handlePostDamage(unit, p, unit)
         return "OK"
     }
 
@@ -1572,6 +1782,13 @@ class BasicCombatEngine(
             unit.hasFeat("捨て身攻撃Ⅰ") || unit.hasFeat("捨て身攻撃") -> out.add("《捨て身攻撃Ⅰ》")
         }
         if (unit.hasFeat("露払い")) out.add("《露払い》")
+        if ((unit.hasFeat("跳び蹴り") || unit.skillLv("lvGra") >= 9) &&
+            unit.currentWeapon().category == "格闘" &&
+            unit.movedThisTurn == MoveType.NORMAL &&
+            (!isExpertCombatMode || unit.actualMovedMetersThisTurn >= 10)
+        ) {
+            out.add("《跳び蹴り》(10m助走:命中+1/打撃+5)")
+        }
         val curW = unit.currentWeapon()
         if (curW.attackKind == "melee" && !curW.usage.contains("2H")) {
             when {
@@ -1794,8 +2011,16 @@ class BasicCombatEngine(
         if (attacker.effects.none { it.sourceKey == "art:ファイアブレス" }) {
             return "先に補助動作で練技【ファイアブレス】を使用してください。"
         }
-        if (abs(attacker.area.ordinal - targetArea.ordinal) > 1) return "射程1（隣接エリア）までしか届きません。"
-        val targets = activeEnemies().filter { it.area == targetArea }.take(5)
+        val targets = if (isExpertCombatMode) {
+            val nearest = activeEnemies().minByOrNull { ExpertCombatRules.unitDistanceCeil(attacker, it, expertSkirmishAreas) }
+                ?: return "射程内に敵がいません。"
+            val d = ExpertCombatRules.unitDistanceCeil(attacker, nearest, expertSkirmishAreas)
+            if (d > 10) return "【ファイアブレス】の射程は10mです（最も近い敵まで ${d}m）。"
+            ExpertCombatRules.collectCircularAoeTargets(attacker, nearest.expertX, nearest.expertY, 3, units, expertSkirmishAreas, excludeSide = true).take(5)
+        } else {
+            if (abs(attacker.area.ordinal - targetArea.ordinal) > 1) return "射程1（隣接エリア）までしか届きません。"
+            activeEnemies().filter { it.area == targetArea }.take(5)
+        }
         if (targets.isEmpty()) return "対象エリアに敵がいません。"
 
         val basePower = attacker.skillLv("lvEnh") + attacker.intB
@@ -2597,7 +2822,7 @@ class BasicCombatEngine(
 
         when (clean) {
             "威嚇" -> {
-                val t = target ?: activeEnemies().firstOrNull { it.area == rider.area } ?: return "同じ乱戦エリアに敵がいません。"
+                val t = target ?: activeEnemies().firstOrNull { areUnitsCoLocatedForCoverOrSupport(it, rider) } ?: return "同じ乱戦エリアに敵がいません。"
                 if (t.immuneMindEffect) {
                     log("  🐎 [補助] ${rider.name} の騎獣が【威嚇】→ ${t.name} は精神効果無効")
                     return "OK"
@@ -2661,6 +2886,48 @@ class BasicCombatEngine(
 
     fun canWeaponReach(attacker: CombatUnit, target: CombatUnit, weaponOpt: CombatWeaponOption? = null): String? {
         val w = weaponOpt ?: attacker.currentWeapon()
+        if (isExpertCombatMode) {
+            if (w.attackKind == "melee") {
+                val sameSk = attacker.skirmishAreaId != null && attacker.skirmishAreaId == target.skirmishAreaId
+                val attackerSk = attacker.skirmishAreaId?.let { id -> expertSkirmishAreas.firstOrNull { it.id == id } }
+                val targetInsideAttackerSkRadius = attackerSk != null && target.skirmishAreaId == null &&
+                    ExpertCombatRules.rawDistance(target.expertX, target.expertY, attackerSk.centerX, attackerSk.centerY) <= attackerSk.radiusMeters(units) + 0.05
+                val targetSk = target.skirmishAreaId?.let { id -> expertSkirmishAreas.firstOrNull { it.id == id } }
+                val attackerInsideTargetSkRadius = targetSk != null && attacker.skirmishAreaId == null &&
+                    ExpertCombatRules.rawDistance(attacker.expertX, attacker.expertY, targetSk.centerX, targetSk.centerY) <= targetSk.radiusMeters(units) + 0.05
+                val zeroDist = ExpertCombatRules.distanceMetersCeil(attacker.expertX, attacker.expertY, target.expertX, target.expertY) == 0
+                if (!sameSk && !targetInsideAttackerSkRadius && !attackerInsideTargetSkRadius && !zeroDist) {
+                    val d = ExpertCombatRules.unitDistanceCeil(attacker, target, expertSkirmishAreas)
+                    return "近接攻撃は同座標(0m)または同一乱戦エリア内の敵にしか届きません（現在距離:${d}m — 盤面タップまたは「いどう」で接敵してください）。"
+                }
+                return null
+            } else {
+                val hasRunAndGun = attacker.hasFeat("ランアンドガン")
+                if (w.attackKind in listOf("shoot", "gun") && attacker.movedThisTurn == MoveType.NORMAL && !hasRunAndGun) {
+                    return "通常移動を行った手番は射撃攻撃できません（制限移動または《ランアンドガン》が必要）。"
+                }
+                if (w.attackKind == "gun" && attacker.isAlly && attacker.loadedBullet == null) {
+                    return "〈ガン〉で射撃するには、先に補助動作の魔動機術（【ソリッド・バレット】等）で弾丸に魔力を込めてください。"
+                }
+                val sniperBonusM = if (attacker.effects.any { it.label.contains("スナイパーレンジ") }) 10 else 0
+                val maxRangeM = (w.rangeMeters + sniperBonusM).coerceAtLeast(10)
+                val distM = ExpertCombatRules.unitDistanceCeil(attacker, target, expertSkirmishAreas)
+                if (distM > maxRangeM) {
+                    return "射程外です（武器射程:${maxRangeM}m / 対象までの距離:${distM}m）。"
+                }
+                val coverErr = ExpertCombatRules.checkLineOfSightCover(
+                    attacker = attacker,
+                    targetX = target.expertX,
+                    targetY = target.expertY,
+                    targetUnit = target,
+                    units = units,
+                    skirmishes = expertSkirmishAreas
+                )
+                if (coverErr != null) return coverErr
+                return null
+            }
+        }
+
         val dist = abs(attacker.area.ordinal - target.area.ordinal)
         if (w.attackKind == "melee") {
             if (dist > 0) return "近接攻撃は同じエリア内の対象にしか届きません。"
@@ -2711,12 +2978,19 @@ class BasicCombatEngine(
         canWeaponReach(attacker, intendedTarget, w)?.let { return it }
         canTargetPartWithObstacle(attacker, intendedTarget, targetPartIdx, isMelee)?.let { return it }
 
+        if (isExpertCombatMode && isMelee) {
+            ExpertCombatRules.engageInSkirmish(attacker, intendedTarget, units, expertSkirmishAreas, ::log)
+        }
+
         // 《なぎ払いⅠ/Ⅱ》またはOPB《乱撃Ⅰ/Ⅱ》宣言時は同乱戦エリア内の敵最大3体/5体を一括攻撃
         if (isMelee && (declarationFeat.contains("なぎ払い") || declarationFeat.contains("薙ぎ払い") || declarationFeat.contains("乱撃"))) {
             val isRangeki = declarationFeat.contains("乱撃")
             val maxSweep = if (!isRangeki && (declarationFeat.contains("Ⅱ") || declarationFeat.contains("II"))) 5 else 3
             val sweepTargets = (if (attacker.isAlly) activeEnemies() else activeAllies())
-                .filter { it.area == attacker.area }
+                .filter {
+                    if (isExpertCombatMode) attacker.skirmishAreaId != null && it.skirmishAreaId == attacker.skirmishAreaId
+                    else it.area == attacker.area
+                }
                 .take(maxSweep)
             if (sweepTargets.size > 1) {
                 return performSweepMeleeAttack(attacker, w, sweepTargets, declarationFeat, consumeTurnAction)
@@ -2752,13 +3026,20 @@ class BasicCombatEngine(
                 declarationFeat.contains("捨て身攻撃Ⅱ") -> { if (isMelee) { declDmg += 10; sutemiSelfDmg = 10 } }
                 declarationFeat.contains("捨て身攻撃") -> { if (isMelee) { declDmg += 5; sutemiSelfDmg = 5 } }
                 declarationFeat.contains("露払い") -> { tsuyuharaiActive = true }
+                declarationFeat.contains("跳び蹴り") -> {
+                    if (!isExpertCombatMode || attacker.actualMovedMetersThisTurn >= 10) {
+                        declHit += 1; declDmg += 5
+                    } else {
+                        log("  ⚠ 移動妨害等により助走距離が10m未満(${attacker.actualMovedMetersThisTurn}m)のため《跳び蹴り》不発！（ET p.74）")
+                    }
+                }
                 declarationFeat.contains("シールドバッシュⅡ") -> { if (isMelee) { declHit += 2; shieldBashTier = 2 } }
                 declarationFeat.contains("シールドバッシュ") -> { if (isMelee) { declHit += 2; shieldBashTier = 1 } }
                 declarationFeat.contains("シャドウステップ") -> {
                     val tier = if (declarationFeat.contains("Ⅱ")) 2 else 1
                     attacker.shadowStepEvaRerollTier = tier
-                    val allyCount = units.count { it.isActiveOnField() && it.companionType != "fellow" && it.isAlly == attacker.isAlly && it.area == attacker.area }
-                    val enemyCount = units.count { it.isActiveOnField() && it.companionType != "fellow" && it.isAlly != attacker.isAlly && it.area == attacker.area }
+                    val allyCount = units.count { it.isActiveOnField() && it.companionType != "fellow" && it.isAlly == attacker.isAlly && areUnitsCoLocatedForCoverOrSupport(it, attacker) }
+                    val enemyCount = units.count { it.isActiveOnField() && it.companionType != "fellow" && it.isAlly != attacker.isAlly && areUnitsCoLocatedForCoverOrSupport(it, attacker) }
                     if (isMelee && allyCount > enemyCount) {
                         declDmg += if (tier == 2) 4 else 2
                     }
@@ -2769,17 +3050,26 @@ class BasicCombatEngine(
 
         var actualTarget = intendedTarget
         var actualPartIdx = targetPartIdx
-        if (!isMelee && attacker.area != intendedTarget.area && isMeleeArea(intendedTarget.area) && !attacker.hasTargeting) {
-            val pool = units.filter { it.isActiveOnField() && it.companionType != "fellow" && it.area == intendedTarget.area }
-            if (pool.isNotEmpty()) {
-                actualTarget = pool[random.nextInt(pool.size)]
-                actualPartIdx = 0
-                log("  ⚠ 誤射発生！（《ターゲッティング》なし）→ 無作為に ${actualTarget.name} へ！")
+        if (!isMelee) {
+            if (isExpertCombatMode) {
+                val (picked, strayed) = ExpertCombatRules.resolveStrayShotTargetIfApplicable(attacker, intendedTarget, units, random)
+                if (strayed) {
+                    actualTarget = picked
+                    actualPartIdx = 0
+                    log("  ⚠ 誤射発生！（乱戦エリア内への遠隔攻撃・《ターゲッティング》なし：ET p.73）→ 無作為に ${actualTarget.name} へ！")
+                }
+            } else if (attacker.area != intendedTarget.area && isMeleeArea(intendedTarget.area) && !attacker.hasTargeting) {
+                val pool = units.filter { it.isActiveOnField() && it.companionType != "fellow" && it.area == intendedTarget.area }
+                if (pool.isNotEmpty()) {
+                    actualTarget = pool[random.nextInt(pool.size)]
+                    actualPartIdx = 0
+                    log("  ⚠ 誤射発生！（《ターゲッティング》なし）→ 無作為に ${actualTarget.name} へ！")
+                }
             }
         }
 
         val coverer = units.firstOrNull {
-            it.isAlly == actualTarget.isAlly && it.isActiveOnField() && it.area == actualTarget.area &&
+            it.isAlly == actualTarget.isAlly && it.isActiveOnField() && areUnitsCoLocatedForCoverOrSupport(it, actualTarget) &&
                 it.coverTargetId == actualTarget.id && it.coverUsedCountThisRound < it.coverMaxCount && !it.isActionLocked()
         }
         var coveredAutoHit = false
@@ -2800,7 +3090,18 @@ class BasicCombatEngine(
         val usingAllyGraceBonus = if (attacker.isAlly) attacker.swordGraceAllySupportBonus else 0
         val graceHitAdd = (if (usingSelfGrace) 4 else 0) + usingAllyGraceBonus
         if (usingAllyGraceBonus > 0) attacker.swordGraceAllySupportBonus = 0
-        val hitMod = attacker.totalHitMod(isMelee) + declHit + (bullet?.hitBonus ?: 0) + graceHitAdd
+        val etInstantHitAdd = if (!attacker.isAlly) {
+            val enh = attacker.treasureEnhancements.firstOrNull {
+                it.kind == EpicTreasuryCatalog.TreasureEnhanceKind.INSTANT_ACHIEVE && "instant_ach" !in attacker.treasureUsedFlags
+            }
+            if (enh != null) {
+                attacker.treasureUsedFlags.add("instant_ach")
+                val v = enh.kind.effectMagnitude(enh.points)
+                log("  💎 [ETトレジャー強化：瞬間達成値] ${attacker.name} の命中達成値 +$v！（1日1回）")
+                v
+            } else 0
+        } else 0
+        val hitMod = attacker.totalHitMod(isMelee) + declHit + (bullet?.hitBonus ?: 0) + graceHitAdd + etInstantHitAdd
 
         fun rollHitOnce(): Triple<Pair<Int, Int>?, Int, Boolean> {
             return if (!attacker.isAlly && useMonsterFixedValue) {
@@ -3003,9 +3304,23 @@ class BasicCombatEngine(
             val (d1, d2) = roll2d6()
             val rollSum = d1 + d2
             val painAdd = if (painStrikeBonus > 0 && rollSum >= 10) painStrikeBonus else 0
-            rawDmg = rollSum + baseBonus + attacker.totalPhysDmgMod() + declDmg + painAdd
+            var etBurstDmg = 0
+            attacker.treasureEnhancements.forEachIndexed { eIdx, enh ->
+                val flagKey = "instant_dmg_$eIdx"
+                val roundTargetKey = "instant_dmg_r${round}_${actualTarget.id}"
+                if (enh.kind == EpicTreasuryCatalog.TreasureEnhanceKind.INSTANT_DMG &&
+                    flagKey !in attacker.treasureUsedFlags && roundTargetKey !in attacker.treasureUsedFlags
+                ) {
+                    attacker.treasureUsedFlags.add(flagKey)
+                    attacker.treasureUsedFlags.add(roundTargetKey)
+                    etBurstDmg = enh.kind.effectMagnitude(enh.points)
+                    log("  💎 [ETトレジャー強化：瞬間打撃点] ${attacker.name} の打撃点 +$etBurstDmg！（1日1回）")
+                }
+            }
+            rawDmg = rollSum + baseBonus + attacker.totalPhysDmgMod() + declDmg + painAdd + etBurstDmg
             val painStr = if (painAdd > 0) " + 痛恨撃($painAdd)" else ""
-            log("  打撃点($exprStr): ($d1,$d2)+$baseBonus$painStr = 算出$rawDmg")
+            val etStr = if (etBurstDmg > 0) " + 瞬間打撃($etBurstDmg)" else ""
+            log("  打撃点($exprStr): ($d1,$d2)+$baseBonus$painStr$etStr = 算出$rawDmg")
         }
 
         var combined = rawDmg
@@ -3025,6 +3340,17 @@ class BasicCombatEngine(
             (if (weaponElement.isNotEmpty()) actualTarget.effects.sumOf { it.elementReduce[weaponElement] ?: 0 } else 0)
 
         var applied = (combined - rawDef - flatReduce).coerceAtLeast(0)
+        if (!isMagicDmg && !actualTarget.isAlly && applied > 3) {
+            val defEnh = actualTarget.treasureEnhancements.firstOrNull {
+                it.kind == EpicTreasuryCatalog.TreasureEnhanceKind.INSTANT_DEF && "instant_def" !in actualTarget.treasureUsedFlags
+            }
+            if (defEnh != null) {
+                actualTarget.treasureUsedFlags.add("instant_def")
+                val red = defEnh.kind.effectMagnitude(defEnh.points)
+                applied = (applied - red).coerceAtLeast(0)
+                log("  💎🛡 [ETトレジャー強化：瞬間防護点] ${actualTarget.name} が物理ダメージを -$red 点軽減！（残適用 $applied 点）")
+            }
+        }
         val fellowCover = actualTarget.effects.firstOrNull { it.sourceKey == "fellow:cover" }
         if (fellowCover != null && applied > 0) {
             actualTarget.effects.remove(fellowCover)
@@ -3037,7 +3363,7 @@ class BasicCombatEngine(
         val sacrificeMount = if (!isMagicDmg && actualTarget.isAlly && actualTarget.companionType.isEmpty() &&
             defPart.currentHp - applied <= 0 && actualTarget.learnedRidingArts.any { it.name.contains("騎獣の献身") }
         ) {
-            units.firstOrNull { it.companionType == "mount" && it.ownerUnitId == actualTarget.id && it.isActiveOnField() && it.area == actualTarget.area }
+            units.firstOrNull { it.companionType == "mount" && it.ownerUnitId == actualTarget.id && it.isActiveOnField() && areUnitsCoLocatedForCoverOrSupport(it, actualTarget) }
         } else null
 
         if (sacrificeMount != null) {
@@ -3115,7 +3441,7 @@ class BasicCombatEngine(
 
             if (hasGrapplerExtra || hasDualWield) {
                 attacker.extraAttackUsedThisTurn = true
-                val nextTarget = if (!actualTarget.isDefeated()) actualTarget else activeEnemies().firstOrNull { it.area == attacker.area }
+                val nextTarget = if (!actualTarget.isDefeated()) actualTarget else activeEnemies().firstOrNull { if (isExpertCombatMode) attacker.skirmishAreaId != null && it.skirmishAreaId == attacker.skirmishAreaId else it.area == attacker.area }
                 if (nextTarget != null) {
                     val prevIdx = attacker.selectedWeaponIndex
                     val tag = if (hasGrapplerExtra) "《追加攻撃》" else "《両手利き》2撃目"
@@ -3216,7 +3542,7 @@ class BasicCombatEngine(
         }
         // メイガスアーツ p.119/124: ヒーリング・バレット／トリート・バレットは1ゾロ以外自動命中、クリティカルなし
         val magPwr = magicPowerForSkill(attacker, "lvMag")
-        val targets = if (bullet.isArea) activeAllies().filter { it.area == target.area } else listOf(target)
+        val targets = if (bullet.isArea) activeAllies().filter { areUnitsCoLocatedForCoverOrSupport(it, target) } else listOf(target)
         for (t in targets) {
             if (t.category in setOf("アンデッド", "魔法生物", "魔動機")) continue
             val p = t.parts.getOrNull(targetPartIdx) ?: t.primaryPart()
@@ -3445,7 +3771,11 @@ class BasicCombatEngine(
         extraTargets: List<CombatUnit> = emptyList(),
         useControlExcludeAllies: Boolean = caster.hasFeat("魔法制御"),
         useCrystal: Boolean = true,
-        isPrep: Boolean = false
+        isPrep: Boolean = false,
+        rangeExpandMult: Int = 1,
+        areaExpandSteps: Int = 0,
+        customOriginCoord: Pair<Double, Double>? = null,
+        customTargetCoord: Pair<Double, Double>? = null
     ): String {
         if (caster.isActionLocked()) return "行動不能状態のため魔法を行使できません。"
         if (caster.effects.any { it.sourceKey == "race:beast_form" }) {
@@ -3499,25 +3829,151 @@ class BasicCombatEngine(
             else -> null
         }
 
-        // 対象リスト構築（範囲魔法 vs 《魔法拡大／数》）
-        val isAreaSpell = magic.target.contains("エリア") || magic.target.contains("すべて") || magic.rangeShape.contains("貫通")
-        val allTargets = if (isAreaSpell) {
-            val pool = units.filter { it.isActiveOnField() && it.area == target.area }
-            if (useControlExcludeAllies && caster.hasFeat("魔法制御")) {
-                val wantAllies = isHealingOrBuffMagic(magic)
-                pool.filter { it.isAlly == (if (wantAllies) caster.isAlly else !caster.isAlly) }
-            } else pool
-        } else if (cleanSpellName == "ダブルストンプ") {
-            // MA p.192: ダブルストンプは同エリア2体を同時対象
-            val sameAreaEnemies = units.filter { it.isActiveOnField() && it.isAlly != caster.isAlly && it.area == target.area }
-            (listOf(target) + sameAreaEnemies.filter { it.id != target.id }).take(2)
+        val effRangeMult = rangeExpandMult.coerceAtLeast(1)
+        val effAreaSteps = areaExpandSteps.coerceAtLeast(0)
+        val geom = ExpertCombatRules.parseSpellGeometry(magic, effRangeMult, effAreaSteps)
+        val isAreaSpell = magic.target.contains("エリア") || magic.target.contains("すべて") ||
+            magic.rangeShape.contains("貫通") || magic.rangeShape.contains("突破") || geom.aoeRadiusMeters > 0
+
+        // 射程・遮蔽・空間対象解決（熟練戦闘2D SRPG vs 基本戦闘3エリア）
+        val allTargets: List<CombatUnit>
+        if (isExpertCombatMode && !isPrep) {
+            val (ox, oy) = if (customOriginCoord != null && caster.hasMeasuringWandItem) {
+                val wandDist = ExpertCombatRules.distanceMetersCeil(caster.expertX, caster.expertY, customOriginCoord.first, customOriginCoord.second)
+                if (wandDist > geom.baseRangeMeters) {
+                    return "〈測量のワンド〉の起点が魔法射程(${geom.baseRangeMeters}m)を超えています（${wandDist}m）。"
+                }
+                customOriginCoord
+            } else {
+                caster.expertX to caster.expertY
+            }
+            val (tx, ty) = customTargetCoord ?: if (geom.isSelfOrigin) (caster.expertX to caster.expertY) else ExpertCombatRules.effectiveAoeCoord(target, expertSkirmishAreas)
+
+            if (!geom.isSelfOrigin) {
+                if (geom.isTouch) {
+                    val sameSk = caster.skirmishAreaId != null && caster.skirmishAreaId == target.skirmishAreaId
+                    val dTouch = ExpertCombatRules.unitDistanceCeil(caster, target, expertSkirmishAreas)
+                    if (!sameSk && dTouch > 0) {
+                        return "【射程：接触】の魔法は同座標(0m)または同一乱戦エリアの対象にしか行使できません（現在距離:${dTouch}m）。"
+                    }
+                } else {
+                    val distM = ExpertCombatRules.distanceMetersCeil(ox, oy, tx, ty)
+                    if (distM > geom.baseRangeMeters) {
+                        return "射程外です（射程:${geom.baseRangeMeters}m / 対象までの距離:${distM}m — 《魔法拡大／距離》または移動で接近してください）。"
+                    }
+                    if (geom.shapeKind in setOf("shoot", "point") && distM > 0) {
+                        val coverErr = ExpertCombatRules.checkLineOfSightCover(
+                            attacker = caster,
+                            targetX = tx,
+                            targetY = ty,
+                            targetUnit = if (customTargetCoord == null) target else null,
+                            units = units,
+                            skirmishes = expertSkirmishAreas
+                        )
+                        if (coverErr != null) return coverErr
+                    }
+                }
+            }
+
+            allTargets = when {
+                geom.shapeKind == "pierce" || geom.shapeKind == "breakthrough" -> {
+                    if (customOriginCoord != null && caster.hasMeasuringWandItem) {
+                        log("  🪄 〈測量のワンド〉発動！起点 (${ExpertCombatRules.fmtCoord(ox)},${ExpertCombatRules.fmtCoord(oy)}) → 終点 (${ExpertCombatRules.fmtCoord(tx)},${ExpertCombatRules.fmtCoord(ty)}) へ幅2m射線を設定！（ET p.127）")
+                    }
+                    val hits = ExpertCombatRules.resolvePiercingCorridorTargets(
+                        caster = caster,
+                        originX = ox,
+                        originY = oy,
+                        endX = tx,
+                        endY = ty,
+                        primaryTarget = if (customTargetCoord == null) target else null,
+                        units = units,
+                        skirmishes = expertSkirmishAreas,
+                        useControlExcludeAllies = useControlExcludeAllies && caster.hasFeat("魔法制御"),
+                        hasNoEscapeGlasses = caster.hasNoEscapeGlassesItem,
+                        random = random,
+                        logFn = ::log
+                    )
+                    if (geom.shapeKind == "breakthrough") {
+                        caster.skirmishAreaId = null
+                        caster.expertX = tx
+                        caster.expertY = ty
+                        caster.syncIntPosAndBasicArea(expertEncounterDistanceM.toDouble())
+                        ExpertCombatRules.reconcileSkirmishAreas(units, expertSkirmishAreas, ::log)
+                        log("  ⚡ 【形状：突破】により ${caster.name} は移動妨害を無視して (${ExpertCombatRules.fmtCoord(tx)},${ExpertCombatRules.fmtCoord(ty)}) へ突破移動！（ET p.73）")
+                    }
+                    hits.ifEmpty { if (customTargetCoord == null) listOf(target) else emptyList() }
+                }
+                geom.aoeRadiusMeters > 0 -> {
+                    val wantAllies = isHealingOrBuffMagic(magic)
+                    val excludeFlag = if (useControlExcludeAllies && caster.hasFeat("魔法制御")) !wantAllies else null
+                    val centerX = if (geom.isSelfOrigin) caster.expertX else tx
+                    val centerY = if (geom.isSelfOrigin) caster.expertY else ty
+                    val hits = ExpertCombatRules.collectCircularAoeTargets(
+                        caster = caster,
+                        centerX = centerX,
+                        centerY = centerY,
+                        radiusMeters = geom.aoeRadiusMeters,
+                        units = units,
+                        skirmishes = expertSkirmishAreas,
+                        excludeSide = excludeFlag
+                    )
+                    log("  🎯 範囲魔法［中心 (${ExpertCombatRules.fmtCoord(centerX)},${ExpertCombatRules.fmtCoord(centerY)}) / 半径${geom.aoeRadiusMeters}m］対象: ${hits.joinToString("、") { it.name }.ifBlank { "なし" }}")
+                    hits
+                }
+                cleanSpellName == "ダブルストンプ" -> {
+                    val nearEnemies = units.filter {
+                        it.isActiveOnField() && it.isAlly != caster.isAlly &&
+                            ExpertCombatRules.unitDistanceCeil(caster, it, expertSkirmishAreas) <= geom.baseRangeMeters
+                    }
+                    (listOf(target) + nearEnemies.filter { it.id != target.id }).take(2)
+                }
+                else -> {
+                    val candidates = (listOf(target) + extraTargets).distinctBy { it.id }
+                    for (t in candidates) {
+                        val dt = ExpertCombatRules.unitDistanceCeil(caster, t, expertSkirmishAreas)
+                        if (!geom.isSelfOrigin && dt > geom.baseRangeMeters) {
+                            return "《魔法拡大／数》の対象「${t.name}」が射程(${geom.baseRangeMeters}m)外です（距離:${dt}m）。"
+                        }
+                    }
+                    candidates
+                }
+            }
+            if (allTargets.isEmpty() && !geom.isSelfOrigin) {
+                return "指定した範囲内に有効な対象が1体もいません。"
+            }
+            if (geom.isTouch && target.isAlly != caster.isAlly) {
+                ExpertCombatRules.engageInSkirmish(caster, target, units, expertSkirmishAreas, ::log)
+            }
         } else {
-            (listOf(target) + extraTargets).distinctBy { it.id }
+            val dist = abs(caster.area.ordinal - target.area.ordinal)
+            val magicRange = when {
+                magic.rangeShape.contains("2(") || magic.rangeShape.startsWith("2") || magic.rangeShape.contains("無限") -> 2
+                magic.rangeShape.contains("1(") || magic.rangeShape.startsWith("1") -> 1
+                else -> 0
+            }
+            if (!isPrep && dist > magicRange && !magic.rangeShape.contains("術者") && magic.target != "術者") {
+                return "射程外です（${magic.rangeShape} / 距離:$dist）。"
+            }
+            allTargets = if (isAreaSpell) {
+                val pool = units.filter { it.isActiveOnField() && it.area == target.area }
+                if (useControlExcludeAllies && caster.hasFeat("魔法制御")) {
+                    val wantAllies = isHealingOrBuffMagic(magic)
+                    pool.filter { it.isAlly == (if (wantAllies) caster.isAlly else !caster.isAlly) }
+                } else pool
+            } else if (cleanSpellName == "ダブルストンプ") {
+                val sameAreaEnemies = units.filter { it.isActiveOnField() && it.isAlly != caster.isAlly && it.area == target.area }
+                (listOf(target) + sameAreaEnemies.filter { it.id != target.id }).take(2)
+            } else {
+                (listOf(target) + extraTargets).distinctBy { it.id }
+            }
         }
-        val expandMultiplier = if (!isAreaSpell && cleanSpellName != "ダブルストンプ" && allTargets.size > 1) allTargets.size else 1
+
+        val countMult = if (!isAreaSpell && cleanSpellName != "ダブルストンプ" && allTargets.size > 1) allTargets.size else 1
+        val expandMultiplier = countMult * effRangeMult * (1 + effAreaSteps)
         val quickCastEligible = caster.isAlly && !caster.isDeclarationLocked() &&
             (caster.selectedDeclFeat.contains("クイックキャスト") || caster.hasFeat("クイックキャスト")) &&
-            !isAreaSpell && allTargets.size == 1 && magic.resistance.contains("消滅")
+            !isAreaSpell && expandMultiplier == 1 && magic.resistance.contains("消滅")
         val quickAdjustedBaseMp = if (quickCastEligible && baseMp > 1) (baseMp + 1) / 2 else baseMp
         val totalMpCost = calcAdjustedMpCost(
             caster,
@@ -3526,16 +3982,6 @@ class BasicCombatEngine(
             targetMultiplier = expandMultiplier,
             allowReduction = !cleanSpellName.contains("トランスファー・マナポイント")
         )
-
-        val dist = abs(caster.area.ordinal - target.area.ordinal)
-        val magicRange = when {
-            magic.rangeShape.contains("2(") || magic.rangeShape.startsWith("2") || magic.rangeShape.contains("無限") -> 2
-            magic.rangeShape.contains("1(") || magic.rangeShape.startsWith("1") -> 1
-            else -> 0
-        }
-        if (dist > magicRange && !magic.rangeShape.contains("術者") && magic.target != "術者") {
-            return "射程外です（${magic.rangeShape} / 距離:$dist）。"
-        }
 
         if (!canAffordMpWithCrystal(caster, totalMpCost, useCrystal)) {
             return "MPが不足しています（消費:$totalMpCost / 残:${caster.primaryPart().currentMp}）。"
@@ -3850,11 +4296,19 @@ class BasicCombatEngine(
 
         for (rawT in allTargets) {
             var actualTarget = rawT
-            if (!isAreaSpell && magic.rangeShape.contains("射撃") && caster.area != rawT.area && isMeleeArea(rawT.area) && !caster.hasTargeting) {
-                val pool = units.filter { it.isActiveOnField() && it.companionType != "fellow" && it.area == rawT.area }
-                if (pool.isNotEmpty()) {
-                    actualTarget = pool[random.nextInt(pool.size)]
-                    log("  ⚠ 射撃魔法が誤射！ → ${actualTarget.name} へ！")
+            if (!isAreaSpell && magic.rangeShape.contains("射撃")) {
+                if (isExpertCombatMode) {
+                    val (picked, strayed) = ExpertCombatRules.resolveStrayShotTargetIfApplicable(caster, rawT, units, random)
+                    if (strayed) {
+                        actualTarget = picked
+                        log("  ⚠ 射撃魔法が乱戦エリアへ誤射！（《ターゲッティング》なし：ET p.73）→ ${actualTarget.name} へ！")
+                    }
+                } else if (caster.area != rawT.area && isMeleeArea(rawT.area) && !caster.hasTargeting) {
+                    val pool = units.filter { it.isActiveOnField() && it.companionType != "fellow" && it.area == rawT.area }
+                    if (pool.isNotEmpty()) {
+                        actualTarget = pool[random.nextInt(pool.size)]
+                        log("  ⚠ 射撃魔法が誤射！ → ${actualTarget.name} へ！")
+                    }
                 }
             }
             val tPart = actualTarget.parts.getOrNull(if (allTargets.size == 1) preferredPartIdx else 0)?.takeIf { !it.isDefeated }
@@ -4447,6 +4901,36 @@ class BasicCombatEngine(
         // 精神効果(弱)（睡眠など）はHPダメージを受けると即座に解除（メイガスアーツ p.65）
         target.effects.removeAll { it.label.contains("睡眠") }
 
+        // ET p.60 トレジャー強化『世界の汚染』（1日1回、初めてHPダメージを受けた直後に半径20m/すべて［味方除外可］へ必中毒属性魔法D[C値10]）
+        if (!target.isAlly && part.currentHp < part.maxHp) {
+            val pollEnh = target.treasureEnhancements.firstOrNull {
+                it.kind == EpicTreasuryCatalog.TreasureEnhanceKind.WORLD_POLLUTION && "world_pollution" !in target.treasureUsedFlags
+            }
+            if (pollEnh != null) {
+                target.treasureUsedFlags.add("world_pollution")
+                val kVal = pollEnh.kind.effectMagnitude(pollEnh.points)
+                val pollBonus = target.level + 3
+                val victims = if (isExpertCombatMode) {
+                    ExpertCombatRules.collectCircularAoeTargets(target, target.expertX, target.expertY, 20, units, expertSkirmishAreas, excludeSide = true)
+                } else {
+                    activeAllies()
+                }
+                log("  ☣💎 【ETトレジャー強化：世界の汚染】${target.name} から毒瘴気が爆発！（半径20m / 必中毒属性魔法D 威力k${kVal}@10+${pollBonus}）")
+                for (v in victims) {
+                    if (v.immunePoisonDisease) {
+                        log("    → ${v.name}: 毒属性無効")
+                        continue
+                    }
+                    val roll = calculator.calculate(kVal, 10, pollBonus, random)
+                    val dmg = if (roll.isFumble) 0 else applyMonsterElementalModifiers(v, roll.totalDamage, "毒", isMagic = true)
+                    val vp = v.primaryPart()
+                    val app = absorbWithBarrier(v, dmg)
+                    vp.currentHp -= app
+                    log("    → ${v.name}: 世界の汚染により毒魔法D【$app 点】(残HP ${vp.currentHp}/${vp.maxHp})")
+                }
+            }
+        }
+
         if (part.isDefeated) {
             log("  💥 ${target.name} の[${part.name}]がHP0以下！")
             // 攻撃障害の喪失アナウンス
@@ -4462,6 +4946,12 @@ class BasicCombatEngine(
                 if (!target.isAlly) {
                     target.excludedFromField = true
                     log("  ★ ${target.name} を撃破した！")
+                    if (target.treasureEnhancements.isNotEmpty() && "tp_awarded" !in target.treasureUsedFlags) {
+                        target.treasureUsedFlags.add("tp_awarded")
+                        val pts = target.treasureEnhancements.sumOf { it.points }
+                        earnedTreasurePoints += pts
+                        log("  💎 ${target.name} の撃破によりトレジャーポイント【+${pts} pt】を獲得！（累計保有: ${remainingTreasurePoints()} pt）")
+                    }
                     // ウォーリーダー【陣率:掃討の勝鬨】（メイガスアーツ p.30: 敵HP0以下時に陣気+1）
                     if (attacker != null && attacker.isAlly && attacker.skillLv("lvWar") >= 5 &&
                         attacker.hasWarleaderEmblem && attacker.learnedWarleaderArts.any { it.name.contains("掃討の勝鬨") }
@@ -4489,6 +4979,9 @@ class BasicCombatEngine(
                     }
                 }
             }
+        }
+        if (isExpertCombatMode) {
+            ExpertCombatRules.reconcileSkirmishAreas(units, expertSkirmishAreas, ::log)
         }
         checkCombatEnd()
     }
@@ -4745,7 +5238,7 @@ class BasicCombatEngine(
                 if (!spendMpWithCrystal(unit, 3)) return "MPが不足しています（必要:3）。"
                 unit.upsertEffect(TimedEffect("race:soleil_shine", "輝く肉体(発光)", unit.id, 18))
                 if (lv >= 6) {
-                    activeEnemies().filter { it.area == unit.area && it.category.contains("アンデッド") }.forEach { e ->
+                    activeEnemies().filter { areUnitsCoLocatedForCoverOrSupport(it, unit) && it.category.contains("アンデッド") }.forEach { e ->
                         e.upsertEffect(TimedEffect("race:soleil_dazzle", "陽光眩惑(命-1/回-1)", unit.id, 18, isHarmful = true, hitMod = -1, evaMod = -1))
                     }
                 }
@@ -4774,9 +5267,9 @@ class BasicCombatEngine(
                 unit.abilityUsesCount["mist_fog"] = 1
                 val ev = if (lv >= 6) 2 else 1
                 val targets = if (lv >= 11) {
-                    activeAllies().filter { it.area == unit.area }
+                    activeAllies().filter { areUnitsCoLocatedForCoverOrSupport(it, unit) }
                 } else {
-                    units.filter { it.isActiveOnField() && it.area == unit.area }
+                    units.filter { it.isActiveOnField() && areUnitsCoLocatedForCoverOrSupport(it, unit) }
                 }
                 targets.forEach { t ->
                     t.upsertEffect(TimedEffect("race:mist_fog", "惑いの霧(回避+$ev)", unit.id, 3, evaMod = ev))
@@ -4823,8 +5316,8 @@ class BasicCombatEngine(
                 return "OK"
             }
             "dragon_roar" -> {
-                val targets = activeEnemies().filter { it.area == unit.area }
-                if (targets.isEmpty()) return "同じエリアに敵がいません。"
+                val targets = activeEnemies().filter { areUnitsCoLocatedForCoverOrSupport(it, unit) }
+                if (targets.isEmpty()) return "同じエリア・乱戦内に敵がいません。"
                 unit.abilityUsesCount["dragon_roar"] = 1
                 val base = lv + unit.vitB
                 val (d1, d2) = roll2d6()
@@ -5317,7 +5810,7 @@ class BasicCombatEngine(
                 return "OK"
             }
             actionKey == "tail_swing" -> {
-                val foes = activeEnemies().filter { it.area == unit.area }.take(5)
+                val foes = activeEnemies().filter { areUnitsCoLocatedForCoverOrSupport(it, unit) }.take(5)
                 if (foes.isEmpty()) return "同じ乱戦エリアに敵がいません。"
                 unit.abilityCooldowns["tail_swing"] = 2
                 val w = unit.currentWeapon()
@@ -5628,10 +6121,62 @@ class BasicCombatEngine(
                 continue
             }
             MonsterAiEngine.executeEnemyTurn(this, enemy)
+            resolveEtTreasureEndOfTurnEffects(enemy)
             resolveEndOfTurnGeomancies(enemy)
             enemy.hasActed = true
         }
         finishCurrentUnitTurn()
+    }
+
+    private fun resolveEtTreasureEndOfTurnEffects(enemy: CombatUnit) {
+        if (enemy.isDefeated() || checkCombatEnd()) return
+        for ((idx, enh) in enemy.treasureEnhancements.withIndex()) {
+            when (enh.kind) {
+                EpicTreasuryCatalog.TreasureEnhanceKind.EXTRA_ATTACK -> {
+                    val maxUses = when { enh.points >= 10 -> 3; enh.points >= 4 -> 2; else -> 1 }
+                    val usedCount = enemy.abilityUsesCount["et_extra_atk_$idx"] ?: 0
+                    if (usedCount < maxUses) {
+                        val minDie = when { enh.points >= 7 -> 4; enh.points >= 2 -> 5; else -> 6 }
+                        val d = roll1d6()
+                        val meleeCandidates = activeAllies().filter { canWeaponReach(enemy, it) == null }
+                        if (d >= minDie && meleeCandidates.isNotEmpty()) {
+                            enemy.abilityUsesCount["et_extra_atk_$idx"] = usedCount + 1
+                            val pick = meleeCandidates[random.nextInt(meleeCandidates.size)]
+                            log("  💎⚔ [ETトレジャー強化：追加攻撃] ${enemy.name} の手番終了時1d=[$d]≧$minDie 発動！（残り${maxUses - usedCount - 1}回）→ ${pick.name} へ追撃！")
+                            performWeaponAttack(enemy, pick, 0, consumeTurnAction = false)
+                        } else if (meleeCandidates.isNotEmpty()) {
+                            log("  💎 [ET追加攻撃判定] ${enemy.name}: 1d=[$d]（$minDie 以上で発動せず）")
+                        }
+                    }
+                }
+                EpicTreasuryCatalog.TreasureEnhanceKind.CURSE_WAVE -> {
+                    val activeKey = "et_curse_wave_rem_$idx"
+                    var rem = enemy.abilityCooldowns[activeKey] ?: -1
+                    if (rem == -1 && "et_curse_started_$idx" !in enemy.treasureUsedFlags) {
+                        enemy.treasureUsedFlags.add("et_curse_started_$idx")
+                        rem = 6
+                        enemy.abilityCooldowns[activeKey] = 6
+                        log("  💎☠ [ETトレジャー強化：呪いの波動] ${enemy.name} が禍々しい呪いの波動を展開！（6ラウンド持続）")
+                    }
+                    if (rem > 0) {
+                        val meleeCandidates = activeAllies().filter {
+                            if (isExpertCombatMode) (enemy.skirmishAreaId != null && it.skirmishAreaId == enemy.skirmishAreaId) ||
+                                ExpertCombatRules.unitDistanceCeil(enemy, it, expertSkirmishAreas) == 0
+                            else it.area == enemy.area
+                        }
+                        if (meleeCandidates.isNotEmpty()) {
+                            val victim = meleeCandidates[random.nextInt(meleeCandidates.size)]
+                            val dmg = enh.kind.effectMagnitude(enh.points)
+                            val vp = victim.primaryPart()
+                            vp.currentHp -= dmg
+                            log("  💎☠ [呪いの波動] ${victim.name} に必中呪い確定ダメージ【$dmg 点】！(残HP ${vp.currentHp}/${vp.maxHp})")
+                            handlePostDamage(victim, vp, enemy)
+                        }
+                    }
+                }
+                else -> {}
+            }
+        }
     }
 
     fun checkCombatEnd(): Boolean {
@@ -5722,9 +6267,39 @@ class BasicCombatEngine(
 
     fun formatBattlefieldText(): String {
         val sb = StringBuilder()
-        sb.append("【第${round}ラウンド】 ${phase.label}  ")
+        val modeBadge = if (isExpertCombatMode) "[熟練戦闘2D / 遭遇${expertEncounterDistanceM}m]" else "[基本戦闘]"
+        sb.append("【第${round}ラウンド】 ${phase.label} $modeBadge ")
         sb.append(if (useMonsterFixedValue) "[魔物:固定値]" else "[魔物:2d6]")
+        if (earnedTreasurePoints > 0) sb.append(" [💎TP:${remainingTreasurePoints()}/${earnedTreasurePoints}]")
         sb.append("\n")
+        if (isExpertCombatMode) {
+            if (expertSkirmishAreas.isNotEmpty()) {
+                for ((i, sk) in expertSkirmishAreas.withIndex()) {
+                    val r = sk.radiusMeters(units)
+                    val pts = sk.totalSkirmishParts(units)
+                    sb.append("────────────────────\n")
+                    sb.append("⚔ 乱戦エリア#${i + 1} 中心(${ExpertCombatRules.fmtCoord(sk.centerX)},${ExpertCombatRules.fmtCoord(sk.centerY)}) 半径${r}m [${pts}部位]\n")
+                    for (u in sk.participants(units)) {
+                        val mark = if (u.id == activeUnitId) "▶" else " "
+                        val side = if (u.isAlly) "[味]" else "[敵]"
+                        sb.append("$mark $side ${u.name}  ${u.hpSummary()}${u.statusFlags()}\n")
+                    }
+                }
+            }
+            sb.append("────────────────────\n")
+            sb.append("📍 独立状態ユニット（2D座標）\n")
+            val indep = units.filter { !it.excludedFromField && (it.skirmishAreaId == null || it.companionType == "fellow") }
+            if (indep.isEmpty()) {
+                sb.append("  （なし）\n")
+            } else {
+                for (u in indep) {
+                    val mark = if (u.id == activeUnitId) "▶" else " "
+                    val side = if (u.isAlly) "[味]" else "[敵]"
+                    sb.append("$mark $side ${u.name} (${ExpertCombatRules.fmtCoord(u.expertX)},${ExpertCombatRules.fmtCoord(u.expertY)}) ${u.hpSummary()}${u.statusFlags()}\n")
+                }
+            }
+            return sb.toString().trimEnd()
+        }
 
         for (area in listOf(BasicArea.ENEMY_BACK, BasicArea.FRONTLINE, BasicArea.ALLY_BACK)) {
             val tag = if (isMeleeArea(area)) "★" else "・"

@@ -1,5 +1,6 @@
 package com.example.sw25floating.scenario
 
+import com.example.sw25floating.ui.StyledChoiceDialog
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
@@ -817,7 +818,7 @@ object ViceCityCampaignEngine {
                     val m = ViceCityTables.PARAGRAPH_META[c]
                     "🛶 【$blk】${c}：${m?.name ?: ""}"
                 }.toTypedArray()
-                AlertDialog.Builder(context)
+                StyledChoiceDialog.Builder(context)
                     .setTitle("🛶 運河の渡し舟（1時間で指定街区へ高速移動）")
                     .setItems(labels) { _, idx ->
                         val target = visitedBlocks[idx]
@@ -1041,7 +1042,7 @@ object ViceCityCampaignEngine {
             "💰 経費 ${g}G 支払う（達成値 = 2d6 + ${b} vs 目標値${dc}[目標${targetTier}]）"
         }.toTypedArray()
 
-        AlertDialog.Builder(context)
+        StyledChoiceDialog.Builder(context)
             .setTitle("🗣 情報収集：$topicTitle")
             .setItems(labels) { _, idx ->
                 val spend = spendTiers[idx]
@@ -1178,7 +1179,7 @@ object ViceCityCampaignEngine {
 
         items.add("🤝 オリジナルフェロー『タスク（守護剣士）』『ネイル（ライフォス神官）』と同行契約" to {
             val avgLv = party.map { it.adventurerLevel() }.average().toInt().coerceAtLeast(2)
-            AlertDialog.Builder(context)
+            StyledChoiceDialog.Builder(context)
                 .setTitle("🤝 同行させるオリジナルフェローを選択（Lv.${avgLv}成長版）")
                 .setItems(arrayOf(
                     "⚔ タスク（Lv.$avgLv ファイター/スカウト：《かばう》＆バスタードソード）",
@@ -1227,7 +1228,7 @@ object ViceCityCampaignEngine {
             })
         }
 
-        AlertDialog.Builder(context)
+        StyledChoiceDialog.Builder(context)
             .setTitle("🛡 冒険者ギルド〈黄金の盾〉（★:${stars}個 / 預金:${bank}G）")
             .setItems(items.map { it.first }.toTypedArray()) { _, idx -> items[idx].second.invoke() }
             .setNegativeButton("閉じる", null)
@@ -1272,7 +1273,7 @@ object ViceCityCampaignEngine {
             Toast.makeText(context, "現在預金: ${bank}G（手持ち計: ${partyGold}G）", Toast.LENGTH_SHORT).show()
             return
         }
-        AlertDialog.Builder(context)
+        StyledChoiceDialog.Builder(context)
             .setTitle("🏦 〈黄金の盾〉預金窓口（残高: ${bank}G）")
             .setItems(opts.map { it.first }.toTypedArray()) { _, idx -> opts[idx].second.invoke() }
             .setNegativeButton("閉じる", null)
@@ -1366,7 +1367,7 @@ object ViceCityCampaignEngine {
             })
         }
 
-        AlertDialog.Builder(context)
+        StyledChoiceDialog.Builder(context)
             .setTitle("⛵ 新市街地[A-1] 船着き場")
             .setItems(opts.map { it.first }.toTypedArray()) { _, idx -> opts[idx].second.invoke() }
             .setNegativeButton("閉じる", null)
@@ -1468,7 +1469,7 @@ object ViceCityCampaignEngine {
             })
         }
 
-        AlertDialog.Builder(context)
+        StyledChoiceDialog.Builder(context)
             .setTitle("⚔ 黒剣騎士団詰め所（副団長クエリア ／ 現在貢献度:${contrib}点）")
             .setItems(opts.map { it.first }.toTypedArray()) { _, idx -> opts[idx].second.invoke() }
             .setNegativeButton("閉じる", null)
@@ -1597,7 +1598,7 @@ object ViceCityCampaignEngine {
         }
 
         if (opts.isNotEmpty()) {
-            AlertDialog.Builder(context)
+            StyledChoiceDialog.Builder(context)
                 .setTitle("🏛 西街区[B-2] チェザーリ邸")
                 .setItems(opts.map { it.first }.toTypedArray()) { _, idx -> opts[idx].second.invoke() }
                 .setNegativeButton("閉じる", null)
@@ -1783,7 +1784,7 @@ object ViceCityCampaignEngine {
                     "🍲 食堂〈山月亭〉で名物『魚の薬膳料理』（1人10G）を食べる（食事済＋MP 1d半分回復）",
                     "🎪 自由市場の価格変動露店（2d価格判定）で買い物をする"
                 )
-                AlertDialog.Builder(context)
+                StyledChoiceDialog.Builder(context)
                     .setTitle("🎪 【23：自由市場】")
                     .setItems(opts) { _, idx ->
                         when (idx) {
@@ -2016,7 +2017,7 @@ object ViceCityCampaignEngine {
                     "🧪 3号室タビットのサイモンから実験薬（19号全快薬など）を受け取って試す（報酬2,000G＋★×1）",
                     "👩 2号室ミニーを〈死にたがりの亡者亭〉の新女給にスカウトする（【25:凱旋通り】へ）"
                 )
-                AlertDialog.Builder(context)
+                StyledChoiceDialog.Builder(context)
                     .setTitle("🕰 【36：時計塔屋敷】")
                     .setItems(opts) { _, idx ->
                         when (idx) {
@@ -2126,7 +2127,7 @@ object ViceCityCampaignEngine {
                         Triple("ベン（Lv6 ルーンフォーク剛拳グラップラー）", 28000, "vc_fellow_ben"),
                         Triple("アリシア（Lv6 エルフ凄腕フェンサー）", 30000, "vc_fellow_alicia")
                     )
-                    AlertDialog.Builder(context)
+                    StyledChoiceDialog.Builder(context)
                         .setTitle("今月の目玉冒険者フェロー契約")
                         .setItems(fellows.map { "${it.first} — ${it.second}G" }.toTypedArray()) { _, fIdx ->
                             val (label, cost, fid) = fellows[fIdx]
@@ -2138,7 +2139,7 @@ object ViceCityCampaignEngine {
                             onUiUpdated()
                         }.show()
                 })
-                AlertDialog.Builder(context)
+                StyledChoiceDialog.Builder(context)
                     .setTitle("⛓ 【42：奴隷商】“監守長”ウルドの館")
                     .setItems(opts.map { it.first }.toTypedArray()) { _, idx -> opts[idx].second.invoke() }
                     .setNegativeButton("閉じる", null)
@@ -2204,7 +2205,7 @@ object ViceCityCampaignEngine {
                 opts.add("💉 薬屋で〈魔神化血清〉（1,200G）を購入し、任意のPCを1段階『魔神化』させる！" to {
                     if (ScenarioPartyHelper.payPartyGold(context, 1200, "黒メノウ小路で〈魔神化血清〉購入")) {
                         val names = party.map { "${it.characterName}（現在影響点:${state.count("demon_pts_${it.id}", 0)}/5）" }.toTypedArray()
-                        AlertDialog.Builder(context)
+                        StyledChoiceDialog.Builder(context)
                             .setTitle("〈魔神化血清〉を投与するPCを選択（影響点5で魔神化ロスト注意）")
                             .setItems(names) { _, pIdx ->
                                 applyPcDemonization(context, state, party[pIdx], "〈魔神化血清〉投与")
@@ -2254,7 +2255,7 @@ object ViceCityCampaignEngine {
                         onUiUpdated()
                     })
                 }
-                AlertDialog.Builder(context)
+                StyledChoiceDialog.Builder(context)
                     .setTitle("🎲 【52：黒メノウ小路】")
                     .setItems(opts.map { it.first }.toTypedArray()) { _, idx -> opts[idx].second.invoke() }
                     .setNegativeButton("閉じる", null)
@@ -2332,7 +2333,7 @@ object ViceCityCampaignEngine {
                             onUiUpdated()
                         })
                     }
-                    AlertDialog.Builder(context)
+                    StyledChoiceDialog.Builder(context)
                         .setTitle("⛪ 【56：ミルタバル神殿市場・盗賊ギルド】")
                         .setItems(opts.map { it.first }.toTypedArray()) { _, idx -> opts[idx].second.invoke() }
                         .setNegativeButton("閉じる", null)
@@ -2378,7 +2379,7 @@ object ViceCityCampaignEngine {
                         .show()
                     onUiUpdated()
                 })
-                AlertDialog.Builder(context)
+                StyledChoiceDialog.Builder(context)
                     .setTitle("🔮 【61：魔神窟】")
                     .setItems(opts.map { it.first }.toTypedArray()) { _, idx -> opts[idx].second.invoke() }
                     .setNegativeButton("閉じる", null)
@@ -2439,7 +2440,7 @@ object ViceCityCampaignEngine {
                         onUiUpdated()
                     })
                 }
-                AlertDialog.Builder(context)
+                StyledChoiceDialog.Builder(context)
                     .setTitle("🔮 【63：魔女の占いの店】")
                     .setItems(opts.map { it.first }.toTypedArray()) { _, idx -> opts[idx].second.invoke() }
                     .setNegativeButton("閉じる", null)
@@ -2506,7 +2507,7 @@ object ViceCityCampaignEngine {
                         onUiUpdated()
                     })
                 }
-                AlertDialog.Builder(context)
+                StyledChoiceDialog.Builder(context)
                     .setTitle("🏰 【65：黒鉄城】")
                     .setItems(opts.map { it.first }.toTypedArray()) { _, idx -> opts[idx].second.invoke() }
                     .setNegativeButton("閉じる", null)
@@ -2570,7 +2571,7 @@ object ViceCityCampaignEngine {
                     state.appendSystem("🥀 茨の館でメアリーの手料理と清潔な寝台で休息し、全員のHP・MPが全快しました！", "茨の館休息")
                     onUiUpdated()
                 })
-                AlertDialog.Builder(context)
+                StyledChoiceDialog.Builder(context)
                     .setTitle("🥀 【66：茨の館】（エドワード・メアリー・ラピュサリス）")
                     .setItems(opts.map { it.first }.toTypedArray()) { _, idx -> opts[idx].second.invoke() }
                     .setNegativeButton("閉じる", null)

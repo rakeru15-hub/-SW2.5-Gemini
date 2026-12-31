@@ -647,7 +647,7 @@ object Sw25Calc {
         val raw = statDiceVal - fixedBonus
         return if (diceCount == 1) {
             when (raw) {
-                1 -> -15; 2 -> -10; 3 -> -5; 4 -> 5; 5 -> 10; 6 -> 15; else -> null
+                1 -> -15; 2 -> -10; 3 -> -5; 4 -> 5; 5 -> 10; 6 -> 20; else -> null
             }
         } else {
             when (raw) {
@@ -969,10 +969,13 @@ data class CharacterSheet(
     fun dex(): Int = (dexBaseOnly() + sttAddA + globalAtMods().totalDexMod - (if (hasSuitArmorPenalty()) 6 else 0)).coerceAtLeast(1)
     fun agi(): Int = (agiBaseOnly() + sttAddB + globalAtMods().totalAgiMod +
         (if (statusEffectNote.contains("[獣変貌:小型草食獣ON]") && adventurerLevel() >= 11) 6 else 0)).coerceAtLeast(1)
+    fun brandVitBonus(): Int = EpicTreasuryCatalog.computeBrandVitAndMndBonuses(accessories).first
+    fun brandMndBonus(): Int = EpicTreasuryCatalog.computeBrandVitAndMndBonuses(accessories).second
+
     fun str(): Int = (strBaseOnly() + sttAddC + globalAtMods().totalStrMod).coerceAtLeast(1)
-    fun vit(): Int = (vitBaseOnly() + sttAddD + globalAtMods().totalVitMod).coerceAtLeast(1)
+    fun vit(): Int = (vitBaseOnly() + sttAddD + globalAtMods().totalVitMod + brandVitBonus()).coerceAtLeast(1)
     fun intel(): Int = (intBaseOnly() + sttAddE + globalAtMods().totalIntMod).coerceAtLeast(1)
-    fun mnd(): Int = (mndBaseOnly() + sttAddF + globalAtMods().totalMndMod).coerceAtLeast(1)
+    fun mnd(): Int = (mndBaseOnly() + sttAddF + globalAtMods().totalMndMod + brandMndBonus()).coerceAtLeast(1)
 
     fun dexB(): Int = dex() / 6
     fun agiB(): Int = agi() / 6

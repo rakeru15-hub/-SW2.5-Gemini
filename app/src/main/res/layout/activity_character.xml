@@ -791,6 +791,21 @@
                             android:textSize="10.5sp" />
 
                         <Button
+                            android:id="@+id/btn_open_et_dialog"
+                            android:layout_width="wrap_content"
+                            android:layout_height="28dp"
+                            android:layout_marginEnd="4dp"
+                            android:backgroundTint="#0369A1"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:minHeight="0dp"
+                            android:paddingHorizontal="8dp"
+                            android:text="⚖ ET割振UI"
+                            android:textColor="#FFFFFF"
+                            android:textSize="10.5sp" />
+
+                        <Button
                             android:id="@+id/btn_toggle_et_pad"
                             android:layout_width="wrap_content"
                             android:layout_height="28dp"
@@ -800,7 +815,7 @@
                             android:minWidth="0dp"
                             android:minHeight="0dp"
                             android:paddingHorizontal="8dp"
-                            android:text="± 調整パッド"
+                            android:text="± パッド"
                             android:textColor="@color/accent_blue"
                             android:textSize="10.5sp" />
                     </LinearLayout>
@@ -1184,9 +1199,13 @@
 
                 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:background="@drawable/bg_result_panel" android:orientation="vertical" android:padding="10dp">
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
-                        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="一般技能（DB 81種サジェスト対応）" android:textColor="@color/text_primary" android:textSize="13sp" android:textStyle="bold" />
-                        <TextView android:id="@+id/tv_common_skill_total" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginEnd="8dp" android:text="合計レベル: 0" android:textColor="@color/text_secondary" android:textSize="11.5sp" />
-                        <Button android:id="@+id/btn_add_common_skill" android:layout_width="wrap_content" android:layout_height="30dp" android:backgroundTint="@color/accent_blue" android:insetTop="0dp" android:insetBottom="0dp" android:minWidth="0dp" android:minHeight="0dp" android:paddingHorizontal="10dp" android:text="＋ 行追加" android:textColor="#FFFFFF" android:textSize="11sp" />
+                        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="一般技能（ET p.55〜58 全72種＋上限Lv5/計Lv10）" android:textColor="@color/text_primary" android:textSize="12.5sp" android:textStyle="bold" />
+                        <TextView android:id="@+id/tv_common_skill_total" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="合計: 0 / 10" android:textColor="@color/text_secondary" android:textSize="11.5sp" android:textStyle="bold" />
+                    </LinearLayout>
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:gravity="center_vertical" android:orientation="horizontal">
+                        <Button android:id="@+id/btn_roll_random_common_skill" android:layout_width="0dp" android:layout_height="32dp" android:layout_marginEnd="4dp" android:layout_weight="1" android:backgroundTint="#0369A1" android:insetTop="0dp" android:insetBottom="0dp" android:minWidth="0dp" android:minHeight="0dp" android:paddingHorizontal="6dp" android:text="🎲 A/B無作為(ET)" android:textColor="#FFFFFF" android:textSize="10.8sp" />
+                        <Button android:id="@+id/btn_roll_common_skill_check" android:layout_width="0dp" android:layout_height="32dp" android:layout_marginEnd="4dp" android:layout_weight="1" android:backgroundTint="#0D9488" android:insetTop="0dp" android:insetBottom="0dp" android:minWidth="0dp" android:minHeight="0dp" android:paddingHorizontal="6dp" android:text="🎲 一般技能判定" android:textColor="#FFFFFF" android:textSize="10.8sp" />
+                        <Button android:id="@+id/btn_add_common_skill" android:layout_width="wrap_content" android:layout_height="32dp" android:backgroundTint="@color/accent_blue" android:insetTop="0dp" android:insetBottom="0dp" android:minWidth="0dp" android:minHeight="0dp" android:paddingHorizontal="10dp" android:text="＋ 行追加" android:textColor="#FFFFFF" android:textSize="11sp" />
                     </LinearLayout>
                     <LinearLayout android:id="@+id/container_common_skills" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:orientation="vertical" />
                 </LinearLayout>
@@ -2000,6 +2019,19 @@
                             android:textColor="@color/text_secondary"
                             android:textSize="10.5sp" />
                     </LinearLayout>
+
+                    <Button
+                        android:id="@+id/btn_roll_et_daily_event"
+                        android:layout_width="match_parent"
+                        android:layout_height="36dp"
+                        android:layout_marginTop="6dp"
+                        android:backgroundTint="#1E3A8A"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:text="☀ 冒険の合間に：日常のイベント表を振る（ET p.66〜67 d66全36種）"
+                        android:textColor="#F8FAFC"
+                        android:textSize="11.2sp"
+                        android:textStyle="bold" />
 
                     <!-- 📂 アコーディオン：所持金・経験点の増減ログ（普段は隠しておく：visibility=gone） -->
                     <TextView

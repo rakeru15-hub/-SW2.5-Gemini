@@ -1,5 +1,6 @@
 package com.example.sw25floating
 
+import com.example.sw25floating.ui.StyledChoiceDialog
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -1216,7 +1217,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val labels = options.map { it.detailLabel }.toTypedArray()
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle("枠${activeSlot + 1}に「${sheet.characterName}」の装備・魔法を割当")
             .setItems(labels) { _, which ->
                 val picked = options[which]
@@ -1355,7 +1356,7 @@ class MainActivity : AppCompatActivity() {
             .setNegativeButton("MOD削除 / 閉じる") { _, _ ->
                 val custom = packs.filter { !it.isMaster }
                 if (custom.isNotEmpty()) {
-                    AlertDialog.Builder(this)
+                    StyledChoiceDialog.Builder(this)
                         .setTitle("削除するMODパックを選択")
                         .setItems(custom.map { "${it.name} (${it.packId})" }.toTypedArray()) { _, idx ->
                             DataPackImporter.deletePack(db, custom[idx].packId)
@@ -1589,7 +1590,7 @@ class MainActivity : AppCompatActivity() {
         val labels = starters.map { f ->
             "${f.name} (Lv.${f.level} ${f.race} / ${f.skillsSummary})\n  ${f.bioNote}"
         }.toTypedArray()
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle("サンプルフェローを同行枠へ追加（全${starters.size}種）")
             .setItems(labels) { _, idx ->
                 val picked = starters[idx].copy(id = java.util.UUID.randomUUID().toString(), inParty = true)
@@ -1612,7 +1613,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (candidates.isEmpty()) return
 
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle("フェロー化するキャラクターを選択")
             .setItems(candidates.map { it.first }.toTypedArray()) { _, which ->
                 val srcSheet = candidates[which].second

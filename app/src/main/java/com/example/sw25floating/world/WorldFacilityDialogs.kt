@@ -19,6 +19,8 @@ import com.example.sw25floating.R
 import com.example.sw25floating.calc.PresetRepository
 import com.example.sw25floating.character.ArcaneRelicRaceCatalog
 import com.example.sw25floating.character.CharacterRepository
+import com.example.sw25floating.character.EpicTreasuryCatalog
+import com.example.sw25floating.ui.StyledChoiceDialog
 import com.example.sw25floating.character.CharacterSheet
 import com.example.sw25floating.character.Sw25Calc
 import com.example.sw25floating.combat.CombatActivity
@@ -89,12 +91,16 @@ object WorldFacilityDialogs {
 
         if (region.id == "bullight_granzale" && facility.id == "fac_granzale_inn_goddess") {
             root.addView(Button(ctx).apply {
+                minHeight = dp(ctx, 42)
+                minimumHeight = dp(ctx, 42)
+                isAllCaps = false
+                setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
                 text = "💬 女主人ヤーラに話しかける（〈欠片喰らい〉の冒険へ移行）"
                 textSize = 11.5f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.WHITE)
                 backgroundTintList = ColorStateList.valueOf(Color.parseColor("#4F46E5"))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { bottomMargin = dp(ctx, 8) }
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) }
                 setOnClickListener {
                     dlg?.dismiss()
                     ctx.startActivity(
@@ -106,12 +112,16 @@ object WorldFacilityDialogs {
             })
         } else if (region.id == "kolgana_vice_city") {
             root.addView(Button(ctx).apply {
+                minHeight = dp(ctx, 42)
+                minimumHeight = dp(ctx, 42)
+                isAllCaps = false
+                setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
                 text = "🏙 ヴァイスシティ街区探索・〈ドワーフの火祭り亭〉イベントへ入る"
                 textSize = 11.5f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.WHITE)
                 backgroundTintList = ColorStateList.valueOf(Color.parseColor("#4F46E5"))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { bottomMargin = dp(ctx, 8) }
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) }
                 setOnClickListener {
                     dlg?.dismiss()
                     ctx.startActivity(
@@ -134,9 +144,14 @@ object WorldFacilityDialogs {
         stayPlans.forEachIndexed { idx, (label, unitG, sub) ->
             val totalG = unitG * pSize
             val btn = Button(ctx).apply {
+                minHeight = dp(ctx, 42)
+                minimumHeight = dp(ctx, 42)
+                isAllCaps = false
+                setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
                 text = "$label — 計${fmtNum(totalG)}G (${unitG}G×${pSize}名)\n$sub"
                 textSize = 11f
                 isAllCaps = false
+                setPadding(dp(ctx, 10), dp(ctx, 9), dp(ctx, 10), dp(ctx, 9))
                 setTextColor(if (idx == 3) colorAmber else colorPrimary)
                 backgroundTintList = ColorStateList.valueOf(colorSurface)
                 layoutParams = LinearLayout.LayoutParams(
@@ -184,7 +199,7 @@ object WorldFacilityDialogs {
             textSize = 11.5f
             setTextColor(Color.WHITE)
             backgroundTintList = ColorStateList.valueOf(colorGreen)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { topMargin = dp(ctx, 4) }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(ctx, 4) }
             setOnClickListener {
                 val (ok, msg) = RaxiaWorldRepository.settlePartyExpense(
                     context = ctx,
@@ -205,12 +220,16 @@ object WorldFacilityDialogs {
         })
 
         root.addView(Button(ctx).apply {
+                minHeight = dp(ctx, 42)
+                minimumHeight = dp(ctx, 42)
+                isAllCaps = false
+                setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
             val bonusTxt = if (rumorBonus > 0) "［宿ボーナス+$rumorBonus］" else ""
             text = "🎲 酒場で噂話・魔域情報を集める（聞き込み判定$bonusTxt）"
             textSize = 11.5f
             setTextColor(Color.WHITE)
             backgroundTintList = ColorStateList.valueOf(colorBlue)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { topMargin = dp(ctx, 6) }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(ctx, 6) }
             setOnClickListener {
                 val bestChecker = party.maxByOrNull {
                     maxOf(it.skillLevel("lvSco"), it.skillLevel("lvSag"), it.skillLevel("lvBar"), it.skillLevel("lvRan")) + maxOf(it.intB(), it.mndB())
@@ -240,6 +259,43 @@ object WorldFacilityDialogs {
                     .show()
             }
         })
+
+        root.addView(
+            StyledChoiceDialog.makeActionCardButton(
+                context = ctx,
+                title = "☀ 冒険の合間に：日常のイベント表（ET p.66〜67）",
+                subtitle = "d66全36種の日常イベントをパーティ全員／代表PCでロール（収支も自動精算）",
+                bgHex = "#1E3A8A",
+                pressedHex = "#1E40AF",
+                borderHex = "#60A5FA",
+                minHeightDp = 48
+            ) {
+                val latestParty = CharacterRepository.loadPartyMembers(ctx).ifEmpty { CharacterRepository.loadAll(ctx).take(1) }
+                val opts = listOf("🌟 パーティ全員それぞれ日常イベントを1回ずつ振る（${latestParty.size}名）") +
+                    latestParty.map { "👤 ${it.characterName} (Lv.${it.adventurerLevel()} / 所持金 ${it.money}G) のみ振る" }
+                StyledChoiceDialog.show(
+                    context = ctx,
+                    title = "☀ 日常のイベント表（エピックトレジャリー p.66〜67）",
+                    options = opts
+                ) { pickIdx ->
+                    val targets = if (pickIdx == 0) latestParty else listOf(latestParty[pickIdx - 1])
+                    val reports = targets.map { pc ->
+                        "■ ${pc.characterName}\n" + EpicTreasuryCatalog.executeDailyLifeEventForPc(ctx, pc)
+                    }
+                    onStateChanged()
+                    AlertDialog.Builder(ctx)
+                        .setTitle("☀ 冒険者たちの日常イベント結果")
+                        .setMessage(reports.joinToString("\n\n"))
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(ctx, 7) }
+            }
+        )
 
         dlg = AlertDialog.Builder(ctx)
             .setTitle("🛏 ${facility.name}")
@@ -289,11 +345,15 @@ object WorldFacilityDialogs {
         // 〈剣のかけら〉奉納（1d6名誉点×全員）＆ 換金（200G/個）
         val shardRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         shardRow.addView(Button(ctx).apply {
+                minHeight = dp(ctx, 42)
+                minimumHeight = dp(ctx, 42)
+                isAllCaps = false
+                setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
             text = "✨ 剣のかけら奉納(名誉1d)"
             textSize = 10.5f
             setTextColor(Color.WHITE)
             backgroundTintList = ColorStateList.valueOf(colorBlue)
-            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 38), 1f).apply { marginEnd = dp(ctx, 4) }
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 4) }
             setOnClickListener {
                 if (swordShards <= 0) {
                     Toast.makeText(ctx, "パーティ内に〈剣のかけら〉がありません（魔域討伐やギルド依頼で入手できます）", Toast.LENGTH_SHORT).show()
@@ -317,11 +377,15 @@ object WorldFacilityDialogs {
             }
         })
         shardRow.addView(Button(ctx).apply {
+                minHeight = dp(ctx, 42)
+                minimumHeight = dp(ctx, 42)
+                isAllCaps = false
+                setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
             text = "💰 かけら換金(200G/個)"
             textSize = 10.5f
             setTextColor(colorAmber)
             backgroundTintList = ColorStateList.valueOf(colorSurface)
-            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 38), 1f)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener {
                 if (swordShards <= 0 && abyssFragments <= 0) {
                     Toast.makeText(ctx, "換金・精算できる〈剣のかけら〉または〈奈落のかけら〉がありません", Toast.LENGTH_SHORT).show()
@@ -358,11 +422,15 @@ object WorldFacilityDialogs {
 
         // 冒険者ランク昇格ボタン
         root.addView(Button(ctx).apply {
+                minHeight = dp(ctx, 42)
+                minimumHeight = dp(ctx, 42)
+                isAllCaps = false
+                setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
             text = "🎖 冒険者ランク昇格・前借り上限確認（DX p.160準拠）"
             textSize = 11f
             setTextColor(colorPrimary)
             backgroundTintList = ColorStateList.valueOf(colorSurface)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 38)).apply { topMargin = dp(ctx, 6); bottomMargin = dp(ctx, 8) }
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(ctx, 6); bottomMargin = dp(ctx, 8) }
             setOnClickListener {
                 dlg?.dismiss()
                 showRankPromotionDialog(ctx, onStateChanged)
@@ -371,12 +439,16 @@ object WorldFacilityDialogs {
 
         if (region.id == "bullight_granzale") {
             root.addView(Button(ctx).apply {
+                minHeight = dp(ctx, 42)
+                minimumHeight = dp(ctx, 42)
+                isAllCaps = false
+                setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
                 text = "💬 ギルド受付嬢ジャクリーンに話しかける（〈欠片喰らい〉の冒険）"
                 textSize = 11f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.WHITE)
                 backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0284C7"))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 40)).apply { bottomMargin = dp(ctx, 5) }
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 5) }
                 setOnClickListener {
                     dlg?.dismiss()
                     ctx.startActivity(
@@ -387,12 +459,16 @@ object WorldFacilityDialogs {
                 }
             })
             root.addView(Button(ctx).apply {
+                minHeight = dp(ctx, 42)
+                minimumHeight = dp(ctx, 42)
+                isAllCaps = false
+                setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
                 text = "🌙 盗賊ギルドのファティマと密会する（『夜の目を追え』捜査）"
                 textSize = 11f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.WHITE)
                 backgroundTintList = ColorStateList.valueOf(Color.parseColor("#4F46E5"))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 40)).apply { bottomMargin = dp(ctx, 8) }
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) }
                 setOnClickListener {
                     dlg?.dismiss()
                     ctx.startActivity(
@@ -405,6 +481,10 @@ object WorldFacilityDialogs {
         } else if (region.id == "kolgana_vice_city") {
             val isCastle = facility.id == "fac_vc_morgananshin_castle"
             root.addView(Button(ctx).apply {
+                minHeight = dp(ctx, 42)
+                minimumHeight = dp(ctx, 42)
+                isAllCaps = false
+                setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
                 text = if (isCastle) {
                     "⚔ 黒剣騎士団詰め所・“深雪の”ユイニー団長イベントへ移行"
                 } else {
@@ -414,7 +494,7 @@ object WorldFacilityDialogs {
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.WHITE)
                 backgroundTintList = ColorStateList.valueOf(Color.parseColor("#4F46E5"))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { bottomMargin = dp(ctx, 8) }
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) }
                 setOnClickListener {
                     dlg?.dismiss()
                     ctx.startActivity(
@@ -439,6 +519,10 @@ object WorldFacilityDialogs {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         headerRow.addView(Button(ctx).apply {
+                minHeight = dp(ctx, 42)
+                minimumHeight = dp(ctx, 42)
+                isAllCaps = false
+                setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
             text = "🔄 依頼更新"
             textSize = 10f
             minWidth = 0
@@ -446,7 +530,7 @@ object WorldFacilityDialogs {
             setPadding(dp(ctx, 8), 0, dp(ctx, 8), 0)
             setTextColor(colorBlue)
             backgroundTintList = ColorStateList.valueOf(colorSurface)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 28))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             setOnClickListener {
                 RaxiaWorldRepository.refreshGuildQuestsForRegion(ctx, region)
                 dlg?.dismiss()
@@ -486,11 +570,15 @@ object WorldFacilityDialogs {
                 val btnRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
                 if (q.status == "open") {
                     btnRow.addView(Button(ctx).apply {
+                minHeight = dp(ctx, 42)
+                minimumHeight = dp(ctx, 42)
+                isAllCaps = false
+                setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
                         text = "⚔ 受注して戦闘出撃"
                         textSize = 11f
                         setTextColor(Color.WHITE)
                         backgroundTintList = ColorStateList.valueOf(colorRed)
-                        layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 36), 1f).apply { marginEnd = dp(ctx, 4) }
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 4) }
                         setOnClickListener {
                             val payload = WorldCombatPayload(
                                 sourceKind = "guild_quest",
@@ -512,11 +600,15 @@ object WorldFacilityDialogs {
                     })
                 }
                 btnRow.addView(Button(ctx).apply {
+                minHeight = dp(ctx, 42)
+                minimumHeight = dp(ctx, 42)
+                isAllCaps = false
+                setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
                     text = if (q.status == "battle_won") "🏆 ギルドへ達成報告して報酬受取" else "✅ 完了扱いで精算"
                     textSize = 10.5f
                     setTextColor(if (q.status == "battle_won") Color.WHITE else colorGreen)
                     backgroundTintList = ColorStateList.valueOf(if (q.status == "battle_won") colorGreen else colorSurface)
-                    layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 36), 1f)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                     setOnClickListener {
                         val latestParty = CharacterRepository.loadAll(ctx).filter { it.inParty }.ifEmpty { CharacterRepository.loadAll(ctx).take(1) }
                         for (pc in latestParty) {
@@ -569,7 +661,7 @@ object WorldFacilityDialogs {
             "${pc.characterName} ［現在:$curRank / 残名誉:${pc.remainingHonorPoints()}点 (総:${pc.honor}) / フリー枠:${freeFrame} / 前借上限:${fmtNum(loanMax)}G］"
         }.toTypedArray()
 
-        AlertDialog.Builder(ctx)
+        StyledChoiceDialog.Builder(ctx)
             .setTitle("🎖 ランク昇格するキャラクターを選択")
             .setItems(pcLabels) { _, idx ->
                 val pc = party[idx]
@@ -588,7 +680,7 @@ object WorldFacilityDialogs {
                     "$rName［累積${cumCost}点 / フリー枠${free} / 前借${fmtNum(loan)}G］— $state"
                 }.toTypedArray()
 
-                AlertDialog.Builder(ctx)
+                StyledChoiceDialog.Builder(ctx)
                     .setTitle("${pc.characterName} の冒険者ランク昇格")
                     .setItems(choiceLabels) innerRank@{ _, rIdx ->
                         val (targetRank, targetCost) = rankChoices[rIdx]
@@ -696,7 +788,7 @@ object WorldFacilityDialogs {
         }.toTypedArray()
 
         val titlePrefix = if (isSuhbarSpecial) "⛓ スフバール秘伝アビス工房" else (facility?.name ?: "🔨 武具加工・アビス強化工房")
-        AlertDialog.Builder(ctx)
+        StyledChoiceDialog.Builder(ctx)
             .setTitle("$titlePrefix（所持シャード:${partyShards}個）")
             .setItems(pcLabels) { _, idx ->
                 showCharacterEquipmentUpgradeMenu(ctx, db, party[idx], isSuhbarSpecial, abyssFocusOnly, onStateChanged)
@@ -737,7 +829,7 @@ object WorldFacilityDialogs {
             return
         }
 
-        AlertDialog.Builder(ctx)
+        StyledChoiceDialog.Builder(ctx)
             .setTitle("${pc.characterName} の強化する武具を選択")
             .setItems(targets.map { it.first }.toTypedArray()) { _, which ->
                 targets[which].second.invoke()
@@ -854,7 +946,7 @@ object WorldFacilityDialogs {
             }
         }
 
-        AlertDialog.Builder(ctx)
+        StyledChoiceDialog.Builder(ctx)
             .setTitle("「${w.name}」($rank) の加工メニュー")
             .setItems(options.map { it.first }.toTypedArray()) { _, which ->
                 options[which].second.invoke()
@@ -914,7 +1006,7 @@ object WorldFacilityDialogs {
             val labels = candidates.map { c ->
                 "【${c.code} ${c.title}】(${c.timing})\n${c.effect}"
             }.toTypedArray()
-            AlertDialog.Builder(ctx)
+            StyledChoiceDialog.Builder(ctx)
                 .setTitle("⛓ $reason：受け入れるカースを選択")
                 .setItems(labels) { _, cIdx -> finalizeWithCurse(candidates[cIdx]) }
                 .setCancelable(false)
@@ -1004,7 +1096,7 @@ object WorldFacilityDialogs {
             }
         }
 
-        AlertDialog.Builder(ctx)
+        StyledChoiceDialog.Builder(ctx)
             .setTitle("「${a.name}」($rank) の加工メニュー")
             .setItems(options.map { it.first }.toTypedArray()) { _, which ->
                 options[which].second.invoke()
@@ -1060,7 +1152,7 @@ object WorldFacilityDialogs {
             finalizeWithCurse(candidates.first())
         } else {
             val labels = candidates.map { "【${it.code} ${it.title}】(${it.timing})\n${it.effect}" }.toTypedArray()
-            AlertDialog.Builder(ctx)
+            StyledChoiceDialog.Builder(ctx)
                 .setTitle("⛓ 受け入れるアビスカースを選択")
                 .setItems(labels) { _, idx -> finalizeWithCurse(candidates[idx]) }
                 .setCancelable(false)
@@ -1141,7 +1233,7 @@ object WorldFacilityDialogs {
             "$name\n  勝利賞金(1人): ${fmtNum(rew.first)}G ／ 名誉+${rew.second}点"
         }.toTypedArray()
 
-        AlertDialog.Builder(ctx)
+        StyledChoiceDialog.Builder(ctx)
             .setTitle("🏟 ${facility.name}")
             .setItems(labels) { _, idx ->
                 val (tTitle, targetLv, rew) = tiers[idx]

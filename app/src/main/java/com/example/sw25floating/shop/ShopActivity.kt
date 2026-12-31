@@ -1,5 +1,6 @@
 package com.example.sw25floating.shop
 
+import com.example.sw25floating.ui.StyledChoiceDialog
 import android.content.Intent
 import android.graphics.Typeface
 import android.net.Uri
@@ -1291,7 +1292,7 @@ class ShopActivity : AppCompatActivity() {
             "🕳 [${item.rank}] ${item.name}（カース付特価: ${fmtNum(halfPrice)} G / 通常半額）\n  付与カース: ${curse.code}${curse.title}(${curse.timing}) — ${curse.effect}"
         }.toTypedArray()
 
-        AlertDialog.Builder(this)
+        StyledChoiceDialog.Builder(this)
             .setTitle("🕳 本日の掘り出し物アビス武具（1日1点限定・半額）")
             .setItems(labels) { _, idx ->
                 val (pickedItem, curse, halfPrice) = picks[idx]
@@ -1381,7 +1382,7 @@ class ShopActivity : AppCompatActivity() {
             .setNegativeButton("MOD削除 / 閉じる") { _, _ ->
                 val custom = packs.filter { !it.isMaster }
                 if (custom.isNotEmpty()) {
-                    AlertDialog.Builder(this)
+                    StyledChoiceDialog.Builder(this)
                         .setTitle("削除するMODパックを選択")
                         .setItems(custom.map { "${it.name} (${it.packId})" }.toTypedArray()) { _, idx ->
                             DataPackImporter.deletePack(db, custom[idx].packId)

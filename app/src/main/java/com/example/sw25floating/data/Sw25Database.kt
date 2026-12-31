@@ -17,7 +17,7 @@ class Sw25Database private constructor(private val appContext: Context) {
 
     companion object {
         private const val MASTER_DB_NAME = "sw25_master.db"
-        private const val MASTER_ASSET_VERSION = 13
+        private const val MASTER_ASSET_VERSION = 14
         private const val PREF_META = "sw25_db_meta"
         private const val PREF_KEY_VER = "master_asset_version"
 
@@ -221,6 +221,27 @@ class Sw25Database private constructor(private val appContext: Context) {
         return map
     }
 
+    fun loadGodEtMaximsMap(): Map<String, List<String>> {
+        val map = LinkedHashMap<String, List<String>>()
+        try {
+            openMaster().rawQuery("SELECT name, COALESCE(ext_json, '{}') FROM gods ORDER BY rowid", null).use { c ->
+                while (c.moveToNext()) {
+                    val name = c.getString(0).trim()
+                    val ext = c.getString(1)
+                    if (name.isNotBlank() && ext.contains("et_maxims")) {
+                        val arr = org.json.JSONObject(ext).optJSONArray("et_maxims")
+                        if (arr != null && arr.length() > 0) {
+                            val list = (0 until arr.length()).map { arr.optString(it, "").trim() }.filter { it.isNotEmpty() }
+                            if (list.isNotEmpty()) map[name] = list
+                        }
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return map
+    }
+
     private fun inferAccessorySlotPart(id: String, rawPart: String): String {
         val trimmed = rawPart.trim()
         if (trimmed.isNotBlank()) return trimmed
@@ -313,6 +334,24 @@ class Sw25Database private constructor(private val appContext: Context) {
         }
 
         return byId.values.sortedWith(Sw25EquipSort.accessoryComparator)
+    }
+
+    fun loadWeaponRangeMetersMap(): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        try {
+            openMaster().rawQuery(
+                "SELECT w.name, COALESCE(m.range_m, '') FROM items w JOIN weapon_modes m ON w.id = m.item_id WHERE m.range_m IS NOT NULL AND TRIM(m.range_m) != ''",
+                null
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val n = c.getString(0)?.trim().orEmpty()
+                    val r = c.getString(1)?.trim().orEmpty()
+                    if (n.isNotEmpty() && r.isNotEmpty()) out[n] = r
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return out
     }
 
     fun searchWeapons(query: String = "", limit: Int = 600): List<MasterWeapon> {

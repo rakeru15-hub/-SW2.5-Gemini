@@ -1,5 +1,6 @@
 package com.example.sw25floating.scenario
 
+import com.example.sw25floating.ui.StyledChoiceDialog
 import android.content.Context
 import androidx.appcompat.app.AlertDialog
 import com.example.sw25floating.character.CharacterRepository
@@ -352,7 +353,7 @@ object ActionCheckResolver {
                     "${star}${pc.characterName}（Lv.${pc.adventurerLevel()} ${pc.race}）｜ 基準値 ${sign} [${mod.breakdownLabel}]"
                 }.toTypedArray()
 
-                AlertDialog.Builder(context)
+                StyledChoiceDialog.Builder(context)
                     .setTitle("🎲 ${spec.title}［代表者1名を選択］")
                     .setItems(items) { _, which ->
                         val chosen = listOf(computed[which].first)

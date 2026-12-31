@@ -5,99 +5,125 @@
     android:background="@color/bg_dark"
     android:orientation="vertical">
 
-    <!-- ==================== 上部ヘッダーバー ==================== -->
+    <!-- ==================== 上部ヘッダーバー（2段構成でタイトル・日時・肩書を省略せず全文高視認表示） ==================== -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@color/surface_card"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
+        android:orientation="vertical"
         android:paddingHorizontal="10dp"
-        android:paddingVertical="8dp">
-
-        <Button
-            android:id="@+id/btn_scenario_back"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:backgroundTint="@color/surface_input"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:paddingHorizontal="10dp"
-            android:text="← 戻る"
-            android:textColor="@color/text_primary"
-            android:textSize="11.5sp" />
+        android:paddingTop="8dp"
+        android:paddingBottom="7dp">
 
         <LinearLayout
-            android:layout_width="0dp"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginHorizontal="8dp"
-            android:layout_weight="1"
-            android:orientation="vertical">
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/tv_scenario_header_title"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:singleLine="true"
-                android:text="🎭 オープンワールドGM進行"
+            <Button
+                android:id="@+id/btn_scenario_back"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:backgroundTint="@color/surface_input"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="11dp"
+                android:text="← 戻る"
                 android:textColor="@color/text_primary"
-                android:textSize="13.5sp"
-                android:textStyle="bold" />
+                android:textSize="11.5sp" />
 
-            <TextView
-                android:id="@+id/tv_scenario_header_sub"
-                android:layout_width="match_parent"
+            <LinearLayout
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:singleLine="true"
-                android:text="地域シナリオ・NPC会話＆街区/迷宮探索"
-                android:textColor="@color/accent_amber"
-                android:textSize="10.5sp" />
+                android:layout_marginStart="9dp"
+                android:layout_weight="1"
+                android:orientation="vertical">
+
+                <TextView
+                    android:id="@+id/tv_scenario_header_title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:ellipsize="end"
+                    android:maxLines="2"
+                    android:text="🎭 オープンワールドGM進行"
+                    android:textColor="@color/text_primary"
+                    android:textSize="13.8sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/tv_scenario_header_sub"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:maxLines="2"
+                    android:text="地域シナリオ・NPC会話＆街区/迷宮探索"
+                    android:textColor="@color/accent_amber"
+                    android:textSize="11sp" />
+            </LinearLayout>
         </LinearLayout>
 
-        <Button
-            android:id="@+id/btn_toggle_dungeon_map"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginEnd="4dp"
-            android:backgroundTint="#0369A1"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:paddingHorizontal="9dp"
-            android:text="🗺 マップ"
-            android:textColor="#FFFFFF"
-            android:textSize="11sp"
-            android:visibility="gone" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-        <Button
-            android:id="@+id/btn_scenario_party_menu"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginEnd="4dp"
-            android:backgroundTint="@color/accent_green"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:paddingHorizontal="9dp"
-            android:text="🎒 回復/支援"
-            android:textColor="#FFFFFF"
-            android:textSize="11sp" />
+            <Button
+                android:id="@+id/btn_toggle_dungeon_map"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_marginEnd="5dp"
+                android:layout_weight="1"
+                android:backgroundTint="#0369A1"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="8dp"
+                android:text="🗺 マップ表示"
+                android:textColor="#FFFFFF"
+                android:textSize="11sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
 
-        <Button
-            android:id="@+id/btn_scenario_switch"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:backgroundTint="@color/surface_input"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:paddingHorizontal="9dp"
-            android:text="🗺 世界地図"
-            android:textColor="@color/accent_blue"
-            android:textSize="11sp" />
+            <Button
+                android:id="@+id/btn_scenario_party_menu"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_marginEnd="5dp"
+                android:layout_weight="1"
+                android:backgroundTint="@color/accent_green"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="8dp"
+                android:text="🎒 回復・支援・アイテム"
+                android:textColor="#FFFFFF"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btn_scenario_switch"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_weight="0.85"
+                android:backgroundTint="@color/surface_input"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="8dp"
+                android:text="🗺 世界地図へ"
+                android:textColor="@color/accent_blue"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
     </LinearLayout>
 
     <!-- パーティ簡易HP/MP＆状態異常バー -->
@@ -151,6 +177,7 @@
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:minWidth="0dp"
+                android:minHeight="0dp"
                 android:paddingHorizontal="8dp"
                 android:text="📍現在地"
                 android:textColor="#FFFFFF"
@@ -164,6 +191,7 @@
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:minWidth="0dp"
+                android:minHeight="0dp"
                 android:paddingHorizontal="8dp"
                 android:text="🔍拡大"
                 android:textColor="#FFFFFF"
@@ -184,16 +212,17 @@
             android:textSize="9.5sp" />
     </FrameLayout>
 
-    <!-- ==================== 現代的メッセンジャー会話フィード ==================== -->
+    <!-- ==================== 現代的メッセンジャー会話＆チャット内インライン選択肢タイムライン ==================== -->
     <ScrollView
         android:id="@+id/scroll_chat_timeline"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
         android:clipToPadding="false"
-        android:fillViewport="true"
+        android:fillViewport="false"
         android:paddingHorizontal="10dp"
-        android:paddingVertical="10dp">
+        android:paddingTop="10dp"
+        android:paddingBottom="18dp">
 
         <LinearLayout
             android:id="@+id/container_chat_messages"
@@ -207,30 +236,31 @@
         android:layout_height="1dp"
         android:background="@color/stroke_subtle" />
 
-    <!-- ==================== 下部：プレイヤー選択肢ドック ==================== -->
+    <!-- ==================== 下部：コンパクト選択肢ジャンプ＆案内バー（旧サブスクロール枠は非表示） ==================== -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@color/surface_card"
+        android:gravity="center_vertical"
         android:orientation="vertical"
-        android:paddingHorizontal="10dp"
-        android:paddingTop="7dp"
-        android:paddingBottom="10dp">
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="8dp">
 
         <TextView
             android:id="@+id/tv_choice_dock_prompt"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="5dp"
-            android:text="💬 次の行動・発言を選択してください"
-            android:textColor="@color/text_secondary"
-            android:textSize="10.5sp"
+            android:gravity="center_vertical"
+            android:text="💬 チャット内の選択肢カードをタップして会話を進めます（⬇ タップで選択肢へ移動）"
+            android:textColor="#93C5FD"
+            android:textSize="11.2sp"
             android:textStyle="bold" />
 
         <ScrollView
             android:id="@+id/scroll_player_choices"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content">
+            android:layout_height="wrap_content"
+            android:visibility="gone">
 
             <LinearLayout
                 android:id="@+id/container_player_choices"
