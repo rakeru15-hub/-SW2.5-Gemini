@@ -15,6 +15,7 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import com.example.sw25floating.ui.PixelArtIconRenderer
+import com.example.sw25floating.ui.SrpgUnitSprite32Catalog
 import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -74,6 +75,7 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
     }
     init {
         PixelArtIconRenderer.ensureInitialized(context)
+        SrpgUnitSprite32Catalog.ensureLoaded(context)
     }
 
     private val hexBaseFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -732,13 +734,13 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
             val polyStart = buildHexPolygonPath(stX, stY, hexRadiusPx - dpF(2.2f))
             canvas.drawPath(polyStart, startHexStrokePaint)
 
-            val spriteId = PixelArtIconRenderer.resolveForCombatUnit(u)
-            spriteDstRect.set(stX - ghostHalf, stY - ghostHalf, stX + ghostHalf, stY + ghostHalf)
-            PixelArtIconRenderer.drawCrispSpriteWithAlpha(
+            val gHalf = (hexRadiusPx * 0.78f).coerceIn(dpF(11f), dpF(26f))
+            spriteDstRect.set(stX - gHalf, stY - gHalf * 1.18f, stX + gHalf, stY + gHalf * 0.82f)
+            SrpgUnitSprite32Catalog.drawBoardUnit32WithAlpha(
                 canvas,
-                spriteId,
+                u,
                 spriteDstRect,
-                alpha = if (isFocused) 115 else 78
+                alpha = if (isFocused) 130 else 90
             )
             if (hexRadiusPx >= dpF(13f)) {
                 hexMeterHintPaint.color = Color.parseColor(if (u.isAlly) "#BAE6FD" else "#FECDD3")
@@ -854,10 +856,9 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
             val activeUnit = eng.activeUnit()
             val (tx, ty) = hexToScreen(ov.targetQ, ov.targetR)
             if (!isBlocked && activeUnit != null && steps.size >= 2) {
-                val spriteId = PixelArtIconRenderer.resolveForCombatUnit(activeUnit)
-                val spHalf = (hexRadiusPx * 0.58f).coerceIn(dpF(7f), dpF(20f))
-                spriteDstRect.set(tx - spHalf, ty - spHalf, tx + spHalf, ty + spHalf)
-                PixelArtIconRenderer.drawCrispSpriteWithAlpha(canvas, spriteId, spriteDstRect, 165)
+                val spHalf = (hexRadiusPx * 0.86f).coerceIn(dpF(13f), dpF(29f))
+                spriteDstRect.set(tx - spHalf, ty - spHalf * 1.22f, tx + spHalf, ty + spHalf * 0.78f)
+                SrpgUnitSprite32Catalog.drawBoardUnit32WithAlpha(canvas, activeUnit, spriteDstRect, 185)
 
                 val prev = steps[steps.lastIndex - 1]
                 val (px, py) = hexToScreen(prev.q, prev.r)
@@ -940,43 +941,66 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
     // 7. 各キャラクター・魔物・ボスNPCの16×16ドット絵駒描画（HPバー＆防護バッジ付き）
     // =========================================================================
     private fun drawPixelArtPiecesOnHexes(canvas: Canvas, eng: BasicCombatEngine) {
-        val visibleUnits = eng.units.filter { it.isActiveOnField() && it.companionType != "fellow" }
+        // 画面Y座標順（奥→手前）にソートして2.5D立ち姿の重なりを自然に描画（同行フェロー等も盤面参加時は表示可能）
+        val visibleUnits = eng.units
+            .filter { it.isActiveOnField() && it.companionType != "fellow" }
+            .sortedBy { hexToScreen(it.displayHexQ, it.displayHexR).second }
         val activeId = eng.activeUnitId
 
-        val pieceHexRadius = (hexRadiusPx * 0.84f).coerceIn(dpF(10f), dpF(28f))
-        val spriteHalf = (hexRadiusPx * 0.62f).coerceIn(dpF(7.5f), dpF(21f))
+        val pieceHexRadius = (hexRadiusPx * 0.86f).coerceIn(dpF(11f), dpF(30f))
+        // 32×32 全身ドット絵がヘクス上でくっきり映える大型立ち姿サイズ！
+        val spriteHalf = (hexRadiusPx * 0.90f).coerceIn(dpF(13.5f), dpF(32f))
 
         for (u in visibleUnits) {
             val (sx, sy) = hexToScreen(u.displayHexQ, u.displayHexR)
             val isCurrentTurn = u.id == activeId
             val isSelected = u.id == selectedUnitId
 
-            val baseHex = buildHexPolygonPath(sx, sy, pieceHexRadius)
-            pieceBasePaint.color = Color.parseColor(
-                when {
-                    isCurrentTurn -> "#1E3A8A"
-                    u.isAlly -> "#0F2942"
-                    u.treasureEnhancements.isNotEmpty() -> "#4C0519"
-                    else -> "#3B0D14"
-                }
-            )
-            canvas.drawPath(baseHex, pieceBasePaint)
+            // 手番・選択・乱戦中ユニットは地形が透けて見える半透明ヘクスオーラを敷く
+            if (isCurrentTurn || isSelected || u.skirmishAreaId != null) {
+                val baseHex = buildHexPolygonPath(sx, sy, pieceHexRadius)
+                pieceBasePaint.color = Color.parseColor(
+                    when {
+                        isCurrentTurn -> "#44FACC15"
+                        isSelected -> "#3838BDF8"
+                        else -> "#30F59E0B"
+                    }
+                )
+                canvas.drawPath(baseHex, pieceBasePaint)
+            }
 
-            pieceRingPaint.strokeWidth = dpF(if (isCurrentTurn || isSelected) 2.6f else 1.5f)
+            // 足元の高コントラスト楕円シャドウ台座＋陣営ネオンリング（どんな地形タイル上でも敵味方と足元ヘクスが一目瞭然！）
+            val pedRx = (hexRadiusPx * 0.64f).coerceIn(dpF(9f), dpF(23f))
+            val pedRy = (pedRx * 0.42f).coerceAtLeast(dpF(4f))
+            val pedCy = sy + hexRadiusPx * 0.28f
+            spriteDstRect.set(sx - pedRx, pedCy - pedRy, sx + pedRx, pedCy + pedRy)
+            pieceBasePaint.color = Color.parseColor(if (u.isAlly) "#CC081426" else "#CC1F0910")
+            canvas.drawOval(spriteDstRect, pieceBasePaint)
+
+            pieceRingPaint.strokeWidth = dpF(if (isCurrentTurn || isSelected) 2.5f else 1.8f)
             pieceRingPaint.color = Color.parseColor(
                 when {
                     isCurrentTurn -> "#FACC15"
                     isSelected -> "#38BDF8"
                     u.skirmishAreaId != null -> "#F59E0B"
                     u.isAlly -> "#60A5FA"
+                    u.treasureEnhancements.isNotEmpty() || u.swordShards > 0 -> "#FB7185"
                     else -> "#F87171"
                 }
             )
-            canvas.drawPath(baseHex, pieceRingPaint)
+            canvas.drawOval(spriteDstRect, pieceRingPaint)
 
-            val spriteId = PixelArtIconRenderer.resolveForCombatUnit(u)
-            spriteDstRect.set(sx - spriteHalf, sy - spriteHalf - dpF(1f), sx + spriteHalf, sy + spriteHalf - dpF(1f))
-            PixelArtIconRenderer.drawCrispSprite(canvas, spriteId, spriteDstRect)
+            // 32×32 全身ドット絵（y=29の足元が楕円リング中央に着地する2.5D立ち姿＋1px外周ハロー！）
+            val spTop = pedCy - spriteHalf * 1.72f
+            val spBot = pedCy + spriteHalf * 0.28f
+            spriteDstRect.set(sx - spriteHalf, spTop, sx + spriteHalf, spBot)
+            SrpgUnitSprite32Catalog.drawBoardUnit32(
+                canvas = canvas,
+                unit = u,
+                dstRect = spriteDstRect,
+                isCurrentTurn = isCurrentTurn,
+                isSelected = isSelected
+            )
 
             // 防護点ミニシールド or 多部位バッジ（ズーム時）
             val core = u.primaryPart()
@@ -996,7 +1020,9 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
             val barW = (pieceHexRadius * 1.48f).coerceAtLeast(dpF(20f))
             val barH = dpF(3.2f)
             val barLeft = sx - barW / 2f
-            val barTop = sy + spriteHalf + dpF(0.4f)
+            val barTop = sy + hexRadiusPx * 0.48f
+            pieceBasePaint.color = Color.parseColor("#EE020617")
+            canvas.drawRect(barLeft - dpF(1f), barTop - dpF(1f), barLeft + barW + dpF(1f), barTop + barH + dpF(1f), pieceBasePaint)
             pieceBasePaint.color = Color.parseColor("#334155")
             canvas.drawRect(barLeft, barTop, barLeft + barW, barTop + barH, pieceBasePaint)
             pieceBasePaint.color = Color.parseColor(
