@@ -3247,7 +3247,7 @@ class CharacterActivity : AppCompatActivity() {
                 recalculateAll()
                 Toast.makeText(
                     this,
-                    if (chosenId.isEmpty()) "ドット絵アイコンを自動判定に設定しました" else "ドット絵アイコンを変更しました",
+                    if (chosenId.isEmpty()) "キャラアイコンを自動判定に設定しました" else "キャラアイコンを変更しました",
                     Toast.LENGTH_SHORT
                 ).show()
             }

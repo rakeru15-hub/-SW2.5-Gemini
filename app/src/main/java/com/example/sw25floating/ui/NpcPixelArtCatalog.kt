@@ -2,153 +2,196 @@ package com.example.sw25floating.ui
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Paint
+import android.util.LruCache
 import com.example.sw25floating.character.FellowProfile
 import com.example.sw25floating.data.WorldNpc
 import java.io.BufferedInputStream
 import java.io.DataInputStream
-import java.util.zip.GZIPInputStream
 
 /**
- * ラクシア世界 全NPC・フェロー・シナリオ重要人物の 128×128 顔ドット絵カタログ
- * - ルールブックI〜III・DX・冒険の国グランゼール・ヴァイスシティの公式イラスト＆設定に準拠した全103体の専用 128×128 顔ドット絵
- * - ファイルサイズ肥大化とDEX定数プール膨張を防ぐため、パレットインデックス形式＋GZIP高圧縮パック（assets/npc_portraits_128.bin）から高速デコード
+ * 公式ルールブック・サプリメント画像から作成した現代的 128×128 キャラクター＆NPCアイコンカタログ
+ *
+ * 【容量を抑える4段階の最適化設計】
+ * 1. 高効率Lossy WebP圧縮（128×128・1枚平均 約2.6KB、PNG比で約92%容量削減）
+ * 2. 単一バイナリパック（assets/modern_icons_128.pak）化により、個別ファイルヘッダ・ZIPアライメントオーバーヘッドを完全排除
+ * 3. 共通マスターイラスト共有＋実行時ColorMatrixトーン変化（追加ディスク容量0バイトで各NPCの雰囲気・陣営カラーを個別表現）
+ * 4. オンデマンド遅延デコード＋RGB_565（1枚32KB・ARGB_8888比メモリ半減）＋上限付きLruCache管理
  */
 object NpcPixelArtCatalog {
 
     data class NpcPortraitMeta(
         val id: String,
-        val label: String
-    )
-
-    private class RawIndexedPortrait(
-        val width: Int,
-        val height: Int,
-        val pixels: ByteArray
+        val label: String,
+        val masterKey: String,
+        val tintMode: String = "none" // "none" | "warm" | "cool" | "crimson" | "violet" | "emerald" | "silver"
     )
 
     @Volatile
     private var isLoaded: Boolean = false
-    private var paletteArgb: IntArray = IntArray(0)
-    private val rawPortraits = HashMap<String, RawIndexedPortrait>(128)
+    private val webpSlices = HashMap<String, ByteArray>(96)
 
-    val NPC_PORTRAIT_META: List<NpcPortraitMeta> = listOf(
-        // ルールブックI〜III・DX アルフレイム大陸有名人 全35名
-        NpcPortraitMeta("npc_weiss_harves", "“導きの王”ヴァイス・ハーヴェス"),
-        NpcPortraitMeta("npc_iris_harves", "“架け橋姫”アイリス・ハーヴェス"),
-        NpcPortraitMeta("npc_vanderken_magnus", "“大魔導公”ヴァンデルケン"),
-        NpcPortraitMeta("npc_donon_iv", "“黒鉄大砲”ドノンⅣ世"),
-        NpcPortraitMeta("npc_yekyura", "“お手玉女王”イェキュラ"),
-        NpcPortraitMeta("npc_lennard_highrizer", "“鞘の王”レナード・ハイライザ"),
-        NpcPortraitMeta("npc_gautier", "“鉄鋼総裁”ゴーティエ"),
-        NpcPortraitMeta("npc_circe_lancaster", "“マナタイトの魔女”キルケー"),
-        NpcPortraitMeta("npc_dulgrock_sunbeard", "“鉄狂”ドゥルグロック"),
-        NpcPortraitMeta("npc_dark_dwarf_smith", "“黒炎の秘鍛冶”ダークドワーフ"),
-        NpcPortraitMeta("npc_luna_arshonia", "“紅蓮の獅子姫”ルゥナ"),
-        NpcPortraitMeta("npc_falfa_fresia", "“巫女花”ファルファ"),
-        NpcPortraitMeta("npc_demian", "“悪路魔神”デミアン"),
-        NpcPortraitMeta("npc_ameed_tuban", "“馬に乗れぬ”アミード・トゥバン"),
-        NpcPortraitMeta("npc_albrecht_ashenshield", "“灰の盾”アルブレクト"),
-        NpcPortraitMeta("npc_miniel", "“白磁の塔の女主人”ミィニィエル"),
-        NpcPortraitMeta("npc_vii_gared", "“冠雪の牙”ヴィイ・ギャレド"),
-        NpcPortraitMeta("npc_garnet", "“車窓描く”ガーネット"),
-        NpcPortraitMeta("npc_matyas_hipsthal", "“伊達男”マティアーシュ"),
-        NpcPortraitMeta("npc_erwin_kudlicka", "“帰還せし勇者王”エルヴィン"),
-        NpcPortraitMeta("npc_lukasz_vanveiren", "“蘇りし悪夢王”ルカーシュ"),
-        NpcPortraitMeta("npc_nadinejeme_guinumere", "“光の戦士”ナディーヌジェーム"),
-        NpcPortraitMeta("npc_chenakka", "“妖精の語り部”チェナッカ"),
-        NpcPortraitMeta("npc_cedric_montand", "“笑顔王”セドリック・モンタン"),
-        NpcPortraitMeta("npc_tajiwar_baldedard", "“騎兵王”タジワール"),
-        NpcPortraitMeta("npc_lidiya_algeeva", "“導きの女公王”リジヤ"),
-        NpcPortraitMeta("npc_gavril_azarov", "“最強のティエンス騎士”ガブリル"),
-        NpcPortraitMeta("npc_joos_vanheiren", "“迷子評議長”ヨース"),
-        NpcPortraitMeta("npc_matti_hautaniemi", "“素材研究者”マッティ"),
-        NpcPortraitMeta("npc_pat_pot_deroy", "“軽んじられる天才”パット・ポット"),
-        NpcPortraitMeta("npc_heisbert_slingel", "“冷徹なる探究者”ヘイスベルト"),
-        NpcPortraitMeta("npc_zegan", "“魔王”ゼガン"),
-        NpcPortraitMeta("npc_hadolka_gadgaris", "“鉄血のギルド長”ハドルカ"),
-        NpcPortraitMeta("npc_wanagiska", "“夜の目の狼”ワナギスカ"),
-        NpcPortraitMeta("npc_gyorn_drexler", "“竜提督”ギョルン・ドレクスラ"),
+    // 128×128 RGB_565 = 32KB/枚。最大64枚（約2MB上限）の省メモリLruCache
+    private val decodedCache = object : LruCache<String, Bitmap>(64) {}
 
-        // ヴァイスシティ 全20名＋公式フェロー5名
-        NpcPortraitMeta("npc_vc_yuinie", "“深雪の”ユイニー（ユーニ）"),
-        NpcPortraitMeta("npc_vc_cesare", "“千年の”チェザーリ"),
-        NpcPortraitMeta("npc_vc_teresa", "“傷痕の”テレサ"),
-        NpcPortraitMeta("npc_vc_naguzabara", "“紅霧の”ナグーザーバラ"),
-        NpcPortraitMeta("npc_vc_lapyusaris", "モルガナンシン公爵ラピュサリス"),
-        NpcPortraitMeta("npc_vc_karin", "カリン"),
-        NpcPortraitMeta("npc_vc_edward", "執事エドワード・ラトリッジ"),
-        NpcPortraitMeta("npc_vc_mary", "侍女メアリー"),
-        NpcPortraitMeta("npc_vc_ionis", "“聖銀の盟主”イオニス"),
-        NpcPortraitMeta("npc_vc_uld", "“監守長”ウルド"),
-        NpcPortraitMeta("npc_vc_tiera", "“元雷帝”ティエラ・クヴァシル"),
-        NpcPortraitMeta("npc_vc_yourelhe", "“奈落憑き”ヨウレルヘ"),
-        NpcPortraitMeta("npc_vc_raychen", "“夜明けの魔女”レイチェン"),
-        NpcPortraitMeta("npc_vc_corty", "毒舌メイド・コーティ"),
-        NpcPortraitMeta("npc_vc_claude", "孤児リーダー・クロード"),
-        NpcPortraitMeta("npc_vc_totony", "酒場店主トトニー"),
-        NpcPortraitMeta("npc_vc_matthew", "“大船長”マシュー・オーグリッド"),
-        NpcPortraitMeta("npc_vc_queria", "“黒の大盾”クエリア副団長"),
-        NpcPortraitMeta("npc_vc_beneas", "“死体収集家”ベネアス"),
-        NpcPortraitMeta("npc_vc_walter", "“麻薬王”ワルター"),
-        NpcPortraitMeta("vc_fellow_task", "守護剣士タスク"),
-        NpcPortraitMeta("vc_fellow_nail", "ライフォス神官ネイル"),
-        NpcPortraitMeta("vc_fellow_riane", "ミルタバル高司祭リアーネ"),
-        NpcPortraitMeta("npc_vc_ben_grappler", "剛拳ルーンフォーク・ベン"),
-        NpcPortraitMeta("vc_fellow_alicia", "麗剣エルフ・アリシア"),
+    // PC・騎獣・ゴーレム・魔物用の公式PDF切り出しマスターアイコン一覧（全28種）
+    val CORE_UNIT_ICONS: List<NpcPortraitMeta> = listOf(
+        NpcPortraitMeta("pc_knight", "剣士・重装ファイター", "pc_knight"),
+        NpcPortraitMeta("pc_fencer", "軽戦士・フェンサー", "pc_fencer"),
+        NpcPortraitMeta("pc_grappler", "拳闘士・グラップラー", "pc_grappler"),
+        NpcPortraitMeta("pc_archer", "弓手・シューター／レンジャー", "pc_archer"),
+        NpcPortraitMeta("pc_gunner", "魔動機師・マギテックガンナー", "pc_gunner"),
+        NpcPortraitMeta("pc_mage", "魔術師・ソーサラー／コンジャラー", "pc_mage"),
+        NpcPortraitMeta("pc_priest", "神官・プリースト", "pc_priest"),
+        NpcPortraitMeta("pc_fairy", "妖精使い・ドルイド", "pc_fairy"),
+        NpcPortraitMeta("pc_scout", "斥候・スカウト／盗賊", "pc_scout"),
+        NpcPortraitMeta("pc_bard", "吟遊詩人・バード", "pc_bard"),
+        NpcPortraitMeta("pc_warleader", "軍師・ウォーリーダー", "pc_warleader"),
+        NpcPortraitMeta("pc_elf", "エルフの冒険者", "pc_elf"),
+        NpcPortraitMeta("pc_dwarf", "ドワーフの重戦士", "pc_dwarf"),
+        NpcPortraitMeta("pc_tabbit", "タビットの魔導学者", "pc_tabbit"),
+        NpcPortraitMeta("pc_runefolk", "ルーンフォーク", "pc_runefolk"),
+        NpcPortraitMeta("pc_lildraken", "リルドラケン（竜人戦士）", "pc_lildraken"),
+        NpcPortraitMeta("pc_nightmare", "ナイトメア（異貌の冒険者）", "pc_nightmare"),
 
-        // 冒険の国グランゼール 全38名
-        NpcPortraitMeta("npc_grz_joel_ii", "“やり手王”ジョエルⅡ世"),
-        NpcPortraitMeta("npc_grz_lena", "“冒険姫”レナ・グランゼール"),
-        NpcPortraitMeta("npc_grz_rosalia", "“見守り手”ローサリア"),
-        NpcPortraitMeta("npc_grz_hopt", "“裁きの耳”ホプト・ブレッセン"),
-        NpcPortraitMeta("npc_grz_zawar", "“迷宮鑑定人”ザワー"),
-        NpcPortraitMeta("npc_grz_graf", "“心配性”グラーフ・ボーン"),
-        NpcPortraitMeta("npc_grz_shawn", "“アウトソーシング”ショーン隊長"),
-        NpcPortraitMeta("npc_grz_thomas", "衛士トーマス・ネイサン"),
-        NpcPortraitMeta("npc_grz_eunos", "“太陽の微笑み”ユーノス"),
-        NpcPortraitMeta("npc_grz_anna", "“地上の道しるべ”アンナ"),
-        NpcPortraitMeta("npc_grz_yara", "“女神のごとき”ヤーラ"),
-        NpcPortraitMeta("npc_grz_jacqueline", "受付嬢ジャクリーン"),
-        NpcPortraitMeta("npc_grz_henry", "“手厚い”ヘンリー・カーネル"),
-        NpcPortraitMeta("npc_grz_susan", "司書スーザン・ハミル"),
-        NpcPortraitMeta("npc_grz_dora", "“笑う鉄塊”ドーラ"),
-        NpcPortraitMeta("npc_grz_orca", "“迷宮預言者”オルカ・ギーヴ"),
-        NpcPortraitMeta("npc_grz_garun", "“人食い”ガルン・バロア"),
-        NpcPortraitMeta("npc_grz_orson", "“新人の審判者”オルソン"),
-        NpcPortraitMeta("npc_grz_hyde", "〈封印門〉支部長ハイド"),
-        NpcPortraitMeta("npc_grz_madison", "“迷彩する”マディソン"),
-        NpcPortraitMeta("npc_grz_dr_zee", "“地図屋”ドクター・ゼー"),
-        NpcPortraitMeta("npc_grz_gizari", "“探道者”ギザリ・バガザリ"),
-        NpcPortraitMeta("npc_grz_amizar", "“死攫いネズミ”アミザル"),
-        NpcPortraitMeta("npc_grz_cornwood", "“霊装屋”コルンウッド"),
-        NpcPortraitMeta("npc_grz_elaior", "支配人イーライオー"),
-        NpcPortraitMeta("npc_grz_daytona", "“ミセス・ブラック”デイトナ"),
-        NpcPortraitMeta("npc_grz_kuriko", "“虚ろな書庫”クリコ"),
-        NpcPortraitMeta("npc_grz_istabreeze", "“隊商長”イスタブリーズ"),
-        NpcPortraitMeta("npc_grz_nasca_nine", "〈根拠の証言者〉ナスカ＆ナイン"),
-        NpcPortraitMeta("npc_grz_zinzabert", "“冬空の燈火”ジンザベルト"),
-        NpcPortraitMeta("npc_grz_yunifia", "“雲居の月”ユニフィア・ルコ"),
-        NpcPortraitMeta("npc_grz_cattleya", "“花街の薬屋”カトレア"),
-        NpcPortraitMeta("npc_grz_alistair", "“金の象”アリスター"),
-        NpcPortraitMeta("npc_grz_jorg", "“鋼の象”ヨルグ・ハンマーハンド"),
-        NpcPortraitMeta("npc_grz_alice", "“機巧象の娘”アリス・カーバイド"),
-        NpcPortraitMeta("npc_grz_fatima", "“石の象”ファティマ・ファタール"),
-        NpcPortraitMeta("npc_grz_mugar", "“保証人”ムガル神官"),
-        NpcPortraitMeta("npc_grz_rubert", "“絶妙のナンバー”ルーベルト"),
+        NpcPortraitMeta("comp_mount", "契約騎獣・ウォーホース", "comp_mount"),
+        NpcPortraitMeta("comp_golem", "使役ゴーレム", "comp_golem"),
+        NpcPortraitMeta("comp_fellow", "同行フェロー", "comp_fellow"),
 
-        // シナリオ固有キャラクター＆初期同行フェロー
-        NpcPortraitMeta("npc_labyrinth_guide", "迷宮の案内人"),
-        NpcPortraitMeta("npc_homunculus_maria", "“灼光”のマリア／ホムンクルス"),
-        NpcPortraitMeta("starter_fellow_milly", "新米魔術師ミリィ"),
-        NpcPortraitMeta("starter_fellow_gard", "重装神官戦士ガルド"),
-        NpcPortraitMeta("npc_night_eye_dealer", "〈ナイトアイ〉密売人")
+        NpcPortraitMeta("mon_barbaros", "蛮族（ゴブリン・ボルグ・オーガ）", "mon_barbaros"),
+        NpcPortraitMeta("mon_dragon", "ドラゴン・上位幻獣", "mon_dragon"),
+        NpcPortraitMeta("mon_undead", "アンデッド（亡霊・不死者）", "mon_undead"),
+        NpcPortraitMeta("mon_demon", "魔神（アビスデーモン）", "mon_demon"),
+        NpcPortraitMeta("mon_magitech", "魔動機（魔動兵器・砲台）", "mon_magitech"),
+        NpcPortraitMeta("mon_construct", "魔法生物（ゴーレム・彫像）", "mon_construct"),
+        NpcPortraitMeta("mon_beast", "動物・幻獣・魔獣", "mon_beast"),
+        NpcPortraitMeta("mon_boss", "強敵ボス・指揮官", "mon_boss")
     )
 
-    private val metaMap: Map<String, NpcPortraitMeta> by lazy {
-        NPC_PORTRAIT_META.associateBy { it.id }
+    // 全NPC・フェロー・シナリオ固有人物カタログ（全103名）
+    val NPC_PORTRAIT_META: List<NpcPortraitMeta> = listOf(
+        // ==================== A. ルルブII・III 公式イラスト枠から直接切り出した有名人22名 ====================
+        NpcPortraitMeta("npc_weiss_harves", "“導きの王”ヴァイス・ハーヴェス", "npc_weiss_harves"),
+        NpcPortraitMeta("npc_iris_harves", "“架け橋姫”アイリス・ハーヴェス", "npc_iris_harves"),
+        NpcPortraitMeta("npc_vanderken_magnus", "“大魔導公”ヴァンデルケン", "npc_vanderken_magnus"),
+        NpcPortraitMeta("npc_donon_iv", "“黒鉄大砲”ドノンⅣ世", "npc_donon_iv"),
+        NpcPortraitMeta("npc_yekyura", "“お手玉女王”イェキュラ", "npc_yekyura"),
+        NpcPortraitMeta("npc_gautier", "“鉄鋼総裁”ゴーティエ", "npc_gautier"),
+        NpcPortraitMeta("npc_circe_lancaster", "“マナタイトの魔女”キルケー", "npc_circe_lancaster"),
+        NpcPortraitMeta("npc_dulgrock_sunbeard", "“鉄狂”ドゥルグロック", "npc_dulgrock_sunbeard"),
+        NpcPortraitMeta("npc_luna_arshonia", "“紅蓮の獅子姫”ルゥナ", "npc_luna_arshonia"),
+        NpcPortraitMeta("npc_falfa_fresia", "“巫女花”ファルファ", "npc_falfa_fresia"),
+        NpcPortraitMeta("npc_demian", "“悪路魔神”デミアン", "npc_demian"),
+        NpcPortraitMeta("npc_matyas_hipsthal", "“伊達男”マティアーシュ", "npc_matyas_hipsthal"),
+        NpcPortraitMeta("npc_erwin_kudlicka", "“帰還せし勇者王”エルヴィン", "npc_erwin_kudlicka"),
+        NpcPortraitMeta("npc_lukasz_vanveiren", "“蘇りし悪夢王”ルカーシュ", "npc_lukasz_vanveiren"),
+        NpcPortraitMeta("npc_nadinejeme_guinumere", "“光の戦士”ナディーヌジェーム", "npc_nadinejeme_guinumere"),
+        NpcPortraitMeta("npc_chenakka", "“妖精の語り部”チェナッカ", "npc_chenakka"),
+        NpcPortraitMeta("npc_cedric_montand", "“笑顔王”セドリック・モンタン", "npc_cedric_montand"),
+        NpcPortraitMeta("npc_tajiwar_baldedard", "“騎兵王”タジワール", "npc_tajiwar_baldedard"),
+        NpcPortraitMeta("npc_lidiya_algeeva", "“導きの女公王”リジヤ", "npc_lidiya_algeeva"),
+        NpcPortraitMeta("npc_gavril_azarov", "“最強のティエンス騎士”ガブリル", "npc_gavril_azarov"),
+        NpcPortraitMeta("npc_joos_vanheiren", "“迷子評議長”ヨース", "npc_joos_vanheiren"),
+        NpcPortraitMeta("npc_matti_hautaniemi", "“素材研究者”マッティ", "npc_matti_hautaniemi"),
+
+        // ==================== B. ルルブ本文収録有名人13名（公式種族・情景イラスト＋専用トーン） ====================
+        NpcPortraitMeta("npc_lennard_highrizer", "“鞘の王”レナード・ハイライザ", "art_noble_knight", "silver"),
+        NpcPortraitMeta("npc_dark_dwarf_smith", "“黒炎の秘鍛冶”ダークドワーフ", "art_dwarf_smith", "crimson"),
+        NpcPortraitMeta("npc_ameed_tuban", "“馬に乗れぬ”アミード・トゥバン", "art_merchant_master", "warm"),
+        NpcPortraitMeta("npc_albrecht_ashenshield", "“灰の盾”アルブレクト", "art_dwarf_paladin", "silver"),
+        NpcPortraitMeta("npc_miniel", "“白磁の塔の女主人”ミィニィエル", "art_eria_noble_elf", "cool"),
+        NpcPortraitMeta("npc_vii_gared", "“冠雪の牙”ヴィイ・ギャレド", "art_beast_lycant", "cool"),
+        NpcPortraitMeta("npc_garnet", "“車窓描く”ガーネット", "art_tavern_dragon", "warm"),
+        NpcPortraitMeta("npc_pat_pot_deroy", "“軽んじられる天才”パット・ポット", "art_grass_hat", "emerald"),
+        NpcPortraitMeta("npc_heisbert_slingel", "“冷徹なる探究者”ヘイスベルト", "art_scholar_elf", "cool"),
+        NpcPortraitMeta("npc_zegan", "“魔王”ゼガン", "mon_boss", "violet"),
+        NpcPortraitMeta("npc_hadolka_gadgaris", "“鉄血のギルド長”ハドルカ", "pc_dwarf", "silver"),
+        NpcPortraitMeta("npc_wanagiska", "“夜の目の狼”ワナギスカ", "art_beast_lycant", "none"),
+        NpcPortraitMeta("npc_gyorn_drexler", "“竜提督”ギョルン・ドレクスラ", "art_dragon_admiral", "cool"),
+
+        // ==================== C. ヴァイスシティ全20名＋公式フェロー5名 ====================
+        NpcPortraitMeta("npc_vc_yuinie", "“深雪の”ユイニー（ユーニ）", "art_eria_noble_elf", "none"),
+        NpcPortraitMeta("npc_vc_cesare", "“千年の”チェザーリ", "art_scholar_elf", "violet"),
+        NpcPortraitMeta("npc_vc_teresa", "“傷痕の”テレサ", "art_flame_fencer", "crimson"),
+        NpcPortraitMeta("npc_vc_naguzabara", "“紅霧の”ナグーザーバラ", "art_drake_lord", "crimson"),
+        NpcPortraitMeta("npc_vc_lapyusaris", "モルガナンシン公爵ラピュサリス", "art_noble_boy", "cool"),
+        NpcPortraitMeta("npc_vc_karin", "カリン", "art_hime_fighter", "warm"),
+        NpcPortraitMeta("npc_vc_edward", "執事エドワード・ラトリッジ", "art_tiens_rider", "silver"),
+        NpcPortraitMeta("npc_vc_mary", "侍女メアリー", "pc_runefolk", "warm"),
+        NpcPortraitMeta("npc_vc_ionis", "“聖銀の盟主”イオニス", "art_noble_knight", "cool"),
+        NpcPortraitMeta("npc_vc_uld", "“監守長”ウルド", "pc_tabbit", "silver"),
+        NpcPortraitMeta("npc_vc_tiera", "“元雷帝”ティエラ・クヴァシル", "art_glamour_lady", "warm"),
+        NpcPortraitMeta("npc_vc_yourelhe", "“奈落憑き”ヨウレルヘ", "art_guild_elf", "cool"),
+        NpcPortraitMeta("npc_vc_raychen", "“夜明けの魔女”レイチェン", "pc_mage", "emerald"),
+        NpcPortraitMeta("npc_vc_corty", "毒舌メイド・コーティ", "pc_runefolk", "cool"),
+        NpcPortraitMeta("npc_vc_claude", "孤児リーダー・クロード", "art_young_boy", "warm"),
+        NpcPortraitMeta("npc_vc_totony", "酒場店主トトニー", "art_merchant_master", "none"),
+        NpcPortraitMeta("npc_vc_matthew", "“大船長”マシュー・オーグリッド", "npc_tajiwar_baldedard", "cool"),
+        NpcPortraitMeta("npc_vc_queria", "“黒の大盾”クエリア副団長", "art_paladin_lady", "cool"),
+        NpcPortraitMeta("npc_vc_beneas", "“死体収集家”ベネアス", "npc_lukasz_vanveiren", "violet"),
+        NpcPortraitMeta("npc_vc_walter", "“麻薬王”ワルター", "art_kobold_boss", "violet"),
+        NpcPortraitMeta("vc_fellow_task", "守護剣士タスク", "art_hero_swordsman", "none"),
+        NpcPortraitMeta("vc_fellow_nail", "ライフォス神官ネイル", "art_cheerful_girl", "warm"),
+        NpcPortraitMeta("vc_fellow_riane", "ミルタバル高司祭リアーネ", "pc_priest", "warm"),
+        NpcPortraitMeta("npc_vc_ben_grappler", "剛拳ルーンフォーク・ベン", "art_grappler_lv10", "silver"),
+        NpcPortraitMeta("vc_fellow_alicia", "麗剣エルフ・アリシア", "art_melia_lv10", "crimson"),
+
+        // ==================== D. 冒険の国グランゼール全38名 ====================
+        NpcPortraitMeta("npc_grz_joel_ii", "“やり手王”ジョエルⅡ世", "npc_weiss_harves", "cool"),
+        NpcPortraitMeta("npc_grz_lena", "“冒険姫”レナ・グランゼール", "art_cheerful_girl", "emerald"),
+        NpcPortraitMeta("npc_grz_rosalia", "“見守り手”ローサリア", "art_paladin_lady", "none"),
+        NpcPortraitMeta("npc_grz_hopt", "“裁きの耳”ホプト・ブレッセン", "pc_tabbit", "cool"),
+        NpcPortraitMeta("npc_grz_zawar", "“迷宮鑑定人”ザワー", "art_dwarf_smith", "violet"),
+        NpcPortraitMeta("npc_grz_graf", "“心配性”グラーフ・ボーン", "art_beast_lycant", "warm"),
+        NpcPortraitMeta("npc_grz_shawn", "“アウトソーシング”ショーン隊長", "art_veteran_captain", "none"),
+        NpcPortraitMeta("npc_grz_thomas", "衛士トーマス・ネイサン", "pc_knight", "silver"),
+        NpcPortraitMeta("npc_grz_eunos", "“太陽の微笑み”ユーノス", "npc_joos_vanheiren", "warm"),
+        NpcPortraitMeta("npc_grz_anna", "“地上の道しるべ”アンナ", "npc_nadinejeme_guinumere", "cool"),
+        NpcPortraitMeta("npc_grz_yara", "“女神のごとき”ヤーラ", "art_eria_noble_elf", "warm"),
+        NpcPortraitMeta("npc_grz_jacqueline", "受付嬢ジャクリーン", "art_cheerful_girl", "none"),
+        NpcPortraitMeta("npc_grz_henry", "“手厚い”ヘンリー・カーネル", "npc_cedric_montand", "emerald"),
+        NpcPortraitMeta("npc_grz_susan", "司書スーザン・ハミル", "art_goggle_girl", "cool"),
+        NpcPortraitMeta("npc_grz_dora", "“笑う鉄塊”ドーラ", "art_female_dwarf", "crimson"),
+        NpcPortraitMeta("npc_grz_orca", "“迷宮預言者”オルカ・ギーヴ", "pc_mage", "violet"),
+        NpcPortraitMeta("npc_grz_garun", "“人食い”ガルン・バロア", "npc_demian", "warm"),
+        NpcPortraitMeta("npc_grz_orson", "“新人の審判者”オルソン", "npc_gautier", "cool"),
+        NpcPortraitMeta("npc_grz_hyde", "〈封印門〉支部長ハイド", "pc_nightmare", "silver"),
+        NpcPortraitMeta("npc_grz_madison", "“迷彩する”マディソン", "art_grappler_lv10", "emerald"),
+        NpcPortraitMeta("npc_grz_dr_zee", "“地図屋”ドクター・ゼー", "npc_matyas_hipsthal", "emerald"),
+        NpcPortraitMeta("npc_grz_gizari", "“探道者”ギザリ・バガザリ", "pc_lildraken", "emerald"),
+        NpcPortraitMeta("npc_grz_amizar", "“死攫いネズミ”アミザル", "pc_scout", "warm"),
+        NpcPortraitMeta("npc_grz_cornwood", "“霊装屋”コルンウッド", "art_female_dwarf", "violet"),
+        NpcPortraitMeta("npc_grz_elaior", "支配人イーライオー", "npc_gautier", "violet"),
+        NpcPortraitMeta("npc_grz_daytona", "“ミセス・ブラック”デイトナ", "art_dark_sorceress", "none"),
+        NpcPortraitMeta("npc_grz_kuriko", "“虚ろな書庫”クリコ", "pc_gunner", "emerald"),
+        NpcPortraitMeta("npc_grz_istabreeze", "“隊商長”イスタブリーズ", "art_dwarf_paladin", "warm"),
+        NpcPortraitMeta("npc_grz_nasca_nine", "〈根拠の証言者〉ナスカ＆ナイン", "art_tiens_rider", "cool"),
+        NpcPortraitMeta("npc_grz_zinzabert", "“冬空の燈火”ジンザベルト", "art_veteran_captain", "warm"),
+        NpcPortraitMeta("npc_grz_yunifia", "“雲居の月”ユニフィア・ルコ", "art_fox_lycant_girl", "none"),
+        NpcPortraitMeta("npc_grz_cattleya", "“花街の薬屋”カトレア", "art_melia_lv10", "violet"),
+        NpcPortraitMeta("npc_grz_alistair", "“金の象”アリスター", "art_merchant_master", "warm"),
+        NpcPortraitMeta("npc_grz_jorg", "“鋼の象”ヨルグ・ハンマーハンド", "npc_dulgrock_sunbeard", "crimson"),
+        NpcPortraitMeta("npc_grz_alice", "“機巧象の娘”アリス・カーバイド", "art_goggle_girl", "warm"),
+        NpcPortraitMeta("npc_grz_fatima", "“石の象”ファティマ・ファタール", "art_glamour_lady", "violet"),
+        NpcPortraitMeta("npc_grz_mugar", "“保証人”ムガル神官", "art_dwarf_smith", "cool"),
+        NpcPortraitMeta("npc_grz_rubert", "“絶妙のナンバー”ルーベルト", "pc_tabbit", "warm"),
+
+        // ==================== E. シナリオ固有人物＆初期フェロー ====================
+        NpcPortraitMeta("npc_labyrinth_guide", "迷宮の案内人", "art_guild_elf", "cool"),
+        NpcPortraitMeta("npc_homunculus_maria", "“灼光”のマリア／ホムンクルス", "art_dark_sorceress", "crimson"),
+        NpcPortraitMeta("starter_fellow_milly", "新米魔術師ミリィ", "art_lute_milly", "none"),
+        NpcPortraitMeta("starter_fellow_gard", "重装神官戦士ガルド", "art_dwarf_paladin", "none"),
+        NpcPortraitMeta("npc_night_eye_dealer", "〈ナイトアイ〉密売人", "pc_warleader", "violet")
+    )
+
+    private val allMetaMap: Map<String, NpcPortraitMeta> by lazy {
+        (CORE_UNIT_ICONS + NPC_PORTRAIT_META).associateBy { it.id }
     }
 
-    // 旧ID互換エイリアス（過去のセーブデータでカスタム選択されていた場合も確実に128×128へ解決）
     private val LEGACY_ALIAS_MAP: Map<String, String> = mapOf(
         "npc_grz_guard" to "npc_grz_thomas",
         "npc_grz_orca_tabbit" to "npc_grz_orca",
@@ -165,87 +208,141 @@ object NpcPixelArtCatalog {
 
     fun hasPortrait(spriteId: String): Boolean {
         val norm = normalizeId(spriteId)
-        return metaMap.containsKey(norm) || rawPortraits.containsKey(norm)
+        return allMetaMap.containsKey(norm) || webpSlices.containsKey(norm)
     }
 
     fun getLabel(spriteId: String): String? =
-        metaMap[normalizeId(spriteId)]?.label
+        allMetaMap[normalizeId(spriteId)]?.label
 
     @Synchronized
     fun ensureLoaded(context: Context) {
         if (isLoaded) return
         try {
-            context.applicationContext.assets.open("npc_portraits_128.bin").use { rawIn ->
-                DataInputStream(BufferedInputStream(GZIPInputStream(rawIn))).use { dis ->
+            context.applicationContext.assets.open("modern_icons_128.pak").use { rawIn ->
+                DataInputStream(BufferedInputStream(rawIn)).use { dis ->
                     val m0 = dis.readByte().toInt().toChar()
                     val m1 = dis.readByte().toInt().toChar()
                     val m2 = dis.readByte().toInt().toChar()
                     val m3 = dis.readByte().toInt().toChar()
-                    if ("$m0$m1$m2$m3" != "NP12") return
+                    if ("$m0$m1$m2$m3" != "MI12") return
 
                     val version = dis.readUnsignedShort()
                     if (version != 1) return
-                    val palCount = dis.readUnsignedShort()
-                    val spriteCount = dis.readUnsignedShort()
+                    val count = dis.readUnsignedShort()
 
-                    val pal = IntArray(palCount)
-                    for (i in 0 until palCount) {
-                        pal[i] = dis.readInt()
+                    data class DirEntry(val key: String, val offset: Int, val length: Int)
+                    val dir = ArrayList<DirEntry>(count)
+                    var totalPayload = 0
+                    for (i in 0 until count) {
+                        val kLen = dis.readUnsignedShort()
+                        val kBytes = ByteArray(kLen)
+                        dis.readFully(kBytes)
+                        val off = dis.readInt()
+                        val len = dis.readInt()
+                        dir.add(DirEntry(String(kBytes, Charsets.UTF_8), off, len))
+                        if (off + len > totalPayload) totalPayload = off + len
                     }
-                    paletteArgb = pal
 
-                    rawPortraits.clear()
-                    for (i in 0 until spriteCount) {
-                        val idLen = dis.readUnsignedShort()
-                        val idBytes = ByteArray(idLen)
-                        dis.readFully(idBytes)
-                        val sid = String(idBytes, Charsets.UTF_8)
-
-                        val lbLen = dis.readUnsignedShort()
-                        val lbBytes = ByteArray(lbLen)
-                        dis.readFully(lbBytes)
-
-                        val w = dis.readUnsignedShort()
-                        val h = dis.readUnsignedShort()
-                        val pxBytes = ByteArray(w * h)
-                        dis.readFully(pxBytes)
-                        rawPortraits[sid] = RawIndexedPortrait(w, h, pxBytes)
+                    val payload = ByteArray(totalPayload)
+                    dis.readFully(payload)
+                    webpSlices.clear()
+                    for (e in dir) {
+                        if (e.offset >= 0 && e.offset + e.length <= payload.size) {
+                            webpSlices[e.key] = payload.copyOfRange(e.offset, e.offset + e.length)
+                        }
                     }
                     isLoaded = true
                 }
             }
         } catch (_: Exception) {
-            // 万一読み込み失敗時はフォールバック可能にする
+            // 読み込み失敗時も安全にフォールバック
+        }
+    }
+
+    private fun buildTintMatrix(mode: String): ColorMatrix? {
+        return when (mode) {
+            "warm" -> ColorMatrix(
+                floatArrayOf(
+                    1.08f, 0.03f, 0.00f, 0f, 6f,
+                    0.01f, 1.01f, 0.00f, 0f, 2f,
+                    0.00f, 0.00f, 0.90f, 0f, -6f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            "cool" -> ColorMatrix(
+                floatArrayOf(
+                    0.90f, 0.00f, 0.02f, 0f, -5f,
+                    0.00f, 1.01f, 0.03f, 0f, 2f,
+                    0.00f, 0.04f, 1.10f, 0f, 9f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            "crimson" -> ColorMatrix(
+                floatArrayOf(
+                    1.12f, 0.02f, 0.00f, 0f, 10f,
+                    0.00f, 0.92f, 0.00f, 0f, -5f,
+                    0.00f, 0.00f, 0.92f, 0f, -4f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            "violet" -> ColorMatrix(
+                floatArrayOf(
+                    1.04f, 0.00f, 0.04f, 0f, 5f,
+                    0.00f, 0.92f, 0.00f, 0f, -5f,
+                    0.03f, 0.00f, 1.10f, 0f, 10f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            "emerald" -> ColorMatrix(
+                floatArrayOf(
+                    0.91f, 0.02f, 0.00f, 0f, -5f,
+                    0.02f, 1.08f, 0.02f, 0f, 7f,
+                    0.00f, 0.02f, 0.96f, 0f, 0f,
+                    0f, 0f, 0f, 1f, 0f
+                )
+            )
+            "silver" -> ColorMatrix().apply { setSaturation(0.25f) }
+            else -> null
         }
     }
 
     /**
-     * 指定されたNPCポートレートIDの 128×128 ARGB_8888 Bitmap を高速生成して返す
+     * 指定IDの 128×128 現代的アイコン Bitmap をオンデマンド展開して返却（RGB_565省メモリ仕様）
      */
     @Synchronized
-    fun decode128Bitmap(spriteId: String): Bitmap? {
+    fun decodeModernIcon(spriteId: String): Bitmap? {
         val norm = normalizeId(spriteId)
-        val entry = rawPortraits[norm] ?: return null
-        val pal = paletteArgb
-        if (pal.isEmpty()) return null
-        val total = entry.width * entry.height
-        val argb = IntArray(total)
-        val src = entry.pixels
-        val palSize = pal.size
-        for (i in 0 until total) {
-            val idx = src[i].toInt() and 0xFF
-            argb[i] = if (idx in 1 until palSize) pal[idx] else 0
-        }
-        return Bitmap.createBitmap(argb, entry.width, entry.height, Bitmap.Config.ARGB_8888)
-    }
+        decodedCache.get(norm)?.let { return it }
 
-    // DB登録済み world_npcs 全93名がすべて1対1で固有の128×128ポートレートを持つ
-    private val DIRECT_NPC_ID_MAP: Map<String, String> by lazy {
-        metaMap.keys.associateWith { it }
+        val meta = allMetaMap[norm]
+        val masterKey = meta?.masterKey ?: norm
+        val bytes = webpSlices[masterKey] ?: webpSlices["pc_knight"] ?: return null
+
+        val opts = BitmapFactory.Options().apply {
+            inPreferredConfig = Bitmap.Config.RGB_565
+            inScaled = false
+        }
+        val baseBmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) ?: return null
+
+        val tintMat = meta?.let { buildTintMatrix(it.tintMode) }
+        val finalBmp = if (tintMat != null) {
+            val tinted = Bitmap.createBitmap(baseBmp.width, baseBmp.height, Bitmap.Config.RGB_565)
+            val c = Canvas(tinted)
+            val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+                colorFilter = ColorMatrixColorFilter(tintMat)
+            }
+            c.drawBitmap(baseBmp, 0f, 0f, p)
+            tinted
+        } else {
+            baseBmp
+        }
+
+        decodedCache.put(norm, finalBmp)
+        return finalBmp
     }
 
     fun resolveForWorldNpc(npc: WorldNpc): String {
-        DIRECT_NPC_ID_MAP[npc.id]?.let { return it }
+        if (allMetaMap.containsKey(npc.id)) return npc.id
         return resolveByNameAndTraits(npc.fullDisplayName, npc.roleTitle, npc.race, npc.gender)
     }
 
@@ -275,7 +372,6 @@ object NpcPixelArtCatalog {
     ): String {
         val s = "$name $roleOrTitle"
         return when {
-            // ヴァイスシティ＆同行フェロー
             s.contains("ユイニー") || s.contains("ユーニ") -> "npc_vc_yuinie"
             s.contains("クエリア") -> "npc_vc_queria"
             s.contains("チェザーリ") -> "npc_vc_cesare"
@@ -306,7 +402,6 @@ object NpcPixelArtCatalog {
             s.contains("マリア") || s.contains("ホムンクルス") -> "npc_homunculus_maria"
             s.contains("ニクス") -> "npc_falfa_fresia"
 
-            // 冒険の国グランゼール全38名＆シナリオ1・2
             s.contains("ジョエル") -> "npc_grz_joel_ii"
             s.contains("レナ・グランゼール") || s.contains("冒険姫") || s.contains("リーリャ") -> "npc_grz_lena"
             s.contains("ローサリア") -> "npc_grz_rosalia"
@@ -348,7 +443,6 @@ object NpcPixelArtCatalog {
             s.contains("迷宮の案内人") || s.contains("欠片喰らい") -> "npc_labyrinth_guide"
             s.contains("キリアス") || s.contains("マーティン") || s.contains("売人") || s.contains("ナイトアイ") -> "npc_night_eye_dealer"
 
-            // ルールブックI〜III・DX アルフレイム大陸有名人全35名
             s.contains("ヴァイス・ハーヴェス") || s.contains("導きの王") -> "npc_weiss_harves"
             s.contains("アイリス") || s.contains("架け橋姫") -> "npc_iris_harves"
             s.contains("ヴァンデルケン") || s.contains("大魔導公") -> "npc_vanderken_magnus"
@@ -385,7 +479,6 @@ object NpcPixelArtCatalog {
             s.contains("ワナギスカ") -> "npc_wanagiska"
             s.contains("ギョルン") -> "npc_gyorn_drexler"
 
-            // 種族・性別フォールバック
             race.contains("メリア短命") -> "npc_chenakka"
             race.contains("メリア") -> "npc_falfa_fresia"
             race.contains("ダークドワーフ") -> "npc_dark_dwarf_smith"

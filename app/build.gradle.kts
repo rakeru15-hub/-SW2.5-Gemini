@@ -15,6 +15,11 @@ android {
         versionName = "2.0.0"
     }
 
+    androidResources {
+        // WebP高圧縮済みアイコンパックの二重圧縮を防止し、APKサイズ抑制とストリーム展開高速化を両立
+        noCompress += "pak"
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false

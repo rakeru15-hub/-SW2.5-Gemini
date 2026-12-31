@@ -304,7 +304,7 @@ object CombatResolutionUiHelper {
         val safeIdx = currentIndex.coerceIn(0, cards.lastIndex)
         val item = cards[safeIdx]
 
-        // 1段目：ドット絵アイコン ＋ アクション見出し ＋ ページ送り ＆ ログ格納ボタン
+        // 1段目：キャラアイコン ＋ アクション見出し ＋ ページ送り ＆ ログ格納ボタン
         val topRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -709,7 +709,7 @@ object CombatResolutionUiHelper {
             setOnClickListener { onClick() }
         }
 
-        // 1段目：ドット絵アイコン ＋ 名前 ＆ 状態バッジ
+        // 1段目：キャラアイコン ＋ 名前 ＆ 状態バッジ
         val headRow = LinearLayout(context).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL

@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -12,7 +14,9 @@ import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -22,717 +26,79 @@ import com.example.sw25floating.character.CharacterSheet
 import com.example.sw25floating.character.FellowProfile
 import com.example.sw25floating.combat.CombatUnit
 import com.example.sw25floating.data.WorldNpc
+import kotlin.math.min
 
 /**
- * 軽量ドット絵レンダラー（PC/魔物ヘクス駒: 16×16 ＆ ラクシア全NPC/フェロー顔ポートレート: 128×128）
- * - NPC顔画像は PDF公式イラスト・設定に準拠した 128×128 ネイティブ解像度ドット絵を assets/npc_portraits_128.bin から高速展開
- * - 最近傍補間（isFilterBitmap = false）により、拡大・等倍表示時もボケのない鮮明なドット絵を描画
+ * 公式イラスト準拠・現代的キャラクター＆NPCアイコンレンダラー
+ * - ドット絵を廃止し、ルールブックPDF画像から作成した 128×128 現代的アバター＆円形メダリオン駒をアンチエイリアス描画
+ * - assets/modern_icons_128.pak（高圧縮WebPバイナリパック＋RGB_565オンデマンドLruCache）で容量とメモリ消費を最小化
  */
 object PixelArtIconRenderer {
 
-    data class PixelSpriteSpec(
+    data class ModernIconSpec(
         val id: String,
         val label: String,
-        val category: String, // "pc" | "companion" | "monster" | "npc"
-        val rows: List<String>,
-        val paletteOverride: Map<Char, Int>? = null
+        val category: String // "pc" | "companion" | "monster"
     )
 
-    // 16×16 盤面駒用の共通カラーパレット（'.' は完全透明）
-    private val PALETTE: Map<Char, Int> = mapOf(
-        'K' to Color.parseColor("#111827"),
-        'W' to Color.parseColor("#F8FAFC"),
-        'S' to Color.parseColor("#FDBA74"),
-        's' to Color.parseColor("#EA580C"),
-        'P' to Color.parseColor("#E2E8F0"),
-        'G' to Color.parseColor("#94A3B8"),
-        'g' to Color.parseColor("#475569"),
-        'Y' to Color.parseColor("#FACC15"),
-        'O' to Color.parseColor("#F97316"),
-        'R' to Color.parseColor("#EF4444"),
-        'r' to Color.parseColor("#991B1B"),
-        'B' to Color.parseColor("#3B82F6"),
-        'b' to Color.parseColor("#1E3A8A"),
-        'C' to Color.parseColor("#38BDF8"),
-        'E' to Color.parseColor("#22C55E"),
-        'e' to Color.parseColor("#166534"),
-        'V' to Color.parseColor("#A855F7"),
-        'v' to Color.parseColor("#581C87"),
-        'N' to Color.parseColor("#92400E"),
-        'T' to Color.parseColor("#D97706")
+    val ALL_SPRITES: List<ModernIconSpec> = listOf(
+        ModernIconSpec("pc_knight", "剣士・重装ファイター", "pc"),
+        ModernIconSpec("pc_fencer", "軽戦士・フェンサー", "pc"),
+        ModernIconSpec("pc_grappler", "拳闘士・グラップラー", "pc"),
+        ModernIconSpec("pc_archer", "弓手・シューター／レンジャー", "pc"),
+        ModernIconSpec("pc_gunner", "魔動機師・マギテックガンナー", "pc"),
+        ModernIconSpec("pc_mage", "魔術師・ソーサラー／コンジャラー", "pc"),
+        ModernIconSpec("pc_priest", "神官・プリースト", "pc"),
+        ModernIconSpec("pc_fairy", "妖精使い・ドルイド", "pc"),
+        ModernIconSpec("pc_scout", "斥候・スカウト／盗賊", "pc"),
+        ModernIconSpec("pc_bard", "吟遊詩人・バード", "pc"),
+        ModernIconSpec("pc_warleader", "軍師・ウォーリーダー", "pc"),
+        ModernIconSpec("pc_elf", "エルフの冒険者", "pc"),
+        ModernIconSpec("pc_dwarf", "ドワーフの重戦士", "pc"),
+        ModernIconSpec("pc_tabbit", "タビットの魔導学者", "pc"),
+        ModernIconSpec("pc_runefolk", "ルーンフォーク", "pc"),
+        ModernIconSpec("pc_lildraken", "リルドラケン（竜人戦士）", "pc"),
+        ModernIconSpec("pc_nightmare", "ナイトメア（異貌の冒険者）", "pc"),
+
+        ModernIconSpec("comp_mount", "契約騎獣・ウォーホース", "companion"),
+        ModernIconSpec("comp_golem", "使役ゴーレム", "companion"),
+        ModernIconSpec("comp_fellow", "同行フェロー", "companion"),
+
+        ModernIconSpec("mon_barbaros", "蛮族（ゴブリン・ボルグ・オーガ）", "monster"),
+        ModernIconSpec("mon_dragon", "ドラゴン・上位幻獣", "monster"),
+        ModernIconSpec("mon_undead", "アンデッド（亡霊・不死者）", "monster"),
+        ModernIconSpec("mon_demon", "魔神（アビスデーモン）", "monster"),
+        ModernIconSpec("mon_magitech", "魔動機（魔動兵器・砲台）", "monster"),
+        ModernIconSpec("mon_construct", "魔法生物（ゴーレム・彫像）", "monster"),
+        ModernIconSpec("mon_beast", "動物・幻獣・魔獣", "monster"),
+        ModernIconSpec("mon_boss", "強敵ボス・指揮官", "monster")
     )
 
-    val ALL_SPRITES: List<PixelSpriteSpec> = listOf(
-        // ==================== PC キャラクター用ドット絵（17種） ====================
-        PixelSpriteSpec(
-            id = "pc_knight",
-            label = "剣士・重装ファイター",
-            category = "pc",
-            rows = listOf(
-                "......RRRR......",
-                ".....RRRRK....P.",
-                "....KGGGGGK...P.",
-                "...KGGGGGGGK.PP.",
-                "...KGSKWKSGK.P..",
-                "...KGSSSSSGKPP..",
-                "....KGGGGGK.Y...",
-                "..KKBBBBBBBKK...",
-                ".KBBBBYBYBBBBK..",
-                ".KBbBBBBBBBBK...",
-                ".KYYKBBBBBBK....",
-                "..KK.KBBBBK.....",
-                ".....KGGGGK.....",
-                "....KGG..GGK....",
-                "....KNN..NNK....",
-                "....KKK..KKK...."
-            )
-        ),
-        PixelSpriteSpec(
-            id = "pc_fencer",
-            label = "軽戦士・フェンサー",
-            category = "pc",
-            rows = listOf(
-                ".....KKKKK......",
-                "...KKRRRRRKKW...",
-                "..KRRRRRRRRKW...",
-                "...KYYYYYYK.W...",
-                "...KSKSSKSSKW...",
-                "...KSSSSSSSKW...",
-                "....KRRRRRKYYY..",
-                "...KRRRRRRRK.Y..",
-                "..KRRNTTTNRRK...",
-                "..KRRNTTTN.KK...",
-                "..KR.KTTTTK.....",
-                ".....KbbbbK.....",
-                "....Kbb..bbK....",
-                "....KNN..NNK....",
-                "...KNNK..KNNK...",
-                "...KKK....KKK..."
-            )
-        ),
-        PixelSpriteSpec(
-            id = "pc_grappler",
-            label = "拳闘士・グラップラー",
-            category = "pc",
-            rows = listOf(
-                ".....KKKKKK.....",
-                "....KNNNNNNK....",
-                "...KRRRRRRRRKRR.",
-                "...KSKSSKSSSK.R.",
-                "...KSSSSSSSSK...",
-                "....KSSSSSSK....",
-                "..KKKbbbbbbKKK..",
-                ".KRRKbbYYbbKRRK.",
-                ".KRRKbYYYYbKRRK.",
-                "..KK.KbbbbK.KK..",
-                ".....KRRRRK.....",
-                "....KbbbbbbK....",
-                "....Kbb..bbK....",
-                "...KSSK..KSSK...",
-                "...KWWK..KWWK...",
-                "...KKK....KKK..."
-            )
-        ),
-        PixelSpriteSpec(
-            id = "pc_archer",
-            label = "弓手・シューター／レンジャー",
-            category = "pc",
-            rows = listOf(
-                ".....KKKKK..NK..",
-                "....KEEEEEK.N.K.",
-                "...KEEEEEEEK..W.",
-                "...KEYYYYYEK..W.",
-                "...KSKSSKSSK.NW.",
-                "...KSSSSSSSK.N.K",
-                "....KEEEEEK..NK.",
-                "...KEETTTTEEK...",
-                "..KEENTTTTNEK...",
-                "..KEE.KYYYYK....",
-                "......KEEEEK....",
-                ".....KEEEEEK....",
-                ".....Kbb..bbK...",
-                "....KNNK..KNNK..",
-                "....KNNK..KNNK..",
-                "....KKK....KKK.."
-            )
-        ),
-        PixelSpriteSpec(
-            id = "pc_gunner",
-            label = "魔動機師・マギテックガンナー",
-            category = "pc",
-            rows = listOf(
-                ".....KKKKKK.....",
-                "....KTTTTTTK....",
-                "...KGCCCCCCGK...",
-                "...KGCKKKKCGK...",
-                "...KSKSSKSSSK...",
-                "...KSSSSSSSSK...",
-                "....KCCCCCCK.KKK",
-                "...KbbbbbbbbKGGG",
-                "..KbbCbbbbbbKCCK",
-                "..Kbb.KYYYYKKK..",
-                ".....KbbbbbbK...",
-                "....KbbbbbbbbK..",
-                "....Kgg....ggK..",
-                "....KGGK..KGGK..",
-                "....KKKK..KKKK..",
-                "................"
-            )
-        ),
-        PixelSpriteSpec(
-            id = "pc_mage",
-            label = "魔術師・ソーサラー／コンジャラー",
-            category = "pc",
-            rows = listOf(
-                ".......KK.......",
-                "......KVVKK.....",
-                ".....KVVVVVK..C.",
-                "....KVVVVVVK.CCC",
-                "..KKYYYYYYYYK.C.",
-                "...KVVVVVVVVK.N.",
-                "....KSKSSKSSK.N.",
-                "....KSSSSSSSK.N.",
-                "....KVVYYVVVK.N.",
-                "...KVVVVVVVVKN..",
-                "..KVVVYYYYVVVKN.",
-                "..KVVVVVVVVVVK..",
-                "...KVVVVVVVVVK..",
-                "...KvvvvvvvvvK..",
-                "....KNNK..KNNK..",
-                "....KKK....KKK.."
-            )
-        ),
-        PixelSpriteSpec(
-            id = "pc_priest",
-            label = "神官・プリースト",
-            category = "pc",
-            rows = listOf(
-                ".....KKKKKK..Y..",
-                "....KWWWWWWKYYY.",
-                "...KWYYYYYYWK.Y.",
-                "...KWWWWWWWWK.Y.",
-                "...KSKSSKSSSK.N.",
-                "...KSSSSSSSK..N.",
-                "....KWWYYWWK..N.",
-                "...KWWWWWWWWK.N.",
-                "..KWWBBYYBBWWKN.",
-                "..KWW..YY..WWKN.",
-                "....KWWWWWWWWK..",
-                "....KWWYYYYWWK..",
-                "....KWWWWWWWWK..",
-                "....KBBBBBBBBK..",
-                ".....KNN..NNK...",
-                ".....KKK..KKK..."
-            )
-        ),
-        PixelSpriteSpec(
-            id = "pc_fairy",
-            label = "妖精使い・ドルイド",
-            category = "pc",
-            rows = listOf(
-                "....KEK..KEK.CC.",
-                "...KEEYYYEEKCCCC",
-                "...KYYYYYYYYKCC.",
-                "..KSYKSKSSKYSKN.",
-                "..KK.KSSSSSK..N.",
-                ".....KEECCEEK.N.",
-                "....KEEEEEEEK.N.",
-                "...KEEEYYYYEEK..",
-                "...KEE.EEEE.EK..",
-                "......KEEEEEK...",
-                ".....KEECCCEEK..",
-                ".....KEEEEEEK...",
-                ".....KNN..NNK...",
-                "....KEEK..KEEK..",
-                "....KNNK..KNNK..",
-                "....KKK....KKK.."
-            )
-        ),
-        PixelSpriteSpec(
-            id = "pc_scout",
-            label = "斥候・スカウト／盗賊",
-            category = "pc",
-            rows = listOf(
-                ".....KKKKKK.....",
-                "....KvvvvvvK....",
-                "...KvvvvvvvvK...",
-                "...KvSKSSKSvK...",
-                "...KvKggggKvK...",
-                "....KggggggK..P.",
-                "...KvvvvvvvvK.P.",
-                "..KvvNTTTTNvvKP.",
-                ".PPK.KYYYYK.KK..",
-                ".P...KggggK.....",
-                "....KggggggK....",
-                "....Kgg..ggK....",
-                "...KggK..KggK...",
-                "...KNNK..KNNK...",
-                "...KKK....KKK...",
-                "................"
-            )
-        ),
-        PixelSpriteSpec(
-            id = "pc_bard",
-            label = "吟遊詩人・バード",
-            category = "pc",
-            rows = listOf(
-                "..RR..KKKKKK....",
-                "...RRKEEEEEEK...",
-                "....KEEEEEEEKK..",
-                "....KYYYYYYYYK..",
-                "....KSKSSKSSSK..",
-                "....KSSSSSSSSK..",
-                "....KRRRRRRRRK..",
-                "...KRRYYYYYYRRK.",
-                "..KRR.KNNNNK.RRK",
-                "......KNYYNKNNN.",
-                ".....KEEEEEEKNN.",
-                "....KEEEEEEEKK..",
-                "....KTT....TTK..",
-                "....KNNK..KNNK..",
-                "....KKK....KKK..",
-                "................"
-            )
-        ),
-        PixelSpriteSpec(
-            id = "pc_warleader",
-            label = "軍師・ウォーリーダー",
-            category = "pc",
-            rows = listOf(
-                "............RRRR",
-                ".....KKKKK..RYYR",
-                "....KbbbbYK.RRRR",
-                "...KbbbbbbYK.N..",
-                "...KSKSSKSSK.N..",
-                "...KSSSSSSSK.N..",
-                "....KbbYYbbK.N..",
-                "..KKbbbbbbbbKN..",
-                ".KYYbbbbbbbbKN..",
-                ".KbbKYYYYYYK.N..",
-                "....KbbbbbbK.N..",
-                "....KbbYYbbK.N..",
-                "....Kgg..ggK....",
-                "...KGGK..KGGK...",
-                "...KKKK..KKKK...",
-                "................"
-            )
-        ),
-        PixelSpriteSpec(
-            id = "pc_elf",
-            label = "エルフの冒険者",
-            category = "pc",
-            rows = listOf(
-                ".....KKKKKK.....",
-                "....KYYYYYYK....",
-                "...KYYYYYYYYK...",
-                ".SSKYKSKSSKYKSS.",
-                "..KKYKSSSSSKYK..",
-                "....KKEEEEEK....",
-                "...KEECCYCCEEK..",
-                "..KEEE.EEE.EEEK.",
-                "..KEE..EEE..EEK.",
-                "......KYYYYK....",
-                ".....KEEEEEEK...",
-                ".....KEE..EEK...",
-                "....KWWK..KWWK..",
-                "....KEEK..KEEK..",
-                "....KKK....KKK..",
-                "................"
-            )
-        ),
-        PixelSpriteSpec(
-            id = "pc_dwarf",
-            label = "ドワーフの重戦士",
-            category = "pc",
-            rows = listOf(
-                "................",
-                "....YKKKKKKY....",
-                "...YYKGGGGKYY...",
-                "...KKGGGGGGKKPP.",
-                "....KSKSSKSSKPPP",
-                "...KTTTTTTTTKPP.",
-                "...KTTTTTTTTK.N.",
-                "..KGGGGGGGGGGKN.",
-                ".KGGGYGGGGYGGGKN",
-                ".KGG.KTTTTK.GGK.",
-                "....KTTTTTTK....",
-                "...KGGGGGGGGK...",
-                "...KGGG..GGGK...",
-                "...KNNK..KNNK...",
-                "...KKKK..KKKK...",
-                "................"
-            )
-        ),
-        PixelSpriteSpec(
-            id = "pc_tabbit",
-            label = "タビットの魔導学者",
-            category = "pc",
-            rows = listOf(
-                "...KKK....KKK...",
-                "...KWWK..KWWK...",
-                "...KWRK..KRWK...",
-                "...KWWKKKKWWK...",
-                "...KWWWWWWWWK...",
-                "..KWWKWWWWKWWK..",
-                "..KWWWWSSWWWWK..",
-                "...KBBBBBBBBK...",
-                "..KBBYYYYYYBBKRR",
-                "..KBBKBBBBKBBKRY",
-                "....KBBBBBBK..RR",
-                "....KBBYYBBK....",
-                "....KWWWWWWK....",
-                "....KWW..WWK....",
-                "....KKK..KKK....",
-                "................"
-            )
-        ),
-        PixelSpriteSpec(
-            id = "pc_runefolk",
-            label = "ルーンフォーク",
-            category = "pc",
-            rows = listOf(
-                "..CC........CC..",
-                "..KCK.KKKK.KCK..",
-                "...KKGGGGGGKK...",
-                "...KGGGGGGGGK...",
-                "...KGSKCCKSGK...",
-                "...KGSSSSSSGK...",
-                "....KGGCCGGK....",
-                "..KKGGGGGGGGKK..",
-                ".KGGCCGGGGCCGGK.",
-                ".KGG.KCCCCK.GGK.",
-                "....KGGGGGGK....",
-                "....KbbCCbbK....",
-                "....KGG..GGK....",
-                "...KGGK..KGGK...",
-                "...KKKK..KKKK...",
-                "................"
-            )
-        ),
-        PixelSpriteSpec(
-            id = "pc_lildraken",
-            label = "リルドラケン（竜人戦士）",
-            category = "pc",
-            rows = listOf(
-                "..YY........YY..",
-                "...YKEEEEEEKY...",
-                "...KEEEEEEEEK...",
-                "..KEEYKSSKYEEK..",
-                "..KEEEEEEEEK....",
-                "OO.KYYYYYYYYK.OO",
-                "OOOKGGGGGGGGKOOO",
-                ".OOKGGYYYYGGKOO.",
-                "...KGGGGGGEGK...",
-                "....KYYYYYYK....",
-                "...KEEEEEEEEK...",
-                "...KEEE..EEEKE..",
-                "...KEEK..KEEKEE.",
-                "..KYYK....KYYK..",
-                "..KKK......KKK..",
-                "................"
-            )
-        ),
-        PixelSpriteSpec(
-            id = "pc_nightmare",
-            label = "ナイトメア（異貌の冒険者）",
-            category = "pc",
-            rows = listOf(
-                "..WW........WW..",
-                "..KWK.KKKK.KWK..",
-                "...KKVVVVVVKK...",
-                "...KVVVVVVVVK...",
-                "...KPPKRRKPPK...",
-                "...KPPPPPPPPK...",
-                "....KvvCCvvK..C.",
-                "...KvvvvvvvvKCC.",
-                "..KvvRvvvvRvvKC.",
-                "..Kvv.KYYK.vvK..",
-                ".....KvvvvK.....",
-                "....KvvvvvvK....",
-                "....Kgg..ggK....",
-                "...KrrK..KrrK...",
-                "...KKK....KKK...",
-                "................"
-            )
-        ),
+    private val spriteMap: Map<String, ModernIconSpec> by lazy { ALL_SPRITES.associateBy { it.id } }
 
-        // ==================== 騎獣・ゴーレム・フェロー用ドット絵（3種） ====================
-        PixelSpriteSpec(
-            id = "comp_mount",
-            label = "契約騎獣・魔動バイク",
-            category = "companion",
-            rows = listOf(
-                "..........KK....",
-                ".........KNNK...",
-                "........KNNNNK..",
-                ".......KNNKWNNK.",
-                "......KNNNNNNNNK",
-                "..KKKKNNNNTTTNNK",
-                ".KNNNNNNNTTTTKK.",
-                "KNNNNNNNNNNNNK..",
-                "KN.KNNNNNNNNK...",
-                "K..KNNK..KNNK...",
-                "...KNNK..KNNK...",
-                "...KNNK..KNNK...",
-                "...KggK..KggK...",
-                "...KKK....KKK...",
-                "................",
-                "................"
-            )
-        ),
-        PixelSpriteSpec(
-            id = "comp_golem",
-            label = "使役ゴーレム",
-            category = "companion",
-            rows = listOf(
-                "....KKKKKKKK....",
-                "...KGGGGGGGGK...",
-                "...KGGCCCCGGK...",
-                "...KGGGGGGGGK...",
-                ".KKKGGYYYYGGKKK.",
-                "KGGGGGGGGGGGGGGK",
-                "KGGgGGGGGGGGgGGK",
-                "KGGGgGCCCGgGGGGK",
-                "KGGG.KGGGGK.GGGK",
-                ".KKK.KGGGGK.KKK.",
-                "....KGGGGGGK....",
-                "...KGGG..GGGK...",
-                "...KGGG..GGGK...",
-                "..KGGGGK.KGGGGK.",
-                "..KKKKK..KKKKK..",
-                "................"
-            )
-        ),
-        PixelSpriteSpec(
-            id = "comp_fellow",
-            label = "同行フェロー",
-            category = "companion",
-            rows = listOf(
-                ".....KKKKKK.....",
-                "....KYYYYYYK....",
-                "...KYYYYYYYYK...",
-                "...KSKSSKSSSK...",
-                "...KSSSSSSSSK...",
-                "....KCCCCCCK....",
-                "...KCCCCCCCCK...",
-                "..KCCWWWWWWCCK..",
-                "..KCC.KYYK.CCK..",
-                ".....KCCCCK.....",
-                "....KCCCCCCK....",
-                "....Kbb..bbK....",
-                "...KNNK..KNNK...",
-                "...KNNK..KNNK...",
-                "...KKK....KKK...",
-                "................"
-            )
-        ),
-
-        // ==================== 魔物カテゴリ用ドット絵（8種） ====================
-        PixelSpriteSpec(
-            id = "mon_barbaros",
-            label = "蛮族（ゴブリン・ボルグ・オーガ）",
-            category = "monster",
-            rows = listOf(
-                "................",
-                "..KK..KKKK..KK..",
-                ".KeeKeeeeeeKeeK.",
-                "..KeeeeeeeeeeK..",
-                "...KeKRRKRRKeK..",
-                "...KeeeeeeeeeK..",
-                "...KeWeeeeWeK.P.",
-                "..KKNNNNNNNNKKP.",
-                ".KeeNNNNNNNNeeP.",
-                ".Kee.KTTTTK.KK..",
-                "....KNNNNNNK....",
-                "....Kee..eeK....",
-                "...KeeK..KeeK...",
-                "...KggK..KggK...",
-                "...KKK....KKK...",
-                "................"
-            )
-        ),
-        PixelSpriteSpec(
-            id = "mon_dragon",
-            label = "ドラゴン・幻獣",
-            category = "monster",
-            rows = listOf(
-                ".YY..........YY.",
-                "..YKK......KKY..",
-                ".rrKRRRRRRRRKrr.",
-                "rrrKRRKYYKRRKrrr",
-                "rrRKRRRRRRRRKRrr",
-                "rR.KRRWWWWWRK.Rr",
-                "R..KRRRRYYYRK..R",
-                "..KRRRRYYYYRRK..",
-                ".KRRRRYYYYYYRRK.",
-                "..KRRRRYYYYRRKRR",
-                "...KRRRRRRRRK.RR",
-                "...KRRR..RRRK...",
-                "..KRRRK..KRRRK..",
-                "..KYYK....KYYK..",
-                "..KKK......KKK..",
-                "................"
-            )
-        ),
-        PixelSpriteSpec(
-            id = "mon_undead",
-            label = "アンデッド（スケルトン・亡霊）",
-            category = "monster",
-            rows = listOf(
-                ".....KKKKKK.....",
-                "....KPPPPPPK....",
-                "...KPPPPPPPPK...",
-                "...KPKRKKRKPK...",
-                "...KPPPKKPPPK...",
-                "....KPKKKKPK..P.",
-                "..KKvvvvvvvvKKP.",
-                ".KPPKPPKKPPKPPP.",
-                ".KP..KPPPPK..K..",
-                ".....KvvvvK.....",
-                "....KvvvvvvK....",
-                "....KPP..PPK....",
-                "....KPP..PPK....",
-                "...KPPK..KPPK...",
-                "...KKK....KKK...",
-                "................"
-            )
-        ),
-        PixelSpriteSpec(
-            id = "mon_demon",
-            label = "魔神（アビスデーモン）",
-            category = "monster",
-            rows = listOf(
-                ".RR..........RR.",
-                "KRK..KKKKKK..KRK",
-                ".KKKVVVVVVVVKKK.",
-                "..KVVVRRRRVVVK..",
-                "..KVVRKYYKRVVK..",
-                "...KVVVVVVVVK...",
-                ".vv.KVVWWVVK.vv.",
-                "vvvKVVVVVVVVkvvv",
-                "vv.KVVRRRRVVK.vv",
-                "...KVVVVVVVVK...",
-                "...KvvvvvvvvK...",
-                "...KVVV..VVVK...",
-                "..KVVVK..KVVVK..",
-                "..KRRK....KRRK..",
-                "..KKK......KKK..",
-                "................"
-            )
-        ),
-        PixelSpriteSpec(
-            id = "mon_magitech",
-            label = "魔動機（魔動兵器・ドローン）",
-            category = "monster",
-            rows = listOf(
-                ".......CC.......",
-                "......KCCK......",
-                "....KKGGGGKK....",
-                "...KGGGGGGGGK...",
-                "..KGGKRRRRKGGK..",
-                "..KGGKRRRRKGGK..",
-                "..KGGGGGGGGGGK..",
-                ".KKggCCCCCCggKK.",
-                "KGGggGGGGGGggGGK",
-                "KCK..KGGGGK..KCK",
-                "....KGGGGGGK....",
-                "...KggG..GggK...",
-                "...KGGK..KGGK...",
-                "..KgggK..KgggK..",
-                "..KKKK....KKKK..",
-                "................"
-            )
-        ),
-        PixelSpriteSpec(
-            id = "mon_construct",
-            label = "魔法生物（ガーゴイル・彫像）",
-            category = "monster",
-            rows = listOf(
-                ".gg..........gg.",
-                "KggK.KKKKKK.KggK",
-                "KggKGGGGGGGGKggK",
-                ".KgKGGKYYKGGKgK.",
-                "..KKGGGGGGGGKK..",
-                "....KGGCCGGK....",
-                "..KKGGGGGGGGKK..",
-                ".KGGGGGCCGGGGGk.",
-                ".KGG.KGGGGK.GGK.",
-                ".....KGGGGK.....",
-                "....KGGGGGGK....",
-                "...KGGG..GGGK...",
-                "...KGGK..KGGK...",
-                "...KKKK..KKKK...",
-                "................",
-                "................"
-            )
-        ),
-        PixelSpriteSpec(
-            id = "mon_beast",
-            label = "動物・幻獣・植物",
-            category = "monster",
-            rows = listOf(
-                "................",
-                "..KK........KK..",
-                ".KTTK.KKKK.KTTK.",
-                ".KTTKTTTTTTKTTK.",
-                "..KTTKYKKYKTTK..",
-                "..KTTTTTTTTTTK..",
-                "...KTTWWWWTTK...",
-                "..KNNTTTTTTTTK..",
-                ".KNNTTTTTTTTTTK.",
-                ".KNNTTTTTTTTTTTK",
-                "..KTTTTTTTTTTK..",
-                "...KTTT..TTTK...",
-                "...KTTK..KTTK...",
-                "...KNNK..KNNK...",
-                "...KKK....KKK...",
-                "................"
-            )
-        ),
-        PixelSpriteSpec(
-            id = "mon_boss",
-            label = "強敵ボス・暗黒騎士",
-            category = "monster",
-            rows = listOf(
-                ".YY..KKKKKK..YY.",
-                ".KYKKrrrrrrKKYK.",
-                "..KKrrrrrrrrKKP.",
-                "...KrrKYYKrrK.P.",
-                "...KrrrrrrrrKPP.",
-                "..KKggggggggK.Y.",
-                ".KrrggggggggK...",
-                "KrrrggYYYYggK...",
-                "Krr.KggggggK....",
-                "K...KrrrrrrK....",
-                "...KrrrrrrrrK...",
-                "...Kggg..gggK...",
-                "...KggK..KggK...",
-                "..KYYK....KYYK..",
-                "..KKK......KKK..",
-                "................"
-            )
-        )
-    )
-
-    private val spriteMap: Map<String, PixelSpriteSpec> by lazy { ALL_SPRITES.associateBy { it.id } }
-    private val bitmapCache = HashMap<String, Bitmap>()
-    private val crispPixelPaint = Paint().apply {
-        isAntiAlias = false
-        isFilterBitmap = false
-        isDither = false
+    private val fallbackBitmap: Bitmap by lazy {
+        Bitmap.createBitmap(128, 128, Bitmap.Config.RGB_565).apply {
+            eraseColor(Color.parseColor("#1E293B"))
+        }
     }
-    private val alphaPixelPaint = Paint().apply {
-        isAntiAlias = false
-        isFilterBitmap = false
-        isDither = false
+
+    private val smoothPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        isDither = true
     }
+    private val smoothAlphaPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        isDither = true
+    }
+    private val medallionSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 1.6f
+        color = Color.parseColor("#55E2E8F0")
+    }
+    private val clipPath = Path()
+    private val srcRect = Rect()
 
     private fun dp(ctx: Context, v: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), ctx.resources.displayMetrics).toInt()
 
-    /**
-     * assets/npc_portraits_128.bin の 128×128 NPC顔ドット絵パックを初期化（冪等・初回のみ実行）
-     */
     fun ensureInitialized(context: Context) {
         NpcPixelArtCatalog.ensureLoaded(context)
     }
@@ -746,73 +112,58 @@ object PixelArtIconRenderer {
         spriteMap[spriteId]?.label ?: NpcPixelArtCatalog.getLabel(spriteId) ?: "剣士・重装ファイター"
 
     /**
-     * 原寸ドット絵 Bitmap を取得（PC/魔物駒は 16×16、NPC/フェロー顔画像は 128×128 ARGB_8888）
+     * 128×128 現代的キャラクターアイコン Bitmap を取得（互換メソッド名維持）
      */
-    @Synchronized
     fun getRaw16x16Bitmap(spriteId: String): Bitmap {
-        val normId = NpcPixelArtCatalog.normalizeId(spriteId)
-        bitmapCache[normId]?.let { return it }
+        return NpcPixelArtCatalog.decodeModernIcon(spriteId) ?: fallbackBitmap
+    }
 
-        // 128×128 NPC顔ポートレートが存在すれば高速デコードしてキャッシュ
-        NpcPixelArtCatalog.decode128Bitmap(normId)?.let { bmp128 ->
-            bitmapCache[normId] = bmp128
-            return bmp128
-        }
-
-        val resolvedId = if (spriteMap.containsKey(normId)) normId else "pc_knight"
-        bitmapCache[resolvedId]?.let { return it }
-
-        val spec = spriteMap.getValue(resolvedId)
-        val h = spec.rows.size.coerceAtLeast(16)
-        val w = (spec.rows.maxOfOrNull { it.length } ?: 16).coerceAtLeast(16)
-        val activePalette = spec.paletteOverride ?: PALETTE
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        for (y in 0 until h) {
-            val row = spec.rows.getOrElse(y) { "" }
-            for (x in 0 until w) {
-                val ch = if (x < row.length) row[x] else '.'
-                val col = if (ch == '.') Color.TRANSPARENT else (activePalette[ch] ?: Color.TRANSPARENT)
-                bmp.setPixel(x, y, col)
-            }
-        }
-        bitmapCache[resolvedId] = bmp
-        return bmp
+    fun getScaledCrispBitmap(spriteId: String, pixelScale: Int = 1): Bitmap {
+        return getRaw16x16Bitmap(spriteId)
     }
 
     /**
-     * 表示用ボケなしドット絵 Bitmap を取得
-     * - 128×128 NPC顔ポートレートはそのまま 128×128 ネイティブ解像度で返却（必要に応じ2倍整数拡大にも対応）
-     * - 16×16 PC/魔物スプライトは 8倍=128×128（または指定倍率）に最近傍拡大して鮮明化
-     */
-    fun getScaledCrispBitmap(spriteId: String, pixelScale: Int = 8): Bitmap {
-        val raw = getRaw16x16Bitmap(spriteId)
-        if (raw.width >= 128) {
-            return raw
-        }
-        val s = pixelScale.coerceIn(2, 10)
-        val outW = raw.width * s
-        val outH = raw.height * s
-        val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
-        val c = Canvas(out)
-        c.drawBitmap(raw, Rect(0, 0, raw.width, raw.height), Rect(0, 0, outW, outH), crispPixelPaint)
-        return out
-    }
-
-    /**
-     * Canvas の指定領域へボケなしのドット絵を直接描画（16×16 ＆ 128×128 両対応）
+     * ヘクスマップ盤面の指定領域へ、アンチエイリアス円形メダリオン駒として現代的イラストを描画
      */
     fun drawCrispSprite(canvas: Canvas, spriteId: String, dstRect: RectF) {
-        val raw = getRaw16x16Bitmap(spriteId)
-        canvas.drawBitmap(raw, Rect(0, 0, raw.width, raw.height), dstRect, crispPixelPaint)
+        val bmp = getRaw16x16Bitmap(spriteId)
+        srcRect.set(0, 0, bmp.width, bmp.height)
+        val cx = dstRect.centerX()
+        val cy = dstRect.centerY()
+        val radius = min(dstRect.width(), dstRect.height()) * 0.49f
+
+        val saveCount = canvas.save()
+        clipPath.reset()
+        clipPath.addCircle(cx, cy, radius, Path.Direction.CW)
+        canvas.clipPath(clipPath)
+        canvas.drawBitmap(bmp, srcRect, dstRect, smoothPaint)
+        canvas.restoreToCount(saveCount)
+
+        medallionSheenPaint.alpha = 95
+        canvas.drawCircle(cx, cy, radius, medallionSheenPaint)
     }
 
     /**
-     * 半透明アルファ付きでボケなしのドット絵を描画（移動元の残像ゴースト・移動先プレビュー用）
+     * 半透明アルファ付きで円形メダリオン駒を描画（移動元の残像ゴースト・移動先プレビュー用）
      */
     fun drawCrispSpriteWithAlpha(canvas: Canvas, spriteId: String, dstRect: RectF, alpha: Int) {
-        val raw = getRaw16x16Bitmap(spriteId)
-        alphaPixelPaint.alpha = alpha.coerceIn(20, 255)
-        canvas.drawBitmap(raw, Rect(0, 0, raw.width, raw.height), dstRect, alphaPixelPaint)
+        val bmp = getRaw16x16Bitmap(spriteId)
+        srcRect.set(0, 0, bmp.width, bmp.height)
+        val clamped = alpha.coerceIn(20, 255)
+        smoothAlphaPaint.alpha = clamped
+        val cx = dstRect.centerX()
+        val cy = dstRect.centerY()
+        val radius = min(dstRect.width(), dstRect.height()) * 0.49f
+
+        val saveCount = canvas.save()
+        clipPath.reset()
+        clipPath.addCircle(cx, cy, radius, Path.Direction.CW)
+        canvas.clipPath(clipPath)
+        canvas.drawBitmap(bmp, srcRect, dstRect, smoothAlphaPaint)
+        canvas.restoreToCount(saveCount)
+
+        medallionSheenPaint.alpha = (clamped * 0.4f).toInt()
+        canvas.drawCircle(cx, cy, radius, medallionSheenPaint)
     }
 
     fun resolveForWorldNpc(npc: WorldNpc): String =
@@ -824,9 +175,6 @@ object PixelArtIconRenderer {
     fun resolveForSpeaker(speakerName: String, speakerTitle: String = ""): String =
         NpcPixelArtCatalog.resolveByNameAndTraits(speakerName, speakerTitle)
 
-    /**
-     * CharacterSheet の種族・最高技能・装備から最適なドット絵スプライトIDを自動推論
-     */
     fun resolveForCharacterSheet(sheet: CharacterSheet): String {
         val explicit = NpcPixelArtCatalog.normalizeId(sheet.pixelIconId.trim())
         if (explicit.isNotEmpty() && hasValidSprite(explicit)) return explicit
@@ -865,9 +213,6 @@ object PixelArtIconRenderer {
         }
     }
 
-    /**
-     * CombatUnit（味方PC・騎獣・ゴーレム・フェロー・各種魔物・固有ボス）のドット絵スプライトIDを自動決定
-     */
     fun resolveForCombatUnit(unit: CombatUnit): String {
         val explicit = NpcPixelArtCatalog.normalizeId(unit.pixelIconId.trim())
         if (explicit.isNotEmpty() && hasValidSprite(explicit)) return explicit
@@ -935,49 +280,59 @@ object PixelArtIconRenderer {
     }
 
     /**
-     * パーティ画面・ワールドマップNPCカード・会話HUD用の枠付き 128×128 / 16×16 ドット絵 ImageView を生成
+     * 現代的スクワークル角丸クリッピング＆グラスボーダー枠付きのキャラクターアイコン ImageView を生成
      */
     fun createAvatarImageView(
         context: Context,
         spriteId: String,
-        sizeDp: Int = 40,
-        bgHex: String = "#0F172A",
+        sizeDp: Int = 44,
+        bgHex: String = "#131C31",
         borderHex: String = "#38BDF8"
     ): ImageView {
         ensureInitialized(context)
         val px = dp(context, sizeDp)
-        val pad = dp(context, 2)
+        val strokePx = dp(context, if (sizeDp >= 50) 2 else 1).coerceAtLeast(1)
+        val cornerPx = (px * 0.24f)
+
         return ImageView(context).apply {
-            val bmp = getScaledCrispBitmap(spriteId, 8)
+            val bmp = getRaw16x16Bitmap(spriteId)
             val drawable = BitmapDrawable(context.resources, bmp).apply {
-                isFilterBitmap = false
-                setAntiAlias(false)
+                isFilterBitmap = true
+                setAntiAlias(true)
             }
             setImageDrawable(drawable)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            background = GradientDrawable().apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#1E293B"), Color.parseColor(bgHex))
+            ).apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(context, 8).toFloat()
-                setColor(Color.parseColor(bgHex))
-                setStroke(dp(context, 1), Color.parseColor(borderHex))
+                cornerRadius = cornerPx
+                setStroke(strokePx, Color.parseColor(borderHex))
             }
-            setPadding(pad, pad, pad, pad)
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, cornerPx)
+                }
+            }
+            clipToOutline = true
+            setPadding(strokePx, strokePx, strokePx, strokePx)
             layoutParams = LinearLayout.LayoutParams(px, px)
         }
     }
 
     fun updateAvatarImageView(context: Context, imageView: ImageView, spriteId: String) {
         ensureInitialized(context)
-        val bmp = getScaledCrispBitmap(spriteId, 8)
+        val bmp = getRaw16x16Bitmap(spriteId)
         val drawable = BitmapDrawable(context.resources, bmp).apply {
-            isFilterBitmap = false
-            setAntiAlias(false)
+            isFilterBitmap = true
+            setAntiAlias(true)
         }
         imageView.setImageDrawable(drawable)
     }
 
     /**
-     * 128×128 NPC顔ドット絵を拡大プレビュー確認できるポップアップ（NPCカードや会話アイコンのタップ用）
+     * 公式イラストアイコンの高精細拡大プレビューダイアログ
      */
     fun showPortraitPreviewDialog(
         context: Context,
@@ -990,13 +345,13 @@ object PixelArtIconRenderer {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setBackgroundColor(Color.parseColor("#0F172A"))
-            setPadding(dp(context, 20), dp(context, 18), dp(context, 20), dp(context, 12))
+            setPadding(dp(context, 22), dp(context, 20), dp(context, 22), dp(context, 14))
         }
         outer.addView(
             createAvatarImageView(
                 context = context,
                 spriteId = spriteId,
-                sizeDp = 136,
+                sizeDp = 148,
                 bgHex = "#0B1120",
                 borderHex = "#38BDF8"
             ).apply {
@@ -1005,7 +360,7 @@ object PixelArtIconRenderer {
         )
         outer.addView(TextView(context).apply {
             text = titleText
-            textSize = 15f
+            textSize = 15.2f
             gravity = Gravity.CENTER
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
@@ -1026,7 +381,7 @@ object PixelArtIconRenderer {
     }
 
     /**
-     * ドット絵キャラクターアイコン選択ダイアログ（16×16 冒険者駒 ＆ 128×128 ラクシアNPC顔ドット絵）
+     * 現代的キャラクターアイコン選択ダイアログ
      */
     fun showSpritePickerDialog(
         context: Context,
@@ -1042,14 +397,14 @@ object PixelArtIconRenderer {
             setPadding(dp(context, 16), dp(context, 14), dp(context, 16), dp(context, 10))
         }
         outer.addView(TextView(context).apply {
-            text = "🎨 ドット絵キャラクターアイコン選択"
+            text = "🖼 キャラクターアイコン選択"
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             setPadding(0, 0, 0, dp(context, 4))
         })
         outer.addView(TextView(context).apply {
-            text = "16×16盤面駒および128×128高精細NPC顔ドット絵（全103種）から選択できます。"
+            text = "公式ルルブイラストから作成した現代的アイコン（高圧縮WebPパック）から選択・固定できます。"
             textSize = 11.2f
             setTextColor(Color.parseColor("#94A3B8"))
             setPadding(0, 0, 0, dp(context, 10))
@@ -1060,8 +415,8 @@ object PixelArtIconRenderer {
 
         val selectable = listOf("" to "⚡ 種族・最高技能から自動判定（現在: ${getSpriteLabel(autoDetectedId)}）") +
             ALL_SPRITES.filter { it.category != "monster" }.map { it.id to it.label } +
-            NpcPixelArtCatalog.NPC_PORTRAIT_META.map { it.id to "［128×128顔］${it.label}" } +
-            ALL_SPRITES.filter { it.category == "monster" }.map { it.id to "［エネミー駒］${it.label}" }
+            NpcPixelArtCatalog.NPC_PORTRAIT_META.map { it.id to "［ラクシア人物］${it.label}" } +
+            ALL_SPRITES.filter { it.category == "monster" }.map { it.id to "［魔物・エネミー］${it.label}" }
 
         selectable.forEachIndexed { idx, (id, labelText) ->
             val previewId = id.ifEmpty { autoDetectedId }
@@ -1076,7 +431,7 @@ object PixelArtIconRenderer {
                     normalBgHex = if (isActive) "#1E3A5F" else "#172033",
                     pressedBgHex = "#253B5E",
                     strokeHex = if (isActive) "#38BDF8" else "#334155",
-                    cornerDp = 10
+                    cornerDp = 12
                 )
                 setPadding(dp(context, 10), dp(context, 8), dp(context, 10), dp(context, 8))
                 layoutParams = LinearLayout.LayoutParams(
@@ -1093,7 +448,7 @@ object PixelArtIconRenderer {
                 createAvatarImageView(
                     context = context,
                     spriteId = previewId,
-                    sizeDp = 44,
+                    sizeDp = 46,
                     bgHex = "#0B1120",
                     borderHex = if (isActive) "#FACC15" else "#475569"
                 ).apply {
