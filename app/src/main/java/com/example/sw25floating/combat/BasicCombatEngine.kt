@@ -198,9 +198,16 @@ data class CombatUnit(
     var hexR: Int = 0,
     var displayHexQ: Int = 0,
     var displayHexR: Int = 0,
+    var initialDeployHexQ: Int = 0,
+    var initialDeployHexR: Int = 0,
     var turnStartHexQ: Int = 0,
     var turnStartHexR: Int = 0,
     var turnMovedHexPath: List<HexCoord> = emptyList(),
+    var lastMoveRound: Int = 0,
+    var lastMoveOriginQ: Int = 0,
+    var lastMoveOriginR: Int = 0,
+    var lastMovedMeters: Int = 0,
+    var lastMovedHexPath: List<HexCoord> = emptyList(),
     val pixelIconId: String = "",
     var expertX: Double = 0.0,
     var expertY: Double = 0.0,
@@ -688,7 +695,20 @@ class BasicCombatEngine(
     // ==================== エピックトレジャリー：熟練戦闘(2D SRPG) ＆ トレジャー強化状態 ====================
     var isExpertCombatMode: Boolean = false
     var expertEncounterDistanceM: Int = 20
+    var battlefieldTheme: HexBattlefieldTheme = HexBattlefieldTheme.URBAN_STREET
+    var deployFormationStyle: Int = 0
+    var terrainMap: HexTerrainMap = HexTerrainMap.generate(battlefieldTheme, expertEncounterDistanceM)
     val expertSkirmishAreas: MutableList<ExpertSkirmishArea> = mutableListOf()
+
+    fun applyBattlefieldTheme(newTheme: HexBattlefieldTheme, redeployIfSetup: Boolean = true) {
+        battlefieldTheme = newTheme
+        terrainMap = HexTerrainMap.generate(newTheme, expertEncounterDistanceM)
+        if (redeployIfSetup && phase in setOf(CombatPhase.SETUP, CombatPhase.PREP, CombatPhase.CHECK_KNOWLEDGE_INIT, CombatPhase.DEPLOY_FIRST, CombatPhase.DEPLOY_SECOND)) {
+            ExpertCombatRules.deployInitial2dFormation(units, expertEncounterDistanceM, terrainMap, deployFormationStyle)
+        } else {
+            ExpertCombatRules.assignSnappedDisplayHexes(units, expertSkirmishAreas, terrainMap)
+        }
+    }
     var pcAmbushActiveRound1: Boolean = false
     var earnedTreasurePoints: Int = 0
     var spentTreasurePoints: Int = 0
@@ -1188,7 +1208,8 @@ class BasicCombatEngine(
             it.loadedBullet = null
         }
         if (isExpertCombatMode) {
-            ExpertCombatRules.deployInitial2dFormation(units, expertEncounterDistanceM)
+            terrainMap = HexTerrainMap.generate(battlefieldTheme, expertEncounterDistanceM)
+            ExpertCombatRules.deployInitial2dFormation(units, expertEncounterDistanceM, terrainMap, deployFormationStyle)
             log("========== 熟練戦闘開始（2D SRPG盤面 / ET p.68〜81） ==========")
             log("【1.1 陣営確認】味方 ${allies().size}名 vs 敵 ${enemies().size}体 ｜ 初期遭遇距離: ${expertEncounterDistanceM}m")
         } else {
@@ -1225,6 +1246,9 @@ class BasicCombatEngine(
         if (!unit.isAlly) return "味方キャラクターのみ初期ヘクスを変更できます。"
         val nq = kotlin.math.round(newX).toInt()
         val nr = kotlin.math.round(newY).toInt()
+        if (!terrainMap.isPassable(nq, nr, unit.flightBonus > 0)) {
+            return "そのマスは【${terrainMap.tileAt(nq, nr).label}】のため初期配置できません。"
+        }
         for (e in enemies()) {
             val d = HexCoord.distance(nq, nr, e.hexQ, e.hexR)
             if (d < expertEncounterDistanceM) {
@@ -1235,13 +1259,15 @@ class BasicCombatEngine(
             return "そのヘクス Hex($nq,$nr) には既に他の味方が配置されています。"
         }
         unit.setHexCoord(nq, nr, expertEncounterDistanceM)
+        unit.initialDeployHexQ = nq; unit.initialDeployHexR = nr
         unit.turnStartHexQ = nq; unit.turnStartHexR = nr
         if (unit.isMounted) {
             units.filter { it.companionType == "mount" && it.ownerUnitId == unit.id }.forEach {
                 it.setHexCoord(nq, nr, expertEncounterDistanceM)
+                it.initialDeployHexQ = nq; it.initialDeployHexR = nr
             }
         }
-        ExpertCombatRules.assignSnappedDisplayHexes(units, expertSkirmishAreas)
+        ExpertCombatRules.assignSnappedDisplayHexes(units, expertSkirmishAreas, terrainMap)
         log("  📍 初期ヘクス変更: ${unit.name} → Hex($nq, $nr)")
         return null
     }
@@ -1652,7 +1678,9 @@ class BasicCombatEngine(
             destY = destY,
             units = units,
             skirmishes = expertSkirmishAreas,
-            ignoreInterception = ignoreInterception
+            ignoreInterception = ignoreInterception,
+            terrainMap = terrainMap,
+            currentRound = round.coerceAtLeast(1)
         )
         if (!outcome.ok) return outcome.errorMsg ?: "移動できません。"
         outcome.logLines.forEach { log(it) }
@@ -1662,13 +1690,13 @@ class BasicCombatEngine(
                 m.skirmishAreaId = unit.skirmishAreaId
                 m.setHexCoord(unit.hexQ, unit.hexR, expertEncounterDistanceM)
             }
-            ExpertCombatRules.assignSnappedDisplayHexes(units, expertSkirmishAreas)
+            ExpertCombatRules.assignSnappedDisplayHexes(units, expertSkirmishAreas, terrainMap)
         } else if (unit.companionType == "mount") {
             units.find { it.id == unit.ownerUnitId && it.isMounted }?.let { r ->
                 r.skirmishAreaId = unit.skirmishAreaId
                 r.setHexCoord(unit.hexQ, unit.hexR, expertEncounterDistanceM)
             }
-            ExpertCombatRules.assignSnappedDisplayHexes(units, expertSkirmishAreas)
+            ExpertCombatRules.assignSnappedDisplayHexes(units, expertSkirmishAreas, terrainMap)
         }
         return "OK"
     }
@@ -1679,13 +1707,19 @@ class BasicCombatEngine(
     fun useChickenBeltEscape(unit: CombatUnit): String {
         if (!unit.hasChickenBeltItem) return "〈チキンベルト〉を装備・所持していません。"
         val dR = if (unit.isAlly) -20 else 20
-        val nextQ = unit.hexQ - (dR / 2)
-        val nextR = unit.hexR + dR
+        val rawQ = unit.hexQ - (dR / 2)
+        val rawR = unit.hexR + dR
+        val safeDest = terrainMap.nearestPassableHex(rawQ, rawR, unit.flightBonus > 0)
         val startH = HexCoord(unit.displayHexQ, unit.displayHexR)
         unit.skirmishAreaId = null
-        unit.setHexCoord(nextQ, nextR, expertEncounterDistanceM)
+        unit.setHexCoord(safeDest.q, safeDest.r, expertEncounterDistanceM)
         unit.actualMovedMetersThisTurn = 20
-        unit.turnMovedHexPath = HexCoord.buildStepPath(startH.q, startH.r, nextQ, nextR)
+        val pth = HexCoord.buildStepPath(startH.q, startH.r, safeDest.q, safeDest.r)
+        unit.turnMovedHexPath = pth
+        unit.lastMoveRound = round.coerceAtLeast(1)
+        unit.lastMoveOriginQ = startH.q; unit.lastMoveOriginR = startH.r
+        unit.lastMovedMeters = 20
+        unit.lastMovedHexPath = pth
         if (!isExpertCombatMode) {
             unit.area = if (unit.isAlly) BasicArea.ALLY_BACK else BasicArea.ENEMY_BACK
         }
@@ -2941,7 +2975,8 @@ class BasicCombatEngine(
                     targetY = target.expertY,
                     targetUnit = target,
                     units = units,
-                    skirmishes = expertSkirmishAreas
+                    skirmishes = expertSkirmishAreas,
+                    terrainMap = terrainMap
                 )
                 if (coverErr != null) return coverErr
                 return null
@@ -3888,7 +3923,8 @@ class BasicCombatEngine(
                             targetY = ty,
                             targetUnit = if (customTargetCoord == null) target else null,
                             units = units,
-                            skirmishes = expertSkirmishAreas
+                            skirmishes = expertSkirmishAreas,
+                            terrainMap = terrainMap
                         )
                         if (coverErr != null) return coverErr
                     }

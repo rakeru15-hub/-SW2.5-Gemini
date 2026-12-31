@@ -402,73 +402,109 @@ object ExpertCombatRules {
      * - 敵前衛を r = D（ちょうど画面真北方向 q = -D/2 中心）、敵後衛を r = D + 2 に配置
      * - 全ての駒が独立した整数ヘクスに完全吸着し、どの敵味方ペアもヘクス距離 D(m) 未満にならない！
      */
-    fun deployInitial2dFormation(units: List<CombatUnit>, encounterDistanceM: Int) {
+    fun deployInitial2dFormation(
+        units: List<CombatUnit>,
+        encounterDistanceM: Int,
+        terrainMap: HexTerrainMap? = null,
+        formationStyle: Int = 0
+    ) {
         val d = encounterDistanceM.coerceIn(3, 60)
         val allies = units.filter { it.isAlly }
         val enemies = units.filter { !it.isAlly }
 
-        val frontAllies = allies.filter { it.companionType != "fellow" && it.currentWeapon().attackKind == "melee" && it.magicPower <= it.level }
+        val frontAllies = when (formationStyle) {
+            1 -> allies.filter { it.companionType != "fellow" } // 前衛密集陣
+            else -> allies.filter { it.companionType != "fellow" && it.currentWeapon().attackKind == "melee" && it.magicPower <= it.level }
+        }
         val backAllies = allies.filter { it !in frontAllies }
 
-        fun centeredOffsets(total: Int): List<Int> {
+        fun centeredOffsets(total: Int, spacing: Int = 1): List<Int> {
             if (total <= 0) return emptyList()
             val out = mutableListOf(0)
             var step = 1
             while (out.size < total) {
-                out.add(-step)
-                if (out.size < total) out.add(+step)
+                out.add(-step * spacing)
+                if (out.size < total) out.add(+step * spacing)
                 step++
             }
             return out
         }
 
-        val frontAllyOffs = centeredOffsets(frontAllies.size)
+        val usedAllyHexes = HashSet<HexCoord>()
+        val spacing = if (formationStyle == 2) 2 else 1
+
+        val frontAllyOffs = centeredOffsets(frontAllies.size, spacing)
         frontAllies.forEachIndexed { i, u ->
-            val r = 0
-            val baseQ = 0
-            u.setHexCoord(baseQ + frontAllyOffs[i], r, d)
+            val r = if (formationStyle == 3 && i > 0) -1 else 0
+            val baseQ = -(r / 2)
+            val rawQ = baseQ + frontAllyOffs[i]
+            val safeHex = terrainMap?.nearestPassableHex(rawQ, r, u.flightBonus > 0, usedAllyHexes) ?: HexCoord(rawQ, r)
+            usedAllyHexes.add(safeHex)
+            u.setHexCoord(safeHex.q, safeHex.r, d)
             u.skirmishAreaId = null
+            u.initialDeployHexQ = u.hexQ; u.initialDeployHexR = u.hexR
             u.turnStartHexQ = u.hexQ; u.turnStartHexR = u.hexR
             u.turnMovedHexPath = emptyList()
+            u.lastMoveRound = 0; u.lastMovedMeters = 0; u.lastMovedHexPath = emptyList()
         }
 
-        val backAllyOffs = centeredOffsets(backAllies.size)
+        val backAllyOffs = centeredOffsets(backAllies.size, spacing)
         backAllies.forEachIndexed { i, u ->
-            val r = if (frontAllies.isEmpty()) 0 else -2
-            val baseQ = -r / 2 // r=-2 -> baseQ=+1 (mx = 1 - 1 = 0 で真南に整列！)
-            u.setHexCoord(baseQ + backAllyOffs[i], r, d)
+            val r = when {
+                frontAllies.isEmpty() -> 0
+                formationStyle == 3 -> -3
+                else -> -2
+            }
+            val baseQ = -(r / 2)
+            val rawQ = baseQ + backAllyOffs[i]
+            val safeHex = terrainMap?.nearestPassableHex(rawQ, r, u.flightBonus > 0, usedAllyHexes) ?: HexCoord(rawQ, r)
+            usedAllyHexes.add(safeHex)
+            u.setHexCoord(safeHex.q, safeHex.r, d)
             u.skirmishAreaId = null
+            u.initialDeployHexQ = u.hexQ; u.initialDeployHexR = u.hexR
             u.turnStartHexQ = u.hexQ; u.turnStartHexR = u.hexR
             u.turnMovedHexPath = emptyList()
+            u.lastMoveRound = 0; u.lastMovedMeters = 0; u.lastMovedHexPath = emptyList()
         }
 
         val frontEnemies = enemies.filter { it.attackKind == "melee" }
         val backEnemies = enemies.filter { it !in frontEnemies }
+        val allyHexList = allies.filter { it.companionType != "fellow" }.map { HexCoord(it.hexQ, it.hexR) }
+        val usedEnemyHexes = HashSet<HexCoord>()
 
         fun placeEnemyRow(list: List<CombatUnit>, rowR: Int) {
-            val baseQ = -(rowR / 2) // mx ≈ 0 で味方陣の真北に整列
-            val offs = centeredOffsets(list.size)
-            val used = HashSet<HexCoord>()
+            val offs = centeredOffsets(list.size, 1)
             list.forEachIndexed { i, e ->
-                var candQ = baseQ + offs[i]
                 var candR = rowR
-                // すべての味方からのヘクス距離が d 以上になることを保証
-                while (allies.any { a -> a.companionType != "fellow" && HexCoord.distance(a.hexQ, a.hexR, candQ, candR) < d } ||
-                    !used.add(HexCoord(candQ, candR))
+                var candQ = -(candR / 2) + offs[i]
+                var guard = 0
+                while (guard < 25 && (
+                        allyHexList.any { ah -> HexCoord.distance(ah.q, ah.r, candQ, candR) < d } ||
+                            HexCoord(candQ, candR) in usedEnemyHexes ||
+                            (terrainMap != null && !terrainMap.isPassable(candQ, candR, e.flightBonus > 0))
+                        )
                 ) {
+                    guard++
                     candR += 1
                     candQ = -(candR / 2) + offs[i]
                 }
-                e.setHexCoord(candQ, candR, d)
+                val safe = terrainMap?.nearestPassableHex(
+                    candQ, candR, e.flightBonus > 0, usedEnemyHexes,
+                    minEnemyDistanceFrom = allyHexList to d
+                ) ?: HexCoord(candQ, candR)
+                usedEnemyHexes.add(safe)
+                e.setHexCoord(safe.q, safe.r, d)
                 e.skirmishAreaId = null
+                e.initialDeployHexQ = e.hexQ; e.initialDeployHexR = e.hexR
                 e.turnStartHexQ = e.hexQ; e.turnStartHexR = e.hexR
                 e.turnMovedHexPath = emptyList()
+                e.lastMoveRound = 0; e.lastMovedMeters = 0; e.lastMovedHexPath = emptyList()
             }
         }
 
         placeEnemyRow(frontEnemies, d)
         placeEnemyRow(backEnemies, if (frontEnemies.isEmpty()) d else d + 2)
-        assignSnappedDisplayHexes(units, emptyList())
+        assignSnappedDisplayHexes(units, emptyList(), terrainMap)
     }
 
     fun CombatUnit.setHexCoord(q: Int, r: Int, encounterDist: Int = 20) {
@@ -500,11 +536,14 @@ object ExpertCombatRules {
      * - 乱戦状態のユニットは論理的には乱戦中心 (sk.centerQ, sk.centerR) を共有しつつ、
      *   乱戦ヘクス領域内の個別ヘクス（味方は中心〜南側ヘクス、敵は北側ヘクス）へ重ならず綺麗に整列吸着！
      */
-    fun assignSnappedDisplayHexes(units: List<CombatUnit>, skirmishes: List<ExpertSkirmishArea>) {
+    fun assignSnappedDisplayHexes(
+        units: List<CombatUnit>,
+        skirmishes: List<ExpertSkirmishArea>,
+        terrainMap: HexTerrainMap? = null
+    ) {
         val occupied = HashSet<HexCoord>()
         val activeUnits = units.filter { it.isActiveOnField() && it.companionType != "fellow" }
 
-        // 1. まず乱戦状態のユニットを各乱戦エリア内のヘクスへ整列吸着
         for (sk in skirmishes) {
             val members = sk.participants(units)
             if (members.isEmpty()) continue
@@ -514,42 +553,48 @@ object ExpertCombatRules {
             val alliesInSk = members.filter { it.isAlly }
             val enemiesInSk = members.filter { !it.isAlly }
 
-            // 味方は中心および南寄り（r <= centerR）の近いヘクスから順に吸着
             val allyCandidates = clusterHexes.sortedWith(
-                compareBy<HexCoord> { if (it.r <= sk.centerR) 0 else 1 }
+                compareBy<HexCoord> { if (terrainMap == null || terrainMap.isPassable(it.q, it.r, false)) 0 else 1 }
+                    .thenBy { if (it.r <= sk.centerR) 0 else 1 }
                     .thenBy { HexCoord.distance(sk.centerQ, sk.centerR, it.q, it.r) }
                     .thenByDescending { it.r }
                     .thenBy { abs(it.q - sk.centerQ) }
             )
             for (a in alliesInSk) {
-                val pick = allyCandidates.firstOrNull { it !in occupied } ?: HexCoord(sk.centerQ, sk.centerR)
+                val pick = allyCandidates.firstOrNull {
+                    it !in occupied && (terrainMap == null || terrainMap.isPassable(it.q, it.r, a.flightBonus > 0))
+                } ?: allyCandidates.firstOrNull { it !in occupied } ?: HexCoord(sk.centerQ, sk.centerR)
                 occupied.add(pick)
                 a.displayHexQ = pick.q
                 a.displayHexR = pick.r
             }
 
-            // 敵は北寄り（r > centerR）の近いヘクスから順に吸着（味方と向かい合うSRPG構図！）
             val enemyCandidates = clusterHexes.sortedWith(
-                compareBy<HexCoord> { if (it.r > sk.centerR) 0 else 1 }
+                compareBy<HexCoord> { if (terrainMap == null || terrainMap.isPassable(it.q, it.r, false)) 0 else 1 }
+                    .thenBy { if (it.r > sk.centerR) 0 else 1 }
                     .thenBy { HexCoord.distance(sk.centerQ, sk.centerR, it.q, it.r) }
                     .thenBy { it.r }
                     .thenBy { abs(it.q - sk.centerQ) }
             )
             for (e in enemiesInSk) {
-                val pick = enemyCandidates.firstOrNull { it !in occupied } ?: HexCoord(sk.centerQ, sk.centerR + 1)
+                val pick = enemyCandidates.firstOrNull {
+                    it !in occupied && (terrainMap == null || terrainMap.isPassable(it.q, it.r, e.flightBonus > 0))
+                } ?: enemyCandidates.firstOrNull { it !in occupied } ?: HexCoord(sk.centerQ, sk.centerR + 1)
                 occupied.add(pick)
                 e.displayHexQ = pick.q
                 e.displayHexR = pick.r
             }
         }
 
-        // 2. 独立状態のユニットを自身のヘクス（すでに他駒が占有中なら最近傍空きヘクス）へ吸着
         for (u in activeUnits.filter { it.skirmishAreaId == null }) {
+            val canFly = u.flightBonus > 0
             val own = HexCoord(u.hexQ, u.hexR)
-            val pick = if (occupied.add(own)) {
+            val ownPassable = terrainMap == null || terrainMap.isPassable(own.q, own.r, canFly)
+            val pick = if (ownPassable && occupied.add(own)) {
                 own
             } else {
-                HexCoord.hexesInRange(u.hexQ, u.hexR, 2)
+                HexCoord.hexesInRange(u.hexQ, u.hexR, 3)
+                    .filter { terrainMap == null || terrainMap.isPassable(it.q, it.r, canFly) }
                     .sortedBy { HexCoord.distance(u.hexQ, u.hexR, it.q, it.r) }
                     .firstOrNull { occupied.add(it) } ?: own
             }
@@ -564,7 +609,8 @@ object ExpertCombatRules {
     fun reconcileSkirmishAreas(
         units: List<CombatUnit>,
         skirmishes: MutableList<ExpertSkirmishArea>,
-        logFn: ((String) -> Unit)? = null
+        logFn: ((String) -> Unit)? = null,
+        terrainMap: HexTerrainMap? = null
     ) {
         for (u in units) {
             val sleeping = u.effects.any { it.label.contains("睡眠") }
@@ -630,7 +676,7 @@ object ExpertCombatRules {
             }
         }
         skirmishes.removeAll(toRemove)
-        assignSnappedDisplayHexes(units, skirmishes)
+        assignSnappedDisplayHexes(units, skirmishes, terrainMap)
     }
 
     /**
@@ -702,9 +748,22 @@ object ExpertCombatRules {
         targetR: Int,
         targetUnit: CombatUnit?,
         units: List<CombatUnit>,
-        skirmishes: List<ExpertSkirmishArea>
+        skirmishes: List<ExpertSkirmishArea>,
+        terrainMap: HexTerrainMap? = null
     ): String? {
-        if (attacker.hasHawkEye || attacker.hasFeat("鷹の目")) return null
+        val hasHawk = attacker.hasHawkEye || attacker.hasFeat("鷹の目")
+        // 0. 地形タイル（市街地の建物・迷宮壁・石柱・巨木）による遮蔽チェック
+        val terrainBlocker = terrainMap?.checkTerrainLineOfSight(attacker.displayHexQ, attacker.displayHexR, targetQ, targetR)
+        if (terrainBlocker != null) {
+            val (bh, bTile) = terrainBlocker
+            val isTreeOnly = bTile == HexTileType.FOREST_TREE
+            if (!isTreeOnly || !hasHawk) {
+                val shortName = bTile.label.substringBefore("（")
+                val note = if (isTreeOnly) "（《鷹の目》で無視可能）" else "（物理建造物・壁のため回り込んで射線を確保してください）"
+                return "射線上に地形【$shortName】${fmtHex(bh.q, bh.r)} があり遮蔽されています$note。"
+            }
+        }
+        if (hasHawk) return null
         val (ax, ay) = HexCoord(attacker.displayHexQ, attacker.displayHexR).toMeterCartesian()
         val (tx, ty) = HexCoord(targetQ, targetR).toMeterCartesian()
         if (hypot(tx - ax, ty - ay) < 0.5) return null
@@ -743,11 +802,12 @@ object ExpertCombatRules {
         targetY: Double,
         targetUnit: CombatUnit?,
         units: List<CombatUnit>,
-        skirmishes: List<ExpertSkirmishArea>
+        skirmishes: List<ExpertSkirmishArea>,
+        terrainMap: HexTerrainMap? = null
     ): String? {
         val tq = targetUnit?.displayHexQ ?: targetX.roundToInt()
         val tr = targetUnit?.displayHexR ?: targetY.roundToInt()
-        return checkLineOfSightCover(attacker, tq, tr, targetUnit, units, skirmishes)
+        return checkLineOfSightCover(attacker, tq, tr, targetUnit, units, skirmishes, terrainMap)
     }
 
     /**
@@ -894,11 +954,14 @@ object ExpertCombatRules {
         destY: Double,
         units: List<CombatUnit>,
         skirmishes: MutableList<ExpertSkirmishArea>,
-        ignoreInterception: Boolean = false
+        ignoreInterception: Boolean = false,
+        terrainMap: HexTerrainMap? = null,
+        currentRound: Int = 1
     ): ExpertMoveOutcome {
         val destQ = destX.roundToInt()
         val destR = destY.roundToInt()
         val logs = mutableListOf<String>()
+        val canFly = mover.flightBonus > 0
 
         if (mover.companionType == "fellow") {
             mover.setHexCoord(destQ, destR)
@@ -929,16 +992,31 @@ object ExpertCombatRules {
             MoveType.NONE -> 0
         }
 
+        if (terrainMap != null && !terrainMap.isPassable(destQ, destR, canFly)) {
+            val tName = terrainMap.tileAt(destQ, destR).label
+            return ExpertMoveOutcome(false, "選択したヘクス ${fmtHex(destQ, destR)} は【$tName】のため進入できません。")
+        }
+
         // 乱戦中なら論理起点は乱戦中心、独立状態なら現在のヘクス
         val startQ = mover.hexQ
         val startR = mover.hexR
         val visualStart = HexCoord(mover.displayHexQ, mover.displayHexR)
-        val reqMeters = HexCoord.distance(startQ, startR, destQ, destR)
+
+        // 建物・水路等の障害物を迂回する実ステップ経路をBFSで算出
+        val routedPath = if (startQ == destQ && startR == destR) {
+            listOf(HexCoord(startQ, startR))
+        } else if (terrainMap != null) {
+            terrainMap.findShortestPassablePath(startQ, startR, destQ, destR, canFly, maxMeters + 12)
+                ?: return ExpertMoveOutcome(false, "建物・水路などの障害物に阻まれており、そのヘクスへの通行ルートがありません。")
+        } else {
+            HexCoord.buildStepPath(startQ, startR, destQ, destR)
+        }
+        val reqMeters = (routedPath.size - 1).coerceAtLeast(0)
 
         if (reqMeters > maxMeters) {
             return ExpertMoveOutcome(
                 false,
-                "${moveType.label}の上限は ${maxMeters}m（${maxMeters}ヘクス）です（選択ヘクスまで ${reqMeters}ヘクス ＝ ${reqMeters}m）。"
+                "${moveType.label}の上限は ${maxMeters}m（${maxMeters}ヘクス）です（障害物迂回ルートで ${reqMeters}ヘクス ＝ ${reqMeters}m）。"
             )
         }
 
@@ -987,8 +1065,8 @@ object ExpertCombatRules {
             )
         }
 
-        // 1m(1ヘクス)刻みのステップ経路を構築
-        val fullStepPath = HexCoord.buildStepPath(startQ, startR, destQ, destR)
+        // 障害物迂回済みの1m(1ヘクス)刻みステップ経路を使用
+        val fullStepPath = routedPath
         var finalQ = destQ
         var finalR = destR
         var stoppedStepIdx = fullStepPath.lastIndex
@@ -1080,15 +1158,24 @@ object ExpertCombatRules {
             mover.remainingMainActions = 0
             mover.hasActed = true
         }
-        reconcileSkirmishAreas(units, skirmishes, { logs.add(it) })
+        reconcileSkirmishAreas(units, skirmishes, { logs.add(it) }, terrainMap)
 
-        // 実際に踏破したヘクス軌跡（最後のマスは吸着後の表示ヘクスに繋ぐので視覚的に100%ズレなし！）
+        // 実際に踏破したヘクス軌跡（始点は移動前の表示ヘクス visualStart、終点は吸着後の表示ヘクス snappedEnd に一致させる）
         val traversed = fullStepPath.take(stoppedStepIdx + 1).toMutableList()
+        if (traversed.isNotEmpty() && traversed.first() != visualStart) {
+            traversed[0] = visualStart
+        }
         val snappedEnd = HexCoord(mover.displayHexQ, mover.displayHexR)
-        if (traversed.isNotEmpty() && traversed.last() != snappedEnd && HexCoord.distance(traversed.last(), snappedEnd) <= 2) {
-            traversed[traversed.lastIndex] = snappedEnd
+        if (traversed.isNotEmpty() && traversed.last() != snappedEnd) {
+            if (traversed.size == 1) traversed.add(snappedEnd)
+            else traversed[traversed.lastIndex] = snappedEnd
         }
         mover.turnMovedHexPath = traversed
+        mover.lastMoveRound = currentRound
+        mover.lastMoveOriginQ = visualStart.q
+        mover.lastMoveOriginR = visualStart.r
+        mover.lastMovedMeters = actualSteps
+        mover.lastMovedHexPath = traversed.toList()
 
         logs.add(
             0,

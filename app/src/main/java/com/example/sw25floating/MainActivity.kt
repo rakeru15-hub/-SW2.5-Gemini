@@ -1531,18 +1531,40 @@ class MainActivity : AppCompatActivity() {
 
                 val posLabel = if (f.preferFrontline) "前線同行" else "後方同行"
                 val rewLabel = if (f.wantsReward) "報酬分配:希望" else "報酬分配:不要"
-                addView(TextView(this@MainActivity).apply {
+                val fHeadRow = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, 0, 0, dp(4))
+                }
+                fHeadRow.addView(
+                    com.example.sw25floating.ui.PixelArtIconRenderer.createAvatarImageView(
+                        context = this@MainActivity,
+                        spriteId = com.example.sw25floating.ui.PixelArtIconRenderer.resolveForFellow(f),
+                        sizeDp = 38,
+                        bgHex = "#0B1120",
+                        borderHex = if (active) "#34D399" else "#64748B"
+                    ).apply {
+                        (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8)
+                    }
+                )
+                val fInfoCol = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                fInfoCol.addView(TextView(this@MainActivity).apply {
                     text = "${f.name} ［Lv.${f.level} / ${f.race} / $posLabel / $rewLabel］"
-                    textSize = 12.5f
+                    textSize = 12.2f
                     setTypeface(null, Typeface.BOLD)
                     setTextColor(if (active) colorGreen else colorSecondary)
                 })
-                addView(TextView(this@MainActivity).apply {
+                fInfoCol.addView(TextView(this@MainActivity).apply {
                     text = "技能: ${f.skillsSummary}\n${f.compactTablePreview()}"
-                    textSize = 10.5f
+                    textSize = 10.4f
                     setTextColor(colorPrimary)
-                    setPadding(0, dp(3), 0, dp(5))
+                    setPadding(0, dp(2), 0, 0)
                 })
+                fHeadRow.addView(fInfoCol)
+                addView(fHeadRow)
 
                 val btnRow = LinearLayout(this@MainActivity).apply { orientation = LinearLayout.HORIZONTAL }
                 btnRow.addView(makeSmallBtn("🎲 1d6試振", colorAmber, colorSurface, 1f) {

@@ -662,17 +662,18 @@ class GmScenarioActivity : AppCompatActivity() {
             }
         }
 
-        val ringCol = try { Color.parseColor(entry.avatarColorHex) } catch (_: Exception) { Color.parseColor("#38BDF8") }
-        val avatar = TextView(this).apply {
-            text = entry.avatarEmoji.ifBlank { "🗣" }
-            textSize = 18f
-            gravity = Gravity.CENTER
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#1E293B"))
-                setStroke(dp(2), ringCol)
-            }
-            layoutParams = LinearLayout.LayoutParams(dp(38), dp(38)).apply {
+        val ringHex = entry.avatarColorHex.ifBlank { "#38BDF8" }
+        val ringCol = try { Color.parseColor(ringHex) } catch (_: Exception) { Color.parseColor("#38BDF8") }
+        val npcSpriteId = freeTalkNpc?.let { PixelArtIconRenderer.resolveForWorldNpc(it) }
+            ?: PixelArtIconRenderer.resolveForSpeaker(entry.speakerName, entry.speakerTitle)
+        val avatar = PixelArtIconRenderer.createAvatarImageView(
+            context = this,
+            spriteId = npcSpriteId,
+            sizeDp = 40,
+            bgHex = "#0F172A",
+            borderHex = if (ringHex.startsWith("#")) ringHex else "#38BDF8"
+        ).apply {
+            (layoutParams as LinearLayout.LayoutParams).apply {
                 marginEnd = dp(8)
                 topMargin = dp(2)
             }

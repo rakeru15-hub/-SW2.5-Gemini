@@ -35,6 +35,7 @@ import com.example.sw25floating.scenario.ScenarioSaveRepository
 import com.example.sw25floating.scenario.ViceCityCampaignEngine
 import org.json.JSONObject
 import com.example.sw25floating.shop.ShopActivity
+import com.example.sw25floating.ui.PixelArtIconRenderer
 import com.example.sw25floating.ui.StyledChoiceDialog
 import java.text.NumberFormat
 import java.util.Locale
@@ -1420,27 +1421,54 @@ class WorldMapActivity : AppCompatActivity() {
             }
 
             val isHostile = npc.alignment == "hostile"
-            card.addView(TextView(this).apply {
+            val locName = regNameMap[npc.regionId] ?: npc.regionId
+            val demo = listOf(npc.roleTitle, npc.race, npc.gender, npc.age).filter { it.isNotBlank() }.joinToString(" ／ ")
+
+            val headRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, 0, 0, dp(5))
+            }
+            val npcBorderHex = when {
+                isHostile -> "#FB7185"
+                isKeyNpc -> "#C084FC"
+                else -> "#FBBF24"
+            }
+            headRow.addView(
+                PixelArtIconRenderer.createAvatarImageView(
+                    context = this,
+                    spriteId = PixelArtIconRenderer.resolveForWorldNpc(npc),
+                    sizeDp = 44,
+                    bgHex = "#0B1120",
+                    borderHex = npcBorderHex
+                ).apply {
+                    (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(10)
+                }
+            )
+            val titleCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            titleCol.addView(TextView(this).apply {
                 val badge = when {
-                    isHostile && isKeyNpc -> "☠🌟 [重要敵対NPC・イベント] "
-                    isKeyNpc -> "🌟 [重要NPC・シナリオ発生] "
-                    isHostile -> "☠ [敵対・討伐対象] "
-                    else -> "👤 "
+                    isHostile && isKeyNpc -> "☠🌟 [重要敵対NPC] "
+                    isKeyNpc -> "🌟 [重要NPC] "
+                    isHostile -> "☠ [敵対] "
+                    else -> ""
                 }
                 text = "$badge${npc.fullDisplayName}"
                 textSize = 13.5f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(if (isHostile) colRed else if (isKeyNpc) Color.parseColor("#C084FC") else colAmber)
             })
-
-            val locName = regNameMap[npc.regionId] ?: npc.regionId
-            val demo = listOf(npc.roleTitle, npc.race, npc.gender, npc.age).filter { it.isNotBlank() }.joinToString(" ／ ")
-            card.addView(TextView(this).apply {
+            titleCol.addView(TextView(this).apply {
                 text = "拠点: $locName ｜ $demo"
-                textSize = 11f
+                textSize = 10.8f
                 setTextColor(colBlue)
-                setPadding(0, dp(2), 0, dp(4))
+                setPadding(0, dp(2), 0, 0)
             })
+            headRow.addView(titleCol)
+            card.addView(headRow)
 
             card.addView(TextView(this).apply {
                 val ben = if (npc.specialtyBenefit.isNotBlank()) "\n★人脈恩恵: ${npc.specialtyBenefit}" else ""

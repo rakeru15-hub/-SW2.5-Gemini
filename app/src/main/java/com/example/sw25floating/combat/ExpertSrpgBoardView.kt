@@ -15,6 +15,7 @@ import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import com.example.sw25floating.ui.PixelArtIconRenderer
+import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
@@ -23,12 +24,12 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * エピックトレジャリー p.68〜81『熟練戦闘』用 ヘクスマップ（1ヘクス ＝ 1m）2D SRPG タクティカル盤面ビュー
- * - 尖頭（Pointy-Top）正六角形ヘクスグリッド（隣接6方向すべて 1ヘクス ＝ 1m）
- * - すべての駒がヘクス中心へ100%吸着（乱戦中も乱戦ヘクス領域内の個別ヘクスへ重ならず整列吸着）
- * - 移動可能ヘクスの色分けハイライト（水色＝制限3m / 翠青＝通常移動力m / 赤枠＝敵移動妨害圏）＋各ヘクス距離表示
- * - 1ヘクス(1m)刻みのステップ経路（START → 1 → 2 → … → Nm）＆ 移動後の残像軌跡・移動メートルバッジ表示
- * - 16×16 軽量ドット絵スプライト（最近傍拡大でボケなし）によるキャラクター＆魔物駒描画
+ * エピックトレジャリー p.68〜81『熟練戦闘』用 ラクシア地形対応ヘクスマップ（1ヘクス ＝ 1m）2D SRPG 盤面ビュー
+ * - ラクシア各地の風土・市街地建物・運河と石橋・迷宮石柱・魔動鉄道・魔域結晶を描画
+ * - 建物・水路を自動迂回するBFS移動可能範囲（水色＝制限1〜3m / 翠緑＝通常4〜移動力m / 赤枠＝移動妨害圏）
+ * - 初期配置ゾーン（味方配置圏・敵配置圏・遭遇距離ルーラー・初期位置アンカー）を明快に可視化
+ * - 「どこからどこへ動いたか」が直感的に分かる【元位置ゴースト残像 ＋ 太矢印ベクトル ＋ ステップ番号】（敵AI移動も含めラウンド中保持）
+ * - 移動先タップ時は到達ヘクスに半透明ゴースト駒＋矢印をプレビュー表示
  */
 class ExpertSrpgBoardView @JvmOverloads constructor(
     context: Context,
@@ -39,22 +40,24 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
     var selectedUnitId: String? = null
     var overlayPreview: ExpertBoardOverlayPreview? = null
     var showInterceptionZones: Boolean = true
+    var showRoundMovementTrails: Boolean = true
 
     var onUnitTapped: ((CombatUnit) -> Unit)? = null
     var onGridCoordinateTapped: ((Double, Double) -> Unit)? = null
 
     private val sqrt3F = sqrt(3f)
 
-    // カメラ中心（実メートル直交座標 camMx, camMy）および 1ヘクス外接円半径 hexRadiusPx
-    // ※ 隣接ヘクス中心間距離（＝1m）は hexSpacingPx = √3 * hexRadiusPx
     private var camMx: Double = 0.0
     private var camMy: Double = 8.0
     private var hexRadiusPx: Float = dpF(18f)
     private var hasAutoFittedOnce: Boolean = false
 
     private val reusableHexPath = Path()
+    private val motifPath = Path()
+    private val arrowHeadPath = Path()
     private val spriteDstRect = RectF()
     private val badgeRect = RectF()
+    private val motifRect = RectF()
 
     private fun dpF(v: Float): Float =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
@@ -73,9 +76,16 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
         style = Paint.Style.FILL
     }
     private val hexGridStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#1E3250")
         style = Paint.Style.STROKE
         strokeWidth = dpF(1.0f)
+    }
+    private val motifFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val motifStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dpF(1.2f)
+        strokeCap = Paint.Cap.ROUND
     }
     private val hexHighlightFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
@@ -85,16 +95,25 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
         strokeWidth = dpF(1.8f)
     }
     private val startHexStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#94A3B8")
         style = Paint.Style.STROKE
         strokeWidth = dpF(1.8f)
         pathEffect = DashPathEffect(floatArrayOf(dpF(4f), dpF(3f)), 0f)
     }
-    private val pathLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    private val pathOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#CC020617")
         style = Paint.Style.STROKE
-        strokeWidth = dpF(2.6f)
+        strokeWidth = dpF(4.8f)
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
+    }
+    private val pathLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = dpF(2.8f)
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val arrowHeadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
     }
     private val hexMeterHintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#7DD3FC")
@@ -104,7 +123,7 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
     }
     private val stepNumberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        textSize = spF(9.5f)
+        textSize = spF(9.2f)
         textAlign = Paint.Align.CENTER
         typeface = Typeface.DEFAULT_BOLD
     }
@@ -119,7 +138,7 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
     }
     private val nameTagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#F8FAFC")
-        textSize = spF(9.5f)
+        textSize = spF(9.3f)
         typeface = Typeface.DEFAULT_BOLD
         textAlign = Paint.Align.CENTER
     }
@@ -132,17 +151,17 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
     }
     private val pillTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.WHITE
-        textSize = spF(9.5f)
+        textSize = spF(9.3f)
         typeface = Typeface.DEFAULT_BOLD
         textAlign = Paint.Align.CENTER
     }
     private val hudBannerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#E00F172A")
+        color = Color.parseColor("#E60F172A")
         style = Paint.Style.FILL
     }
     private val hudTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#E2E8F0")
-        textSize = spF(10f)
+        textSize = spF(9.8f)
         typeface = Typeface.DEFAULT_BOLD
     }
 
@@ -171,7 +190,6 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
             val eng = engine ?: return true
             val tappedHex = screenToHex(e.x, e.y)
 
-            // 1. タップしたヘクスに吸着しているキャラクター駒がいればその駒を選択！
             val unitOnHex = eng.units.firstOrNull {
                 it.isActiveOnField() && it.companionType != "fellow" &&
                     it.displayHexQ == tappedHex.q && it.displayHexR == tappedHex.r
@@ -183,7 +201,6 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
                 return true
             }
 
-            // 2. 空きヘクスをタップした場合は厳密な整数ヘクス座標 (q, r) を通知
             onGridCoordinateTapped?.invoke(tappedHex.q.toDouble(), tappedHex.r.toDouble())
             invalidate()
             return true
@@ -226,7 +243,7 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
 
     fun fitAllUnits() {
         val eng = engine ?: return
-        ExpertCombatRules.assignSnappedDisplayHexes(eng.units, eng.expertSkirmishAreas)
+        ExpertCombatRules.assignSnappedDisplayHexes(eng.units, eng.expertSkirmishAreas, eng.terrainMap)
         val active = eng.units.filter { it.isActiveOnField() && it.companionType != "fellow" }
         if (active.isEmpty()) {
             camMx = 0.0
@@ -236,29 +253,34 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
             return
         }
         val pts = active.map { HexCoord(it.displayHexQ, it.displayHexR).toMeterCartesian() }
-        val minMx = pts.minOf { it.first } - 4.0
-        val maxMx = pts.maxOf { it.first } + 4.0
-        val minMy = pts.minOf { it.second } - 4.0
-        val maxMy = pts.maxOf { it.second } + 4.0
+        val minMx = pts.minOf { it.first } - 4.2
+        val maxMx = pts.maxOf { it.first } + 4.2
+        val minMy = pts.minOf { it.second } - 3.8
+        val maxMy = pts.maxOf { it.second } + 3.8
         camMx = (minMx + maxMx) / 2.0
         camMy = (minMy + maxMy) / 2.0
 
         if (width > 20 && height > 20) {
             val spanX = (maxMx - minMx).coerceAtLeast(10.0).toFloat()
             val spanY = (maxMy - minMy).coerceAtLeast(10.0).toFloat()
-            val targetSpacing = min((width * 0.86f) / spanX, (height * 0.78f) / spanY)
+            val targetSpacing = min((width * 0.88f) / spanX, (height * 0.78f) / spanY)
             hexRadiusPx = (targetSpacing / sqrt3F).coerceIn(dpF(9.5f), dpF(28f))
             hasAutoFittedOnce = true
         }
         invalidate()
     }
 
-    fun focusOnActiveUnit() {
-        val u = engine?.activeUnit() ?: return
+    fun focusOnUnit(u: CombatUnit) {
         val (mx, my) = HexCoord(u.displayHexQ, u.displayHexR).toMeterCartesian()
         camMx = mx
         camMy = my
+        selectedUnitId = u.id
         invalidate()
+    }
+
+    fun focusOnActiveUnit() {
+        val u = engine?.activeUnit() ?: return
+        focusOnUnit(u)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -275,14 +297,15 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
         if (!hasAutoFittedOnce && width > 0 && height > 0) {
             fitAllUnits()
         }
-        ExpertCombatRules.assignSnappedDisplayHexes(eng.units, eng.expertSkirmishAreas)
+        ExpertCombatRules.assignSnappedDisplayHexes(eng.units, eng.expertSkirmishAreas, eng.terrainMap)
 
         val visibleHexes = collectVisibleHexes()
-        drawBaseHexGrid(canvas, visibleHexes)
+        drawRaxiaTerrainHexGrid(canvas, eng, visibleHexes)
+        drawInitialDeploymentZonesAndAnchors(canvas, eng, visibleHexes)
         drawReachableAndInterceptionHexes(canvas, eng, visibleHexes)
         drawSkirmishHexClusters(canvas, eng, visibleHexes)
-        drawTurnMovedBreadcrumbTrail(canvas, eng)
-        drawOverlayPreviewOnHexes(canvas, visibleHexes)
+        drawRoundMovementVectors(canvas, eng)
+        drawOverlayPreviewOnHexes(canvas, eng, visibleHexes)
         drawPixelArtPiecesOnHexes(canvas, eng)
         drawTopLegendBar(canvas, eng)
     }
@@ -307,25 +330,241 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
         return out
     }
 
-    private fun drawBaseHexGrid(canvas: Canvas, visibleHexes: List<HexCoord>) {
+    // =========================================================================
+    // 1. ラクシア世界の風土・建物・水路・石橋・樹木・鉄道タイル描画
+    // =========================================================================
+    private fun drawRaxiaTerrainHexGrid(
+        canvas: Canvas,
+        eng: BasicCombatEngine,
+        visibleHexes: List<HexCoord>
+    ) {
+        val tMap = eng.terrainMap
         val innerR = hexRadiusPx - dpF(0.6f)
+        val drawDetailMotifs = hexRadiusPx >= dpF(11.5f)
+
         for (h in visibleHexes) {
             val (sx, sy) = hexToScreen(h.q, h.r)
-            // 5ヘクス（5m）周期の緩やかなチェッカー陰影で距離感が直感的に掴めるようにする
-            val band = ((h.r % 5) + 5) % 5 == 0 || ((h.q % 5) + 5) % 5 == 0
-            hexBaseFillPaint.color = Color.parseColor(if (band) "#0F1B2E" else "#0B1424")
+            val tile = tMap.tileAt(h)
+            val band5m = ((h.r % 5) + 5) % 5 == 0 || ((h.q % 5) + 5) % 5 == 0
+            hexBaseFillPaint.color = Color.parseColor(if (band5m) tile.fillHexA else tile.fillHexB)
+            hexGridStrokePaint.color = Color.parseColor(tile.strokeHex)
+            hexGridStrokePaint.strokeWidth = dpF(if (!tile.passableGround) 1.5f else 0.9f)
+
             val poly = buildHexPolygonPath(sx, sy, innerR)
             canvas.drawPath(poly, hexBaseFillPaint)
             canvas.drawPath(poly, hexGridStrokePaint)
+
+            if (drawDetailMotifs && tile.motif != "none") {
+                drawTileMotif(canvas, sx, sy, innerR, tile.motif)
+            }
         }
     }
 
-    /**
-     * 手番中の未移動味方ユニットの「移動可能ヘクス（1ヘクス＝1m）」および敵の「移動妨害ヘクス」を色分け描画！
-     * - 水色ヘクス: 制限移動圏（1〜3m：魔法・射撃・呪歌OK）
-     * - 翠青ヘクス: 通常移動圏（4〜移動力m：近接攻撃・練技・賦術OK）
-     * - 赤点線枠ヘクス: 敵の移動妨害圏（進入すると移動妨害が発生する危険マス）
-     */
+    private fun drawTileMotif(canvas: Canvas, cx: Float, cy: Float, r: Float, motif: String) {
+        when (motif) {
+            "building" -> {
+                // 市街地の石造家屋：石壁＋三角赤瓦屋根＋明かり窓
+                val w = r * 0.54f
+                val wallTop = cy - r * 0.06f
+                val wallBot = cy + r * 0.48f
+                motifFillPaint.color = Color.parseColor("#475569")
+                canvas.drawRect(cx - w, wallTop, cx + w, wallBot, motifFillPaint)
+
+                motifPath.reset()
+                motifPath.moveTo(cx, cy - r * 0.56f)
+                motifPath.lineTo(cx + w * 1.18f, wallTop + dpF(1f))
+                motifPath.lineTo(cx - w * 1.18f, wallTop + dpF(1f))
+                motifPath.close()
+                motifFillPaint.color = Color.parseColor("#991B1B")
+                canvas.drawPath(motifPath, motifFillPaint)
+
+                // 窓の明かり
+                motifFillPaint.color = Color.parseColor("#FDE047")
+                val win = (r * 0.14f).coerceAtLeast(dpF(1.8f))
+                canvas.drawRect(cx - w * 0.55f, wallTop + r * 0.12f, cx - w * 0.55f + win, wallTop + r * 0.12f + win, motifFillPaint)
+                canvas.drawRect(cx + w * 0.22f, wallTop + r * 0.12f, cx + w * 0.22f + win, wallTop + r * 0.12f + win, motifFillPaint)
+            }
+
+            "stall" -> {
+                // 市場の露店・木箱バリケード
+                val w = r * 0.46f
+                motifFillPaint.color = Color.parseColor("#92400E")
+                canvas.drawRect(cx - w, cy - r * 0.15f, cx + w, cy + r * 0.42f, motifFillPaint)
+                motifFillPaint.color = Color.parseColor("#F59E0B")
+                canvas.drawRect(cx - w * 1.05f, cy - r * 0.36f, cx + w * 1.05f, cy - r * 0.12f, motifFillPaint)
+            }
+
+            "water" -> {
+                // 運河・水路の波紋
+                motifStrokePaint.color = Color.parseColor("#38BDF8")
+                val w = r * 0.42f
+                canvas.drawLine(cx - w, cy - r * 0.16f, cx + w * 0.5f, cy - r * 0.16f, motifStrokePaint)
+                canvas.drawLine(cx - w * 0.5f, cy + r * 0.18f, cx + w, cy + r * 0.18f, motifStrokePaint)
+            }
+
+            "bridge" -> {
+                // 石橋・木桟橋の橋板と欄干
+                val w = r * 0.52f
+                motifFillPaint.color = Color.parseColor("#78350F")
+                canvas.drawRect(cx - w, cy - r * 0.48f, cx + w, cy + r * 0.48f, motifFillPaint)
+                motifStrokePaint.color = Color.parseColor("#FBBF24")
+                canvas.drawLine(cx - w, cy - r * 0.48f, cx - w, cy + r * 0.48f, motifStrokePaint)
+                canvas.drawLine(cx + w, cy - r * 0.48f, cx + w, cy + r * 0.48f, motifStrokePaint)
+            }
+
+            "tree" -> {
+                // 森林の巨木（幹＋二段樹冠）
+                motifFillPaint.color = Color.parseColor("#78350F")
+                canvas.drawRect(cx - r * 0.13f, cy + r * 0.08f, cx + r * 0.13f, cy + r * 0.50f, motifFillPaint)
+                motifFillPaint.color = Color.parseColor("#15803D")
+                canvas.drawCircle(cx, cy - r * 0.06f, r * 0.42f, motifFillPaint)
+                motifFillPaint.color = Color.parseColor("#22C55E")
+                canvas.drawCircle(cx - r * 0.06f, cy - r * 0.18f, r * 0.28f, motifFillPaint)
+            }
+
+            "thicket" -> {
+                motifStrokePaint.color = Color.parseColor("#4ADE80")
+                canvas.drawLine(cx - r * 0.22f, cy + r * 0.18f, cx - r * 0.32f, cy - r * 0.06f, motifStrokePaint)
+                canvas.drawLine(cx, cy + r * 0.18f, cx, cy - r * 0.12f, motifStrokePaint)
+                canvas.drawLine(cx + r * 0.22f, cy + r * 0.18f, cx + r * 0.32f, cy - r * 0.06f, motifStrokePaint)
+            }
+
+            "wall", "pillar" -> {
+                // 城塞壁・迷宮石柱
+                val colBody = if (motif == "wall") "#92400E" else "#64748B"
+                val colTop = if (motif == "wall") "#D97706" else "#CBD5E1"
+                val w = r * 0.46f
+                motifFillPaint.color = Color.parseColor(colBody)
+                motifRect.set(cx - w, cy - w, cx + w, cy + w)
+                canvas.drawRoundRect(motifRect, dpF(3f), dpF(3f), motifFillPaint)
+                motifStrokePaint.color = Color.parseColor(colTop)
+                canvas.drawRoundRect(motifRect, dpF(3f), dpF(3f), motifStrokePaint)
+            }
+
+            "rail" -> {
+                // ドーデン横断鉄道レール＆枕木
+                val w = r * 0.36f
+                motifStrokePaint.color = Color.parseColor("#78350F")
+                canvas.drawLine(cx - w * 1.15f, cy - r * 0.22f, cx + w * 1.15f, cy - r * 0.22f, motifStrokePaint)
+                canvas.drawLine(cx - w * 1.15f, cy + r * 0.22f, cx + w * 1.15f, cy + r * 0.22f, motifStrokePaint)
+                motifStrokePaint.color = Color.parseColor("#CBD5E1")
+                canvas.drawLine(cx - w * 0.65f, cy - r * 0.52f, cx - w * 0.65f, cy + r * 0.52f, motifStrokePaint)
+                canvas.drawLine(cx + w * 0.65f, cy - r * 0.52f, cx + w * 0.65f, cy + r * 0.52f, motifStrokePaint)
+            }
+
+            "scrap" -> {
+                // 魔動機残骸＆マナタイトコア
+                motifFillPaint.color = Color.parseColor("#475569")
+                canvas.drawCircle(cx, cy, r * 0.44f, motifFillPaint)
+                motifFillPaint.color = Color.parseColor("#38BDF8")
+                canvas.drawCircle(cx, cy, r * 0.18f, motifFillPaint)
+            }
+
+            "crystal" -> {
+                // 奈落の歪み結晶柱
+                motifPath.reset()
+                motifPath.moveTo(cx, cy - r * 0.56f)
+                motifPath.lineTo(cx + r * 0.34f, cy + r * 0.08f)
+                motifPath.lineTo(cx, cy + r * 0.48f)
+                motifPath.lineTo(cx - r * 0.34f, cy + r * 0.08f)
+                motifPath.close()
+                motifFillPaint.color = Color.parseColor("#C026D3")
+                canvas.drawPath(motifPath, motifFillPaint)
+                motifStrokePaint.color = Color.parseColor("#F5D0FE")
+                canvas.drawPath(motifPath, motifStrokePaint)
+            }
+        }
+    }
+
+    // =========================================================================
+    // 2. 初期配置ゾーン（味方配置圏・敵配置圏・遭遇距離ルーラー・初期位置ピン）
+    // =========================================================================
+    private fun drawInitialDeploymentZonesAndAnchors(
+        canvas: Canvas,
+        eng: BasicCombatEngine,
+        visibleHexes: List<HexCoord>
+    ) {
+        val isDeployOrPrepPhase = eng.phase in setOf(
+            CombatPhase.SETUP,
+            CombatPhase.PREP,
+            CombatPhase.CHECK_KNOWLEDGE_INIT,
+            CombatPhase.DEPLOY_FIRST,
+            CombatPhase.DEPLOY_SECOND,
+            CombatPhase.SECOND_PREP
+        )
+        val innerR = hexRadiusPx - dpF(1.4f)
+
+        if (isDeployOrPrepPhase) {
+            val foes = eng.enemies().filter { it.isActiveOnField() }
+            val minDist = eng.expertEncounterDistanceM
+
+            // 初期配置フェイズ中は「味方を配置可能なヘクス（青枠）」と「敵初期陣地（赤枠）」を視覚化
+            for (h in visibleHexes) {
+                if (!eng.terrainMap.isPassable(h.q, h.r, false)) continue
+                if (h.r in -4..1) {
+                    val legalForAlly = foes.all { e -> HexCoord.distance(h.q, h.r, e.hexQ, e.hexR) >= minDist }
+                    if (legalForAlly) {
+                        val (sx, sy) = hexToScreen(h.q, h.r)
+                        val poly = buildHexPolygonPath(sx, sy, innerR)
+                        hexHighlightFillPaint.color = Color.parseColor("#240284C7")
+                        hexHighlightStrokePaint.color = Color.parseColor("#6638BDF8")
+                        canvas.drawPath(poly, hexHighlightFillPaint)
+                        if (h.r == 0 || h.r == 1) {
+                            canvas.drawPath(poly, hexHighlightStrokePaint)
+                        }
+                    }
+                } else if (h.r in (minDist - 1)..(minDist + 3)) {
+                    val (sx, sy) = hexToScreen(h.q, h.r)
+                    val poly = buildHexPolygonPath(sx, sy, innerR)
+                    hexHighlightFillPaint.color = Color.parseColor("#22E11D48")
+                    canvas.drawPath(poly, hexHighlightFillPaint)
+                }
+            }
+
+            // 味方前線と敵前線の中間に「遭遇距離 D m」ルーラーピルを表示
+            val midR = minDist / 2
+            val midQ = -(midR / 2)
+            val (mx, my) = hexToScreen(midQ, midR)
+            val (allyFrontX, allyFrontY) = hexToScreen(0, 0)
+            val (enemyFrontX, enemyFrontY) = hexToScreen(-(minDist / 2), minDist)
+
+            startHexStrokePaint.color = Color.parseColor("#8838BDF8")
+            canvas.drawLine(allyFrontX, allyFrontY - hexRadiusPx, enemyFrontX, enemyFrontY + hexRadiusPx, startHexStrokePaint)
+            drawFloatingPill(
+                canvas,
+                mx,
+                my,
+                "↕ 初期遭遇距離 ${minDist}m（${minDist}ヘクス）｜ 青マスをタップして味方配置変更",
+                "#0F172A",
+                "#38BDF8"
+            )
+        } else if (showRoundMovementTrails && eng.round == 1) {
+            // 第1ラウンド中は「初期配置だった元のヘクス（🚩初期）」を控えめにピン表示し、開幕からどこへ展開したか一目で分かるようにする！
+            for (u in eng.units) {
+                if (!u.isActiveOnField() || u.companionType == "fellow") continue
+                val movedFromInit = u.displayHexQ != u.initialDeployHexQ || u.displayHexR != u.initialDeployHexR
+                if (!movedFromInit) continue
+                // 直近移動の元位置ゴーストと同じ座標ならそちらがより詳しく描画するため重複省略
+                if (u.lastMoveRound == eng.round && u.lastMovedHexPath.isNotEmpty() &&
+                    u.lastMovedHexPath.first().q == u.initialDeployHexQ &&
+                    u.lastMovedHexPath.first().r == u.initialDeployHexR
+                ) continue
+
+                val (ix, iy) = hexToScreen(u.initialDeployHexQ, u.initialDeployHexR)
+                startHexStrokePaint.color = Color.parseColor(if (u.isAlly) "#7738BDF8" else "#77FB7185")
+                val poly = buildHexPolygonPath(ix, iy, hexRadiusPx - dpF(2.5f))
+                canvas.drawPath(poly, startHexStrokePaint)
+                if (hexRadiusPx >= dpF(13f)) {
+                    hexMeterHintPaint.color = Color.parseColor(if (u.isAlly) "#93C5FD" else "#FDA4AF")
+                    canvas.drawText("初期", ix, iy + dpF(3f), hexMeterHintPaint)
+                }
+            }
+        }
+    }
+
+    // =========================================================================
+    // 3. 障害物迂回BFSによる移動可能ヘクス＆移動妨害圏ハイライト
+    // =========================================================================
     private fun drawReachableAndInterceptionHexes(
         canvas: Canvas,
         eng: BasicCombatEngine,
@@ -338,12 +577,13 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
 
         val limCap = min(3, u.moveSpeedMeters)
         val normCap = if (u.geographDeployed) limCap else u.moveSpeedMeters
-        val originQ = u.hexQ
-        val originR = u.hexR
-        val showMeterNumbers = hexRadiusPx >= dpF(15.5f)
-        val innerR = hexRadiusPx - dpF(1.2f)
+        val canFly = u.flightBonus > 0
+        val showMeterNumbers = hexRadiusPx >= dpF(15f)
+        val innerR = hexRadiusPx - dpF(1.3f)
 
-        // 敵の移動妨害ヘクス集合を事前計算
+        // 建物・水路を迂回した実歩行距離マップ（1ステップ=1m）
+        val bfsDistMap = eng.terrainMap.computeReachableDistanceMap(u.hexQ, u.hexR, normCap, canFly)
+
         val interceptSet = HashSet<HexCoord>()
         if (showInterceptionZones && !u.hasFeat("影走り")) {
             for (e in eng.activeEnemies()) {
@@ -353,30 +593,31 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
                 } else {
                     min(3, e.moveSpeedMeters)
                 }
-                for (ih in HexCoord.hexesInRange(e.hexQ, e.hexR, reach)) {
-                    interceptSet.add(ih)
+                val eFly = e.flightBonus > 0
+                for ((ih, ed) in eng.terrainMap.computeReachableDistanceMap(e.hexQ, e.hexR, reach, eFly)) {
+                    if (ed <= reach) interceptSet.add(ih)
                 }
             }
         }
 
         for (h in visibleHexes) {
-            val d = HexCoord.distance(originQ, originR, h.q, h.r)
-            val isIntercept = h in interceptSet
-            if (d in 1..normCap) {
+            val d = bfsDistMap[h]
+            val isIntercept = h in interceptSet && eng.terrainMap.isPassable(h.q, h.r, canFly)
+            if (d != null && d in 1..normCap) {
                 val (sx, sy) = hexToScreen(h.q, h.r)
                 val poly = buildHexPolygonPath(sx, sy, innerR)
                 if (d <= limCap) {
-                    hexHighlightFillPaint.color = Color.parseColor("#3806B6D4")
-                    hexHighlightStrokePaint.color = Color.parseColor("#8822D3EE")
+                    hexHighlightFillPaint.color = Color.parseColor("#3D06B6D4")
+                    hexHighlightStrokePaint.color = Color.parseColor("#9922D3EE")
                 } else {
-                    hexHighlightFillPaint.color = Color.parseColor("#2A10B981")
-                    hexHighlightStrokePaint.color = Color.parseColor("#6634D399")
+                    hexHighlightFillPaint.color = Color.parseColor("#2E10B981")
+                    hexHighlightStrokePaint.color = Color.parseColor("#7734D399")
                 }
                 canvas.drawPath(poly, hexHighlightFillPaint)
                 canvas.drawPath(poly, hexHighlightStrokePaint)
 
                 if (isIntercept) {
-                    hexHighlightStrokePaint.color = Color.parseColor("#CCEF4444")
+                    hexHighlightStrokePaint.color = Color.parseColor("#DDEF4444")
                     canvas.drawPath(poly, hexHighlightStrokePaint)
                 }
 
@@ -393,7 +634,7 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
             } else if (isIntercept) {
                 val (sx, sy) = hexToScreen(h.q, h.r)
                 val poly = buildHexPolygonPath(sx, sy, innerR)
-                hexHighlightFillPaint.color = Color.parseColor("#1CEF4444")
+                hexHighlightFillPaint.color = Color.parseColor("#20EF4444")
                 hexHighlightStrokePaint.color = Color.parseColor("#55EF4444")
                 canvas.drawPath(poly, hexHighlightFillPaint)
                 canvas.drawPath(poly, hexHighlightStrokePaint)
@@ -401,9 +642,9 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
         }
     }
 
-    /**
-     * 乱戦エリア（半径3〜6ヘクス圏）をヘクス単位でくっきり描画
-     */
+    // =========================================================================
+    // 4. 乱戦エリア（半径3〜6ヘクス圏）描画
+    // =========================================================================
     private fun drawSkirmishHexClusters(
         canvas: Canvas,
         eng: BasicCombatEngine,
@@ -425,60 +666,159 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
                 val (sx, sy) = hexToScreen(h.q, h.r)
                 val poly = buildHexPolygonPath(sx, sy, innerR)
                 canvas.drawPath(poly, hexHighlightFillPaint)
-                // 外周リングのヘクスのみ太枠を描いて乱戦領域の境界を際立たせる
                 if (HexCoord.distance(sk.centerQ, sk.centerR, h.q, h.r) == rad) {
                     canvas.drawPath(poly, hexHighlightStrokePaint)
                 }
             }
 
-            // 乱戦エリア上端ラベル
             val (topSx, topSy) = hexToScreen(sk.centerQ - (rad / 2), sk.centerR + rad)
             val tag = if (over) "⚠超過乱戦(半径${rad}m/${parts}部位)" else "⚔乱戦エリア(半径${rad}m/${parts}部位)"
-            drawFloatingPill(canvas, topSx, topSy - hexRadiusPx * 0.9f, tag, if (over) "#881337" else "#78350F", if (over) "#FB7185" else "#FBBF24")
+            drawFloatingPill(
+                canvas, topSx, topSy - hexRadiusPx * 0.9f, tag,
+                if (over) "#881337" else "#78350F",
+                if (over) "#FB7185" else "#FBBF24"
+            )
         }
     }
 
-    /**
-     * 現在手番のユニットが移動した後の「START残像ヘクス ＋ 1m刻みの踏破ステップ軌跡（1 → 2 → … → Nm）」を常時表示！
-     * これにより「どこから何m移動して現在位置に来たか」が視覚的に一目瞭然になる。
-     */
-    private fun drawTurnMovedBreadcrumbTrail(canvas: Canvas, eng: BasicCombatEngine) {
-        val u = eng.activeUnit() ?: return
-        val path = u.turnMovedHexPath
-        if (u.movedThisTurn == MoveType.NONE || path.isEmpty()) return
+    // =========================================================================
+    // 5. 「どこからどこへ動いたか」直感可視化（元位置ゴースト残像 ＋ 方向矢印ベクトル）
+    //    - 味方も敵AIも、当該ラウンド中に移動した全ユニットの出発位置と矢印を保持！
+    //    - 現在手番またはタップ選択中のユニットはステップ番号（1, 2, ...）と元位置ゴーストを強調表示！
+    // =========================================================================
+    private fun drawRoundMovementVectors(canvas: Canvas, eng: BasicCombatEngine) {
+        if (!showRoundMovementTrails) return
+        if (eng.round <= 0) return
 
-        val startHex = path.first()
-        val (stX, stY) = hexToScreen(startHex.q, startHex.r)
-        val polyStart = buildHexPolygonPath(stX, stY, hexRadiusPx - dpF(2f))
-        canvas.drawPath(polyStart, startHexStrokePaint)
-        if (path.size >= 2) {
-            hexMeterHintPaint.color = Color.parseColor("#CBD5E1")
-            canvas.drawText("START", stX, stY + dpF(3f), hexMeterHintPaint)
+        val activeId = eng.activeUnitId
+        val movedUnits = eng.units.filter {
+            it.isActiveOnField() && it.companionType != "fellow" &&
+                it.lastMoveRound == eng.round && it.lastMovedHexPath.size >= 2
         }
+        if (movedUnits.isEmpty()) return
 
-        if (path.size >= 2) {
-            pathLinePaint.color = Color.parseColor("#BB22D3EE")
-            for (i in 1 until path.size) {
-                val (px0, py0) = hexToScreen(path[i - 1].q, path[i - 1].r)
-                val (px1, py1) = hexToScreen(path[i].q, path[i].r)
-                canvas.drawLine(px0, py0, px1, py1, pathLinePaint)
-            }
-            for (i in 1 until path.size) {
-                val (hx, hy) = hexToScreen(path[i].q, path[i].r)
-                // 最終マスは駒が乗るので途中のステップマスに「1」「2」「3」…番号を描画
-                if (i < path.lastIndex) {
-                    stepCirclePaint.color = Color.parseColor("#CC0284C7")
-                    canvas.drawCircle(hx, hy, dpF(8.5f), stepCirclePaint)
-                    canvas.drawText("$i", hx, hy + dpF(3.2f), stepNumberPaint)
+        val ghostHalf = (hexRadiusPx * 0.50f).coerceIn(dpF(6f), dpF(17f))
+
+        // 非選択ユニットを先に、現在手番/選択中ユニットを最前面に描画
+        val sorted = movedUnits.sortedBy { if (it.id == activeId || it.id == selectedUnitId) 1 else 0 }
+        for (u in sorted) {
+            val isFocused = (u.id == activeId || u.id == selectedUnitId)
+            val rawPath = u.lastMovedHexPath
+            // 終点を現在のスナップ表示ヘクスに合わせて矢印の先端が必ず駒を指すようにする
+            val path = rawPath.toMutableList().apply {
+                val curDisp = HexCoord(u.displayHexQ, u.displayHexR)
+                if (last() != curDisp) {
+                    set(lastIndex, curDisp)
                 }
             }
+            val startHex = path.first()
+            val endHex = path.last()
+            if (startHex == endHex) continue
+
+            val (stX, stY) = hexToScreen(startHex.q, startHex.r)
+            val arrowColor = when {
+                isFocused && u.isAlly -> Color.parseColor("#22D3EE")
+                isFocused && !u.isAlly -> Color.parseColor("#FB923C")
+                u.isAlly -> Color.parseColor("#AA38BDF8")
+                else -> Color.parseColor("#AAF87171")
+            }
+
+            // 1. 出発ヘクス（元位置）の点線枠 ＋ キャラクター半透明ゴースト残像！
+            startHexStrokePaint.color = arrowColor
+            val polyStart = buildHexPolygonPath(stX, stY, hexRadiusPx - dpF(2.2f))
+            canvas.drawPath(polyStart, startHexStrokePaint)
+
+            val spriteId = PixelArtIconRenderer.resolveForCombatUnit(u)
+            spriteDstRect.set(stX - ghostHalf, stY - ghostHalf, stX + ghostHalf, stY + ghostHalf)
+            PixelArtIconRenderer.drawCrispSpriteWithAlpha(
+                canvas,
+                spriteId,
+                spriteDstRect,
+                alpha = if (isFocused) 115 else 78
+            )
+            if (hexRadiusPx >= dpF(13f)) {
+                hexMeterHintPaint.color = Color.parseColor(if (u.isAlly) "#BAE6FD" else "#FECDD3")
+                canvas.drawText("元位置", stX, stY + ghostHalf + dpF(7.5f), hexMeterHintPaint)
+            }
+
+            // 2. 踏破ステップを結ぶ縁取り付き方向ライン
+            pathOutlinePaint.strokeWidth = dpF(if (isFocused) 5.0f else 3.6f)
+            pathLinePaint.strokeWidth = dpF(if (isFocused) 2.8f else 2.0f)
+            pathLinePaint.color = arrowColor
+
+            for (i in 1 until path.size) {
+                val (x0, y0) = hexToScreen(path[i - 1].q, path[i - 1].r)
+                val (x1, y1) = hexToScreen(path[i].q, path[i].r)
+                canvas.drawLine(x0, y0, x1, y1, pathOutlinePaint)
+                canvas.drawLine(x0, y0, x1, y1, pathLinePaint)
+            }
+
+            // 3. フォーカス中ユニットは途中の 1m ステップ番号（1, 2, ...）も描画
+            if (isFocused && path.size >= 3) {
+                for (i in 1 until path.lastIndex) {
+                    val (hx, hy) = hexToScreen(path[i].q, path[i].r)
+                    stepCirclePaint.color = Color.parseColor(if (u.isAlly) "#CC0284C7" else "#CCC2410C")
+                    canvas.drawCircle(hx, hy, dpF(8f), stepCirclePaint)
+                    canvas.drawText("$i", hx, hy + dpF(3.1f), stepNumberPaint)
+                }
+            }
+
+            // 4. 到達ヘクスの手前エッジにくっきりした方向矢印ヘッド（▶）を描画！
+            val prev = path[path.lastIndex - 1]
+            val (px, py) = hexToScreen(prev.q, prev.r)
+            val (ex, ey) = hexToScreen(endHex.q, endHex.r)
+            drawDirectionalArrowHead(
+                canvas = canvas,
+                fromX = px,
+                fromY = py,
+                toX = ex,
+                toY = ey,
+                pullBackPx = (hexRadiusPx * 0.72f).coerceAtLeast(dpF(9f)),
+                headSizePx = dpF(if (isFocused) 8.5f else 6.8f),
+                fillColor = arrowColor
+            )
         }
     }
 
-    /**
-     * タップ時の移動ステッププレビュー（1 → 2 → … → Nm）および魔法・射撃の射程／円形ヘクス範囲／幅2m貫通ヘクス帯を描画
-     */
-    private fun drawOverlayPreviewOnHexes(canvas: Canvas, visibleHexes: List<HexCoord>) {
+    private fun drawDirectionalArrowHead(
+        canvas: Canvas,
+        fromX: Float,
+        fromY: Float,
+        toX: Float,
+        toY: Float,
+        pullBackPx: Float,
+        headSizePx: Float,
+        fillColor: Int
+    ) {
+        val angle = atan2((toY - fromY).toDouble(), (toX - fromX).toDouble())
+        val tipX = toX - (pullBackPx * cos(angle)).toFloat()
+        val tipY = toY - (pullBackPx * sin(angle)).toFloat()
+        val wingAngle = Math.toRadians(28.0)
+        val bx1 = tipX - (headSizePx * 1.45f * cos(angle - wingAngle)).toFloat()
+        val by1 = tipY - (headSizePx * 1.45f * sin(angle - wingAngle)).toFloat()
+        val bx2 = tipX - (headSizePx * 1.45f * cos(angle + wingAngle)).toFloat()
+        val by2 = tipY - (headSizePx * 1.45f * sin(angle + wingAngle)).toFloat()
+
+        arrowHeadPath.reset()
+        arrowHeadPath.moveTo(tipX, tipY)
+        arrowHeadPath.lineTo(bx1, by1)
+        arrowHeadPath.lineTo(bx2, by2)
+        arrowHeadPath.close()
+
+        arrowHeadPaint.color = Color.parseColor("#CC020617")
+        canvas.drawPath(arrowHeadPath, pathOutlinePaint)
+        arrowHeadPaint.color = fillColor
+        canvas.drawPath(arrowHeadPath, arrowHeadPaint)
+    }
+
+    // =========================================================================
+    // 6. 移動先タッププレビュー（半透明ゴースト駒＋黄金矢印）＆ 射程・範囲オーバーレイ
+    // =========================================================================
+    private fun drawOverlayPreviewOnHexes(
+        canvas: Canvas,
+        eng: BasicCombatEngine,
+        visibleHexes: List<HexCoord>
+    ) {
         val ov = overlayPreview ?: return
         val visSet = visibleHexes.toHashSet()
         val innerR = hexRadiusPx - dpF(1.3f)
@@ -497,24 +837,44 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
                     canvas.drawPath(poly, hexHighlightStrokePaint)
                 }
             }
-            pathLinePaint.color = Color.parseColor(if (isBlocked) "#EF4444" else "#FACC15")
+            val lineCol = Color.parseColor(if (isBlocked) "#EF4444" else "#FACC15")
+            pathLinePaint.color = lineCol
             for (i in 1 until steps.size) {
                 val (x0, y0) = hexToScreen(steps[i - 1].q, steps[i - 1].r)
                 val (x1, y1) = hexToScreen(steps[i].q, steps[i].r)
+                canvas.drawLine(x0, y0, x1, y1, pathOutlinePaint)
                 canvas.drawLine(x0, y0, x1, y1, pathLinePaint)
             }
+
+            // 移動先ヘクスに手番キャラクターの半透明プレビューゴースト＋矢印を描画！
+            val activeUnit = eng.activeUnit()
+            val (tx, ty) = hexToScreen(ov.targetQ, ov.targetR)
+            if (!isBlocked && activeUnit != null && steps.size >= 2) {
+                val spriteId = PixelArtIconRenderer.resolveForCombatUnit(activeUnit)
+                val spHalf = (hexRadiusPx * 0.58f).coerceIn(dpF(7f), dpF(20f))
+                spriteDstRect.set(tx - spHalf, ty - spHalf, tx + spHalf, ty + spHalf)
+                PixelArtIconRenderer.drawCrispSpriteWithAlpha(canvas, spriteId, spriteDstRect, 165)
+
+                val prev = steps[steps.lastIndex - 1]
+                val (px, py) = hexToScreen(prev.q, prev.r)
+                drawDirectionalArrowHead(canvas, px, py, tx, ty, hexRadiusPx * 0.55f, dpF(8.5f), lineCol)
+            }
+
             for (i in 1 until steps.size) {
                 val (hx, hy) = hexToScreen(steps[i].q, steps[i].r)
-                stepCirclePaint.color = Color.parseColor(if (isBlocked) "#DC2626" else if (i == steps.lastIndex) "#16A34A" else "#D97706")
-                val rBadge = if (i == steps.lastIndex) dpF(11f) else dpF(8.5f)
-                canvas.drawCircle(hx, hy, rBadge, stepCirclePaint)
-                val lbl = if (i == steps.lastIndex) "${i}m" else "$i"
-                canvas.drawText(lbl, hx, hy + dpF(3.3f), stepNumberPaint)
+                if (i == steps.lastIndex && !isBlocked) {
+                    // 最終マスはゴースト駒の足元に距離バッジを表示
+                    drawFloatingPill(canvas, hx, hy + hexRadiusPx * 0.65f, "${i}m地点", "#14532D", "#4ADE80")
+                } else {
+                    stepCirclePaint.color = Color.parseColor(if (isBlocked) "#DC2626" else "#D97706")
+                    canvas.drawCircle(hx, hy, dpF(8.2f), stepCirclePaint)
+                    canvas.drawText("$i", hx, hy + dpF(3.1f), stepNumberPaint)
+                }
             }
+
             if (ov.label.isNotBlank()) {
-                val (tx, ty) = hexToScreen(ov.targetQ, ov.targetR)
                 drawFloatingPill(
-                    canvas, tx, ty - hexRadiusPx - dpF(10f),
+                    canvas, tx, ty - hexRadiusPx - dpF(11f),
                     ov.label,
                     if (isBlocked) "#7F1D1D" else "#064E3B",
                     if (isBlocked) "#FCA5A5" else "#34D399"
@@ -523,7 +883,6 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
             return
         }
 
-        // 貫通・突破の幅2mヘクス帯ハイライト
         if (ov.shapeKind == "pierce" || ov.shapeKind == "breakthrough") {
             val corridor = ExpertCombatRules.collectPiercingCorridorHexes(ov.originQ, ov.originR, ov.targetQ, ov.targetR)
             hexHighlightFillPaint.color = Color.parseColor("#42A855F7")
@@ -537,7 +896,6 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
             }
         }
 
-        // 円形範囲（半径Rヘクス＝Rm）ハイライト
         if (ov.aoeRadiusMeters > 0) {
             hexHighlightFillPaint.color = Color.parseColor(if (isBlocked) "#38EF4444" else "#3A38BDF8")
             hexHighlightStrokePaint.color = Color.parseColor(if (isBlocked) "#EF4444" else "#38BDF8")
@@ -550,17 +908,19 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
             }
         }
 
-        // 射線ライン
         val (ox, oy) = hexToScreen(ov.originQ, ov.originR)
         val (tx, ty) = hexToScreen(ov.targetQ, ov.targetR)
-        pathLinePaint.color = Color.parseColor(
+        val lineCol = Color.parseColor(
             when {
                 isBlocked -> "#EF4444"
                 ov.strayShotWarning -> "#F59E0B"
                 else -> "#38BDF8"
             }
         )
+        pathLinePaint.color = lineCol
+        canvas.drawLine(ox, oy, tx, ty, pathOutlinePaint)
         canvas.drawLine(ox, oy, tx, ty, pathLinePaint)
+        drawDirectionalArrowHead(canvas, ox, oy, tx, ty, hexRadiusPx * 0.72f, dpF(7.5f), lineCol)
 
         if (ov.label.isNotBlank()) {
             drawFloatingPill(
@@ -572,9 +932,9 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
         }
     }
 
-    /**
-     * 各キャラクター＆魔物の駒を「吸着したヘクスのど真ん中」に 16×16 ドット絵スプライトで描画！
-     */
+    // =========================================================================
+    // 7. 各キャラクター・魔物・ボスNPCの16×16ドット絵駒描画（HPバー＆防護バッジ付き）
+    // =========================================================================
     private fun drawPixelArtPiecesOnHexes(canvas: Canvas, eng: BasicCombatEngine) {
         val visibleUnits = eng.units.filter { it.isActiveOnField() && it.companionType != "fellow" }
         val activeId = eng.activeUnitId
@@ -587,7 +947,6 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
             val isCurrentTurn = u.id == activeId
             val isSelected = u.id == selectedUnitId
 
-            // 1. ヘクス吸着台座プレート（正六角形）
             val baseHex = buildHexPolygonPath(sx, sy, pieceHexRadius)
             pieceBasePaint.color = Color.parseColor(
                 when {
@@ -611,26 +970,29 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
             )
             canvas.drawPath(baseHex, pieceRingPaint)
 
-            // 2. 16×16 ドット絵スプライト（最近傍補間でシャープに描画）
             val spriteId = PixelArtIconRenderer.resolveForCombatUnit(u)
             spriteDstRect.set(sx - spriteHalf, sy - spriteHalf - dpF(1f), sx + spriteHalf, sy + spriteHalf - dpF(1f))
             PixelArtIconRenderer.drawCrispSprite(canvas, spriteId, spriteDstRect)
 
-            // 3. 多部位／トレジャー強化ミニバッジ
+            // 防護点ミニシールド or 多部位バッジ（ズーム時）
+            val core = u.primaryPart()
+            val effDef = (core.defPoint + u.totalDefMod()).coerceAtLeast(0)
             val liveParts = u.parts.count { !it.isDefeated }
             if (liveParts > 1 || u.treasureEnhancements.isNotEmpty()) {
                 val bText = if (u.treasureEnhancements.isNotEmpty()) "💎$liveParts" else "${liveParts}部"
                 nameTagPaint.color = Color.parseColor("#FDE047")
                 canvas.drawText(bText, sx + pieceHexRadius * 0.72f, sy - pieceHexRadius * 0.55f, nameTagPaint)
+            } else if (hexRadiusPx >= dpF(15.5f)) {
+                nameTagPaint.color = Color.parseColor("#FDE68A")
+                canvas.drawText("🛡$effDef", sx + pieceHexRadius * 0.70f, sy - pieceHexRadius * 0.52f, nameTagPaint)
             }
 
-            // 4. 下部ミニHPバー＋キャラ名
-            val core = u.primaryPart()
+            // 下部HPバー＆MPミニバー
             val hpRatio = (core.currentHp.toFloat() / core.maxHp.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
-            val barW = (pieceHexRadius * 1.45f).coerceAtLeast(dpF(20f))
+            val barW = (pieceHexRadius * 1.48f).coerceAtLeast(dpF(20f))
             val barH = dpF(3.2f)
             val barLeft = sx - barW / 2f
-            val barTop = sy + spriteHalf + dpF(0.5f)
+            val barTop = sy + spriteHalf + dpF(0.4f)
             pieceBasePaint.color = Color.parseColor("#334155")
             canvas.drawRect(barLeft, barTop, barLeft + barW, barTop + barH, pieceBasePaint)
             pieceBasePaint.color = Color.parseColor(
@@ -642,14 +1004,31 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
             )
             canvas.drawRect(barLeft, barTop, barLeft + barW * hpRatio, barTop + barH, pieceBasePaint)
 
+            if (core.maxMp > 0) {
+                val mpRatio = (core.currentMp.toFloat() / core.maxMp.toFloat()).coerceIn(0f, 1f)
+                val mpTop = barTop + barH + dpF(1f)
+                val mpH = dpF(2.0f)
+                pieceBasePaint.color = Color.parseColor("#1E293B")
+                canvas.drawRect(barLeft, mpTop, barLeft + barW, mpTop + mpH, pieceBasePaint)
+                pieceBasePaint.color = Color.parseColor("#38BDF8")
+                canvas.drawRect(barLeft, mpTop, barLeft + barW * mpRatio, mpTop + mpH, pieceBasePaint)
+            }
+
             nameTagPaint.color = Color.parseColor(if (u.isAlly) "#E0F2FE" else "#FFE4E6")
             val compactName = if (u.name.length > 6) u.name.take(6) + "…" else u.name
-            canvas.drawText(compactName, sx, barTop + barH + dpF(9.5f), nameTagPaint)
+            canvas.drawText(compactName, sx, barTop + barH + dpF(11.5f), nameTagPaint)
 
-            // 5. この手番に何メートル移動したかの明快なピルバッジ！
-            if (isCurrentTurn && u.movedThisTurn != MoveType.NONE) {
-                val mvText = "👣${u.actualMovedMetersThisTurn}m(${u.movedThisTurn.label.take(2)})"
-                drawFloatingPill(canvas, sx, sy - pieceHexRadius - dpF(7f), mvText, "#065F46", "#34D399")
+            // このラウンドに移動した距離ピル（手番中または選択中または直近移動時に明示）
+            if (u.lastMoveRound == eng.round && u.lastMovedMeters > 0 && (isCurrentTurn || isSelected || !u.isAlly)) {
+                val mvText = "👣${u.lastMovedMeters}m"
+                drawFloatingPill(
+                    canvas,
+                    sx,
+                    sy - pieceHexRadius - dpF(6.5f),
+                    mvText,
+                    if (u.isAlly) "#065F46" else "#7C2D12",
+                    if (u.isAlly) "#34D399" else "#FB923C"
+                )
             }
         }
     }
@@ -665,32 +1044,35 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
         val tw = pillTextPaint.measureText(text)
         val padH = dpF(6f)
         val halfH = dpF(8.5f)
-        badgeRect.set(cx - tw / 2f - padH, cy - halfH, cx + tw / 2f + padH, cy + halfH)
+        val clampedCx = cx.coerceIn(tw / 2f + padH + dpF(4f), (width - tw / 2f - padH - dpF(4f)).coerceAtLeast(tw / 2f + padH + dpF(4f)))
+        badgeRect.set(clampedCx - tw / 2f - padH, cy - halfH, clampedCx + tw / 2f + padH, cy + halfH)
         pillBgPaint.color = Color.parseColor(bgHex)
         pillStrokePaint.color = Color.parseColor(borderHex)
         canvas.drawRoundRect(badgeRect, dpF(6f), dpF(6f), pillBgPaint)
         canvas.drawRoundRect(badgeRect, dpF(6f), dpF(6f), pillStrokePaint)
-        canvas.drawText(text, cx, cy + dpF(3.3f), pillTextPaint)
+        canvas.drawText(text, clampedCx, cy + dpF(3.3f), pillTextPaint)
     }
 
     private fun drawTopLegendBar(canvas: Canvas, eng: BasicCombatEngine) {
         val active = eng.activeUnit()
         val sel = eng.units.firstOrNull { it.id == selectedUnitId }
+        val themeName = eng.terrainMap.theme.shortName
         val distInfo = if (active != null && sel != null && active.id != sel.id) {
             val d = ExpertCombatRules.unitDistanceCeil(active, sel, eng.expertSkirmishAreas)
-            " ｜ 『${sel.name}』まで ${d}ヘクス＝${d}m"
+            val tileLbl = eng.terrainMap.tileAt(sel.displayHexQ, sel.displayHexR).label.substringBefore("（")
+            " ｜ 『${sel.name}』まで ${d}m [$tileLbl]"
         } else if (active != null && active.movedThisTurn != MoveType.NONE) {
-            " ｜ 今手番の移動: ${active.actualMovedMetersThisTurn}m (${active.movedThisTurn.label})"
+            " ｜ 移動済: ${active.actualMovedMetersThisTurn}m (${active.movedThisTurn.label})"
         } else ""
-        val text = "⬢ ヘクスマップ(1マス=1m) [遭遇${eng.expertEncounterDistanceM}m / 乱戦${eng.expertSkirmishAreas.size}]$distInfo"
+        val text = "⬢ [$themeName] 1マス=1m (R${eng.round.coerceAtLeast(1)} / 遭遇${eng.expertEncounterDistanceM}m)$distInfo"
         val padH = dpF(8f)
         val rect = RectF(
             dpF(6f),
             dpF(6f),
             (hudTextPaint.measureText(text) + padH * 2 + dpF(6f)).coerceAtMost(width - dpF(6f)),
-            dpF(28f)
+            dpF(27f)
         )
         canvas.drawRoundRect(rect, dpF(6f), dpF(6f), hudBannerPaint)
-        canvas.drawText(text, rect.left + padH, rect.top + dpF(15f), hudTextPaint)
+        canvas.drawText(text, rect.left + padH, rect.top + dpF(14.5f), hudTextPaint)
     }
 }

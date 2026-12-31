@@ -19,7 +19,9 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import com.example.sw25floating.character.CharacterSheet
+import com.example.sw25floating.character.FellowProfile
 import com.example.sw25floating.combat.CombatUnit
+import com.example.sw25floating.data.WorldNpc
 
 /**
  * 軽量ドット絵（16×16 ピクセルアート）キャラクター＆魔物アイコンレンダラー
@@ -711,10 +713,28 @@ object PixelArtIconRenderer {
         )
     )
 
-    private val spriteMap: Map<String, PixelSpriteSpec> = ALL_SPRITES.associateBy { it.id }
+    private val COMBINED_PALETTE: Map<Char, Int> by lazy {
+        HashMap<Char, Int>().apply {
+            putAll(PALETTE)
+            putAll(NpcPixelArtCatalog.EXTENDED_PALETTE)
+            // 既存PC/魔物ドット絵で使用している琥珀色 'T' も確実に維持
+            PALETTE['T']?.let { put('T', it) }
+        }
+    }
+
+    val COMBINED_SPRITES: List<PixelSpriteSpec> by lazy {
+        ALL_SPRITES + NpcPixelArtCatalog.NPC_SPRITES
+    }
+
+    private val spriteMap: Map<String, PixelSpriteSpec> by lazy { COMBINED_SPRITES.associateBy { it.id } }
     private val bitmapCache = HashMap<String, Bitmap>()
     private val srcRect16 = Rect(0, 0, 16, 16)
     private val crispPixelPaint = Paint().apply {
+        isAntiAlias = false
+        isFilterBitmap = false
+        isDither = false
+    }
+    private val alphaPixelPaint = Paint().apply {
         isAntiAlias = false
         isFilterBitmap = false
         isDither = false
@@ -737,7 +757,7 @@ object PixelArtIconRenderer {
             val row = spec.rows.getOrElse(y) { "................" }
             for (x in 0 until 16) {
                 val ch = if (x < row.length) row[x] else '.'
-                val col = if (ch == '.') Color.TRANSPARENT else (PALETTE[ch] ?: Color.TRANSPARENT)
+                val col = if (ch == '.') Color.TRANSPARENT else (COMBINED_PALETTE[ch] ?: Color.TRANSPARENT)
                 bmp.setPixel(x, y, col)
             }
         }
@@ -764,6 +784,24 @@ object PixelArtIconRenderer {
         val raw = getRaw16x16Bitmap(spriteId)
         canvas.drawBitmap(raw, srcRect16, dstRect, crispPixelPaint)
     }
+
+    /**
+     * 半透明アルファ付きでボケなしのドット絵を描画（移動元の残像ゴースト・移動先プレビュー用）
+     */
+    fun drawCrispSpriteWithAlpha(canvas: Canvas, spriteId: String, dstRect: RectF, alpha: Int) {
+        val raw = getRaw16x16Bitmap(spriteId)
+        alphaPixelPaint.alpha = alpha.coerceIn(20, 255)
+        canvas.drawBitmap(raw, srcRect16, dstRect, alphaPixelPaint)
+    }
+
+    fun resolveForWorldNpc(npc: WorldNpc): String =
+        NpcPixelArtCatalog.resolveForWorldNpc(npc)
+
+    fun resolveForFellow(fellow: FellowProfile): String =
+        NpcPixelArtCatalog.resolveForFellow(fellow)
+
+    fun resolveForSpeaker(speakerName: String, speakerTitle: String = ""): String =
+        NpcPixelArtCatalog.resolveByNameAndTraits(speakerName, speakerTitle)
 
     /**
      * CharacterSheet の種族・最高技能・装備から最適なドット絵スプライトIDを自動推論
@@ -818,7 +856,10 @@ object PixelArtIconRenderer {
             when (unit.companionType) {
                 "mount" -> return "comp_mount"
                 "golem" -> return "comp_golem"
-                "fellow" -> return "comp_fellow"
+                "fellow" -> {
+                    unit.fellowProfile?.let { return NpcPixelArtCatalog.resolveForFellow(it) }
+                    return NpcPixelArtCatalog.resolveByNameAndTraits(unit.name, "", unit.race, "")
+                }
             }
             val race = unit.race
             if (race.contains("タビット")) return "pc_tabbit"
@@ -849,7 +890,15 @@ object PixelArtIconRenderer {
         } else {
             val cat = unit.category
             val nm = unit.name
+            // シナリオや地域で登場する固有ボス・人族NPC敵は専用NPCドット絵を優先割り当て！
             return when {
+                nm.contains("ベネアス") -> "npc_vc_beneas"
+                nm.contains("ナグーザーバラ") -> "npc_vc_naguzabara"
+                nm.contains("ワルター") -> "npc_vc_walter"
+                nm.contains("デミアン") || nm.contains("ゼガン") || nm.contains("ディアボロ") -> "npc_zegan_demonlord"
+                nm.contains("ルカーシュ") || nm.contains("レブナント") -> "npc_lukasz_revenant"
+                nm.contains("ホムンクルス") || nm.contains("マリア") -> "npc_homunculus_maria"
+                nm.contains("売人") || nm.contains("盗賊") || nm.contains("密偵") -> "pc_scout"
                 nm.contains("ドラゴン") || nm.contains("ワイバーン") || nm.contains("ドレイク") -> "mon_dragon"
                 cat.contains("アンデッド") -> "mon_undead"
                 cat.contains("魔神") -> "mon_demon"
@@ -934,6 +983,7 @@ object PixelArtIconRenderer {
 
         val selectable = listOf("" to "⚡ 種族・最高技能から自動判定（現在: ${spriteMap[autoDetectedId]?.label ?: "剣士"}）") +
             ALL_SPRITES.filter { it.category != "monster" }.map { it.id to it.label } +
+            NpcPixelArtCatalog.NPC_SPRITES.map { it.id to "［ラクシアNPC］${it.label}" } +
             ALL_SPRITES.filter { it.category == "monster" }.map { it.id to "［エネミー風］${it.label}" }
 
         selectable.forEachIndexed { idx, (id, labelText) ->

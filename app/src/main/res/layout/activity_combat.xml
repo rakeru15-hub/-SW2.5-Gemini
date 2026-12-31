@@ -4,9 +4,9 @@
     android:layout_height="match_parent"
     android:background="@color/bg_dark"
     android:orientation="vertical"
-    android:padding="10dp">
+    android:padding="8dp">
 
-    <!-- ==================== 1段目ヘッダー：戦闘モード見出し＆基本⇄熟練2D SRPG切替 ==================== -->
+    <!-- ==================== 1段目ヘッダー：戦闘モード見出し＆基本⇄熟練ヘクス切替 ==================== -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -18,15 +18,17 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:singleLine="true"
+            android:ellipsize="end"
             android:text="SW2.5 基本戦闘（MA準拠）"
             android:textColor="@color/text_primary"
-            android:textSize="14.2sp"
+            android:textSize="13.5sp"
             android:textStyle="bold" />
 
         <Button
             android:id="@+id/btn_toggle_combat_rule"
             android:layout_width="wrap_content"
-            android:layout_height="34dp"
+            android:layout_height="32dp"
             android:layout_marginEnd="5dp"
             android:backgroundTint="#0369A1"
             android:insetTop="0dp"
@@ -34,123 +36,158 @@
             android:minWidth="0dp"
             android:minHeight="0dp"
             android:paddingHorizontal="9dp"
-            android:text="🗺 熟練SRPGへ切替"
+            android:text="⬢ 熟練ヘクスへ切替"
             android:textColor="#FFFFFF"
-            android:textSize="10.8sp"
+            android:textSize="10.5sp"
             android:textStyle="bold" />
 
         <Button
             android:id="@+id/btn_combat_back"
             android:layout_width="wrap_content"
-            android:layout_height="34dp"
+            android:layout_height="32dp"
             android:backgroundTint="@color/surface_input"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:minWidth="0dp"
             android:minHeight="0dp"
-            android:paddingHorizontal="9dp"
+            android:paddingHorizontal="8dp"
             android:text="← 戻る"
             android:textColor="@color/text_primary"
-            android:textSize="11sp" />
+            android:textSize="10.8sp" />
     </LinearLayout>
 
-    <!-- ==================== 2段目ツールバー：戦況詳細・固定値・遭遇距離・盤面カメラ ==================== -->
-    <LinearLayout
+    <!-- ==================== 2段目ツールバー：地形テーマ・遭遇距離・フィット・固定値・戦況詳細 ==================== -->
+    <HorizontalScrollView
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:layout_marginTop="4dp"
+        android:scrollbars="none">
 
-        <Button
-            android:id="@+id/btn_combat_inspect"
+        <LinearLayout
             android:layout_width="wrap_content"
-            android:layout_height="32dp"
-            android:layout_marginEnd="4dp"
-            android:backgroundTint="@color/surface_input"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:paddingHorizontal="8dp"
-            android:text="📊 戦況詳細"
-            android:textColor="@color/accent_amber"
-            android:textSize="10.8sp" />
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-        <Button
-            android:id="@+id/btn_toggle_monster_fixed"
-            android:layout_width="wrap_content"
-            android:layout_height="32dp"
-            android:layout_marginEnd="4dp"
-            android:backgroundTint="@color/surface_input"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:paddingHorizontal="8dp"
-            android:text="敵:固定値"
-            android:textColor="@color/text_primary"
-            android:textSize="10.8sp" />
+            <Button
+                android:id="@+id/btn_srpg_terrain"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginEnd="4dp"
+                android:backgroundTint="#14532D"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="8dp"
+                android:text="🏞 地形:市街地"
+                android:textColor="#BBF7D0"
+                android:textSize="10.4sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
 
-        <Button
-            android:id="@+id/btn_expert_distance"
-            android:layout_width="wrap_content"
-            android:layout_height="32dp"
-            android:layout_marginEnd="4dp"
-            android:backgroundTint="#1E3A8A"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:paddingHorizontal="8dp"
-            android:text="📏 遭遇:20m"
-            android:textColor="#BAE6FD"
-            android:textSize="10.8sp"
-            android:visibility="gone" />
+            <Button
+                android:id="@+id/btn_expert_distance"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginEnd="4dp"
+                android:backgroundTint="#1E3A8A"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="8dp"
+                android:text="📏 遭遇:20m"
+                android:textColor="#BAE6FD"
+                android:textSize="10.4sp"
+                android:visibility="gone" />
 
-        <Button
-            android:id="@+id/btn_srpg_fit"
-            android:layout_width="wrap_content"
-            android:layout_height="32dp"
-            android:backgroundTint="@color/surface_input"
-            android:insetTop="0dp"
-            android:insetBottom="0dp"
-            android:minWidth="0dp"
-            android:minHeight="0dp"
-            android:paddingHorizontal="8dp"
-            android:text="📍全体フィット"
-            android:textColor="#7DD3FC"
-            android:textSize="10.8sp"
-            android:visibility="gone" />
-    </LinearLayout>
+            <Button
+                android:id="@+id/btn_srpg_fit"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginEnd="4dp"
+                android:backgroundTint="@color/surface_input"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="8dp"
+                android:text="📍全体表示"
+                android:textColor="#7DD3FC"
+                android:textSize="10.4sp"
+                android:visibility="gone" />
 
-    <!-- ==================== 基本戦闘テキスト戦場表示 ==================== -->
+            <Button
+                android:id="@+id/btn_toggle_monster_fixed"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginEnd="4dp"
+                android:backgroundTint="@color/surface_input"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="8dp"
+                android:text="敵:固定値"
+                android:textColor="@color/text_primary"
+                android:textSize="10.4sp" />
+
+            <Button
+                android:id="@+id/btn_combat_inspect"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:backgroundTint="@color/surface_input"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="8dp"
+                android:text="📊 戦況詳細"
+                android:textColor="@color/accent_amber"
+                android:textSize="10.4sp" />
+        </LinearLayout>
+    </HorizontalScrollView>
+
+    <!-- ==================== 基本戦闘 現代的3エリア・ビジュアルカード戦場 ==================== -->
     <ScrollView
         android:id="@+id/sv_basic_field"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="6dp"
-        android:layout_weight="4.3"
+        android:layout_marginTop="5dp"
+        android:layout_weight="1"
         android:background="@drawable/bg_result_panel"
-        android:padding="10dp">
+        android:padding="7dp">
 
-        <TextView
-            android:id="@+id/tv_combat_field"
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:fontFamily="monospace"
-            android:lineSpacingExtra="2dp"
-            android:textColor="@color/text_primary"
-            android:textSize="12sp" />
+            android:orientation="vertical">
+
+            <LinearLayout
+                android:id="@+id/container_basic_visual_zones"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
+            <TextView
+                android:id="@+id/tv_combat_field"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fontFamily="monospace"
+                android:textColor="@color/text_secondary"
+                android:textSize="10.5sp"
+                android:visibility="gone" />
+        </LinearLayout>
     </ScrollView>
 
-    <!-- ==================== 熟練戦闘 インタラクティブ 2D SRPG 盤面（ET p.68〜81） ==================== -->
+    <!-- ==================== 熟練戦闘 インタラクティブ ヘクスマップ盤面 ==================== -->
     <FrameLayout
         android:id="@+id/frame_srpg_board"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="6dp"
-        android:layout_weight="4.6"
+        android:layout_marginTop="5dp"
+        android:layout_weight="1"
         android:background="@drawable/bg_result_panel"
         android:padding="2dp"
         android:visibility="gone">
@@ -160,29 +197,76 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
 
-        <TextView
-            android:id="@+id/tv_srpg_tap_hint"
+        <!-- 盤面下部オーバーレイ：移動先ワンタップ確定バー／初期陣形プリセットバー＋ヒント -->
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_gravity="bottom"
-            android:layout_margin="5dp"
-            android:background="#D90F172A"
-            android:paddingHorizontal="9dp"
-            android:paddingVertical="5dp"
-            android:text="⬢ 1ヘクス＝1m（水色:制限3m / 緑:通常移動力m）｜ マスタップで1m刻み経路表示＆移動 ／ ドット絵駒タップで距離・攻撃"
-            android:textColor="#BAE6FD"
-            android:textSize="10.2sp" />
+            android:layout_margin="4dp"
+            android:background="#E60B1120"
+            android:orientation="vertical"
+            android:paddingHorizontal="7dp"
+            android:paddingVertical="4dp">
+
+            <HorizontalScrollView
+                android:id="@+id/hsv_srpg_quick_bar"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:scrollbars="none"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:id="@+id/panel_srpg_quick_bar"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingBottom="3dp" />
+            </HorizontalScrollView>
+
+            <TextView
+                android:id="@+id/tv_srpg_tap_hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="⬢ 1ヘクス＝1m（水色:制限3m / 緑:通常移動力m）｜ マスタップで移動プレビュー＆確定 ／ 駒タップで距離・攻撃"
+                android:textColor="#BAE6FD"
+                android:textSize="9.8sp" />
+        </LinearLayout>
     </FrameLayout>
 
-    <!-- ==================== 戦闘ログ ==================== -->
+    <!-- ==================== 熟練戦闘用：現代的キャラクター＆魔物ステータスカードストリップ ==================== -->
+    <HorizontalScrollView
+        android:id="@+id/hsv_unit_status_strip"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:scrollbars="none"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/container_unit_status_cards"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal" />
+    </HorizontalScrollView>
+
+    <!-- ==================== ダイス目・発動効果・結果の現代的アクション解決カード ==================== -->
+    <LinearLayout
+        android:id="@+id/container_resolution_card"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:orientation="vertical" />
+
+    <!-- ==================== 詳細ダイスログ履歴（デフォルト格納・ワンタップ開閉） ==================== -->
     <ScrollView
         android:id="@+id/sv_combat_log"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_marginTop="6dp"
-        android:layout_weight="2.8"
+        android:layout_height="115dp"
+        android:layout_marginTop="4dp"
         android:background="@drawable/bg_result_panel"
-        android:padding="9dp">
+        android:padding="8dp"
+        android:visibility="gone">
 
         <TextView
             android:id="@+id/tv_combat_log"
@@ -191,16 +275,18 @@
             android:fontFamily="monospace"
             android:lineSpacingExtra="2dp"
             android:textColor="@color/text_secondary"
-            android:textSize="11sp" />
+            android:textSize="10.5sp" />
     </ScrollView>
 
     <TextView
         android:id="@+id/tv_turn_prompt"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="4dp"
+        android:singleLine="true"
+        android:ellipsize="end"
         android:textColor="@color/accent_amber"
-        android:textSize="12sp"
+        android:textSize="11.5sp"
         android:textStyle="bold" />
 
     <!-- ==================== 1. 編成フェイズパネル ==================== -->
@@ -208,7 +294,7 @@
         android:id="@+id/panel_setup"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
+        android:layout_marginTop="4dp"
         android:orientation="vertical">
 
         <LinearLayout
@@ -219,7 +305,7 @@
             <Button
                 android:id="@+id/btn_add_ally"
                 android:layout_width="0dp"
-                android:layout_height="42dp"
+                android:layout_height="40dp"
                 android:layout_marginEnd="3dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/surface_input"
@@ -230,12 +316,12 @@
                 android:paddingHorizontal="4dp"
                 android:text="＋味方PC"
                 android:textColor="@color/text_primary"
-                android:textSize="11.2sp" />
+                android:textSize="11sp" />
 
             <Button
                 android:id="@+id/btn_add_enemy"
                 android:layout_width="0dp"
-                android:layout_height="42dp"
+                android:layout_height="40dp"
                 android:layout_marginHorizontal="3dp"
                 android:layout_weight="1.05"
                 android:backgroundTint="@color/surface_input"
@@ -246,12 +332,12 @@
                 android:paddingHorizontal="4dp"
                 android:text="＋敵魔物(DB)"
                 android:textColor="@color/text_primary"
-                android:textSize="11.2sp" />
+                android:textSize="11sp" />
 
             <Button
                 android:id="@+id/btn_et_treasure_setup"
                 android:layout_width="0dp"
-                android:layout_height="42dp"
+                android:layout_height="40dp"
                 android:layout_marginHorizontal="3dp"
                 android:layout_weight="1.15"
                 android:backgroundTint="#831843"
@@ -262,15 +348,15 @@
                 android:paddingHorizontal="4dp"
                 android:text="💎ETトレジャー強化"
                 android:textColor="#FCE7F3"
-                android:textSize="10.5sp"
+                android:textSize="10.2sp"
                 android:textStyle="bold" />
 
             <Button
                 android:id="@+id/btn_clear_roster"
                 android:layout_width="0dp"
-                android:layout_height="42dp"
+                android:layout_height="40dp"
                 android:layout_marginStart="3dp"
-                android:layout_weight="0.75"
+                android:layout_weight="0.72"
                 android:backgroundTint="@color/surface_input"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
@@ -279,20 +365,20 @@
                 android:paddingHorizontal="4dp"
                 android:text="リセット"
                 android:textColor="@color/accent_red"
-                android:textSize="11sp" />
+                android:textSize="10.8sp" />
         </LinearLayout>
 
         <Button
             android:id="@+id/btn_start_battle"
             android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:layout_marginTop="5dp"
+            android:layout_height="42dp"
+            android:layout_marginTop="4dp"
             android:backgroundTint="@color/accent_blue"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:text="戦闘開始（戦闘準備へ）"
             android:textColor="#FFFFFF"
-            android:textSize="12.5sp"
+            android:textSize="12.2sp"
             android:textStyle="bold" />
     </LinearLayout>
 
@@ -301,7 +387,7 @@
         android:id="@+id/panel_prep"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
+        android:layout_marginTop="4dp"
         android:orientation="vertical"
         android:visibility="gone">
 
@@ -313,7 +399,7 @@
             <Button
                 android:id="@+id/btn_prep_cover"
                 android:layout_width="0dp"
-                android:layout_height="42dp"
+                android:layout_height="40dp"
                 android:layout_marginEnd="4dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/surface_input"
@@ -322,12 +408,12 @@
                 android:minWidth="0dp"
                 android:text="《かばう》宣言"
                 android:textColor="@color/text_primary"
-                android:textSize="11.5sp" />
+                android:textSize="11.2sp" />
 
             <Button
                 android:id="@+id/btn_prep_buff"
                 android:layout_width="0dp"
-                android:layout_height="42dp"
+                android:layout_height="40dp"
                 android:layout_marginStart="4dp"
                 android:layout_weight="1.25"
                 android:backgroundTint="@color/surface_input"
@@ -336,19 +422,19 @@
                 android:minWidth="0dp"
                 android:text="△戦闘準備(練技/魔法/賦術)"
                 android:textColor="@color/text_primary"
-                android:textSize="11sp" />
+                android:textSize="10.8sp" />
         </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
+            android:layout_marginTop="4dp"
             android:orientation="horizontal">
 
             <Button
                 android:id="@+id/btn_expert_ambush"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="42dp"
                 android:layout_marginEnd="4dp"
                 android:layout_weight="0.95"
                 android:backgroundTint="#4338CA"
@@ -357,21 +443,21 @@
                 android:minWidth="0dp"
                 android:text="🥷 PC不意打ち(ET)"
                 android:textColor="#FFFFFF"
-                android:textSize="11.2sp"
+                android:textSize="11sp"
                 android:textStyle="bold"
                 android:visibility="gone" />
 
             <Button
                 android:id="@+id/btn_run_checks"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="42dp"
                 android:layout_weight="1.25"
                 android:backgroundTint="@color/accent_blue"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:text="魔物知識・先制判定を実行"
                 android:textColor="#FFFFFF"
-                android:textSize="12sp"
+                android:textSize="11.8sp"
                 android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
@@ -381,14 +467,14 @@
         android:id="@+id/panel_deploy"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
+        android:layout_marginTop="4dp"
         android:orientation="horizontal"
         android:visibility="gone">
 
         <Button
             android:id="@+id/btn_toggle_deploy"
             android:layout_width="0dp"
-            android:layout_height="44dp"
+            android:layout_height="42dp"
             android:layout_marginEnd="5dp"
             android:layout_weight="1"
             android:backgroundTint="@color/surface_input"
@@ -396,12 +482,12 @@
             android:insetBottom="0dp"
             android:text="前線／後方 切替"
             android:textColor="@color/text_primary"
-            android:textSize="11.5sp" />
+            android:textSize="11.2sp" />
 
         <Button
             android:id="@+id/btn_confirm_deploy"
             android:layout_width="0dp"
-            android:layout_height="44dp"
+            android:layout_height="42dp"
             android:layout_marginStart="5dp"
             android:layout_weight="1"
             android:backgroundTint="@color/accent_green"
@@ -409,7 +495,7 @@
             android:insetBottom="0dp"
             android:text="配置確定・進行"
             android:textColor="#FFFFFF"
-            android:textSize="12sp"
+            android:textSize="11.8sp"
             android:textStyle="bold" />
     </LinearLayout>
 
@@ -418,7 +504,7 @@
         android:id="@+id/panel_second_prep"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
+        android:layout_marginTop="4dp"
         android:orientation="vertical"
         android:visibility="gone">
 
@@ -430,7 +516,7 @@
             <Button
                 android:id="@+id/btn_second_prep_cover"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
+                android:layout_height="38dp"
                 android:layout_marginEnd="4dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/surface_input"
@@ -438,12 +524,12 @@
                 android:insetBottom="0dp"
                 android:text="《かばう》宣言"
                 android:textColor="@color/text_primary"
-                android:textSize="11.2sp" />
+                android:textSize="11sp" />
 
             <Button
                 android:id="@+id/btn_second_prep_buff"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
+                android:layout_height="38dp"
                 android:layout_marginStart="4dp"
                 android:layout_weight="1.25"
                 android:backgroundTint="@color/surface_input"
@@ -451,29 +537,29 @@
                 android:insetBottom="0dp"
                 android:text="△第二戦闘準備(練技/魔法/賦術)"
                 android:textColor="@color/text_primary"
-                android:textSize="10.8sp" />
+                android:textSize="10.6sp" />
         </LinearLayout>
 
         <Button
             android:id="@+id/btn_confirm_second_prep"
             android:layout_width="match_parent"
-            android:layout_height="44dp"
-            android:layout_marginTop="5dp"
+            android:layout_height="42dp"
+            android:layout_marginTop="4dp"
             android:backgroundTint="@color/accent_green"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:text="▶ 第二戦闘準備完了・第1ラウンド開始！"
             android:textColor="#FFFFFF"
-            android:textSize="12sp"
+            android:textSize="11.8sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- ==================== 4. 味方コマンドパネル（文字切れゼロ・高視認設計） ==================== -->
+    <!-- ==================== 4. 味方コマンドパネル ==================== -->
     <LinearLayout
         android:id="@+id/panel_ally_command"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
+        android:layout_marginTop="4dp"
         android:orientation="vertical"
         android:visibility="gone">
 
@@ -485,7 +571,7 @@
             <Button
                 android:id="@+id/btn_cmd_attack"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="42dp"
                 android:layout_marginEnd="3dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/accent_red"
@@ -497,13 +583,13 @@
                 android:singleLine="true"
                 android:text="⚔ たたかう"
                 android:textColor="#FFFFFF"
-                android:textSize="11.5sp"
+                android:textSize="11.2sp"
                 android:textStyle="bold" />
 
             <Button
                 android:id="@+id/btn_cmd_magic"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="42dp"
                 android:layout_marginHorizontal="3dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/accent_blue"
@@ -515,13 +601,13 @@
                 android:singleLine="true"
                 android:text="✨ まほう"
                 android:textColor="#FFFFFF"
-                android:textSize="11.5sp"
+                android:textSize="11.2sp"
                 android:textStyle="bold" />
 
             <Button
                 android:id="@+id/btn_cmd_move"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="42dp"
                 android:layout_marginHorizontal="3dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/surface_input"
@@ -533,12 +619,12 @@
                 android:singleLine="true"
                 android:text="👣 いどう"
                 android:textColor="@color/text_primary"
-                android:textSize="11.5sp" />
+                android:textSize="11.2sp" />
 
             <Button
                 android:id="@+id/btn_cmd_sub"
                 android:layout_width="0dp"
-                android:layout_height="44dp"
+                android:layout_height="42dp"
                 android:layout_marginStart="3dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/surface_input"
@@ -550,19 +636,19 @@
                 android:singleLine="true"
                 android:text="練技・補助"
                 android:textColor="@color/text_primary"
-                android:textSize="11sp" />
+                android:textSize="10.8sp" />
         </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
+            android:layout_marginTop="4dp"
             android:orientation="horizontal">
 
             <Button
                 android:id="@+id/btn_cmd_switch_actor"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
+                android:layout_height="38dp"
                 android:layout_marginEnd="3dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/surface_input"
@@ -574,12 +660,12 @@
                 android:singleLine="true"
                 android:text="味方切替"
                 android:textColor="@color/text_primary"
-                android:textSize="10.8sp" />
+                android:textSize="10.5sp" />
 
             <Button
                 android:id="@+id/btn_cmd_withdraw"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
+                android:layout_height="38dp"
                 android:layout_marginHorizontal="3dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/surface_input"
@@ -591,12 +677,12 @@
                 android:singleLine="true"
                 android:text="離脱準備"
                 android:textColor="@color/text_primary"
-                android:textSize="10.8sp" />
+                android:textSize="10.5sp" />
 
             <Button
                 android:id="@+id/btn_cmd_wait"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
+                android:layout_height="38dp"
                 android:layout_marginHorizontal="3dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/surface_input"
@@ -608,12 +694,12 @@
                 android:singleLine="true"
                 android:text="たいき"
                 android:textColor="@color/text_primary"
-                android:textSize="10.8sp" />
+                android:textSize="10.5sp" />
 
             <Button
                 android:id="@+id/btn_cmd_retreat"
                 android:layout_width="0dp"
-                android:layout_height="40dp"
+                android:layout_height="38dp"
                 android:layout_marginStart="3dp"
                 android:layout_weight="1"
                 android:backgroundTint="@color/surface_input"
@@ -625,7 +711,7 @@
                 android:singleLine="true"
                 android:text="撤退/終了"
                 android:textColor="@color/accent_amber"
-                android:textSize="10.5sp" />
+                android:textSize="10.2sp" />
         </LinearLayout>
     </LinearLayout>
 
@@ -634,20 +720,20 @@
         android:id="@+id/panel_enemy_command"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
+        android:layout_marginTop="4dp"
         android:orientation="vertical"
         android:visibility="gone">
 
         <Button
             android:id="@+id/btn_run_enemy_turn"
             android:layout_width="match_parent"
-            android:layout_height="46dp"
+            android:layout_height="44dp"
             android:backgroundTint="@color/accent_amber"
             android:insetTop="0dp"
             android:insetBottom="0dp"
-            android:text="敵ターンを実行（知能・特殊能力・2D戦術AI解決）"
+            android:text="敵ターンを実行（知能・特殊能力・地形AI解決）"
             android:textColor="#14171F"
-            android:textSize="12sp"
+            android:textSize="11.8sp"
             android:textStyle="bold" />
     </LinearLayout>
 
@@ -656,46 +742,46 @@
         android:id="@+id/panel_finished"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="5dp"
+        android:layout_marginTop="4dp"
         android:orientation="vertical"
         android:visibility="gone">
 
         <Button
             android:id="@+id/btn_roll_et_treasure_drop"
             android:layout_width="match_parent"
-            android:layout_height="40dp"
+            android:layout_height="38dp"
             android:layout_marginBottom="4dp"
             android:backgroundTint="#831843"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:text="🎁 ETトレジャードロップ表を振る（A1〜L全13表・所持品自動付与）"
             android:textColor="#FCE7F3"
-            android:textSize="11.2sp"
+            android:textSize="11sp"
             android:textStyle="bold" />
 
         <Button
             android:id="@+id/btn_award_battle_reward"
             android:layout_width="match_parent"
-            android:layout_height="40dp"
+            android:layout_height="38dp"
             android:layout_marginBottom="4dp"
             android:backgroundTint="@color/accent_blue"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:text="🏆 戦闘報酬（獲得EXP・戦利品G）をPCシートへ反映"
             android:textColor="#FFFFFF"
-            android:textSize="11.5sp"
+            android:textSize="11.2sp"
             android:textStyle="bold" />
 
         <Button
             android:id="@+id/btn_new_battle"
             android:layout_width="match_parent"
-            android:layout_height="42dp"
+            android:layout_height="40dp"
             android:backgroundTint="@color/accent_green"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:text="新しい戦闘を編成する"
             android:textColor="#FFFFFF"
-            android:textSize="12sp"
+            android:textSize="11.8sp"
             android:textStyle="bold" />
     </LinearLayout>
 </LinearLayout>

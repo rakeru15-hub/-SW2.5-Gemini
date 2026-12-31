@@ -66,12 +66,24 @@ class CombatActivity : AppCompatActivity() {
 
     private lateinit var tvCombatModeTitle: TextView
     private lateinit var btnToggleCombatRule: Button
+    private lateinit var btnSrpgTerrain: Button
     private lateinit var btnExpertDistance: Button
     private lateinit var btnSrpgFit: Button
     private lateinit var svBasicField: ScrollView
+    private lateinit var containerBasicVisualZones: LinearLayout
     private lateinit var frameSrpgBoard: FrameLayout
     private lateinit var srpgBoardView: ExpertSrpgBoardView
+    private lateinit var hsvSrpgQuickBar: HorizontalScrollView
+    private lateinit var panelSrpgQuickBar: LinearLayout
     private lateinit var tvSrpgTapHint: TextView
+    private lateinit var hsvUnitStatusStrip: HorizontalScrollView
+    private lateinit var containerUnitStatusCards: LinearLayout
+    private lateinit var containerResolutionCard: LinearLayout
+
+    private var isRawLogExpanded: Boolean = false
+    private var selectedActionCardIndex: Int = -1
+    private var lastParsedLogSize: Int = -1
+    private var pendingMovePreviewHex: HexCoord? = null
 
     private lateinit var panelSetup: LinearLayout
     private lateinit var panelPrep: LinearLayout
@@ -107,6 +119,7 @@ class CombatActivity : AppCompatActivity() {
             ?.let { try { JSONObject(it) } catch (_: Exception) { null } }
 
         bindViews()
+        initAutoRaxiaBattlefieldTheme()
         setupListeners()
         initDefaultRoster()
         refreshUi()
@@ -115,12 +128,19 @@ class CombatActivity : AppCompatActivity() {
     private fun bindViews() {
         tvCombatModeTitle = findViewById(R.id.tv_combat_mode_title)
         btnToggleCombatRule = findViewById(R.id.btn_toggle_combat_rule)
+        btnSrpgTerrain = findViewById(R.id.btn_srpg_terrain)
         btnExpertDistance = findViewById(R.id.btn_expert_distance)
         btnSrpgFit = findViewById(R.id.btn_srpg_fit)
         svBasicField = findViewById(R.id.sv_basic_field)
+        containerBasicVisualZones = findViewById(R.id.container_basic_visual_zones)
         frameSrpgBoard = findViewById(R.id.frame_srpg_board)
         srpgBoardView = findViewById(R.id.srpg_board_view)
+        hsvSrpgQuickBar = findViewById(R.id.hsv_srpg_quick_bar)
+        panelSrpgQuickBar = findViewById(R.id.panel_srpg_quick_bar)
         tvSrpgTapHint = findViewById(R.id.tv_srpg_tap_hint)
+        hsvUnitStatusStrip = findViewById(R.id.hsv_unit_status_strip)
+        containerUnitStatusCards = findViewById(R.id.container_unit_status_cards)
+        containerResolutionCard = findViewById(R.id.container_resolution_card)
         srpgBoardView.engine = engine
 
         tvBattlefield = findViewById(R.id.tv_combat_field)
@@ -193,18 +213,28 @@ class CombatActivity : AppCompatActivity() {
 
         btnToggleCombatRule.setOnClickListener {
             engine.isExpertCombatMode = !engine.isExpertCombatMode
+            pendingMovePreviewHex = null
             if (engine.isExpertCombatMode) {
                 if (engine.units.all { it.expertX == 0.0 && it.expertY == 0.0 }) {
-                    ExpertCombatRules.deployInitial2dFormation(engine.units, engine.expertEncounterDistanceM)
+                    ExpertCombatRules.deployInitial2dFormation(
+                        engine.units,
+                        engine.expertEncounterDistanceM,
+                        engine.terrainMap,
+                        engine.deployFormationStyle
+                    )
                 }
                 srpgBoardView.overlayPreview = null
                 srpgBoardView.fitAllUnits()
-                engine.log("🗺 【熟練戦闘モード(ET p.68〜81 / 2D SRPG盤面)】へ切り替えました（初期遭遇距離:${engine.expertEncounterDistanceM}m）。")
+                engine.log("🗺 【熟練戦闘ヘクスマップ(${engine.battlefieldTheme.title})】へ切り替えました（遭遇距離:${engine.expertEncounterDistanceM}m）。")
             } else {
                 srpgBoardView.overlayPreview = null
                 engine.log("📋 【基本戦闘モード(3エリア制)】へ切り替えました。")
             }
             refreshUi()
+        }
+
+        btnSrpgTerrain.setOnClickListener {
+            showBattlefieldTerrainThemeDialog()
         }
 
         btnExpertDistance.setOnClickListener {
@@ -1926,10 +1956,172 @@ class CombatActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun initAutoRaxiaBattlefieldTheme() {
+        val regId = activeWorldPayload?.regionId?.takeIf { it.isNotBlank() }
+            ?: RaxiaWorldRepository.getCurrentPartyRegionId(this)
+        val curRegion = db.loadWorldRegions().firstOrNull { it.id == regId }
+        val resolved = HexTerrainMap.resolveThemeForContext(curRegion, activeWorldPayload, activeScenarioJson)
+        engine.applyBattlefieldTheme(resolved, redeployIfSetup = false)
+    }
+
+    private fun showBattlefieldTerrainThemeDialog() {
+        val themes = HexBattlefieldTheme.entries
+        StyledChoiceDialog.show(
+            context = this,
+            title = "🏞 戦闘場所・ラクシア地形ヘクスマップ選択",
+            subtitle = "ワールドマップの滞在地域やシナリオ場所から自動選択されますが、任意の地形タイルへ切り替えることもできます。",
+            options = themes.map { t ->
+                val mark = if (t == engine.battlefieldTheme) "★現在 " else ""
+                "$mark${t.title}\n${t.subtitle}"
+            }
+        ) { idx ->
+            val picked = themes[idx]
+            pendingMovePreviewHex = null
+            srpgBoardView.overlayPreview = null
+            engine.applyBattlefieldTheme(picked, redeployIfSetup = true)
+            srpgBoardView.fitAllUnits()
+            engine.log("🏞 戦場マップを【${picked.title}】に変更しました。")
+            refreshUi()
+        }
+    }
+
+    private fun renderSrpgQuickBar() {
+        panelSrpgQuickBar.removeAllViews()
+        if (!engine.isExpertCombatMode) {
+            hsvSrpgQuickBar.visibility = View.GONE
+            return
+        }
+
+        val isDeployLike = engine.phase in setOf(
+            CombatPhase.SETUP,
+            CombatPhase.PREP,
+            CombatPhase.CHECK_KNOWLEDGE_INIT,
+            CombatPhase.DEPLOY_FIRST,
+            CombatPhase.DEPLOY_SECOND
+        )
+        if (isDeployLike) {
+            hsvSrpgQuickBar.visibility = View.VISIBLE
+            val formations = listOf(
+                0 to "標準二列陣",
+                1 to "前衛密集陣",
+                2 to "広域散開陣",
+                3 to "後衛護衛陣"
+            )
+            formations.forEach { (styleId, label) ->
+                val active = engine.deployFormationStyle == styleId
+                panelSrpgQuickBar.addView(makeQuickBarChip(
+                    text = (if (active) "★" else "📍") + label,
+                    bgHex = if (active) "#0284C7" else "#1E293B",
+                    borderHex = if (active) "#7DD3FC" else "#475569"
+                ) {
+                    engine.deployFormationStyle = styleId
+                    ExpertCombatRules.deployInitial2dFormation(
+                        engine.units,
+                        engine.expertEncounterDistanceM,
+                        engine.terrainMap,
+                        styleId
+                    )
+                    srpgBoardView.fitAllUnits()
+                    tvSrpgTapHint.text = "📍 初期陣形を【$label】に変更しました（味方駒→青枠ヘクスをタップして個別微調整も可能）"
+                    refreshUi()
+                })
+            }
+            return
+        }
+
+        // 手番味方の移動プレビュー中ならワンタップ確定ボタン群を表示！
+        val previewHex = pendingMovePreviewHex
+        val active = engine.activeUnit()
+        if (previewHex != null && active != null && active.isAlly && active.movedThisTurn == MoveType.NONE &&
+            engine.phase in setOf(CombatPhase.TURN_FIRST, CombatPhase.TURN_SECOND)
+        ) {
+            val path = engine.terrainMap.findShortestPassablePath(
+                active.hexQ, active.hexR, previewHex.q, previewHex.r,
+                active.flightBonus > 0, active.moveSpeedMeters * 3 + 6
+            )
+            if (path != null) {
+                val steps = (path.size - 1).coerceAtLeast(0)
+                val limCap = min(3, active.moveSpeedMeters)
+                val normCap = active.moveSpeedMeters
+                val fullCap = active.moveSpeedMeters * 3
+                val options = mutableListOf<Triple<String, String, MoveType>>()
+                if (steps <= limCap) {
+                    options.add(Triple("👣 制限移動で確定(${steps}m)", "#0891B2", MoveType.LIMITED))
+                }
+                if (steps <= normCap) {
+                    options.add(Triple("🏃 通常移動で確定(${steps}m)", "#059669", MoveType.NORMAL))
+                }
+                if (steps in (normCap + 1)..fullCap) {
+                    options.add(Triple("⚡ 全力移動で確定(${steps}m/主動作終了)", "#D97706", MoveType.FULL))
+                }
+                if (options.isNotEmpty()) {
+                    hsvSrpgQuickBar.visibility = View.VISIBLE
+                    for ((lbl, bg, mvType) in options) {
+                        panelSrpgQuickBar.addView(makeQuickBarChip(lbl, bg, "#A7F3D0") {
+                            executeConfirmedTapMove(active, mvType, previewHex)
+                        })
+                    }
+                    panelSrpgQuickBar.addView(makeQuickBarChip("× 解除", "#334155", "#94A3B8") {
+                        pendingMovePreviewHex = null
+                        srpgBoardView.overlayPreview = null
+                        tvSrpgTapHint.text = "移動プレビューを解除しました。"
+                        refreshUi()
+                    })
+                    return
+                }
+            }
+        }
+
+        hsvSrpgQuickBar.visibility = View.GONE
+    }
+
+    private fun makeQuickBarChip(
+        text: String,
+        bgHex: String,
+        borderHex: String,
+        onClick: () -> Unit
+    ): TextView {
+        return TextView(this).apply {
+            this.text = text
+            textSize = 10.4f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                cornerRadius = dp(7).toFloat()
+                setColor(Color.parseColor(bgHex))
+                setStroke(dp(1), Color.parseColor(borderHex))
+            }
+            setPadding(dp(9), dp(5), dp(9), dp(5))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(5) }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun executeConfirmedTapMove(u: CombatUnit, moveType: MoveType, dest: HexCoord) {
+        val prevQ = u.displayHexQ
+        val prevR = u.displayHexR
+        val res = engine.moveUnit2d(u, moveType, dest.q.toDouble(), dest.r.toDouble())
+        pendingMovePreviewHex = null
+        srpgBoardView.overlayPreview = null
+        if (res != "OK") {
+            Toast.makeText(this, res, Toast.LENGTH_LONG).show()
+        } else {
+            tvSrpgTapHint.text = "✅ ${u.name}: Hex($prevQ,$prevR) ➔ Hex(${u.displayHexQ},${u.displayHexR}) へ【${u.actualMovedMetersThisTurn}m (${u.movedThisTurn.label})】移動！"
+            if (u.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
+        }
+        refreshUi()
+    }
+
     private fun refreshUi() {
         val expert = engine.isExpertCombatMode
-        tvCombatModeTitle.text = if (expert) "SW2.5 熟練戦闘 [⬢ヘクスSRPG / 1マス=1m]" else "SW2.5 基本戦闘（MA準拠）"
-        btnToggleCombatRule.text = if (expert) "📋 基本戦闘へ切替" else "⬢ 熟練ヘクスへ切替"
+        tvCombatModeTitle.text = if (expert) "SW2.5 熟練戦闘 [⬢${engine.battlefieldTheme.shortName} / 1マス=1m]" else "SW2.5 基本戦闘（MA準拠）"
+        btnToggleCombatRule.text = if (expert) "📋 基本へ" else "⬢ 熟練ヘクスへ"
+        btnSrpgTerrain.visibility = if (expert) View.VISIBLE else View.GONE
+        btnSrpgTerrain.text = "🏞 地形:${engine.battlefieldTheme.shortName}"
         btnExpertDistance.visibility = if (expert) View.VISIBLE else View.GONE
         btnExpertDistance.text = "📏 遭遇:${engine.expertEncounterDistanceM}m"
         btnSrpgFit.visibility = if (expert) View.VISIBLE else View.GONE
@@ -1937,12 +2129,76 @@ class CombatActivity : AppCompatActivity() {
 
         svBasicField.visibility = if (expert) View.GONE else View.VISIBLE
         frameSrpgBoard.visibility = if (expert) View.VISIBLE else View.GONE
+        hsvUnitStatusStrip.visibility = if (expert) View.VISIBLE else View.GONE
+
         if (expert) {
             srpgBoardView.invalidate()
+            renderSrpgQuickBar()
+            CombatResolutionUiHelper.renderUnitStatusStripInto(
+                context = this,
+                container = containerUnitStatusCards,
+                engine = engine,
+                selectedUnitId = srpgBoardView.selectedUnitId
+            ) { tappedUnit ->
+                srpgBoardView.focusOnUnit(tappedUnit)
+                handleSrpgUnitTokenTapped(tappedUnit)
+                refreshUi()
+            }
+        } else {
+            CombatResolutionUiHelper.renderModernBasicBattlefieldInto(
+                context = this,
+                container = containerBasicVisualZones,
+                engine = engine,
+                selectedUnitId = srpgBoardView.selectedUnitId
+            ) { tappedUnit ->
+                srpgBoardView.selectedUnitId = tappedUnit.id
+                val core = tappedUnit.primaryPart()
+                val effDef = (core.defPoint + tappedUnit.totalDefMod()).coerceAtLeast(0)
+                Toast.makeText(
+                    this,
+                    "${tappedUnit.name} (Lv.${tappedUnit.level}) HP:${core.currentHp}/${core.maxHp} MP:${core.currentMp}/${core.maxMp} 防護:$effDef",
+                    Toast.LENGTH_SHORT
+                ).show()
+                refreshUi()
+            }
         }
+
         tvBattlefield.text = engine.formatBattlefieldText()
+
+        // ダイス目・発動効果・結果の現代的アクション解決カードを更新（新しいログが増えたら最新カードへ自動フォーカス）
+        val actionCards = CombatResolutionUiHelper.parseActionCardsFromLogs(engine.logs, engine.units)
+        if (engine.logs.size != lastParsedLogSize) {
+            lastParsedLogSize = engine.logs.size
+            selectedActionCardIndex = (actionCards.size - 1).coerceAtLeast(0)
+        } else if (actionCards.isNotEmpty()) {
+            selectedActionCardIndex = selectedActionCardIndex.coerceIn(0, actionCards.lastIndex)
+        }
+        CombatResolutionUiHelper.renderResolutionBannerInto(
+            context = this,
+            container = containerResolutionCard,
+            cards = actionCards,
+            currentIndex = selectedActionCardIndex.coerceAtLeast(0),
+            isRawLogExpanded = isRawLogExpanded,
+            totalRawLogLines = engine.logs.size,
+            onSelectCardIndex = { newIdx ->
+                selectedActionCardIndex = newIdx
+                refreshUi()
+            },
+            onToggleRawLog = {
+                isRawLogExpanded = !isRawLogExpanded
+                svCombatLog.visibility = if (isRawLogExpanded) View.VISIBLE else View.GONE
+                if (isRawLogExpanded) {
+                    svCombatLog.post { svCombatLog.fullScroll(View.FOCUS_DOWN) }
+                }
+                refreshUi()
+            }
+        )
+
+        svCombatLog.visibility = if (isRawLogExpanded) View.VISIBLE else View.GONE
         tvCombatLog.text = engine.logs.joinToString("\n")
-        svCombatLog.post { svCombatLog.fullScroll(View.FOCUS_DOWN) }
+        if (isRawLogExpanded) {
+            svCombatLog.post { svCombatLog.fullScroll(View.FOCUS_DOWN) }
+        }
         btnToggleFixed.text = if (engine.useMonsterFixedValue) "敵:固定値" else "敵:2d6"
 
         panelSetup.visibility = View.GONE
@@ -2304,8 +2560,14 @@ class CombatActivity : AppCompatActivity() {
             options = presets.map { "${it.label}\n${it.summary}" }
         ) { idx ->
             engine.expertEncounterDistanceM = presets[idx].distanceMeters
+            engine.terrainMap = HexTerrainMap.generate(engine.battlefieldTheme, engine.expertEncounterDistanceM)
             if (engine.phase in setOf(CombatPhase.SETUP, CombatPhase.PREP, CombatPhase.DEPLOY_FIRST, CombatPhase.DEPLOY_SECOND)) {
-                ExpertCombatRules.deployInitial2dFormation(engine.units, engine.expertEncounterDistanceM)
+                ExpertCombatRules.deployInitial2dFormation(
+                    engine.units,
+                    engine.expertEncounterDistanceM,
+                    engine.terrainMap,
+                    engine.deployFormationStyle
+                )
                 srpgBoardView.fitAllUnits()
             }
             engine.log("📏 初期遭遇距離を ${engine.expertEncounterDistanceM}m（${presets[idx].label}）に設定しました。")
@@ -2350,16 +2612,63 @@ class CombatActivity : AppCompatActivity() {
                 val u = engine.activeUnit() ?: return
                 if (!u.isAlly || u.companionType == "fellow") return
                 if (u.movedThisTurn != MoveType.NONE) {
-                    tvSrpgTapHint.text = "ℹ ${u.name} は既に移動済み（${u.movedThisTurn.label}）です。敵トークンをタップして攻撃・魔法を行えます。"
+                    tvSrpgTapHint.text = "ℹ ${u.name} は移動済み（${u.actualMovedMetersThisTurn}m・${u.movedThisTurn.label}）。敵駒をタップして攻撃・魔法を行えます。"
                     return
                 }
                 val hq = gx.toInt()
                 val hr = gy.toInt()
-                val distM = HexCoord.distance(u.hexQ, u.hexR, hq, hr)
+                val tappedCoord = HexCoord(hq, hr)
+                val canFly = u.flightBonus > 0
+                val tile = engine.terrainMap.tileAt(hq, hr)
+
+                if (!tile.isPassable(canFly)) {
+                    pendingMovePreviewHex = null
+                    srpgBoardView.overlayPreview = ExpertBoardOverlayPreview(
+                        originQ = u.displayHexQ,
+                        originR = u.displayHexR,
+                        targetQ = hq,
+                        targetR = hr,
+                        maxRangeMeters = u.moveSpeedMeters,
+                        shapeKind = "move",
+                        blockedReason = tile.label,
+                        label = "⛔ ${tile.label.substringBefore("（")}"
+                    )
+                    tvSrpgTapHint.text = "⛔ Hex($hq,$hr) は【${tile.label}】のため進入できません。道路・橋・平地をタップしてください。"
+                    refreshUi()
+                    return
+                }
+
                 val limCap = min(3, u.moveSpeedMeters)
                 val normCap = u.moveSpeedMeters
                 val fullCap = u.moveSpeedMeters * 3
 
+                val bfsPath = engine.terrainMap.findShortestPassablePath(
+                    u.hexQ, u.hexR, hq, hr, canFly, fullCap + 8
+                )
+                if (bfsPath == null) {
+                    pendingMovePreviewHex = null
+                    tvSrpgTapHint.text = "⛔ 建物や水路に阻まれており、そのヘクスへの移動ルートがありません。"
+                    refreshUi()
+                    return
+                }
+
+                val distM = (bfsPath.size - 1).coerceAtLeast(0)
+
+                // すでにプレビュー中の同じヘクスをもう一度タップした場合は最適移動モードで即確定！
+                if (pendingMovePreviewHex == tappedCoord && distM <= fullCap) {
+                    val autoMode = when {
+                        distM <= limCap -> MoveType.LIMITED
+                        distM <= normCap -> MoveType.NORMAL
+                        else -> MoveType.FULL
+                    }
+                    executeConfirmedTapMove(u, autoMode, tappedCoord)
+                    return
+                }
+
+                val visualPath = bfsPath.toMutableList().apply {
+                    if (isNotEmpty()) set(0, HexCoord(u.displayHexQ, u.displayHexR))
+                }
+                pendingMovePreviewHex = if (distM <= fullCap) tappedCoord else null
                 srpgBoardView.overlayPreview = ExpertBoardOverlayPreview(
                     originQ = u.displayHexQ,
                     originR = u.displayHexR,
@@ -2368,41 +2677,15 @@ class CombatActivity : AppCompatActivity() {
                     maxRangeMeters = normCap,
                     shapeKind = "move",
                     blockedReason = if (distM > fullCap) "移動力超過" else null,
-                    label = "👣 ${distM}ヘクス ＝ ${distM}m"
+                    label = if (distM > fullCap) "⛔ 距離超過(${distM}m > 全力${fullCap}m)" else "👣 ${distM}m [${tile.label.substringBefore("（")}]",
+                    stepPath = visualPath
                 )
-                tvSrpgTapHint.text = "👣 選択ヘクス Hex($hq,$hr) まで 【 ${distM}ヘクス ＝ ${distM}m 】（制限${limCap}m / 通常${normCap}m / 全力${fullCap}m）"
-                srpgBoardView.invalidate()
-
-                val moveChoices = mutableListOf<Pair<String, MoveType>>()
-                if (distM <= limCap) {
-                    moveChoices.add("👣 制限移動で 【 ${distM}m（${distM}ヘクス）】進む［上限${limCap}m：魔法・射撃・呪歌が可能］" to MoveType.LIMITED)
+                tvSrpgTapHint.text = if (distM > fullCap) {
+                    "⛔ 障害物迂回で ${distM}m かかります（全力移動上限 ${fullCap}m）"
+                } else {
+                    "👣 到達先プレビュー中（${distM}m）：下の確定ボタンを押すか、同じマスをもう一度タップすると移動します！"
                 }
-                if (distM <= normCap) {
-                    moveChoices.add("🏃 通常移動で 【 ${distM}m（${distM}ヘクス）】進む［上限${normCap}m：近接攻撃・練技・賦術が可能］" to MoveType.NORMAL)
-                }
-                if (distM <= fullCap) {
-                    moveChoices.add("⚡ 全力移動で 【 ${distM}m（${distM}ヘクス）】進む［上限${fullCap}m：回避-4・主動作終了］" to MoveType.FULL)
-                }
-                if (moveChoices.isEmpty()) {
-                    Toast.makeText(this, "選択ヘクスまで ${distM}ヘクス（${distM}m）あります（${u.name} の全力移動上限は ${fullCap}m）", Toast.LENGTH_SHORT).show()
-                    return
-                }
-                StyledChoiceDialog.show(
-                    context = this,
-                    title = "⬢ ヘクス移動：${distM}ヘクス ＝ ${distM}m 移動",
-                    subtitle = "盤面上に 1 → 2 → … → ${distM}m のステップ経路を表示中です。赤枠ヘクスを通過すると敵の移動妨害（ET p.74〜75）が発生します。",
-                    options = moveChoices.map { it.first }
-                ) { cIdx ->
-                    val res = engine.moveUnit2d(u, moveChoices[cIdx].second, hq.toDouble(), hr.toDouble())
-                    srpgBoardView.overlayPreview = null
-                    if (res != "OK") {
-                        Toast.makeText(this, res, Toast.LENGTH_LONG).show()
-                    } else {
-                        tvSrpgTapHint.text = "✅ ${u.name}: ${u.movedThisTurn.label}で 【 ${u.actualMovedMetersThisTurn}ヘクス ＝ ${u.actualMovedMetersThisTurn}m 】移動しました！"
-                        if (u.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
-                    }
-                    refreshUi()
-                }
+                refreshUi()
             }
             else -> {}
         }
@@ -2430,7 +2713,7 @@ class CombatActivity : AppCompatActivity() {
 
         val distM = ExpertCombatRules.unitDistanceCeil(active, tapped, engine.expertSkirmishAreas)
         val w = active.currentWeapon()
-        val coverErr = ExpertCombatRules.checkLineOfSightCover(active, tapped.expertX, tapped.expertY, tapped, engine.units, engine.expertSkirmishAreas)
+        val coverErr = ExpertCombatRules.checkLineOfSightCover(active, tapped.expertX, tapped.expertY, tapped, engine.units, engine.expertSkirmishAreas, engine.terrainMap)
         val strayWarn = !tapped.isAlly && w.attackKind != "melee" && tapped.skirmishAreaId != null &&
             active.skirmishAreaId != tapped.skirmishAreaId && !active.hasTargeting
 
@@ -2653,7 +2936,7 @@ class CombatActivity : AppCompatActivity() {
             val mark = if (t.id == lastTid) "★前回 " else ""
             val d = ExpertCombatRules.unitDistanceCeil(caster, t, engine.expertSkirmishAreas)
             val cover = if (!baseGeom.isTouch && !baseGeom.isSelfOrigin) {
-                ExpertCombatRules.checkLineOfSightCover(caster, t.expertX, t.expertY, t, engine.units, engine.expertSkirmishAreas)
+                ExpertCombatRules.checkLineOfSightCover(caster, t.expertX, t.expertY, t, engine.units, engine.expertSkirmishAreas, engine.terrainMap)
             } else null
             val statusBadge = when {
                 d > baseGeom.baseRangeMeters * 2 -> "×射程外(${d}m)"

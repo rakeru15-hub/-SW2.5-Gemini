@@ -383,23 +383,29 @@ object MonsterAiEngine {
                 val distM = ExpertCombatRules.unitDistanceCeil(enemy, targetPc, engine.expertSkirmishAreas)
                 if (distM > 0) {
                     val normCap = enemy.moveSpeedMeters.coerceAtLeast(3)
-                    if (distM <= normCap) {
-                        val res = engine.moveUnit2d(enemy, MoveType.NORMAL, targetPc.expertX, targetPc.expertY)
+                    val canFly = enemy.flightBonus > 0
+                    val goalHex = engine.terrainMap.nearestPassableHex(targetPc.hexQ, targetPc.hexR, canFly)
+                    val bfsPath = engine.terrainMap.findShortestPassablePath(enemy.hexQ, enemy.hexR, goalHex.q, goalHex.r, canFly, normCap * 3 + 10)
+                        ?: HexCoord.buildStepPath(enemy.hexQ, enemy.hexR, goalHex.q, goalHex.r)
+                    val walkSteps = (bfsPath.size - 1).coerceAtLeast(0)
+
+                    if (walkSteps <= normCap) {
+                        val res = engine.moveUnit2d(enemy, MoveType.NORMAL, goalHex.q.toDouble(), goalHex.r.toDouble())
                         if (res == "OK") {
-                            ExpertCombatRules.engageInSkirmish(enemy, targetPc, engine.units, engine.expertSkirmishAreas, engine::log)
+                            if (HexCoord.distance(enemy.hexQ, enemy.hexR, targetPc.hexQ, targetPc.hexR) <= 1) {
+                                ExpertCombatRules.engageInSkirmish(enemy, targetPc, engine.units, engine.expertSkirmishAreas, engine::log)
+                            }
                             return true
                         }
                     } else {
-                        // 通常移動で届かない遠距離かつ魔法・遠隔手段がない場合は全力移動で一気に間合いを詰める
                         val hasRangedFallback = magicSpecs.isNotEmpty() || specials.any { it.maxTargets > 1 || it.rangeAreas >= 1 }
-                        val useFull = !hasRangedFallback && distM > normCap
+                        val useFull = !hasRangedFallback && walkSteps > normCap
                         val maxSteps = if (useFull) normCap * 3 else normCap
-                        val path = HexCoord.buildStepPath(enemy.hexQ, enemy.hexR, targetPc.hexQ, targetPc.hexR)
-                        val destHex = path.getOrElse(maxSteps.coerceAtMost(path.lastIndex)) { path.last() }
+                        val destHex = bfsPath.getOrElse(maxSteps.coerceAtMost(bfsPath.lastIndex)) { bfsPath.last() }
                         val mvType = if (useFull) MoveType.FULL else MoveType.NORMAL
                         val res = engine.moveUnit2d(enemy, mvType, destHex.q.toDouble(), destHex.r.toDouble())
                         if (res == "OK") {
-                            if (ExpertCombatRules.unitDistanceCeil(enemy, targetPc, engine.expertSkirmishAreas) == 0) {
+                            if (HexCoord.distance(enemy.hexQ, enemy.hexR, targetPc.hexQ, targetPc.hexR) <= 1) {
                                 ExpertCombatRules.engageInSkirmish(enemy, targetPc, engine.units, engine.expertSkirmishAreas, engine::log)
                             }
                             return mvType == MoveType.NORMAL
