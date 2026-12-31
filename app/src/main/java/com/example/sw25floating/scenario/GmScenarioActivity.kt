@@ -669,13 +669,21 @@ class GmScenarioActivity : AppCompatActivity() {
         val avatar = PixelArtIconRenderer.createAvatarImageView(
             context = this,
             spriteId = npcSpriteId,
-            sizeDp = 46,
+            sizeDp = 52,
             bgHex = "#0F172A",
             borderHex = if (ringHex.startsWith("#")) ringHex else "#38BDF8"
         ).apply {
             (layoutParams as LinearLayout.LayoutParams).apply {
                 marginEnd = dp(8)
                 topMargin = dp(2)
+            }
+            setOnClickListener {
+                PixelArtIconRenderer.showPortraitPreviewDialog(
+                    this@GmScenarioActivity,
+                    npcSpriteId,
+                    entry.speakerName,
+                    entry.speakerTitle
+                )
             }
         }
         row.addView(avatar)

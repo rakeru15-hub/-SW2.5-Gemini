@@ -24,9 +24,9 @@ import com.example.sw25floating.combat.CombatUnit
 import com.example.sw25floating.data.WorldNpc
 
 /**
- * 軽量ドット絵（16×16 ピクセルアート）キャラクター＆魔物アイコンレンダラー
- * - PNG等の外部画像ファイルを一切同梱せず、パレットインデックス文字列から16×16 Bitmapをオンメモリ生成・キャッシュ
- * - 最近傍補間（isFilterBitmap = false）により、拡大表示時もボケのない鮮明なドット絵を描画
+ * 軽量ドット絵レンダラー（PC/魔物ヘクス駒: 16×16 ＆ ラクシア全NPC/フェロー顔ポートレート: 128×128）
+ * - NPC顔画像は PDF公式イラスト・設定に準拠した 128×128 ネイティブ解像度ドット絵を assets/npc_portraits_128.bin から高速展開
+ * - 最近傍補間（isFilterBitmap = false）により、拡大・等倍表示時もボケのない鮮明なドット絵を描画
  */
 object PixelArtIconRenderer {
 
@@ -34,32 +34,32 @@ object PixelArtIconRenderer {
         val id: String,
         val label: String,
         val category: String, // "pc" | "companion" | "monster" | "npc"
-        val rows: List<String>, // 16×16 (PC/魔物駒) または 36×36 (NPC高精細顔肖像)
+        val rows: List<String>,
         val paletteOverride: Map<Char, Int>? = null
     )
 
-    // 共通カラーパレット（1文字 = ARGBカラー、'.' は完全透明）
+    // 16×16 盤面駒用の共通カラーパレット（'.' は完全透明）
     private val PALETTE: Map<Char, Int> = mapOf(
-        'K' to Color.parseColor("#111827"), // 輪郭黒・濃紺
-        'W' to Color.parseColor("#F8FAFC"), // 純白・ハイライト
-        'S' to Color.parseColor("#FDBA74"), // 肌色
-        's' to Color.parseColor("#EA580C"), // 肌影・赤茶
-        'P' to Color.parseColor("#E2E8F0"), // 青白肌・骨・銀刃
-        'G' to Color.parseColor("#94A3B8"), // 鋼鉄グレー
-        'g' to Color.parseColor("#475569"), // 濃鉄・影グレー
-        'Y' to Color.parseColor("#FACC15"), // 金髪・黄金装飾
-        'O' to Color.parseColor("#F97316"), // 橙・炎・銅
-        'R' to Color.parseColor("#EF4444"), // 鮮赤・マント・瞳
-        'r' to Color.parseColor("#991B1B"), // 暗赤・重装赤
-        'B' to Color.parseColor("#3B82F6"), // 鮮青・騎士鎧
-        'b' to Color.parseColor("#1E3A8A"), // 濃紺・魔道衣
-        'C' to Color.parseColor("#38BDF8"), // 水色・魔力光・宝石
-        'E' to Color.parseColor("#22C55E"), // 翠緑・エルフ・レンジャー
-        'e' to Color.parseColor("#166534"), // 深緑・森衣・ゴブリン肌
-        'V' to Color.parseColor("#A855F7"), // 紫・魔術・魔神
-        'v' to Color.parseColor("#581C87"), // 深紫・冥衣
-        'N' to Color.parseColor("#92400E"), // 革茶・木柄・髪茶
-        'T' to Color.parseColor("#D97706")  // 琥珀・黄土・毛皮
+        'K' to Color.parseColor("#111827"),
+        'W' to Color.parseColor("#F8FAFC"),
+        'S' to Color.parseColor("#FDBA74"),
+        's' to Color.parseColor("#EA580C"),
+        'P' to Color.parseColor("#E2E8F0"),
+        'G' to Color.parseColor("#94A3B8"),
+        'g' to Color.parseColor("#475569"),
+        'Y' to Color.parseColor("#FACC15"),
+        'O' to Color.parseColor("#F97316"),
+        'R' to Color.parseColor("#EF4444"),
+        'r' to Color.parseColor("#991B1B"),
+        'B' to Color.parseColor("#3B82F6"),
+        'b' to Color.parseColor("#1E3A8A"),
+        'C' to Color.parseColor("#38BDF8"),
+        'E' to Color.parseColor("#22C55E"),
+        'e' to Color.parseColor("#166534"),
+        'V' to Color.parseColor("#A855F7"),
+        'v' to Color.parseColor("#581C87"),
+        'N' to Color.parseColor("#92400E"),
+        'T' to Color.parseColor("#D97706")
     )
 
     val ALL_SPRITES: List<PixelSpriteSpec> = listOf(
@@ -714,22 +714,8 @@ object PixelArtIconRenderer {
         )
     )
 
-    private val COMBINED_PALETTE: Map<Char, Int> by lazy {
-        HashMap<Char, Int>().apply {
-            putAll(PALETTE)
-            putAll(NpcPixelArtCatalog.EXTENDED_PALETTE)
-            // 既存PC/魔物ドット絵で使用している琥珀色 'T' も確実に維持
-            PALETTE['T']?.let { put('T', it) }
-        }
-    }
-
-    val COMBINED_SPRITES: List<PixelSpriteSpec> by lazy {
-        ALL_SPRITES + NpcPixelArtCatalog.NPC_SPRITES
-    }
-
-    private val spriteMap: Map<String, PixelSpriteSpec> by lazy { COMBINED_SPRITES.associateBy { it.id } }
+    private val spriteMap: Map<String, PixelSpriteSpec> by lazy { ALL_SPRITES.associateBy { it.id } }
     private val bitmapCache = HashMap<String, Bitmap>()
-    private val srcRect16 = Rect(0, 0, 16, 16)
     private val crispPixelPaint = Paint().apply {
         isAntiAlias = false
         isFilterBitmap = false
@@ -745,17 +731,41 @@ object PixelArtIconRenderer {
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), ctx.resources.displayMetrics).toInt()
 
     /**
-     * 16×16 ARGB_8888 ドット絵 Bitmap を取得（オンメモリキャッシュ）
+     * assets/npc_portraits_128.bin の 128×128 NPC顔ドット絵パックを初期化（冪等・初回のみ実行）
+     */
+    fun ensureInitialized(context: Context) {
+        NpcPixelArtCatalog.ensureLoaded(context)
+    }
+
+    fun hasValidSprite(spriteId: String): Boolean {
+        val norm = NpcPixelArtCatalog.normalizeId(spriteId)
+        return spriteMap.containsKey(norm) || NpcPixelArtCatalog.hasPortrait(norm)
+    }
+
+    fun getSpriteLabel(spriteId: String): String =
+        spriteMap[spriteId]?.label ?: NpcPixelArtCatalog.getLabel(spriteId) ?: "剣士・重装ファイター"
+
+    /**
+     * 原寸ドット絵 Bitmap を取得（PC/魔物駒は 16×16、NPC/フェロー顔画像は 128×128 ARGB_8888）
      */
     @Synchronized
     fun getRaw16x16Bitmap(spriteId: String): Bitmap {
-        val resolvedId = if (spriteMap.containsKey(spriteId)) spriteId else "pc_knight"
+        val normId = NpcPixelArtCatalog.normalizeId(spriteId)
+        bitmapCache[normId]?.let { return it }
+
+        // 128×128 NPC顔ポートレートが存在すれば高速デコードしてキャッシュ
+        NpcPixelArtCatalog.decode128Bitmap(normId)?.let { bmp128 ->
+            bitmapCache[normId] = bmp128
+            return bmp128
+        }
+
+        val resolvedId = if (spriteMap.containsKey(normId)) normId else "pc_knight"
         bitmapCache[resolvedId]?.let { return it }
 
         val spec = spriteMap.getValue(resolvedId)
         val h = spec.rows.size.coerceAtLeast(16)
         val w = (spec.rows.maxOfOrNull { it.length } ?: 16).coerceAtLeast(16)
-        val activePalette = spec.paletteOverride ?: COMBINED_PALETTE
+        val activePalette = spec.paletteOverride ?: PALETTE
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         for (y in 0 until h) {
             val row = spec.rows.getOrElse(y) { "" }
@@ -770,11 +780,16 @@ object PixelArtIconRenderer {
     }
 
     /**
-     * 整数倍率で最近傍拡大したボケなしドット絵 Bitmap を生成（16×16 は4倍=64px、36×36 NPC顔肖像は3倍=108px）
+     * 表示用ボケなしドット絵 Bitmap を取得
+     * - 128×128 NPC顔ポートレートはそのまま 128×128 ネイティブ解像度で返却（必要に応じ2倍整数拡大にも対応）
+     * - 16×16 PC/魔物スプライトは 8倍=128×128（または指定倍率）に最近傍拡大して鮮明化
      */
-    fun getScaledCrispBitmap(spriteId: String, pixelScale: Int = 4): Bitmap {
+    fun getScaledCrispBitmap(spriteId: String, pixelScale: Int = 8): Bitmap {
         val raw = getRaw16x16Bitmap(spriteId)
-        val s = if (raw.width >= 32) 3 else pixelScale.coerceIn(2, 10)
+        if (raw.width >= 128) {
+            return raw
+        }
+        val s = pixelScale.coerceIn(2, 10)
         val outW = raw.width * s
         val outH = raw.height * s
         val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
@@ -784,7 +799,7 @@ object PixelArtIconRenderer {
     }
 
     /**
-     * Canvas の指定領域へボケなしのドット絵を直接描画（16×16 ＆ 36×36 両対応）
+     * Canvas の指定領域へボケなしのドット絵を直接描画（16×16 ＆ 128×128 両対応）
      */
     fun drawCrispSprite(canvas: Canvas, spriteId: String, dstRect: RectF) {
         val raw = getRaw16x16Bitmap(spriteId)
@@ -813,8 +828,8 @@ object PixelArtIconRenderer {
      * CharacterSheet の種族・最高技能・装備から最適なドット絵スプライトIDを自動推論
      */
     fun resolveForCharacterSheet(sheet: CharacterSheet): String {
-        val explicit = sheet.pixelIconId.trim()
-        if (explicit.isNotEmpty() && spriteMap.containsKey(explicit)) return explicit
+        val explicit = NpcPixelArtCatalog.normalizeId(sheet.pixelIconId.trim())
+        if (explicit.isNotEmpty() && hasValidSprite(explicit)) return explicit
 
         val race = sheet.race
         val topSkill = CharacterSheet.SKILL_DEFS
@@ -822,7 +837,6 @@ object PixelArtIconRenderer {
             .filter { it.second > 0 }
             .maxByOrNull { it.second }?.first.orEmpty()
 
-        // 種族特徴が際立つ種族優先（または最高技能優先）
         if (race.contains("タビット")) return "pc_tabbit"
         if (race.contains("ルーンフォーク")) return if (sheet.skillLevel("lvMag") > 0) "pc_gunner" else "pc_runefolk"
         if (race.contains("リルドラケン")) return "pc_lildraken"
@@ -852,11 +866,11 @@ object PixelArtIconRenderer {
     }
 
     /**
-     * CombatUnit（味方PC・騎獣・ゴーレム・フェロー・各種魔物）のドット絵スプライトIDを自動決定
+     * CombatUnit（味方PC・騎獣・ゴーレム・フェロー・各種魔物・固有ボス）のドット絵スプライトIDを自動決定
      */
     fun resolveForCombatUnit(unit: CombatUnit): String {
-        val explicit = unit.pixelIconId.trim()
-        if (explicit.isNotEmpty() && spriteMap.containsKey(explicit)) return explicit
+        val explicit = NpcPixelArtCatalog.normalizeId(unit.pixelIconId.trim())
+        if (explicit.isNotEmpty() && hasValidSprite(explicit)) return explicit
 
         if (unit.isAlly) {
             when (unit.companionType) {
@@ -896,15 +910,17 @@ object PixelArtIconRenderer {
         } else {
             val cat = unit.category
             val nm = unit.name
-            // シナリオや地域で登場する固有ボス・人族NPC敵は専用NPCドット絵を優先割り当て！
             return when {
                 nm.contains("ベネアス") -> "npc_vc_beneas"
                 nm.contains("ナグーザーバラ") -> "npc_vc_naguzabara"
                 nm.contains("ワルター") -> "npc_vc_walter"
-                nm.contains("デミアン") || nm.contains("ゼガン") || nm.contains("ディアボロ") -> "npc_zegan_demonlord"
-                nm.contains("ルカーシュ") || nm.contains("レブナント") -> "npc_lukasz_revenant"
+                nm.contains("デミアン") -> "npc_demian"
+                nm.contains("ゼガン") || nm.contains("ディアボロ") -> "npc_zegan"
+                nm.contains("ルカーシュ") || nm.contains("レブナント") -> "npc_lukasz_vanveiren"
                 nm.contains("ホムンクルス") || nm.contains("マリア") -> "npc_homunculus_maria"
-                nm.contains("売人") || nm.contains("盗賊") || nm.contains("密偵") -> "pc_scout"
+                nm.contains("ガルン") || nm.contains("レッサーオーガ") -> "npc_grz_garun"
+                nm.contains("キリアス") || nm.contains("マーティン") || nm.contains("売人") -> "npc_night_eye_dealer"
+                nm.contains("盗賊") || nm.contains("密偵") -> "pc_scout"
                 nm.contains("ドラゴン") || nm.contains("ワイバーン") || nm.contains("ドレイク") -> "mon_dragon"
                 cat.contains("アンデッド") -> "mon_undead"
                 cat.contains("魔神") -> "mon_demon"
@@ -919,19 +935,21 @@ object PixelArtIconRenderer {
     }
 
     /**
-     * パーティ画面・キャラ作成ヘッダー・会話HUD用の枠付きドット絵 ImageView を生成
+     * パーティ画面・ワールドマップNPCカード・会話HUD用の枠付き 128×128 / 16×16 ドット絵 ImageView を生成
      */
     fun createAvatarImageView(
         context: Context,
         spriteId: String,
-        sizeDp: Int = 36,
+        sizeDp: Int = 40,
         bgHex: String = "#0F172A",
         borderHex: String = "#38BDF8"
     ): ImageView {
+        ensureInitialized(context)
         val px = dp(context, sizeDp)
         val pad = dp(context, 2)
         return ImageView(context).apply {
-            val drawable = BitmapDrawable(context.resources, getScaledCrispBitmap(spriteId, 4)).apply {
+            val bmp = getScaledCrispBitmap(spriteId, 8)
+            val drawable = BitmapDrawable(context.resources, bmp).apply {
                 isFilterBitmap = false
                 setAntiAlias(false)
             }
@@ -949,7 +967,9 @@ object PixelArtIconRenderer {
     }
 
     fun updateAvatarImageView(context: Context, imageView: ImageView, spriteId: String) {
-        val drawable = BitmapDrawable(context.resources, getScaledCrispBitmap(spriteId, 4)).apply {
+        ensureInitialized(context)
+        val bmp = getScaledCrispBitmap(spriteId, 8)
+        val drawable = BitmapDrawable(context.resources, bmp).apply {
             isFilterBitmap = false
             setAntiAlias(false)
         }
@@ -957,7 +977,56 @@ object PixelArtIconRenderer {
     }
 
     /**
-     * ドット絵キャラクターアイコン選択ダイアログ（一覧からプレビュー付きでワンタップ選択）
+     * 128×128 NPC顔ドット絵を拡大プレビュー確認できるポップアップ（NPCカードや会話アイコンのタップ用）
+     */
+    fun showPortraitPreviewDialog(
+        context: Context,
+        spriteId: String,
+        titleText: String,
+        subtitleText: String = ""
+    ) {
+        ensureInitialized(context)
+        val outer = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setBackgroundColor(Color.parseColor("#0F172A"))
+            setPadding(dp(context, 20), dp(context, 18), dp(context, 20), dp(context, 12))
+        }
+        outer.addView(
+            createAvatarImageView(
+                context = context,
+                spriteId = spriteId,
+                sizeDp = 136,
+                bgHex = "#0B1120",
+                borderHex = "#38BDF8"
+            ).apply {
+                (layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(context, 12)
+            }
+        )
+        outer.addView(TextView(context).apply {
+            text = titleText
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+        })
+        if (subtitleText.isNotBlank()) {
+            outer.addView(TextView(context).apply {
+                text = subtitleText
+                textSize = 11.8f
+                gravity = Gravity.CENTER
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding(0, dp(context, 4), 0, 0)
+            })
+        }
+        AlertDialog.Builder(context)
+            .setView(outer)
+            .setPositiveButton("閉じる", null)
+            .show()
+    }
+
+    /**
+     * ドット絵キャラクターアイコン選択ダイアログ（16×16 冒険者駒 ＆ 128×128 ラクシアNPC顔ドット絵）
      */
     fun showSpritePickerDialog(
         context: Context,
@@ -965,6 +1034,8 @@ object PixelArtIconRenderer {
         autoDetectedId: String,
         onSelected: (String) -> Unit
     ) {
+        ensureInitialized(context)
+        val normCurrent = NpcPixelArtCatalog.normalizeId(currentCustomId)
         val outer = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#0F172A"))
@@ -978,7 +1049,7 @@ object PixelArtIconRenderer {
             setPadding(0, 0, 0, dp(context, 4))
         })
         outer.addView(TextView(context).apply {
-            text = "16×16軽量ドット絵スプライト（外部画像容量ゼロ）。種族・技能からの自動判定、または好みのアイコンを固定設定できます。"
+            text = "16×16盤面駒および128×128高精細NPC顔ドット絵（全103種）から選択できます。"
             textSize = 11.2f
             setTextColor(Color.parseColor("#94A3B8"))
             setPadding(0, 0, 0, dp(context, 10))
@@ -987,14 +1058,14 @@ object PixelArtIconRenderer {
         var dlgRef: AlertDialog? = null
         val listCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
 
-        val selectable = listOf("" to "⚡ 種族・最高技能から自動判定（現在: ${spriteMap[autoDetectedId]?.label ?: "剣士"}）") +
+        val selectable = listOf("" to "⚡ 種族・最高技能から自動判定（現在: ${getSpriteLabel(autoDetectedId)}）") +
             ALL_SPRITES.filter { it.category != "monster" }.map { it.id to it.label } +
-            NpcPixelArtCatalog.NPC_SPRITES.map { it.id to "［ラクシアNPC］${it.label}" } +
-            ALL_SPRITES.filter { it.category == "monster" }.map { it.id to "［エネミー風］${it.label}" }
+            NpcPixelArtCatalog.NPC_PORTRAIT_META.map { it.id to "［128×128顔］${it.label}" } +
+            ALL_SPRITES.filter { it.category == "monster" }.map { it.id to "［エネミー駒］${it.label}" }
 
         selectable.forEachIndexed { idx, (id, labelText) ->
             val previewId = id.ifEmpty { autoDetectedId }
-            val isActive = currentCustomId == id
+            val isActive = normCurrent == id
             val row = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -1022,7 +1093,7 @@ object PixelArtIconRenderer {
                 createAvatarImageView(
                     context = context,
                     spriteId = previewId,
-                    sizeDp = 38,
+                    sizeDp = 44,
                     bgHex = "#0B1120",
                     borderHex = if (isActive) "#FACC15" else "#475569"
                 ).apply {
@@ -1046,7 +1117,7 @@ object PixelArtIconRenderer {
             addView(listCol)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                (screenH * 0.56f).toInt()
+                (screenH * 0.58f).toInt()
             )
         }
         outer.addView(scroll)

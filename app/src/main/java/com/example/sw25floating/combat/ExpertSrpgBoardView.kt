@@ -72,6 +72,10 @@ class ExpertSrpgBoardView @JvmOverloads constructor(
         color = Color.parseColor("#080F1C")
         style = Paint.Style.FILL
     }
+    init {
+        PixelArtIconRenderer.ensureInitialized(context)
+    }
+
     private val hexBaseFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }

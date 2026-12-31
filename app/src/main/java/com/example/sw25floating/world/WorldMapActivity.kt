@@ -1434,15 +1434,24 @@ class WorldMapActivity : AppCompatActivity() {
                 isKeyNpc -> "#C084FC"
                 else -> "#FBBF24"
             }
+            val resolvedNpcSpriteId = PixelArtIconRenderer.resolveForWorldNpc(npc)
             headRow.addView(
                 PixelArtIconRenderer.createAvatarImageView(
                     context = this,
-                    spriteId = PixelArtIconRenderer.resolveForWorldNpc(npc),
-                    sizeDp = 52,
+                    spriteId = resolvedNpcSpriteId,
+                    sizeDp = 58,
                     bgHex = "#0B1120",
                     borderHex = npcBorderHex
                 ).apply {
                     (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(10)
+                    setOnClickListener {
+                        PixelArtIconRenderer.showPortraitPreviewDialog(
+                            this@WorldMapActivity,
+                            resolvedNpcSpriteId,
+                            npc.fullDisplayName,
+                            demo
+                        )
+                    }
                 }
             )
             val titleCol = LinearLayout(this).apply {
