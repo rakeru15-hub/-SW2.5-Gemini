@@ -33,8 +33,9 @@ object PixelArtIconRenderer {
     data class PixelSpriteSpec(
         val id: String,
         val label: String,
-        val category: String, // "pc" | "companion" | "monster"
-        val rows: List<String> // 16 rows × 16 chars
+        val category: String, // "pc" | "companion" | "monster" | "npc"
+        val rows: List<String>, // 16×16 (PC/魔物駒) または 36×36 (NPC高精細顔肖像)
+        val paletteOverride: Map<Char, Int>? = null
     )
 
     // 共通カラーパレット（1文字 = ARGBカラー、'.' は完全透明）
@@ -752,12 +753,15 @@ object PixelArtIconRenderer {
         bitmapCache[resolvedId]?.let { return it }
 
         val spec = spriteMap.getValue(resolvedId)
-        val bmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
-        for (y in 0 until 16) {
-            val row = spec.rows.getOrElse(y) { "................" }
-            for (x in 0 until 16) {
+        val h = spec.rows.size.coerceAtLeast(16)
+        val w = (spec.rows.maxOfOrNull { it.length } ?: 16).coerceAtLeast(16)
+        val activePalette = spec.paletteOverride ?: COMBINED_PALETTE
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        for (y in 0 until h) {
+            val row = spec.rows.getOrElse(y) { "" }
+            for (x in 0 until w) {
                 val ch = if (x < row.length) row[x] else '.'
-                val col = if (ch == '.') Color.TRANSPARENT else (COMBINED_PALETTE[ch] ?: Color.TRANSPARENT)
+                val col = if (ch == '.') Color.TRANSPARENT else (activePalette[ch] ?: Color.TRANSPARENT)
                 bmp.setPixel(x, y, col)
             }
         }
@@ -766,23 +770,25 @@ object PixelArtIconRenderer {
     }
 
     /**
-     * 指定倍率（例: scale = 4 -> 64×64 px）の整数拡大ドット絵 Bitmap を生成（最近傍補間でボケなし）
+     * 整数倍率で最近傍拡大したボケなしドット絵 Bitmap を生成（16×16 は4倍=64px、36×36 NPC顔肖像は3倍=108px）
      */
     fun getScaledCrispBitmap(spriteId: String, pixelScale: Int = 4): Bitmap {
         val raw = getRaw16x16Bitmap(spriteId)
-        val s = pixelScale.coerceIn(2, 10)
-        val out = Bitmap.createBitmap(16 * s, 16 * s, Bitmap.Config.ARGB_8888)
+        val s = if (raw.width >= 32) 3 else pixelScale.coerceIn(2, 10)
+        val outW = raw.width * s
+        val outH = raw.height * s
+        val out = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
         val c = Canvas(out)
-        c.drawBitmap(raw, srcRect16, Rect(0, 0, 16 * s, 16 * s), crispPixelPaint)
+        c.drawBitmap(raw, Rect(0, 0, raw.width, raw.height), Rect(0, 0, outW, outH), crispPixelPaint)
         return out
     }
 
     /**
-     * Canvas の指定領域へボケなしのドット絵を直接描画（ヘクスマップ駒用）
+     * Canvas の指定領域へボケなしのドット絵を直接描画（16×16 ＆ 36×36 両対応）
      */
     fun drawCrispSprite(canvas: Canvas, spriteId: String, dstRect: RectF) {
         val raw = getRaw16x16Bitmap(spriteId)
-        canvas.drawBitmap(raw, srcRect16, dstRect, crispPixelPaint)
+        canvas.drawBitmap(raw, Rect(0, 0, raw.width, raw.height), dstRect, crispPixelPaint)
     }
 
     /**
@@ -791,7 +797,7 @@ object PixelArtIconRenderer {
     fun drawCrispSpriteWithAlpha(canvas: Canvas, spriteId: String, dstRect: RectF, alpha: Int) {
         val raw = getRaw16x16Bitmap(spriteId)
         alphaPixelPaint.alpha = alpha.coerceIn(20, 255)
-        canvas.drawBitmap(raw, srcRect16, dstRect, alphaPixelPaint)
+        canvas.drawBitmap(raw, Rect(0, 0, raw.width, raw.height), dstRect, alphaPixelPaint)
     }
 
     fun resolveForWorldNpc(npc: WorldNpc): String =
@@ -923,7 +929,7 @@ object PixelArtIconRenderer {
         borderHex: String = "#38BDF8"
     ): ImageView {
         val px = dp(context, sizeDp)
-        val pad = dp(context, 4)
+        val pad = dp(context, 2)
         return ImageView(context).apply {
             val drawable = BitmapDrawable(context.resources, getScaledCrispBitmap(spriteId, 4)).apply {
                 isFilterBitmap = false

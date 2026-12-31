@@ -1540,7 +1540,7 @@ class MainActivity : AppCompatActivity() {
                     com.example.sw25floating.ui.PixelArtIconRenderer.createAvatarImageView(
                         context = this@MainActivity,
                         spriteId = com.example.sw25floating.ui.PixelArtIconRenderer.resolveForFellow(f),
-                        sizeDp = 38,
+                        sizeDp = 44,
                         bgHex = "#0B1120",
                         borderHex = if (active) "#34D399" else "#64748B"
                     ).apply {

@@ -1438,7 +1438,7 @@ class WorldMapActivity : AppCompatActivity() {
                 PixelArtIconRenderer.createAvatarImageView(
                     context = this,
                     spriteId = PixelArtIconRenderer.resolveForWorldNpc(npc),
-                    sizeDp = 44,
+                    sizeDp = 52,
                     bgHex = "#0B1120",
                     borderHex = npcBorderHex
                 ).apply {

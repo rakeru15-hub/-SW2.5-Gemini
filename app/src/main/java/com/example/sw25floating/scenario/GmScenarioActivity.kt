@@ -669,7 +669,7 @@ class GmScenarioActivity : AppCompatActivity() {
         val avatar = PixelArtIconRenderer.createAvatarImageView(
             context = this,
             spriteId = npcSpriteId,
-            sizeDp = 40,
+            sizeDp = 46,
             bgHex = "#0F172A",
             borderHex = if (ringHex.startsWith("#")) ringHex else "#38BDF8"
         ).apply {
