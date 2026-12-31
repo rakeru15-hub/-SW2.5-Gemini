@@ -459,9 +459,28 @@ class CombatActivity : AppCompatActivity() {
                     .setTitle("追加する魔物を選択（${cnt}体 / かけら${shards}個）")
                     .setItems(labels) { _, which ->
                         val chosen = shown[which]
-                        engine.addEnemyFromMonster(chosen, cnt, shards)
-                        engine.log("敵追加: ${chosen.name}[知能:${chosen.intelligence}] ×${cnt}体" + if (shards > 0) "（剣のかけら${shards}個）" else "")
-                        refreshUi()
+                        if (chosen.category == "動物") {
+                            val maxStacks = ((chosen.level + 4) / 5).coerceAtLeast(1)
+                            val skyOpts = (0..maxStacks).map { st ->
+                                if (st == 0) "通常個体として追加"
+                                else "🪽 【適空種 ×$st 段階】（サイレックオード規則：命中+${st}・打撃+${st}・最大HP-${st * 5}）"
+                            }.toTypedArray()
+                            StyledChoiceDialog.show(
+                                ctx = this,
+                                icon = "🪽",
+                                title = "${chosen.name} の適空種テンプレート適用",
+                                subtitle = "『星座の町サイレックオード』ルール：分類「動物」の魔物に ceil(Lv/5) 回まで累積適用できます。",
+                                items = skyOpts
+                            ) { skySt ->
+                                engine.addEnemyFromMonster(chosen, cnt, shards, skyAdaptedStacks = skySt)
+                                engine.log("敵追加: ${chosen.name} ×${cnt}体" + (if (skySt > 0) "［適空種×$skySt］" else "") + if (shards > 0) "（剣のかけら${shards}個）" else "")
+                                refreshUi()
+                            }
+                        } else {
+                            engine.addEnemyFromMonster(chosen, cnt, shards)
+                            engine.log("敵追加: ${chosen.name}[知能:${chosen.intelligence}] ×${cnt}体" + if (shards > 0) "（剣のかけら${shards}個）" else "")
+                            refreshUi()
+                        }
                     }.show()
             }
             .setNegativeButton("キャンセル", null)
@@ -1595,6 +1614,20 @@ class CombatActivity : AppCompatActivity() {
                     }
                 })
             }
+            if (!isPrep && u.bardPets.isNotEmpty() && u.petSongsRemainingToday > 0) {
+                val compatSongs = u.learnedSongs.filter { it.artType != "終律" && engine.compatiblePetsForSong(it).any { p -> p in u.bardPets } }
+                if (compatSongs.isNotEmpty()) {
+                    entries.add("🐦 [補助] バード用ペット（${u.bardPets.joinToString("・")}）に呪歌を引き継がせる（残${u.petSongsRemainingToday}曲）" to {
+                        StyledChoiceDialog.Builder(this)
+                            .setTitle("🐦 ペットに継続歌唱させる呪歌を選択（最大3分・楽素減衰防止）")
+                            .setItems(compatSongs.map { s -> "【${s.name}】（対応:${engine.compatiblePetsForSong(s).joinToString("・")}）" }.toTypedArray()) { _, sIdx ->
+                                val res = engine.delegateSongToBardPet(u, compatSongs[sIdx])
+                                if (res != "OK") Toast.makeText(this, res, Toast.LENGTH_LONG).show()
+                                refreshUi()
+                            }.show()
+                    })
+                }
+            }
         }
 
         // 4. 習得済みの【賦術】（アルケミスト）
@@ -1615,6 +1648,31 @@ class CombatActivity : AppCompatActivity() {
                 refreshUi()
             })
             if (u.geographDeployed) {
+                if (!u.shunmyakuUsedThisTurn && (u.shunmyaku1Count > 0 || u.shunmyaku2Count > 0)) {
+                    entries.add("📿 [補助] 〈瞬脈の念珠〉を砕いて命脈点を即座に得る（+1:${u.shunmyaku1Count}個 / +2:${u.shunmyaku2Count}個）" to {
+                        val opts = mutableListOf<Pair<String, () -> Unit>>()
+                        for (asp in listOf("天", "地", "人")) {
+                            if (u.shunmyaku1Count > 0) {
+                                opts.add("〈瞬脈の念珠（+1）〉で「$asp」の命脈点+1" to {
+                                    val r = engine.breakShunmyakuBead(u, asp, false)
+                                    if (r != "OK") Toast.makeText(this, r, Toast.LENGTH_LONG).show()
+                                    refreshUi()
+                                })
+                            }
+                            if (u.shunmyaku2Count > 0) {
+                                opts.add("〈瞬脈の念珠（+2）〉で「$asp」の命脈点+2" to {
+                                    val r = engine.breakShunmyakuBead(u, asp, true)
+                                    if (r != "OK") Toast.makeText(this, r, Toast.LENGTH_LONG).show()
+                                    refreshUi()
+                                })
+                            }
+                        }
+                        StyledChoiceDialog.Builder(this)
+                            .setTitle("📿 〈瞬脈の念珠〉使用（1手番1回・MA p.13）")
+                            .setItems(opts.map { it.first }.toTypedArray()) { _, idx -> opts[idx].second.invoke() }
+                            .show()
+                    })
+                }
                 for (gArt in u.learnedGeomancyArts) {
                     val clean = gArt.name.removePrefix("【").removeSuffix("】").trim()
                     entries.add("☯ 相域【$clean】[補助] - ${gArt.summary}" to {
@@ -1634,6 +1692,21 @@ class CombatActivity : AppCompatActivity() {
                 entries.add("$prefix【$clean】(陣気:${u.jinki})\n  $sub" to {
                     val res = engine.useWarleaderArt(u, wArt)
                     if (res != "OK") Toast.makeText(this, res, Toast.LENGTH_LONG).show()
+                    refreshUi()
+                })
+            }
+            if (u.hasGloryEmblem && !u.gloryEmblemUsedThisBattle) {
+                entries.add("🎖 [補助] 〈栄誉の軍師徽章〉起動（5ランク鼓咆2体以上適用中に戦闘中1回：陣気+2）" to {
+                    val res = engine.useGloryWarleaderEmblem(u)
+                    if (res != "OK") Toast.makeText(this, res, Toast.LENGTH_LONG).show()
+                    refreshUi()
+                })
+            }
+            if (u.hasWarBannerEmblem && !u.hasActed) {
+                entries.add("🚩⚔ [主動作] 〈戦旗章〉戦旗鼓舞（3〜5ランク鼓咆2体以上適用中：陣気+1）" to {
+                    val res = engine.useWarBannerInspire(u)
+                    if (res != "OK") Toast.makeText(this, res, Toast.LENGTH_LONG).show()
+                    else if (u.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
                     refreshUi()
                 })
             }
@@ -1686,7 +1759,7 @@ class CombatActivity : AppCompatActivity() {
         }
 
         // 7.2 騎獣・ゴーレム固有特殊能力（火炎ブレス・電光・氷雪ブレス・テイルスイング・渾身攻撃・レーザーガン等）
-        if (!isPrep && (u.companionType == "golem" || u.companionType == "mount")) {
+        if (!isPrep && (u.companionType == "golem" || u.companionType == "mount" || u.companionType == "undead")) {
             for (ca in engine.availableCompanionSpecialActions(u)) {
                 entries.add(ca.label to {
                     when {
@@ -1764,7 +1837,20 @@ class CombatActivity : AppCompatActivity() {
             })
         }
 
-        // 7.5 アウトロープロファイルブック選択ルール「剣の恩寵」（1セッション1回：自身+4［失敗時温存］／他者支援+2）
+        // 7.5 アウトロープロファイルブック選択ルール「剣の恩寵」（1セッション1回＋RP再獲得最大2回：自身+4［失敗時温存］／他者支援+2）
+        if (u.swordGraceEnabled && !u.swordGraceAvailable && u.swordGraceMidRecoveries < 2) {
+            entries.add("🗣 [剣の恩寵] 信条・矜持ロールプレイで恩寵を再獲得（残${2 - u.swordGraceMidRecoveries}回/セッション）" to {
+                val msg = engine.recoverSwordGraceByRoleplay(u)
+                if (msg == "OK") {
+                    if (u.sheetId.isNotBlank()) {
+                        com.example.sw25floating.character.CharacterRepository.setSwordGraceAvailability(this, u.sheetId, true)
+                    }
+                } else {
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                }
+                refreshUi()
+            })
+        }
         if (u.swordGraceEnabled && u.swordGraceAvailable) {
             val preState = if (u.swordGraceSelfPreDeclared) "［現在セット中：タップで解除］" else "（次の自身の判定+4／失敗時は失わない）"
             entries.add("✨ [剣の恩寵] 名乗り事前宣言$preState" to {

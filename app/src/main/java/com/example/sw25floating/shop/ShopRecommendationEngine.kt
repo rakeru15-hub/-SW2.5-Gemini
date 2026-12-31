@@ -201,7 +201,7 @@ object ShopRecommendationEngine {
         if (geo > 0 && countOwnedContaining(sheet, "ジオグラフ") == 0) {
             needsNotes.add("・ジオマンサーの相域展開に〈ジオグラフ〉が必要です")
         }
-        if (war > 0 && countOwnedContaining(sheet, "軍師徽章") == 0) {
+        if (war > 0 && !sheet.hasWarleaderEmblemEquippedOrOwned()) {
             needsNotes.add("・ウォーリーダーの鼓咆・陣率使用に〈軍師徽章〉が必要です")
         }
         if (bar > 0 && countOwnedContaining(sheet, "楽器") == 0 && countOwnedContaining(sheet, "フルート") == 0 &&
@@ -616,11 +616,53 @@ object ShopRecommendationEngine {
                             badge = "上位相域"
                             reason = "ジオマンサーLv5解禁！全エリア対象＆命脈点上限3/3/3に強化"
                         }
-                        item.name == "軍師徽章" && war > 0 && countOwnedContaining(sheet, "軍師徽章") == 0 -> {
+                        item.name == "軍師徽章" && war > 0 && !sheet.hasWarleaderEmblemEquippedOrOwned() -> {
                             score = 97
                             bucket = NeedBucket.ESSENTIAL_TOOL
                             badge = "軍師必須"
                             reason = "ウォーリーダーLv$war の鼓咆・陣率使用に必須のバッジ"
+                        }
+                        item.name == "太極のジオグラフ" && geo >= 10 && countOwnedByName(sheet, "太極のジオグラフ") == 0 -> {
+                            score = 92
+                            bucket = NeedBucket.ESSENTIAL_TOOL
+                            badge = "最高位相域"
+                            reason = "ジオマンサーLv10解禁！半径50m＆命脈点上限4/4/4の最上位ジオグラフ"
+                        }
+                        item.name.startsWith("瞬脈の念珠") && geo > 0 -> {
+                            score = 76
+                            bucket = NeedBucket.CONSUMABLE
+                            badge = "即座に命脈+"
+                            reason = "補助動作で砕いて即座に命脈点を得る天地使いの切り札（MA p.13）"
+                        }
+                        item.name == "相克の念珠" && geo > 0 -> {
+                            score = 74
+                            bucket = NeedBucket.CONSUMABLE
+                            badge = "相域再抽選"
+                            reason = "相域の無作為対象が不利だった際に1度だけ選び直せる念珠（MA p.13）"
+                        }
+                        item.name == "名声の軍師徽章" && war >= 3 && countOwnedByName(sheet, "名声の軍師徽章", "栄誉の軍師徽章") == 0 -> {
+                            score = 81
+                            bucket = NeedBucket.STAT_BREAKPOINT
+                            badge = "別系統維持"
+                            reason = "戦闘中1回、別系統の鼓咆へ切り替えても前Rと同ランクを維持可能（要50名誉）"
+                        }
+                        item.name == "栄誉の軍師徽章" && war >= 10 && countOwnedByName(sheet, "栄誉の軍師徽章") == 0 -> {
+                            score = 88
+                            bucket = NeedBucket.STAT_BREAKPOINT
+                            badge = "5ランク陣気+2"
+                            reason = "5ランク鼓咆が味方2体以上に適用中、戦闘中1回補助動作で陣気+2（要100名誉）"
+                        }
+                        item.name.startsWith("バード用ペット") && bar >= 3 && sheet.effectiveBardPets().size < com.example.sw25floating.character.BardPetRuleCatalog.maxPetSlots(bar) -> {
+                            score = 80
+                            bucket = NeedBucket.ESSENTIAL_TOOL
+                            badge = "呪歌継続＆減衰防"
+                            reason = "バードLv$bar 対応呪歌を最大3分継続歌唱し、楽素の自然減少-1を防ぐ（MA p.160）"
+                        }
+                        item.name == "華美なる宝石飾り" && fai >= 3 && sheet.fairyContractPattern == "全系統" && countOwnedByName(sheet, "華美なる宝石飾り") == 0 -> {
+                            score = 93
+                            bucket = NeedBucket.ESSENTIAL_TOOL
+                            badge = "全6属性収納"
+                            reason = "全6属性契約に必要な6個の〈妖精使いの宝石〉を1部位にまとめられる装飾品（MA p.127）"
                         }
                         item.name == "アルケミーキット" && alc > 0 && countOwnedByName(sheet, "アルケミーキット") == 0 -> {
                             score = 97

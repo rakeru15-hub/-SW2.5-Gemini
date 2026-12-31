@@ -32,9 +32,13 @@ import com.example.sw25floating.data.WorldRegion
 import com.example.sw25floating.data.WorldRoute
 import com.example.sw25floating.scenario.GmScenarioActivity
 import com.example.sw25floating.scenario.ScenarioSaveRepository
+import com.example.sw25floating.character.MartialSchoolCatalog
+import com.example.sw25floating.scenario.CyrekodeScenarioEngine
 import com.example.sw25floating.scenario.DemonsLineCampaignEngine
+import com.example.sw25floating.scenario.GriffonRoadCampaignEngine
 import com.example.sw25floating.scenario.KingsfallScenarioEngine
 import com.example.sw25floating.scenario.ViceCityCampaignEngine
+import com.example.sw25floating.scenario.YushizAcademyEngine
 import org.json.JSONObject
 import com.example.sw25floating.shop.ShopActivity
 import com.example.sw25floating.ui.PixelArtIconRenderer
@@ -619,6 +623,9 @@ class WorldMapActivity : AppCompatActivity() {
         val isViceCity = region.id == "kolgana_vice_city"
         val isKingsfall = region.id == "dorden_kingsfall"
         val isDemonsLine = region.id in setOf("kolgana_kurzholm", "kolgana_tuulhidar", "kolgana_oksushilda")
+        val isCyrekode = region.id == "ursila_cyrekode"
+        val isYushiz = region.id == "bullight_yushiz"
+        val isGriffonRoad = region.id in GriffonRoadCampaignEngine.AURELM_REGIONS
 
         val scCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -628,6 +635,9 @@ class WorldMapActivity : AppCompatActivity() {
         }
         scCard.addView(TextView(this).apply {
             text = when {
+                isCyrekode -> "🌟 星座の町サイレックオード・浮遊12星＆飛行騎獣空路シナリオ"
+                isYushiz -> "🎓 魔導の学府ユーシズ・魔法学園『七色のマナ』（全13学科・ボトルドール）"
+                isGriffonRoad -> "🦅 グリフォンロード ―黄金のキャラバン―（オーレルム大平原キャンペーン）"
                 isKingsfall -> "🚂 鉄道の都キングスフォール・都内魔動列車＆公式シナリオ"
                 isDemonsLine -> "🐺 デモンズライン ―追憶の守人―（北西8都市＆8エリア探索キャンペーン）"
                 isViceCity -> "🏙 悪徳の都ヴァイスシティ ―悪徳の贄―（オープンワールド街区探索）"
@@ -653,6 +663,10 @@ class WorldMapActivity : AppCompatActivity() {
                 isDemonsLine && ScenarioSaveRepository.hasSavedProgress(this, DemonsLineCampaignEngine.SCENARIO_ID) -> {
                     val dlSt = ScenarioSaveRepository.loadState(this, DemonsLineCampaignEngine.SCENARIO_ID)
                     "現在状況: ${DemonsLineCampaignEngine.buildStatusSummaryBanner(this, dlSt)}\n守人フェローや重要NPCへの会話、または下のボタンから北西探索を再開できます。"
+                }
+                isGriffonRoad && ScenarioSaveRepository.hasSavedProgress(this, GriffonRoadCampaignEngine.SCENARIO_ID) -> {
+                    val grSt = ScenarioSaveRepository.loadState(this, GriffonRoadCampaignEngine.SCENARIO_ID)
+                    "現在状況: ${GriffonRoadCampaignEngine.buildStatusSummaryBanner(this, grSt)}\nプラトーン編成や黄金呪刻鍛冶、第1話〜第7話の旅を進行できます。"
                 }
                 else -> "現在この地域に滞在中です！重要NPC（👤 NPCタブ）に話しかけるか、下の地域イベントからすぐ冒険を進行できます。"
             }
@@ -736,6 +750,60 @@ class WorldMapActivity : AppCompatActivity() {
                 }
             })
         }
+        if (isHere && isCyrekode) {
+            scCard.addView(Button(this).apply {
+                minHeight = dp(42); minimumHeight = dp(42); isAllCaps = false
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                text = "🪽 ライダーギルド＆空遊ギルド：飛行騎獣レンタル／契約（グライドフェザー〜スカイワイバーン）"
+                textSize = 11f; setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#059669"))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(5) }
+                setOnClickListener {
+                    CyrekodeScenarioEngine.showFlyingMountRentalDialog(this@WorldMapActivity) { _, _ -> refreshAllUi() }
+                }
+            })
+        }
+        if (isHere && isYushiz) {
+            scCard.addView(Button(this).apply {
+                minHeight = dp(42); minimumHeight = dp(42); isAllCaps = false
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                text = "🧪 『七色のマナ』〈ボトルドール〉工房 ＆ 特別魔法行使学入門"
+                textSize = 11f; setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#7C3AED"))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(5) }
+                setOnClickListener {
+                    val leader = activeParty().firstOrNull()
+                    if (leader != null) {
+                        MartialSchoolCatalog.showMaAndOpbAdvancedRulesDialog(this@WorldMapActivity, leader) { refreshAllUi() }
+                    }
+                }
+            })
+        }
+        if (isHere && isGriffonRoad) {
+            scCard.addView(Button(this).apply {
+                minHeight = dp(42); minimumHeight = dp(42); isAllCaps = false
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                text = "🦅 プラトーン編成・専用装備 ＆ ユシフの黄金呪刻鍛冶屋"
+                textSize = 11f; setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#D97706"))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(5) }
+                setOnClickListener {
+                    val st = ScenarioSaveRepository.loadState(this@WorldMapActivity, GriffonRoadCampaignEngine.SCENARIO_ID)
+                    StyledChoiceDialog.show(
+                        ctx = this@WorldMapActivity,
+                        icon = "🦅",
+                        title = "黄金のキャラバン＆黄金呪刻メニュー",
+                        items = arrayOf(
+                            "🦅 プラトーン編成・専用装備（6枠）・蘇生メニュー",
+                            "✨ ユシフの黄金呪刻鍛冶屋（武器への黄金呪刻付与）"
+                        )
+                    ) { pick ->
+                        if (pick == 0) GriffonRoadCampaignEngine.showPlatoonManagerDialog(this@WorldMapActivity, GriffonRoadCampaignEngine.currentEpisode(st)) { refreshAllUi() }
+                        else GriffonRoadCampaignEngine.showGoldEnchantmentForgeDialog(this@WorldMapActivity) { refreshAllUi() }
+                    }
+                }
+            })
+        }
 
         // 地域固有ロア・アコーディオン（キングスフォール全駅区 ／ デモンズライン北西概況 ／ グランゼール9街区 ／ ヴァイスシティ4人の実力者）
         try {
@@ -743,12 +811,18 @@ class WorldMapActivity : AppCompatActivity() {
             val arr = extObj.optJSONArray(if (isViceCity) "factions" else "districts")
             if (arr != null && arr.length() > 0) {
                 val closedLbl = when {
+                    isCyrekode -> "▶ サイレックオード全12星・〈守りの剣〉14本・地上街詳細を表示"
+                    isYushiz -> "▶ ユーシズ5区画・魔法学園『七色のマナ』全13学科＆リボン制を表示"
+                    isGriffonRoad -> "▶ オーレルム地方・“黄金のキャラバン”巡回拠点＆カビ部族概況を表示"
                     isKingsfall -> "▶ キングスフォール全駅区・環城線・〈守りの剣〉8本＋1本の詳細を表示"
                     isDemonsLine -> "▶ デモンズライン北西8都市・8探索エリア・5人の守人概況を表示"
                     isViceCity -> "▶ ヴァイスシティを牛耳る『4人の実力者』と渡河制限を表示"
                     else -> "▶ グランゼール全9街区・〈守りの剣〉8本の保護範囲を表示"
                 }
                 val openLbl = when {
+                    isCyrekode -> "▼ サイレックオード全12星・〈守りの剣〉14本詳細を隠す"
+                    isYushiz -> "▼ ユーシズ5区画・魔法学園『七色のマナ』詳細を隠す"
+                    isGriffonRoad -> "▼ オーレルム地方・“黄金のキャラバン”概況を隠す"
                     isKingsfall -> "▼ キングスフォール全駅区・環城線・〈守りの剣〉詳細を隠す"
                     isDemonsLine -> "▼ デモンズライン北西8都市・8探索エリア・5人の守人概況を隠す"
                     isViceCity -> "▼ ヴァイスシティを牛耳る『4人の実力者』と渡河制限を隠す"

@@ -98,7 +98,8 @@ enum class CheckSkillKind(val displayName: String, val isVerbalOrMagic: Boolean 
     ADV_INT("冒険者Lv＋知力ボーナス判定"),
     VIT_RESIST("生命抵抗力判定"),
     MND_RESIST("精神抵抗力判定"),
-    PUNCH_HIT("素手（パンチ）命中力判定")
+    PUNCH_HIT("素手（パンチ）命中力判定"),
+    WEATHER_FORECAST("天候予測判定")
 }
 
 data class ActionCheckSpec(
@@ -351,6 +352,19 @@ data class ScenarioRuntimeState(
     fun flag(key: String): Boolean = key in flags
     fun setFlag(key: String, enabled: Boolean = true) {
         if (enabled) flags.add(key) else flags.remove(key)
+    }
+
+    fun getFlagString(key: String, default: String = ""): String {
+        val prefix = "__kv__${key}="
+        return flags.firstOrNull { it.startsWith(prefix) }?.removePrefix(prefix) ?: default
+    }
+
+    fun setFlagString(key: String, value: String) {
+        val prefix = "__kv__${key}="
+        flags.removeAll { it.startsWith(prefix) }
+        if (value.isNotEmpty()) {
+            flags.add("$prefix$value")
+        }
     }
 
     fun count(key: String, default: Int = 0): Int = counters[key] ?: default
@@ -663,6 +677,12 @@ object ScenarioSaveRepository {
     const val KINGSFALL_S1_ID = "kingsfall_s1_love_song"
     const val KINGSFALL_S2_ID = "kingsfall_s2_subway_ruins"
     const val DEMONS_LINE_SCENARIO_ID = "demons_line_openworld_campaign"
+    const val CYREKODE_S1_ID = "cyrekode_s1_gazatoriko"
+    const val CYREKODE_S2_ID = "cyrekode_s2_fly_sky"
+    const val CYREKODE_S3_ID = "cyrekode_s3_short_stories"
+    const val YUSHIZ_S1_ID = "yushiz_s1_unknown_heritage"
+    const val YUSHIZ_S2_ID = "yushiz_s2_white_black_heritage"
+    const val GRIFFON_ROAD_SCENARIO_ID = "griffon_road_caravan_campaign"
 
     data class RegionalScenarioEntry(
         val scenarioId: String,
@@ -714,6 +734,66 @@ object ScenarioSaveRepository {
                         title = "悪徳の都ヴァイスシティ ―悪徳の贄―",
                         recommendedLv = "2〜7",
                         summary = "ビスクーネ河北岸の閉鎖都市探索・全36街区d66配置・4大実力者・魔神化・全3導入＆3エンディング"
+                    )
+                )
+            }
+            "ursila_cyrekode" -> {
+                out.add(
+                    RegionalScenarioEntry(
+                        scenarioId = CYREKODE_S1_ID,
+                        regionId = "ursila_cyrekode",
+                        title = "ガザトオリコに消える（サイレックオード公式①）",
+                        recommendedLv = "1〜2",
+                        summary = "ネルゴ師の依頼で消えた見習い魔術師バリスを追う大主坑捜査＆第136支道区全16エリア地下遺跡（②4連スイッチパズル完全収録）"
+                    )
+                )
+                out.add(
+                    RegionalScenarioEntry(
+                        scenarioId = CYREKODE_S2_ID,
+                        regionId = "ursila_cyrekode",
+                        title = "サイレックオードを飛ぶ（サイレックオード公式②）",
+                        recommendedLv = "2〜3",
+                        summary = "試作『魔動エンジン』を背負うムトゥルをゴンドラ時刻表1d6・滑空騎獣・空路送迎で追い詰める3日間12星チェイス"
+                    )
+                )
+                out.add(
+                    RegionalScenarioEntry(
+                        scenarioId = CYREKODE_S3_ID,
+                        regionId = "ursila_cyrekode",
+                        title = "サイレックオード・シナリオソース全4篇",
+                        recommendedLv = "2〜7",
+                        summary = "①『氷の乙女傷害事件』②『時告ぐる水晶と迷宮案内人(コディ同行)』③『逃げた実験体(3真相分岐)』④『白銀の来訪者(ロジャー同行)』"
+                    )
+                )
+            }
+            "bullight_yushiz" -> {
+                out.add(
+                    RegionalScenarioEntry(
+                        scenarioId = YUSHIZ_S1_ID,
+                        regionId = "bullight_yushiz",
+                        title = "知られざる天地使いの遺産（ユーシズ学園①）",
+                        recommendedLv = "3〜5",
+                        summary = "『七色のマナ』全13学科履修・授業判定・魔技戦・〈ボトルドール〉育成＆コロロポッカ天地使い遺跡調査"
+                    )
+                )
+                out.add(
+                    RegionalScenarioEntry(
+                        scenarioId = YUSHIZ_S2_ID,
+                        regionId = "bullight_yushiz",
+                        title = "白と黒の遺産（ユーシズ学園②）",
+                        recommendedLv = "5〜8",
+                        summary = "“大魔導公”ヴァンデルケンより託される双対魔導遺産調査・コバルトスジル＆ベルバルブル決戦"
+                    )
+                )
+            }
+            in GriffonRoadCampaignEngine.AURELM_REGIONS -> {
+                out.add(
+                    RegionalScenarioEntry(
+                        scenarioId = GRIFFON_ROAD_SCENARIO_ID,
+                        regionId = regionId,
+                        title = "グリフォンロード ―黄金のキャラバン―（第1話〜第7話）",
+                        recommendedLv = "2〜6",
+                        summary = "オーレルム大平原500kmを巡る移動部族カビと黄金のグリフォンの旅・プラトーン編成・黄金呪刻術・疲労点システム"
                     )
                 )
             }

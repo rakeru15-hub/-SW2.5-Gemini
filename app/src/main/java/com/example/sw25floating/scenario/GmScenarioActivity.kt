@@ -255,6 +255,18 @@ class GmScenarioActivity : AppCompatActivity() {
                     RaxiaWorldRepository.setPartyRegion(this, "kolgana_vice_city")
                 }
             }
+            CyrekodeScenarioEngine.SCENARIO_CYK1_ID,
+            CyrekodeScenarioEngine.SCENARIO_CYK2_ID,
+            CyrekodeScenarioEngine.SCENARIO_CYK3_ID ->
+                RaxiaWorldRepository.setPartyRegion(this, "ursila_cyrekode")
+            YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.SCENARIO_YSZ2_ID ->
+                RaxiaWorldRepository.setPartyRegion(this, "bullight_yushiz")
+            GriffonRoadCampaignEngine.SCENARIO_ID -> {
+                val cur = RaxiaWorldRepository.getCurrentPartyRegionId(this)
+                if (cur !in GriffonRoadCampaignEngine.AURELM_REGIONS) {
+                    RaxiaWorldRepository.setPartyRegion(this, "aurelm_zelgafort")
+                }
+            }
             else -> {
                 val custom = ScenarioSaveRepository.loadCustomScenarios(db).firstOrNull { it.id == scenarioId }
                 if (custom != null && custom.regionId.isNotBlank()) {
@@ -272,6 +284,11 @@ class GmScenarioActivity : AppCompatActivity() {
             KingsfallScenarioEngine.SCENARIO_KF1_ID, KingsfallScenarioEngine.SCENARIO_KF2_ID -> KingsfallScenarioEngine.ensureInitialized(this, state)
             DemonsLineCampaignEngine.SCENARIO_ID -> DemonsLineCampaignEngine.ensureInitialized(this, state)
             ViceCityCampaignEngine.SCENARIO_ID -> ViceCityCampaignEngine.ensureInitialized(this, state, focusTarget)
+            CyrekodeScenarioEngine.SCENARIO_CYK1_ID,
+            CyrekodeScenarioEngine.SCENARIO_CYK2_ID,
+            CyrekodeScenarioEngine.SCENARIO_CYK3_ID -> CyrekodeScenarioEngine.ensureInitialized(this, state)
+            YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.SCENARIO_YSZ2_ID -> YushizAcademyEngine.ensureInitialized(this, state)
+            GriffonRoadCampaignEngine.SCENARIO_ID -> GriffonRoadCampaignEngine.ensureInitialized(this, state)
             else -> ensureCustomScenarioInitialized(scenarioId)
         }
 
@@ -506,6 +523,36 @@ class GmScenarioActivity : AppCompatActivity() {
                     tvHeaderSub.text = ViceCityCampaignEngine.buildStatusSummaryBanner(this, state)
                     currentChoices = ViceCityCampaignEngine.buildChoices(this, state)
                 }
+                CyrekodeScenarioEngine.SCENARIO_CYK1_ID -> {
+                    tvHeaderTitle.text = "🌟 ガザトオリコに消える（星座の町サイレックオード①）"
+                    tvHeaderSub.text = CyrekodeScenarioEngine.buildStatusSummaryBanner(this, state)
+                    currentChoices = CyrekodeScenarioEngine.buildChoices(this, state)
+                }
+                CyrekodeScenarioEngine.SCENARIO_CYK2_ID -> {
+                    tvHeaderTitle.text = "🪽 サイレックオードを飛ぶ（星座の町サイレックオード②）"
+                    tvHeaderSub.text = CyrekodeScenarioEngine.buildStatusSummaryBanner(this, state)
+                    currentChoices = CyrekodeScenarioEngine.buildChoices(this, state)
+                }
+                CyrekodeScenarioEngine.SCENARIO_CYK3_ID -> {
+                    tvHeaderTitle.text = "📘 星座の町サイレックオード・シナリオソース全4篇"
+                    tvHeaderSub.text = CyrekodeScenarioEngine.buildStatusSummaryBanner(this, state)
+                    currentChoices = CyrekodeScenarioEngine.buildChoices(this, state)
+                }
+                YushizAcademyEngine.SCENARIO_YSZ1_ID -> {
+                    tvHeaderTitle.text = "🎓 知られざる天地使いの遺産（魔導の学府ユーシズ①）"
+                    tvHeaderSub.text = YushizAcademyEngine.buildStatusSummaryBanner(this, state)
+                    currentChoices = YushizAcademyEngine.buildChoices(this, state)
+                }
+                YushizAcademyEngine.SCENARIO_YSZ2_ID -> {
+                    tvHeaderTitle.text = "☯️ 白と黒の遺産（魔導の学府ユーシズ②）"
+                    tvHeaderSub.text = YushizAcademyEngine.buildStatusSummaryBanner(this, state)
+                    currentChoices = YushizAcademyEngine.buildChoices(this, state)
+                }
+                GriffonRoadCampaignEngine.SCENARIO_ID -> {
+                    tvHeaderTitle.text = "🦅 グリフォンロード ―黄金のキャラバン―"
+                    tvHeaderSub.text = GriffonRoadCampaignEngine.buildStatusSummaryBanner(this, state)
+                    currentChoices = GriffonRoadCampaignEngine.buildChoices(this, state)
+                }
                 else -> {
                     val custom = ScenarioSaveRepository.loadCustomScenarios(db).firstOrNull { it.id == activeScenarioId }
                     tvHeaderTitle.text = "🎭 ${custom?.title ?: "地域イベント"}"
@@ -547,6 +594,10 @@ class GmScenarioActivity : AppCompatActivity() {
             if (activeScenarioId == DemonsLineCampaignEngine.SCENARIO_ID) {
                 val fat = DemonsLineCampaignEngine.getFatigue(state, pc.id)
                 if (fat > 0) tags.add("😫疲労:${fat}")
+            }
+            if (activeScenarioId == GriffonRoadCampaignEngine.SCENARIO_ID) {
+                val fat = GriffonRoadCampaignEngine.getFatiguePoints(state, pc.id)
+                if (fat > 0) tags.add("😫疲労点:${fat}")
             }
             val tagSuffix = if (tags.isEmpty()) "" else " " + tags.joinToString("")
             val lowHp = st.currentHp <= st.maxHp / 3
@@ -623,6 +674,22 @@ class GmScenarioActivity : AppCompatActivity() {
                 tvMapLegend.text = "📍現在地 ｜ 6×9街区マップ ｜ 隣接ブロックタップで移動・d66街区発見"
                 ViceCityCampaignEngine.buildDynamicFloorSpec(state)
             }
+            CyrekodeScenarioEngine.SCENARIO_CYK1_ID -> {
+                tvMapLegend.text = "📍現在地 ｜ ガザトオリコ捜査網＆第136支道区地下遺跡（全16エリア） ｜ タップで移動"
+                CyrekodeScenarioEngine.floorSpecFor(activeScenarioId)
+            }
+            CyrekodeScenarioEngine.SCENARIO_CYK2_ID, CyrekodeScenarioEngine.SCENARIO_CYK3_ID -> {
+                tvMapLegend.text = "📍現在地 ｜ 浮遊列岩12星空路＆ゴンドラ路線ボード ｜ 星タップでゴンドラ/滑空移動"
+                CyrekodeScenarioEngine.floorSpecFor(activeScenarioId)
+            }
+            YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.SCENARIO_YSZ2_ID -> {
+                tvMapLegend.text = "📍現在地 ｜ ユーシズ『七色のマナ』＆コロロポッカ遺跡マップ"
+                YushizAcademyEngine.YUSHIZ_CAMPUS_SPEC
+            }
+            GriffonRoadCampaignEngine.SCENARIO_ID -> {
+                tvMapLegend.text = "📍現在地 ｜ オーレルム地方・黄金のキャラバン全14拠点ルート"
+                GriffonRoadCampaignEngine.AURELM_CARAVAN_MAP_SPEC
+            }
             else -> null
         }
         dungeonMapView.floorSpec = floor
@@ -635,7 +702,10 @@ class GmScenarioActivity : AppCompatActivity() {
             ScenarioSaveRepository.SCENARIO_1_ID -> Scenario1ShardEaterEngine.hasWhiteMap(party, state)
             KingsfallScenarioEngine.SCENARIO_KF1_ID, DemonsLineCampaignEngine.SCENARIO_ID -> true
             KingsfallScenarioEngine.SCENARIO_KF2_ID -> state.flag("kf2_r01_checked")
-            ViceCityCampaignEngine.SCENARIO_ID -> true // ヴァイスシティは6×9空白ブロック配置が最初から視認可能
+            ViceCityCampaignEngine.SCENARIO_ID,
+            CyrekodeScenarioEngine.SCENARIO_CYK1_ID, CyrekodeScenarioEngine.SCENARIO_CYK2_ID, CyrekodeScenarioEngine.SCENARIO_CYK3_ID,
+            YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.SCENARIO_YSZ2_ID,
+            GriffonRoadCampaignEngine.SCENARIO_ID -> true
             else -> false
         }
         dungeonMapView.invalidate()
@@ -1020,6 +1090,38 @@ class GmScenarioActivity : AppCompatActivity() {
                     onUiUpdated = onUpdated,
                     onExitToWorldMap = { destRegionId -> navigateToWorldMapRegion(destRegionId) }
                 )
+            CyrekodeScenarioEngine.SCENARIO_CYK1_ID,
+            CyrekodeScenarioEngine.SCENARIO_CYK2_ID,
+            CyrekodeScenarioEngine.SCENARIO_CYK3_ID ->
+                CyrekodeScenarioEngine.handleChoice(
+                    context = this,
+                    state = state,
+                    choice = choice,
+                    onRequestCheck = requestCheck,
+                    onRequestBattle = requestBattle,
+                    onNavigateWorldMap = { navigateToWorldMapRegion("ursila_cyrekode") },
+                    onUpdated = onUpdated
+                )
+            YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.SCENARIO_YSZ2_ID ->
+                YushizAcademyEngine.handleChoice(
+                    context = this,
+                    state = state,
+                    choice = choice,
+                    onRequestCheck = requestCheck,
+                    onRequestBattle = requestBattle,
+                    onNavigateWorldMap = { navigateToWorldMapRegion("bullight_yushiz") },
+                    onUpdated = onUpdated
+                )
+            GriffonRoadCampaignEngine.SCENARIO_ID ->
+                GriffonRoadCampaignEngine.handleChoice(
+                    context = this,
+                    state = state,
+                    choice = choice,
+                    onRequestCheck = requestCheck,
+                    onRequestBattle = requestBattle,
+                    onNavigateWorldMap = { navigateToWorldMapRegion(RaxiaWorldRepository.getCurrentPartyRegionId(this)) },
+                    onUpdated = onUpdated
+                )
             else ->
                 handleCustomScenarioChoice(choice, requestCheck, requestBattle, onUpdated)
         }
@@ -1032,6 +1134,10 @@ class GmScenarioActivity : AppCompatActivity() {
         }
         val match = currentChoices.firstOrNull { opt ->
             opt.id == "move_${tapped.id}" ||
+                opt.id == "s2_glide_${tapped.id}" ||
+                opt.id == "s2_flyup_${tapped.id}" ||
+                opt.id == "s2_gondola_${tapped.id}" ||
+                (tapped.id == "S_GAZATO" && opt.id == "s2_gondola_return") ||
                 opt.id == "vc_move_${tapped.id}" ||
                 opt.id == "dl_move_${tapped.id.removePrefix("DL")}" ||
                 (tapped.id == "P1" && opt.id in setOf("move_P1_via_pit", "warp_to_P1")) ||
@@ -1059,6 +1165,11 @@ class GmScenarioActivity : AppCompatActivity() {
             DemonsLineCampaignEngine.SCENARIO_ID -> "kolgana_kurzholm"
             ViceCityCampaignEngine.SCENARIO_ID -> "kolgana_vice_city"
             ScenarioSaveRepository.SCENARIO_1_ID, ScenarioSaveRepository.SCENARIO_2_ID -> "bullight_granzale"
+            CyrekodeScenarioEngine.SCENARIO_CYK1_ID,
+            CyrekodeScenarioEngine.SCENARIO_CYK2_ID,
+            CyrekodeScenarioEngine.SCENARIO_CYK3_ID -> "ursila_cyrekode"
+            YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.SCENARIO_YSZ2_ID -> "bullight_yushiz"
+            GriffonRoadCampaignEngine.SCENARIO_ID -> RaxiaWorldRepository.getCurrentPartyRegionId(this)
             else -> ScenarioSaveRepository.loadCustomScenarios(db)
                 .firstOrNull { it.id == activeScenarioId }?.regionId ?: RaxiaWorldRepository.getCurrentPartyRegionId(this)
         }
@@ -1091,6 +1202,14 @@ class GmScenarioActivity : AppCompatActivity() {
                 ViceCityCampaignEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum) { destReg ->
                     navigateToWorldMapRegion(destReg)
                 }
+            CyrekodeScenarioEngine.SCENARIO_CYK1_ID,
+            CyrekodeScenarioEngine.SCENARIO_CYK2_ID,
+            CyrekodeScenarioEngine.SCENARIO_CYK3_ID ->
+                CyrekodeScenarioEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum)
+            YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.SCENARIO_YSZ2_ID ->
+                YushizAcademyEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum)
+            GriffonRoadCampaignEngine.SCENARIO_ID ->
+                GriffonRoadCampaignEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum)
             else ->
                 onCustomBattleFinished(battleId, victory, defeatedLvSum)
         }
@@ -1114,8 +1233,52 @@ class GmScenarioActivity : AppCompatActivity() {
         val shards = ScenarioPartyHelper.countItem(party, "gear_dx_sword_shard", "剣のかけら")
         val nomariFatigue = ScenarioPartyHelper.countItem(party, "dl_itm_nomari_fatigue", "ノマリの疲労回復薬")
         val fairyPrincessGems = ScenarioPartyHelper.countItem(party, "dl_itm_fairy_princess_gem", "妖精姫の宝石")
+        val pocketHeaters = ScenarioPartyHelper.countItem(party, "cyk_itm_pocket_heater", "ポケットヒーター")
+        val troutSmokes = ScenarioPartyHelper.countItem(party, "cyk_itm_frozen_trout_smoke", "氷結トラウトスモーク")
+        val windFeathers = ScenarioPartyHelper.countItem(party, "cyk_itm_wind_feather", "風読みの羽")
 
         val actions = mutableListOf<Pair<String, () -> Unit>>()
+
+        if (pocketHeaters > 0) {
+            actions.add("🔥 ◆〈ポケットヒーター〉を起動（3時間・-10℃防寒＆水・氷属性被ダメージ-1）［所持:${pocketHeaters}個］" to {
+                promptTargetPc("ポケットヒーターを起動する対象", party) { pc ->
+                    if (ScenarioPartyHelper.consumeItem(this, "cyk_itm_pocket_heater", "ポケットヒーター", 1)) {
+                        val updatedNote = if (pc.statusEffectNote.contains("[ポケットヒーター]")) pc.statusEffectNote else "${pc.statusEffectNote} [ポケットヒーター]".trim()
+                        com.example.sw25floating.character.CharacterRepository.upsert(this, pc.copy(statusEffectNote = updatedNote))
+                        state.appendSystem("🔥 ${pc.characterName} が◆〈ポケットヒーター〉を起動！（3時間、水・氷属性被ダメージ自動-1点）", "防寒起動")
+                        if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+                        renderAll(false)
+                    }
+                }
+            })
+        }
+
+        if (troutSmokes > 0) {
+            actions.add("🐟 〈氷結トラウトスモーク〉を食べる（1時間・冷気/水・氷への生命抵抗+1）［所持:${troutSmokes}個］" to {
+                promptTargetPc("氷結トラウトスモークを食べる対象", party) { pc ->
+                    if (ScenarioPartyHelper.consumeItem(this, "cyk_itm_frozen_trout_smoke", "氷結トラウトスモーク", 1)) {
+                        val updatedNote = if (pc.statusEffectNote.contains("[氷結トラウト]")) pc.statusEffectNote else "${pc.statusEffectNote} [氷結トラウト]".trim()
+                        com.example.sw25floating.character.CharacterRepository.upsert(this, pc.copy(statusEffectNote = updatedNote))
+                        state.appendSystem("🐟 ${pc.characterName} が〈氷結トラウトスモーク〉を食事！（1時間、寒さ・水・氷への生命抵抗力判定+1）", "食事効果")
+                        if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+                        renderAll(false)
+                    }
+                }
+            })
+        }
+
+        if (windFeathers > 0) {
+            actions.add("🪶 ◆〈風読みの羽〉を使用（3時間・天候予測＆飛行騎乗判定+1）［所持:${windFeathers}個］" to {
+                promptTargetPc("風読みの羽を使用する対象", party) { pc ->
+                    if (ScenarioPartyHelper.consumeItem(this, "cyk_itm_wind_feather", "風読みの羽", 1)) {
+                        state.setFlag("cyk_wind_feather_active", true)
+                        state.appendSystem("🪶 ${pc.characterName} が◆〈風読みの羽〉を使用！（3時間、天候予測判定＆飛行状態での騎乗判定+1）", "空路補助")
+                        if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+                        renderAll(false)
+                    }
+                }
+            })
+        }
 
         if (nomariFatigue > 0) {
             actions.add("🧪 〈ノマリの疲労回復薬〉で疲労度を1段階回復（所持:${nomariFatigue}個）" to {
@@ -1333,8 +1496,11 @@ class GmScenarioActivity : AppCompatActivity() {
         }
 
         // 街拠点（非ダンジョン または ヴァイスシティ新市街地 FIXED_A）にいる間はキャラクター成長・店舗へアクセス可能
+        val isCyrekodeTownHub = (activeScenarioId == CyrekodeScenarioEngine.SCENARIO_CYK1_ID && state.currentRoomId in setOf("C_STREET", "C_CYREK", "C_CENTRAL", "C_B137")) ||
+            (activeScenarioId in setOf(CyrekodeScenarioEngine.SCENARIO_CYK2_ID, CyrekodeScenarioEngine.SCENARIO_CYK3_ID) && state.currentRoomId != "S_JOREN")
         val isSafeTownHub = !state.inDungeonMapMode ||
-            (activeScenarioId == ViceCityCampaignEngine.SCENARIO_ID && state.currentRoomId == "FIXED_A")
+            (activeScenarioId == ViceCityCampaignEngine.SCENARIO_ID && state.currentRoomId == "FIXED_A") ||
+            isCyrekodeTownHub
         if (isSafeTownHub) {
             actions.add("👤 キャラクター管理・経験点成長・装備変更を開く" to {
                 val firstId = party.firstOrNull()?.id ?: ""
@@ -1358,6 +1524,16 @@ class GmScenarioActivity : AppCompatActivity() {
                             .putExtra(ShopActivity.EXTRA_CHAR_ID, firstId)
                             .putExtra(ShopActivity.EXTRA_REGION_ID, "bullight_granzale")
                             .putExtra(ShopActivity.EXTRA_FACILITY_ID, "fac_granzale_shop")
+                    )
+                })
+            } else if (isCyrekodeTownHub) {
+                actions.add("🛒 ライダーギルド＆空遊ギルド購買部（サイレックオード特産7種）を開く" to {
+                    val firstId = party.firstOrNull()?.id ?: ""
+                    startActivity(
+                        Intent(this, ShopActivity::class.java)
+                            .putExtra(ShopActivity.EXTRA_CHAR_ID, firstId)
+                            .putExtra(ShopActivity.EXTRA_REGION_ID, "ursila_cyrekode")
+                            .putExtra(ShopActivity.EXTRA_FACILITY_ID, "fac_cyk_rider_sky_shop")
                     )
                 })
             }

@@ -221,6 +221,7 @@ object PixelArtIconRenderer {
             when (unit.companionType) {
                 "mount" -> return "comp_mount"
                 "golem" -> return "comp_golem"
+                "undead" -> return "mon_undead"
                 "fellow" -> {
                     unit.fellowProfile?.let { return NpcPixelArtCatalog.resolveForFellow(it) }
                     return NpcPixelArtCatalog.resolveByNameAndTraits(unit.name, "", unit.race, "")

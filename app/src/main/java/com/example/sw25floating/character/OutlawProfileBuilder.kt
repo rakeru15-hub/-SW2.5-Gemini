@@ -88,9 +88,11 @@ object OutlawProfileBuilder {
         val shieldRaw: String?,
         val pos1Raw: String?,
         val pos2Raw: String?,
-        val remainingFrom1200G: Int
+        val remainingFrom1200G: Int,
+        val isLv4Set: Boolean = false,
+        val requirementText: String = ""
     ) {
-        val estimatedSetCost: Int get() = (1200 - remainingFrom1200G).coerceAtLeast(0)
+        val estimatedSetCost: Int get() = ((if (isLv4Set) 4000 else 1200) - remainingFrom1200G).coerceAtLeast(0)
 
         fun itemsPreview(): String {
             val parts = listOfNotNull(weaponRaw, armorRaw, shieldRaw, pos1Raw, pos2Raw)
@@ -113,6 +115,7 @@ object OutlawProfileBuilder {
         val variant: ArcaneRelicRaceCatalog.PlayableRaceVariant,
         val buildType: OutlawProfileCatalog.OpbBuildType,
         val isLevel4Creation: Boolean = false,
+        val lv4GrowthMode: String = "growth_a", // "growth_a" (+1×5) | "growth_b" (+2×1 & +1×3) | "dice3" (成長3回振り)
         val autoNameFromTable: Boolean = true,
         val weaklingUseHumanName: Boolean = false,
         val applyOpbLifePath: Boolean = true,
@@ -391,6 +394,15 @@ object OutlawProfileBuilder {
         if (combinedText.contains("奴隷") || combinedText.contains("闘技場") || combinedText.contains("実験") || combinedText.contains("見世物")) {
             val (_, r) = OutlawProfileCatalog.FREEDOM_REASONS.random()
             extras.add("自由獲得:$r")
+        }
+        if (variant.parentRaceId == "nightmare" && combinedText.contains("1~2:人")) {
+            val d = roll1d6()
+            val pName = when (d) {
+                1, 2 -> "人間"
+                3, 4 -> "エルフ"
+                else -> "ドワーフ"
+            }
+            extras.add("両親出自1d[$d]:$pName")
         }
         if (variant.parentRaceId == "lycanthrope") {
             val head = when (variant.id) {
@@ -759,6 +771,16 @@ object OutlawProfileBuilder {
                 resText.contains("恋愛") -> listOf(pickSubEvent("恋愛"))
                 resText.contains("幸運/幸福") -> listOf(pickSubEvent("幸運/幸福"))
                 resText.contains("秘密の背景") -> listOf(pickSubEvent("秘密の背景"))
+                resText.contains("少年期の経験") -> {
+                    // OPB p.99：3回目のハプニング出目3「『少年期の経験』表へ」→ フルコースで背景エピソードのみ獲得（技能追加なし）
+                    val adRows = db.loadCreationRows("adolescent_experience")
+                    val tJson = adRows.firstOrNull { it.tableName == "experience_tables" }?.entryJson ?: "[]"
+                    val tArr = JSONArray(tJson).optJSONObject(0)?.optJSONArray("table") ?: JSONArray()
+                    val pickedObj = if (tArr.length() > 0) tArr.optJSONObject(Random.nextInt(tArr.length())) else null
+                    val epName = pickedObj?.optString("experience", "さらなる修練")?.substringBefore("(")?.trim() ?: "さらなる修練"
+                    val epDesc = pickedObj?.optString("description", "")?.substringBefore("→")?.trim().orEmpty()
+                    listOf("少年期の追体験[$epName]: $epDesc（経験のみ・技能習得なし）")
+                }
                 resText.contains("2回") || resText.contains("もう1回") -> {
                     val pool = listOf("事故や悲劇", "恋愛", "幸運/幸福", "秘密の背景")
                     val a = pool.random()
@@ -905,28 +927,33 @@ object OutlawProfileBuilder {
     // =========================================================================
     // 6. OPB「タイプ別装備品表」＋「特定技能用アイテムパック」検索・一括購入エンジン
     // =========================================================================
-    fun loadOutlawEquipmentSets(db: Sw25Database): List<OutlawEquipSetRow> {
-        return db.loadCreationRows("equipment_set_outlaw").mapIndexedNotNull { idx, r ->
-            try {
-                val o = JSONObject(r.entryJson)
-                fun cleanOpt(k: String): String? =
-                    o.optString(k, "").takeIf { it.isNotBlank() && it != "null" }
-                OutlawEquipSetRow(
-                    index = idx,
-                    typeLabel = o.optString("type", "装備セット${idx + 1}"),
-                    reqStr = o.optInt("required_strength", 1),
-                    mainSkillName = o.optString("main_skill", ""),
-                    weaponRaw = cleanOpt("weapon"),
-                    armorRaw = cleanOpt("armor"),
-                    shieldRaw = cleanOpt("shield"),
-                    pos1Raw = cleanOpt("possession_1"),
-                    pos2Raw = cleanOpt("possession_2"),
-                    remainingFrom1200G = o.optInt("money_g", 500)
-                )
-            } catch (_: Exception) {
-                null
+    fun loadOutlawEquipmentSets(db: Sw25Database, includeLv4Sets: Boolean = true): List<OutlawEquipSetRow> {
+        fun parseRows(group: String, isLv4: Boolean, offset: Int): List<OutlawEquipSetRow> =
+            db.loadCreationRows(group).mapIndexedNotNull { idx, r ->
+                try {
+                    val o = JSONObject(r.entryJson)
+                    fun cleanOpt(k: String): String? =
+                        o.optString(k, "").takeIf { it.isNotBlank() && it != "null" }
+                    OutlawEquipSetRow(
+                        index = offset + idx,
+                        typeLabel = o.optString("type", "装備セット${idx + 1}"),
+                        reqStr = o.optInt("required_strength", 1),
+                        mainSkillName = o.optString("main_skill", ""),
+                        weaponRaw = cleanOpt("weapon"),
+                        armorRaw = cleanOpt("armor"),
+                        shieldRaw = cleanOpt("shield"),
+                        pos1Raw = cleanOpt("possession_1"),
+                        pos2Raw = cleanOpt("possession_2"),
+                        remainingFrom1200G = o.optInt("money_g", if (isLv4) 2800 else 500),
+                        isLv4Set = isLv4,
+                        requirementText = o.optString("requirement", "")
+                    )
+                } catch (_: Exception) {
+                    null
+                }
             }
-        }
+        val lv2 = parseRows("equipment_set_outlaw", false, 0)
+        return if (includeLv4Sets) lv2 + parseRows("equipment_set_outlaw_lv4", true, lv2.size) else lv2
     }
 
     fun loadSkillItemPacks(db: Sw25Database): List<SkillItemPackRow> {
@@ -1017,8 +1044,13 @@ object OutlawProfileBuilder {
         val packBudgetReserve = estimateRequiredSkillPackCost(sheet)
         val maxAffordableSetCost = (sheet.money - packBudgetReserve).coerceAtLeast(150)
 
+        val wantLv4 = sheet.adventurerLevel() >= 3 && sheet.money >= 2500
+        val allFeatsStr = sheet.allFeatNamesCombined()
         val candidates = sets.filter { row ->
+            if (row.isLv4Set != wantLv4) return@filter false
             if (row.mainSkillName != mainSkillJa) return@filter false
+            if (row.requirementText.contains("武器習熟A/ソード") && !allFeatsStr.contains("武器習熟A/ソード")) return@filter false
+            if (row.requirementText.contains("武器習熟A/格闘") && !allFeatsStr.contains("武器習熟A/格闘")) return@filter false
             // OPB表のフェンサー系セットの required_strength はキャラクター筋力（1 / 9 / 13 -> 必筋1 / 5 / 7）表記！
             val reqCharStr = row.reqStr
             if (mainSkillJa == "フェンサー") {
@@ -1350,6 +1382,34 @@ object OutlawProfileBuilder {
             }
         }
 
+        // タンノズのウィークリング［甲殻の手］生体武器を武器習熟ランクに応じて自動装備（OPB p.120）
+        if ((sheet.race.contains("タンノズ") || sheet.raceAbility.contains("甲殻の手")) &&
+            weapons.none { it.name.startsWith("甲殻") }
+        ) {
+            val allFeats = sheet.allFeatNamesCombined()
+            val (clawName, clawK) = when {
+                allFeats.contains("武器習熟S/格闘") || allFeats.contains("武器の達人") -> "甲殻烈爪" to 20
+                allFeats.contains("武器習熟A/格闘") -> "甲殻鋭爪" to 15
+                else -> "甲殻爪" to 10
+            }
+            val clawSk = listOf("lvGra", "lvFig", "lvBat", "lvFen").firstOrNull { sheet.skillLevel(it) > 0 } ?: "lvGra"
+            weapons.add(0, WeaponEntry(name = clawName, usage = "1H拳", reqStr = 0, hitMod = 1, k = clawK, critical = 10, category = "格闘", skillKey = clawSk, note = "[甲殻の手]"))
+        }
+        // 4Lv作成時はライダーLv3以上ならウォーホースまたは魔動バイクへのアップグレードも対応、さらに公式ルール通りアビスシャード×2を自動支給
+        if (chosenSet?.isLv4Set == true && inv.none { it.name == "アビスシャード" }) {
+            inv.add(
+                OwnedItemEntry(
+                    itemId = "gear_dx_abyss_shard",
+                    name = "アビスシャード",
+                    kind = "skill_item",
+                    subCategory = "魔晶石・強化品",
+                    unitPrice = 0,
+                    quantity = 2
+                )
+            )
+            purchased.add("アビスシャード×2(4Lv作成支給)")
+        }
+
         // グラップラーまたは武器未装備時は基本格闘「パンチ」（グラップラーならキックも）を確保
         if (sheet.skillLevel("lvGra") > 0 && weapons.none { it.name == "パンチ" }) {
             weapons.add(WeaponEntry(name = "パンチ", usage = "1H拳", reqStr = 0, hitMod = 0, k = 0, critical = 12, category = "格闘", skillKey = "lvGra"))
@@ -1508,21 +1568,36 @@ object OutlawProfileBuilder {
         }
 
         // 3. 幼少期の経験（能力値決定）
-        val childhoodList = OutlawProfileCatalog.getChildhoodTableFor(variant, buildType.category)
+        val childhoodList = OutlawProfileCatalog.getChildhoodTableFor(variant, buildType.category, db)
         val childhood = childhoodList.random()
         val hasGeminiChildhood = childhood.isGeminiSupplement
 
-        // 4Lv作成時は成長3回を主能力優先で割り振り
+        // 4Lv作成時の能力値成長（OPB p.107：成長A［+1×5箇所］／成長B［+2×1箇所＆+1×3箇所］／通常成長ダイス3回）
         val growths = IntArray(6)
         if (options.isLevel4Creation) {
-            repeat(3) {
-                // SW2.5の成長ダイス（2回振って有利な方を選択）をシミュレート
-                val c1 = Random.nextInt(0, 6)
-                val c2 = Random.nextInt(0, 6)
-                val p1 = buildType.primaryStatPriority.indexOf(c1).let { if (it < 0) 9 else it }
-                val p2 = buildType.primaryStatPriority.indexOf(c2).let { if (it < 0) 9 else it }
-                val pick = if (p1 <= p2) c1 else c2
-                growths[pick] += 1
+            when (options.lv4GrowthMode) {
+                "growth_a" -> {
+                    buildType.primaryStatPriority.distinct().take(5).forEach { idx ->
+                        if (idx in 0..5) growths[idx] += 1
+                    }
+                }
+                "growth_b" -> {
+                    val prio = buildType.primaryStatPriority.distinct()
+                    prio.firstOrNull()?.let { if (it in 0..5) growths[it] += 2 }
+                    prio.drop(1).take(3).forEach { idx ->
+                        if (idx in 0..5) growths[idx] += 1
+                    }
+                }
+                else -> {
+                    repeat(3) {
+                        val c1 = Random.nextInt(0, 6)
+                        val c2 = Random.nextInt(0, 6)
+                        val p1 = buildType.primaryStatPriority.indexOf(c1).let { if (it < 0) 9 else it }
+                        val p2 = buildType.primaryStatPriority.indexOf(c2).let { if (it < 0) 9 else it }
+                        val pick = if (p1 <= p2) c1 else c2
+                        growths[pick] += 1
+                    }
+                }
             }
         }
 

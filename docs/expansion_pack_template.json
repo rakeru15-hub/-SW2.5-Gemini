@@ -1,10 +1,55 @@
 {
   "pack": {
-    "pack_id": "dlc_custom_01",
-    "name": "追加サプリメント／自作データパック",
+    "pack_id": "dlc_custom_v6_01",
+    "name": "追加サプリメント／流派・呪刻・シナリオ拡張パック",
     "version": "1.0",
-    "source_book": "エピックトレジャリー等"
+    "source_book": "バトルマスタリー／グリフォンロード等",
+    "is_official_supplement": true,
+    "priority": 100
   },
+  "schools": [
+    {
+      "id": "custom_school_sample",
+      "name": "サンプル古流剣術",
+      "origin": "アルフレイム大陸",
+      "entry_honor": 50,
+      "entry_requirements": "50名誉点",
+      "description": "JSONデータパックから追加可能な流派・秘伝テンプレート。",
+      "items": [
+        {
+          "id": "custom_school_blade",
+          "name": "古流の太刀",
+          "type": "〈ソード〉Bランク",
+          "price_gold": 1500,
+          "honor_cost": 20,
+          "effect": "流派秘伝使用時に使用可能な専用刀"
+        }
+      ],
+      "secrets": [
+        {
+          "id": "custom_sec_slash",
+          "name": "《一閃ノ太刀》",
+          "base_feat": "《全力攻撃Ⅰ》",
+          "type": "《全力攻撃Ⅰ》変化型",
+          "required_honor": 20,
+          "prerequisite": "《全力攻撃Ⅰ》",
+          "conditions": "2Hソード装備",
+          "risk": "回避力判定-2",
+          "summary": "近接攻撃の追加ダメージを強化する。"
+        }
+      ],
+      "details_ref": "JSON拡張パック"
+    }
+  ],
+  "gold_enchantments": [
+    {
+      "id": "ge_custom_sample",
+      "name": "【陽炎の呪刻】",
+      "base_cost_gold": 2500,
+      "combat_tag": "[黄金呪刻:陽炎の呪刻]",
+      "summary": "ユシフの黄金呪刻鍛冶屋に追加されるカスタム黄金呪刻定義。"
+    }
+  ],
   "weapons": [
     {
       "id": "custom_weapon_01",
@@ -31,9 +76,7 @@
           "extra_db": 2
         }
       ],
-      "ext": {
-        "abyss_curse": null
-      }
+      "ext": {}
     }
   ],
   "armors": [

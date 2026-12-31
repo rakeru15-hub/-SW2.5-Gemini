@@ -2,7 +2,9 @@ package com.example.sw25floating.data
 
 import android.content.ContentValues
 import android.database.sqlite.SQLiteDatabase
+import com.example.sw25floating.character.MartialSchoolCatalog
 import com.example.sw25floating.scenario.CustomJsonScenarioDef
+import com.example.sw25floating.scenario.GriffonRoadCampaignEngine
 import com.example.sw25floating.scenario.ScenarioSaveRepository
 import org.json.JSONArray
 import org.json.JSONObject
@@ -29,7 +31,9 @@ object DataPackImporter {
         val facilitiesAdded: Int = 0,
         val routesAdded: Int = 0,
         val npcsAdded: Int = 0,
-        val scenariosAdded: Int = 0
+        val scenariosAdded: Int = 0,
+        val schoolsAdded: Int = 0,
+        val goldEnchantsAdded: Int = 0
     ) {
         fun toDisplayMessage(): String {
             val parts = mutableListOf<String>()
@@ -43,6 +47,8 @@ object DataPackImporter {
             if (itemsAdded > 0) parts.add("アイテム/特産:$itemsAdded")
             if (monstersAdded > 0) parts.add("魔物:$monstersAdded")
             if (scenariosAdded > 0) parts.add("シナリオ:$scenariosAdded")
+            if (schoolsAdded > 0) parts.add("流派:$schoolsAdded")
+            if (goldEnchantsAdded > 0) parts.add("黄金呪刻:$goldEnchantsAdded")
             val detail = if (parts.isEmpty()) "0件" else parts.joinToString(" / ")
             val title = packName.ifBlank { packId }
             val tier = if (priority >= 100) "公式地域サプリ優先" else "MOD拡張"
@@ -87,6 +93,8 @@ object DataPackImporter {
         var rtCount = 0
         var nCount = 0
         val importedScenarios = mutableListOf<CustomJsonScenarioDef>()
+        val importedSchools = mutableListOf<MartialSchoolCatalog.MartialSchoolSpec>()
+        val importedGoldEnchants = mutableListOf<GriffonRoadCampaignEngine.GoldEnchantSpec>()
 
         db.beginTransaction()
         try {
@@ -437,12 +445,32 @@ object DataPackImporter {
                 }
             }
 
+            root.optJSONArray("schools")?.let { scArr ->
+                for (i in 0 until scArr.length()) {
+                    val sco = scArr.optJSONObject(i) ?: continue
+                    importedSchools.add(MartialSchoolCatalog.MartialSchoolSpec.fromJson(sco, packId))
+                }
+            }
+
+            root.optJSONArray("gold_enchantments")?.let { geArr ->
+                for (i in 0 until geArr.length()) {
+                    val geo = geArr.optJSONObject(i) ?: continue
+                    importedGoldEnchants.add(GriffonRoadCampaignEngine.GoldEnchantSpec.fromJson(geo))
+                }
+            }
+
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
         if (importedScenarios.isNotEmpty()) {
             ScenarioSaveRepository.upsertCustomScenariosFromPack(sw25Db, packId, importedScenarios)
+        }
+        if (importedSchools.isNotEmpty()) {
+            MartialSchoolCatalog.upsertCustomSchools(sw25Db, packId, importedSchools)
+        }
+        if (importedGoldEnchants.isNotEmpty()) {
+            GriffonRoadCampaignEngine.upsertCustomGoldEnchants(sw25Db, importedGoldEnchants)
         }
 
         return ImportSummary(
@@ -458,7 +486,9 @@ object DataPackImporter {
             facilitiesAdded = fCount,
             routesAdded = rtCount,
             npcsAdded = nCount,
-            scenariosAdded = importedScenarios.size
+            scenariosAdded = importedScenarios.size,
+            schoolsAdded = importedSchools.size,
+            goldEnchantsAdded = importedGoldEnchants.size
         )
     }
 
@@ -472,6 +502,7 @@ object DataPackImporter {
             db.endTransaction()
         }
         ScenarioSaveRepository.deleteCustomScenariosForPack(sw25Db, packId)
+        MartialSchoolCatalog.deleteCustomSchoolsForPack(sw25Db, packId)
     }
 
     private fun deletePackInternal(db: SQLiteDatabase, packId: String) {

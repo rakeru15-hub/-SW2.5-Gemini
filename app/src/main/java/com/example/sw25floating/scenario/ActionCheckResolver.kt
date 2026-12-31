@@ -69,6 +69,7 @@ object ActionCheckResolver {
         val rid = sheet.skillLevel("lvRid")
         val alc = sheet.skillLevel("lvAlc")
         val bar = sheet.skillLevel("lvBar")
+        val geo = sheet.skillLevel("lvGeo")
         val advLv = sheet.adventurerLevel()
 
         val vitB = (sheet.vitB() + (status?.vitBonusDelta() ?: 0)).coerceAtLeast(0)
@@ -92,32 +93,37 @@ object ActionCheckResolver {
 
         when (kind) {
             CheckSkillKind.SEARCH_INDOOR -> {
-                if (sco > 0) {
-                    baseVal = sco + intB + sheet.packObsAdd + treasureHuntBonus
-                    label = "スカウト観察(${sco}+知B${intB})"
-                } else {
-                    baseVal = 0
-                    label = "平目"
-                }
-            }
-            CheckSkillKind.SEARCH_NATURE -> {
                 val scoVal = if (sco > 0) sco + intB + sheet.packObsAdd + treasureHuntBonus else -1
-                val ranVal = if (ran > 0) ran + intB + sheet.packObsAdd else -1
+                val geoVal = if (geo > 0) geo + intB + sheet.packObsAdd else -1
                 when {
-                    scoVal >= ranVal && scoVal >= 0 -> {
-                        baseVal = scoVal
+                    scoVal >= geoVal && scoVal >= 0 -> {
+                        baseVal = scoVal + sharpEyeBonus
                         label = "スカウト観察(${sco}+知B${intB})"
                     }
-                    ranVal >= 0 -> {
-                        baseVal = ranVal
-                        label = "レンジャー観察(${ran}+知B${intB})"
+                    geoVal >= 0 -> {
+                        baseVal = geoVal + sharpEyeBonus
+                        label = "ジオマンサー観察(${geo}+知B${intB})"
                     }
                     else -> {
                         baseVal = 0
                         label = "平目"
                     }
                 }
-                baseVal += sharpEyeBonus
+            }
+            CheckSkillKind.SEARCH_NATURE -> {
+                val candidates = listOf(
+                    Triple("スカウト", sco, if (sco > 0) sco + intB + sheet.packObsAdd + treasureHuntBonus else -1),
+                    Triple("レンジャー", ran, if (ran > 0) ran + intB + sheet.packObsAdd else -1),
+                    Triple("ジオマンサー", geo, if (geo > 0) geo + intB + sheet.packObsAdd else -1)
+                )
+                val best = candidates.maxByOrNull { it.third }!!
+                if (best.third >= 0) {
+                    baseVal = best.third + sharpEyeBonus
+                    label = "${best.first}観察(${best.second}+知B${intB})"
+                } else {
+                    baseVal = 0
+                    label = "平目"
+                }
             }
             CheckSkillKind.LISTEN -> {
                 val scoVal = if (sco > 0) sco + intB + sheet.packObsAdd else -1
@@ -304,6 +310,25 @@ object ActionCheckResolver {
                 } else {
                     baseVal = guideW + poisonPen
                     label = "平目素手"
+                }
+            }
+            CheckSkillKind.WEATHER_FORECAST -> {
+                val ranVal = if (ran > 0) ran + intB + sheet.packObsAdd else -1
+                val geoVal = if (geo > 0) geo + intB + sheet.packObsAdd else -1
+                val wfSpell = if (sheet.statusEffectNote.contains("ウェザー・フォーキャスト")) 4 else 0
+                when {
+                    geoVal >= ranVal && geoVal >= 0 -> {
+                        baseVal = geoVal + wfSpell
+                        label = "ジオマンサー天候予測(${geo}+知B${intB})"
+                    }
+                    ranVal >= 0 -> {
+                        baseVal = ranVal + wfSpell
+                        label = "レンジャー天候予測(${ran}+知B${intB})"
+                    }
+                    else -> {
+                        baseVal = wfSpell
+                        label = "平目天候予測"
+                    }
                 }
             }
         }

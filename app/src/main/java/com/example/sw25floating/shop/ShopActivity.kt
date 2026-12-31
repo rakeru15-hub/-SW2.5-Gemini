@@ -497,6 +497,7 @@ class ShopActivity : AppCompatActivity() {
 
         var list = allCatalogItems.filter { item ->
             val isSpecialHere = item.id in specialIds
+            if (item.name.startsWith("粗製のマテリアルカード")) return@filter false
             val onShelf = item.isForSale || isSpecialHere
             if (!onShelf) return@filter false
             if (onlySpecialty && !isSpecialHere && !item.isRegionalSpecialty) return@filter false
@@ -1058,15 +1059,18 @@ class ShopActivity : AppCompatActivity() {
         root.addView(tvInfo)
         updateSellText()
 
+        val isCoarseUnsellable = entry.name.startsWith("粗製のマテリアルカード") || entry.subCategory.contains("売却不可")
         val builder = AlertDialog.Builder(this)
-            .setTitle("所持品: ${entry.name}")
+            .setTitle("所持品: ${entry.name}${if (isCoarseUnsellable) "［売却不可］" else ""}")
             .setView(root)
-            .setPositiveButton("売却する") { _, _ ->
+            .setNegativeButton("キャンセル", null)
+        if (!isCoarseUnsellable) {
+            builder.setPositiveButton("売却する") { _, _ ->
                 removeOwnedItemAndSyncEquip(entry, qty, gainGold = unitSell * qty, actionLabel = "売却")
             }
-            .setNegativeButton("キャンセル", null)
+        }
 
-        if (entry.kind in setOf("potion", "ammo", "gear", "skill_item")) {
+        if (isCoarseUnsellable || entry.kind in setOf("potion", "ammo", "gear", "skill_item", "consumable")) {
             builder.setNeutralButton("消費・破棄(0G)") { _, _ ->
                 removeOwnedItemAndSyncEquip(entry, qty, gainGold = 0, actionLabel = "消費")
             }

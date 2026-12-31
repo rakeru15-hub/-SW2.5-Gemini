@@ -719,9 +719,22 @@ object Sw25Calc {
     /**
      * 戦闘特技の前提条件判定（未充足なら理由テキストを返し、充足なら null）
      */
+    val VAGRANT_EXCLUSIVE_FEAT_STEMS = setOf(
+        "追い打ち", "抵抗強化", "カニングキャスト", "クイックキャスト",
+        "シールドバッシュ", "シャドウステップ", "捨て身攻撃", "露払い",
+        "乱撃", "掠め取り", "クルードテイク"
+    )
+
+    fun isVagrantExclusiveFeat(feat: MasterFeat): Boolean {
+        if (feat.packId == "core_opb" || feat.name.startsWith("●")) return true
+        val clean = feat.name.removePrefix("△").removePrefix("●").removePrefix("《").removeSuffix("》")
+            .removeSuffix("Ⅰ").removeSuffix("Ⅱ").removeSuffix("Ⅲ").trim()
+        return clean in VAGRANT_EXCLUSIVE_FEAT_STEMS
+    }
+
     fun checkFeatPrerequisiteUnmetReason(feat: MasterFeat, sheet: CharacterSheet): String? {
-        if (!sheet.allowVagrantFeats && (feat.name.startsWith("△") || feat.name.startsWith("●"))) {
-            return "ヴァグランツ専用"
+        if (!(sheet.allowVagrantFeats || sheet.isVagrant) && isVagrantExclusiveFeat(feat)) {
+            return "ヴァグランツ専用（OPB）"
         }
         if (feat.prerequisitesJson.isBlank() || feat.prerequisitesJson == "[]") return null
         return try {
@@ -939,7 +952,12 @@ data class CharacterSheet(
     val swordGraceEnabled: Boolean = false,
     val swordGraceAvailable: Boolean = false,
     val swordGracePhrase: String = "",
-    val pixelIconId: String = ""
+    val pixelIconId: String = "",
+    val bottleDollConfig: MartialSchoolCatalog.CharacterBottleDollConfig = MartialSchoolCatalog.CharacterBottleDollConfig(),
+    val fairyContractPattern: String = "4系統",
+    val vagrantLv5LootFeat: String = "",
+    val undeadConfig: CharacterUndeadConfig = CharacterUndeadConfig(),
+    val bardPets: List<String> = emptyList()
 ) {
     /**
      * 武器・防具・装飾品・所持品・影響表の備考欄から `@` 常時補正を集計
@@ -1053,19 +1071,50 @@ data class CharacterSheet(
         if (maxOf(fig, gra, bat) >= 13) out.add("《バトルマスター》" to "戦士系Lv13")
         if (maxMag >= 11) out.add("《ルーンマスター》" to "魔法系Lv11")
 
-        if (sco >= 5) out.add("《トレジャーハント》" to "スカウトLv5")
+        // OPB p.132/135：スカウト/レンジャー/セージ各Lv5ごとに個別に《掠め取り》《クルードテイク》へ置換可能（同名重複不可）
+        val usedVagLv5 = mutableSetOf<String>()
+        var legacySingleUsed = false
+        fun parseSkillLv5Choice(skCode: String): String {
+            val raw = vagrantLv5LootFeat.trim()
+            if (raw.isEmpty()) return ""
+            if (!raw.contains(":")) {
+                return if (!legacySingleUsed) {
+                    legacySingleUsed = true
+                    raw
+                } else ""
+            }
+            for (part in raw.split(",")) {
+                val kv = part.split(":")
+                if (kv.size == 2 && kv[0].trim() == skCode) return kv[1].trim()
+            }
+            return ""
+        }
+        fun replaceOrAddLv5(skCode: String, defaultFeat: String, sourceLabel: String) {
+            val choice = parseSkillLv5Choice(skCode)
+            if (choice == "kasumetori" && "kasumetori" !in usedVagLv5) {
+                out.add("●《掠め取り》" to "${sourceLabel}→OPB置換")
+                usedVagLv5.add("kasumetori")
+            } else if (choice == "crude_take" && "crude_take" !in usedVagLv5) {
+                out.add("《クルードテイク》" to "${sourceLabel}→OPB置換")
+                usedVagLv5.add("crude_take")
+            } else {
+                out.add(defaultFeat to sourceLabel)
+            }
+        }
+
+        if (sco >= 5) replaceOrAddLv5("sco", "《トレジャーハント》", "スカウトLv5")
         if (sco >= 7) out.add("《ファストアクション》" to "スカウトLv7")
         if (sco >= 9) out.add("《影走り》" to "スカウトLv9")
         if (sco >= 12) out.add("《トレジャーマスター》" to "スカウトLv12")
         if (sco >= 15) out.add("《匠の技》" to "スカウトLv15")
 
-        if (ran >= 5) out.add("《サバイバビリティ》" to "レンジャーLv5")
+        if (ran >= 5) replaceOrAddLv5("ran", "《サバイバビリティ》", "レンジャーLv5")
         if (ran >= 7) out.add("《不屈》" to "レンジャーLv7")
         if (ran >= 9) out.add("《ポーションマスター》" to "レンジャーLv9")
         if (ran >= 12) out.add("《縮地》" to "レンジャーLv12")
         if (ran >= 15) out.add("《ランアンドガン》" to "レンジャーLv15")
 
-        if (sag >= 5) out.add("《鋭い目》" to "セージLv5")
+        if (sag >= 5) replaceOrAddLv5("sag", "《鋭い目》", "セージLv5")
         if (sag >= 7) out.add("《弱点看破》" to "セージLv7")
         if (sag >= 9) out.add("《マナセーブ》" to "セージLv9")
         if (sag >= 12) out.add("《マナ耐性》" to "セージLv12")
@@ -1355,7 +1404,7 @@ data class CharacterSheet(
         val lv = adventurerLevel()
         // ウィークリング（タンノズ）［甲殻の手］Lv6/Lv11強化（AR p.23）
         if ((race.contains("タンノズ") || raceAbility.contains("甲殻の手")) &&
-            weapon.name in setOf("甲殻爪", "甲殻鋭爪", "甲殻剛爪")
+            weapon.name in setOf("甲殻爪", "甲殻鋭爪", "甲殻剛爪", "甲殻烈爪", "甲殻烈爪（甲殻剛爪）")
         ) {
             if (lv >= 11) b += 2 else if (lv >= 6) b += 1
         }
@@ -1418,9 +1467,107 @@ data class CharacterSheet(
 
     fun monsterKnowledge(): Int = monsterKnowledgeBase() + monsterLoreAdd + packKnoAdd + globalAtMods().monsterLoreMod
 
+    fun hasWarBannerEmblem(): Boolean =
+        weapons.any { it.note.contains("戦旗章") } ||
+            honorItems.any { it.name.contains("戦旗章") } ||
+            ownedInventory.any { it.quantity > 0 && it.name.contains("戦旗章") }
+
+    fun hasShieldEmblem(): Boolean =
+        armors.any { it.note.contains("盾徽章") || it.note.contains("軍師盾") } ||
+            honorItems.any { it.name.contains("盾徽章") } ||
+            ownedInventory.any { it.quantity > 0 && it.name.contains("盾徽章") }
+
+    fun hasWarleaderEmblemEquippedOrOwned(): Boolean =
+        hasWarBannerEmblem() || hasShieldEmblem() ||
+            accessories.any { it.name.contains("軍師徽章") } ||
+            ownedInventory.any { it.quantity > 0 && it.name.contains("軍師徽章") } ||
+            itemsText.contains("軍師徽章")
+
+    fun hasTacticianInitiative(): Boolean {
+        if (skillLevel("lvWar") <= 0) return false
+        val kohoArts = (artSlots["鼓咆"].orEmpty() + artSlots["陣率"].orEmpty())
+        return kohoArts.any { it.contains("軍師の知略") } ||
+            craftsText.contains("軍師の知略") ||
+            effectiveLearnedArts("鼓咆").any { it.contains("軍師の知略") }
+    }
+
+    fun isUsingTacticianInitiative(): Boolean {
+        if (!hasTacticianInitiative()) return false
+        val std = maxOf(skillLevel("lvSco"), skillLevel("lvWar")) + agiB()
+        val tac = skillLevel("lvWar") + intB() + 1
+        return tac > std
+    }
+
     fun initiativeBase(): Int {
         val bestLv = maxOf(skillLevel("lvSco"), skillLevel("lvWar"))
-        return if (bestLv > 0) bestLv + agiB() else 0
+        val stdBase = if (bestLv > 0) bestLv + agiB() else 0
+        val tacBase = if (hasTacticianInitiative()) skillLevel("lvWar") + intB() + 1 else 0
+        return maxOf(stdBase, tacBase)
+    }
+
+    /**
+     * メイガスアーツ p.20 冒険者ランクと指揮範囲表（＋p.23〈戦旗章〉による指揮範囲ランク+1対応）
+     */
+    fun warleaderCommandRangeMeters(): Pair<String, Int> {
+        val rankTiers = listOf(
+            "ランクなし" to 5,
+            "ダガー" to 10,
+            "レイピア" to 20,
+            "ブロードソード" to 30,
+            "フランベルジュ" to 40,
+            "センチネル" to 50,
+            "ハイペリオン" to 100,
+            "始まりの剣" to 200
+        )
+        val totalH = honor
+        val rk = adventurerRank
+        val baseIdx = when {
+            rk.contains("始まりの剣") || totalH >= 5000 -> 7
+            rk.contains("ハイペリオン") || totalH >= 2000 -> 6
+            rk.contains("センチネル") || totalH >= 1000 -> 5
+            rk.contains("フランベルジュ") || totalH >= 500 -> 4
+            rk.contains("ブロードソード") || totalH >= 200 -> 3
+            rk.contains("レイピア") || totalH >= 100 -> 2
+            rk.contains("ダガー") || totalH >= 50 -> 1
+            else -> 0
+        }
+        val starCount = Regex("★\\s*([0-9]+)").find(rk)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: rk.count { it == '★' }
+        val bannerShift = if (hasWarBannerEmblem()) 1 else 0
+        return if (baseIdx + bannerShift >= 7) {
+            val extraStars = starCount + (if (baseIdx == 7 && bannerShift > 0) 1 else 0)
+            val m = 200 + extraStars * 100
+            val starLbl = if (extraStars > 0) "★$extraStars" else ""
+            "始まりの剣$starLbl${if (bannerShift > 0) "(戦旗章+1)" else ""}" to m
+        } else {
+            val (rName, m) = rankTiers[baseIdx + bannerShift]
+            "$rName${if (bannerShift > 0) "(戦旗章+1)" else ""}" to m
+        }
+    }
+
+    /**
+     * メイガスアーツ p.160-161 バード用ペット有効リスト（Lv3:1匹 / Lv5:2匹 / Lv7:3匹）
+     */
+    fun effectiveBardPets(): List<String> {
+        val maxPets = BardPetRuleCatalog.maxPetSlots(skillLevel("lvBar"))
+        if (maxPets <= 0) return emptyList()
+        val combined = mutableListOf<String>()
+        combined.addAll(bardPets.filter { it in BardPetRuleCatalog.PET_KINDS })
+        for (inv in ownedInventory.filter { it.quantity > 0 }) {
+            for (k in BardPetRuleCatalog.PET_KINDS) {
+                if (inv.name.contains("バード用ペット（$k）") || inv.name.contains("ペット($k)")) {
+                    repeat(inv.quantity.coerceAtMost(3)) {
+                        if (combined.size < maxPets && k !in combined) combined.add(k)
+                    }
+                }
+            }
+        }
+        for (k in BardPetRuleCatalog.PET_KINDS) {
+            if (itemsText.contains("バード用ペット（$k）") && k !in combined) {
+                combined.add(k)
+            }
+        }
+        return combined.take(maxPets)
     }
 
     fun initiative(): Int = initiativeBase() + initiativeAdd + packAgiAdd + globalAtMods().initiativeMod
@@ -1729,6 +1876,15 @@ data class CharacterSheet(
             val enhSuffix = if (enhCnt > 0) "(強化×$enhCnt)" else ""
             tags.add("🗿$gLabel$enhSuffix")
         }
+        if (undeadConfig.enabled && undeadConfig.undeadMonsterId.isNotBlank()) {
+            val uInfo = UndeadRuleCatalog.specFor(undeadConfig.undeadMonsterId)
+            val uLabel = undeadConfig.customName.ifBlank { uInfo?.undeadName ?: "アンデッド" }
+            tags.add("💀$uLabel")
+        }
+        val activePets = effectiveBardPets()
+        if (activePets.isNotEmpty()) {
+            tags.add("🐦ペット:${activePets.joinToString("・")}")
+        }
         if (familiarConfig.enabled && familiarConfig.familiarMonsterId.isNotBlank()) {
             val fLabel = familiarConfig.customName.ifBlank {
                 val tier = if (familiarConfig.isTier2) "Ⅱ" else ""
@@ -1739,6 +1895,9 @@ data class CharacterSheet(
         if (doorImpConfig.enabled) {
             val dLabel = doorImpConfig.customName.ifBlank { "扉の小魔(${doorImpConfig.personality})" }
             tags.add("😈${dLabel}")
+        }
+        if (bottleDollConfig.owned) {
+            tags.add("🧪ボトルドール:${bottleDollConfig.name}(Lv${bottleDollConfig.level})")
         }
         return tags.joinToString(" ")
     }

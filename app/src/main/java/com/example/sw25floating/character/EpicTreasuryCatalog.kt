@@ -816,6 +816,22 @@ object EpicTreasuryCatalog {
         "6-6" to "線路の上（廃線）で眠ったことがある"
     )
 
+    fun rollCyrekodeExperienceForPc(context: Context, pc: CharacterSheet, useTableB: Boolean): String {
+        val db = Sw25Database.getInstance(context)
+        val tableLabel = if (useTableB) "サイレックオード経歴表B" else "サイレックオード経歴表A"
+        val d1 = Random.nextInt(1, 7)
+        val d2 = Random.nextInt(1, 7)
+        val key = "${d1}-${d2}"
+        val rows = db.loadCreationRows("cyrekode_experience", tableLabel)
+        val matchedText = rows.firstOrNull { it.rollKey == key }?.let { r ->
+            try { org.json.JSONObject(r.entryJson).optString("text", "") } catch (_: Exception) { "" }
+        }.orEmpty().ifBlank { "各星へのケーブルゴンドラは一通り乗っている" }
+        val line = "[${tableLabel}(${key})] ${matchedText}"
+        val nextHistory = (pc.sessionHistoryText + "\n" + line).trim()
+        CharacterRepository.upsert(context, pc.copy(sessionHistoryText = nextHistory))
+        return "🎲 ${tableLabel}（サイレックオード p.108）出目【${key}】\n『${matchedText}』\n\n（キャラクター履歴・メモへ追記しました）"
+    }
+
     fun rollKingsfallExperienceForPc(context: Context, pc: CharacterSheet, useTableB: Boolean): String {
         val d1 = Random.nextInt(1, 7)
         val d2 = Random.nextInt(1, 7)

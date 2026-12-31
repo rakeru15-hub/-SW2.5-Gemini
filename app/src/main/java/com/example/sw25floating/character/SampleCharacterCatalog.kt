@@ -21,6 +21,7 @@ object SampleCharacterCatalog {
 
     enum class SeriesFilter(val label: String) {
         ALL("すべて"),
+        MAGUS_ARTS("メイガスアーツ"),
         AR_NEW_OPB("AR新種族・OPB"),
         AR_RARE("AR希少種"),
         CORE_STARTER("基本種族")
@@ -923,6 +924,191 @@ object SampleCharacterCatalog {
                     itemsText = "魔香草×2 / 魔晶石（3点） / 冒険者セット"
                 ),
                 extraConsumables = listOf("魔香草" to 2, "魔晶石（3点）" to 1, "冒険者セット" to 1)
+            ),
+
+            // =================================================================
+            // IV. メイガスアーツ公式サンプルキャラクター（4種：MA p.4〜7 初期Lv2＆高Lv11）
+            // =================================================================
+            SampleCharacterTemplate(
+                sampleId = "ma_01_melia_geomancer_lv2",
+                title = "メリアの天地使い戦士（初期作成 Lv2）",
+                roleFilter = RoleFilter.VANGUARD,
+                seriesFilter = SeriesFilter.MAGUS_ARTS,
+                catchphrase = "生命25・HP28のタフな前衛！練技と相域【天相：降雷】で必中追撃する天地使い（MA p.4-5）",
+                sheet = CharacterSheet(
+                    id = "sample_ma_01", group = "sample", characterName = "メリアの天地使い戦士",
+                    race = "メリア", raceAbility = "［繁茂する生命（短命種）］",
+                    gender = "男", age = "3", birth = "練体士", sin = 0,
+                    exp = 3000, initialExp = 3000, money = 30,
+                    sttBaseTec = 9, sttBasePhy = 9, sttBaseSpi = 11,
+                    sttBaseA = 3, sttBaseB = 3, sttBaseC = 6, sttBaseD = 16, sttBaseE = 1, sttBaseF = 1,
+                    skills = mapOf("lvFig" to 2, "lvEnh" to 1, "lvGeo" to 1),
+                    featSlots = mapOf("1" to "《全力攻撃Ⅰ》"),
+                    artSlots = mapOf(
+                        "練技" to listOf("キャッツアイ"),
+                        "相域" to listOf("天相:降雷")
+                    ),
+                    weapons = listOf(
+                        WeaponEntry("ヘビーメイス", "1H両", reqStr = 15, hitMod = 1, k = 20, critical = 12, category = "メイス", skillKey = "lvFig"),
+                        WeaponEntry("ヘビーメイス", "2H", reqStr = 15, hitMod = 1, k = 30, critical = 12, category = "メイス", skillKey = "lvFig")
+                    ),
+                    armors = listOf(
+                        ArmorEntry("ハードレザー", "非金属鎧", reqStr = 13, evaMod = 0, defPoint = 4),
+                        ArmorEntry("ラウンドシールド", "盾", reqStr = 8, evaMod = 0, defPoint = 1)
+                    ),
+                    accessories = buildAccList("耳" to "初心のジオグラフ"),
+                    itemsText = "アウェイクポーション / 冒険者セット"
+                ),
+                extraConsumables = listOf("アウェイクポーション" to 1, "冒険者セット" to 1)
+            ),
+            SampleCharacterTemplate(
+                sampleId = "ma_02_melia_geomancer_lv11",
+                title = "メリアの天地使い戦士（高レベル Lv11）",
+                roleFilter = RoleFilter.VANGUARD,
+                seriesFilter = SeriesFilter.MAGUS_ARTS,
+                catchphrase = "HP95！〈太極のジオグラフ〉＋《相克の標的》《相克の別離》で戦場を支配する熟練天地使い（MA p.5）",
+                sheet = CharacterSheet(
+                    id = "sample_ma_02", group = "sample", characterName = "メリアの天地使い戦士（Lv11）",
+                    race = "メリア", raceAbility = "［繁茂する生命（短命種）］",
+                    gender = "男", age = "7", birth = "練体士", sin = 0,
+                    adventurerRank = "センチネル", honor = 900,
+                    exp = 55000, initialExp = 3000, earnedExp = 52000, money = 1200,
+                    sttBaseTec = 9, sttBasePhy = 9, sttBaseSpi = 11,
+                    sttBaseA = 3, sttBaseB = 3, sttBaseC = 6, sttBaseD = 16, sttBaseE = 1, sttBaseF = 1,
+                    sttGrowA = 6, sttGrowB = 7, sttGrowC = 9, sttGrowD = 7, sttGrowE = 1, sttGrowF = 4,
+                    sttAddA = 2,
+                    skills = mapOf("lvFig" to 11, "lvEnh" to 6, "lvGeo" to 10),
+                    featSlots = mapOf(
+                        "1" to "《全力攻撃Ⅱ》",
+                        "3" to "《武器習熟A/メイス》",
+                        "5" to "《相克の標的》",
+                        "7" to "《頑強》",
+                        "9" to "《相克の別離》",
+                        "11" to "《防具習熟A/非金属鎧》",
+                        "auto_fig7" to "《タフネス》"
+                    ),
+                    artSlots = mapOf(
+                        "練技" to listOf("キャッツアイ", "マッスルベアー", "ビートルスキン", "ガゼルフット", "リカバリィ", "ストロングブラッド"),
+                        "相域" to listOf(
+                            "天相:降雷", "天相:導きの矢", "天相:因果",
+                            "地相:地脈の吸収", "地相:巻き上がる砂塵の鎧", "地相:蜃気楼",
+                            "人相:活", "人相:反撃の意思", "人相:夢喰い", "人相:残像"
+                        )
+                    ),
+                    weapons = listOf(
+                        WeaponEntry("ポールメイス+1", "2H", reqStr = 20, hitMod = 2, k = 40, critical = 12, extraDb = 1, category = "メイス", skillKey = "lvFig", note = "魔法の武器")
+                    ),
+                    armors = listOf(
+                        ArmorEntry("ボーンベスト+1", "非金属鎧", reqStr = 21, evaMod = 0, defPoint = 8),
+                        ArmorEntry("", "盾", reqStr = 0, evaMod = 0, defPoint = 0)
+                    ),
+                    accessories = buildAccList(
+                        "頭" to "セーフティメット",
+                        "耳" to "瞬脈の念珠（+2）",
+                        "首" to "熊の爪",
+                        "背中" to "英雄のマント",
+                        "右手" to "宗匠の腕輪",
+                        "左手" to "正しき信念のリング",
+                        "腰" to "ブラックベルト",
+                        "足" to "幸運の羽",
+                        "他" to "太極のジオグラフ"
+                    ),
+                    itemsText = "瞬脈の念珠（+2）×2 / 相克の念珠×2 / アウェイクポーション / 冒険者セット"
+                ),
+                extraConsumables = listOf("瞬脈の念珠（+2）" to 2, "相克の念珠" to 2, "アウェイクポーション" to 1, "冒険者セット" to 1)
+            ),
+            SampleCharacterTemplate(
+                sampleId = "ma_03_human_warleader_lv2",
+                title = "人間の神官軍師（初期作成 Lv2）",
+                roleFilter = RoleFilter.MAGIC_SUPPORT,
+                seriesFilter = SeriesFilter.MAGUS_ARTS,
+                catchphrase = "知力18・精神18！イーヴ神聖魔法と鼓咆【怒涛の攻陣Ⅰ】＋先制・魔物知識を一手に担う軍師（MA p.6-7）",
+                sheet = CharacterSheet(
+                    id = "sample_ma_03", group = "sample", characterName = "人間の神官軍師",
+                    race = "人間", raceAbility = "［剣の加護／運命変転］",
+                    gender = "女", age = "17", birth = "神官", faith = "“奈落の盾神”イーヴ", sin = 0,
+                    exp = 3000, initialExp = 3000, money = 160,
+                    sttBaseTec = 4, sttBasePhy = 8, sttBaseSpi = 9,
+                    sttBaseA = 4, sttBaseB = 8, sttBaseC = 5, sttBaseD = 5, sttBaseE = 9, sttBaseF = 9,
+                    skills = mapOf("lvPri" to 2, "lvSag" to 1, "lvWar" to 1),
+                    featSlots = mapOf("1" to "《魔法拡大/数》"),
+                    artSlots = mapOf("鼓咆" to listOf("怒涛の攻陣Ⅰ")),
+                    weapons = listOf(
+                        WeaponEntry("パンチ", "1H拳", reqStr = 0, hitMod = 0, k = 0, critical = 12, category = "格闘", skillKey = "lvFig")
+                    ),
+                    armors = listOf(
+                        ArmorEntry("ハードレザー", "非金属鎧", reqStr = 13, evaMod = 0, defPoint = 4),
+                        ArmorEntry("ラウンドシールド", "盾", reqStr = 8, evaMod = 0, defPoint = 1)
+                    ),
+                    accessories = buildAccList("首" to "聖印", "手" to "軍師徽章"),
+                    itemsText = "魔晶石（3点） / 冒険者セット"
+                ),
+                extraConsumables = listOf("魔晶石（3点）" to 1, "冒険者セット" to 1)
+            ),
+            SampleCharacterTemplate(
+                sampleId = "ma_04_human_warleader_lv11",
+                title = "人間の神官軍師（高レベル Lv11）",
+                roleFilter = RoleFilter.MAGIC_SUPPORT,
+                seriesFilter = SeriesFilter.MAGUS_ARTS,
+                catchphrase = "知力30(+5)！【陣率：軍師の知略】先制14＆鼓咆・陣率11種＆イーヴ神聖Lv11の総司令官（MA p.7）",
+                sheet = CharacterSheet(
+                    id = "sample_ma_04", group = "sample", characterName = "人間の神官軍師（Lv11）",
+                    race = "人間", raceAbility = "［剣の加護／運命変転］",
+                    gender = "女", age = "21", birth = "神官", faith = "“奈落の盾神”イーヴ", sin = 0,
+                    adventurerRank = "センチネル", honor = 900,
+                    exp = 55000, initialExp = 3000, earnedExp = 52000, money = 1500,
+                    sttBaseTec = 4, sttBasePhy = 8, sttBaseSpi = 9,
+                    sttBaseA = 4, sttBaseB = 8, sttBaseC = 5, sttBaseD = 5, sttBaseE = 9, sttBaseF = 9,
+                    sttGrowA = 1, sttGrowB = 4, sttGrowC = 6, sttGrowD = 7, sttGrowE = 10, sttGrowF = 7,
+                    sttAddE = 2,
+                    skills = mapOf("lvPri" to 11, "lvSag" to 9, "lvWar" to 8),
+                    featSlots = mapOf(
+                        "1" to "《魔法拡大/数》",
+                        "3" to "《MP軽減/プリースト》",
+                        "5" to "△《先陣の才覚》",
+                        "7" to "《鼓咆陣率追加Ⅲ》",
+                        "9" to "《マナセーブ》",
+                        "11" to "《キャパシティ》",
+                        "auto_sag5" to "《鋭い目》",
+                        "auto_sag7" to "《弱点看破》",
+                        "auto_pri11" to "《ルーンマスター》"
+                    ),
+                    artSlots = mapOf(
+                        "鼓咆" to listOf(
+                            "怒涛の攻陣Ⅰ", "怒涛の攻陣Ⅱ:旋風", "怒涛の攻陣Ⅲ:旋刃",
+                            "鉄壁の防陣Ⅰ", "鉄壁の防陣Ⅱ:堅体", "鉄壁の防陣Ⅲ:甲盾",
+                            "陣率:軍師の知略", "陣率:抗拒の推断Ⅰ", "陣率:抗拒の推断Ⅱ",
+                            "陣率:堅固なる布陣", "陣率:効力亢進Ⅰ"
+                        )
+                    ),
+                    weapons = listOf(
+                        WeaponEntry("パンチ", "1H拳", reqStr = 0, hitMod = 0, k = 0, critical = 12, category = "格闘", skillKey = "lvFig")
+                    ),
+                    armors = listOf(
+                        ArmorEntry("チェインメイル", "金属鎧", reqStr = 18, evaMod = -1, defPoint = 6),
+                        ArmorEntry("アステリアの守り", "盾", reqStr = 17, evaMod = 0, defPoint = 3, note = "[盾徽章:軍師徽章兼用]")
+                    ),
+                    accessories = buildAccList(
+                        "頭" to "とんがり帽子",
+                        "顔" to "ひらめき眼鏡",
+                        "首" to "聖印",
+                        "背中" to "栄誉の軍師徽章",
+                        "右手" to "叡智の腕輪",
+                        "左手" to "信念のリング",
+                        "腰" to "不撓のバックル",
+                        "足" to "幸運の羽",
+                        "他" to "学王の証"
+                    ),
+                    honorItems = listOf(
+                        HonorItemEntry("称号：救世主", 500),
+                        HonorItemEntry("称号：騎士団長", 200),
+                        HonorItemEntry("称号：マナセーブ", 80),
+                        HonorItemEntry("栄誉の軍師徽章", 100),
+                        HonorItemEntry("軍師専用加工：〈盾徽章〉（アステリアの守り）", 20)
+                    ),
+                    itemsText = "魔晶石（5点）×5 / 魔香草×5 / 冒険者セット"
+                ),
+                extraConsumables = listOf("魔晶石（5点）" to 5, "魔香草" to 5, "冒険者セット" to 1)
             )
         )
     }

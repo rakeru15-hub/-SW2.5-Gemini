@@ -22,7 +22,9 @@ import com.example.sw25floating.character.CharacterRepository
 import com.example.sw25floating.character.EpicTreasuryCatalog
 import com.example.sw25floating.ui.StyledChoiceDialog
 import com.example.sw25floating.character.CharacterSheet
+import com.example.sw25floating.character.MartialSchoolCatalog
 import com.example.sw25floating.character.Sw25Calc
+import com.example.sw25floating.scenario.GriffonRoadCampaignEngine
 import com.example.sw25floating.combat.CombatActivity
 import com.example.sw25floating.scenario.GmScenarioActivity
 import com.example.sw25floating.scenario.ScenarioSaveRepository
@@ -776,6 +778,10 @@ object WorldFacilityDialogs {
                     .setItems(choiceLabels) innerRank@{ _, rIdx ->
                         val (targetRank, targetCost) = rankChoices[rIdx]
                         val diff = targetCost - curCost
+                        if (pc.isVagrant) {
+                            Toast.makeText(ctx, "ヴァグランツ（放浪者）はギルドランクを取得できません（キャラクター画面の拡張メニューから『冒険者へ転向』すると昇格できます）", Toast.LENGTH_LONG).show()
+                            return@innerRank
+                        }
                         if (diff <= 0) {
                             Toast.makeText(ctx, "既に同等以上のランクです", Toast.LENGTH_SHORT).show()
                             return@innerRank
@@ -947,24 +953,68 @@ object WorldFacilityDialogs {
 
         val options = mutableListOf<Pair<String, () -> Unit>>()
 
-        // アビス強化 4系統（命中+1 / 追加D+1 / C値-1[下限8] / 魔力+1）
+        // 公式アビス強化 武器全9種（ルールブックII p.277-282: 所要1日・上限2回・同一強化重複不可）
         if (abCnt < 2) {
             val suhbarTag = when {
-                pc.race.contains("アビスボーン") -> "［アビスボーン種族特徴:カース3択］"
-                isSuhbarSpecial -> "［★スフバール秘法:カース2択軽減］"
-                else -> "［1d6×1d6カース付与］"
+                pc.race.contains("アビスボーン") -> "［アビスボーン:カース3択］"
+                isSuhbarSpecial -> "［★スフバール秘法:カース2択］"
+                else -> "［カース付与・所要1日］"
             }
-            val abSpecs = listOf(
-                "hit" to "命中力+1",
-                "db" to "追加ダメージ+1",
-                "crit" to "クリティカル値-1（下限8）",
-                "magic" to "魔法行使の魔力+1（魔法の発動体化時）"
-            )
-            for ((code, label) in abSpecs) {
-                options.add("🕳 アビス強化(${abCnt + 1}回目)【$label】— ${fmtNum(abGold)}G ＋ シャード×$neededShards $suhbarTag" to {
-                    executeWeaponAbyssEnhancement(ctx, pc, weaponIdx, code, abGold, neededShards, partyShards, isSuhbarSpecial, onStateChanged)
+            val wpnSpecs = MartialSchoolCatalog.OFFICIAL_ABYSS_ENHANCEMENTS.filter {
+                it.gearKind == MartialSchoolCatalog.AbyssTargetGearKind.WEAPON
+            }
+            for (sp in wpnSpecs) {
+                options.add("🕳 アビス強化(${abCnt + 1}回目)【${sp.title}】— ${fmtNum(abGold)}G＋シャード×$neededShards $suhbarTag" to {
+                    if (sp.requiresCatalystWeapon && w.category != "スタッフ" && !w.note.contains("発動体")) {
+                        Toast.makeText(ctx, "この強化は〈魔法の発動体〉加工済みの武器または〈スタッフ〉のみ選択可能です", Toast.LENGTH_LONG).show()
+                    } else if (sp.needsCategoryPick) {
+                        StyledChoiceDialog.show(
+                            ctx = ctx, icon = "🎯", title = "特効対象の分類を選択（分類決定表）",
+                            items = MartialSchoolCatalog.ABYSS_CATEGORIES.map { "${it.first}: ${it.second}" }.toTypedArray()
+                        ) { cIdx ->
+                            val cat = MartialSchoolCatalog.ABYSS_CATEGORIES[cIdx].second
+                            executeWeaponAbyssEnhancement(ctx, pc, weaponIdx, "${sp.code}:$cat", abGold, neededShards, partyShards, isSuhbarSpecial, onStateChanged)
+                        }
+                    } else if (sp.needsAttributePick) {
+                        StyledChoiceDialog.show(
+                            ctx = ctx, icon = "🔥", title = "強化対象の属性を選択（属性決定表）",
+                            items = MartialSchoolCatalog.ABYSS_ATTRIBUTES.map { "${it.first}: ${it.second}" }.toTypedArray()
+                        ) { aIdx ->
+                            val attr = MartialSchoolCatalog.ABYSS_ATTRIBUTES[aIdx].second
+                            executeWeaponAbyssEnhancement(ctx, pc, weaponIdx, "${sp.code}:$attr", abGold, neededShards, partyShards, isSuhbarSpecial, onStateChanged)
+                        }
+                    } else {
+                        executeWeaponAbyssEnhancement(ctx, pc, weaponIdx, sp.code, abGold, neededShards, partyShards, isSuhbarSpecial, onStateChanged)
+                    }
                 })
             }
+        }
+        if (abCnt >= 1) {
+            val rerollShards = if (abCnt == 1) 3 else 6
+            options.add("🔄 アビスカースの決め直し（シャード×$rerollShards 消費・所要1日・G費用なし）" to {
+                if (partyShards < rerollShards) {
+                    Toast.makeText(ctx, "〈アビスシャード〉が不足しています（必要:${rerollShards}個 / 所持:${partyShards}個）", Toast.LENGTH_LONG).show()
+                } else {
+                    val cands = RaxiaWorldRepository.rollAbyssCurseCandidates(pc, isSuhbarSpecial)
+                    val chosen = cands.first()
+                    if (RaxiaWorldRepository.consumePartyItem(ctx, "gear_dx_abyss_shard", "アビスシャード", rerollShards)) {
+                        RaxiaWorldRepository.advanceWorldHours(ctx, 24)
+                        val refreshed = CharacterRepository.loadAll(ctx).firstOrNull { it.id == pc.id } ?: pc
+                        val wList = refreshed.weapons.toMutableList()
+                        val curW = wList[weaponIdx]
+                        val (newNote, newReq) = RaxiaWorldRepository.rerollSingleAbyssCurseInNote(curW.note, curW.reqStr, chosen)
+                        wList[weaponIdx] = curW.copy(note = newNote, reqStr = newReq)
+                        CharacterRepository.upsert(ctx, refreshed.copy(weapons = wList))
+                        onStateChanged()
+                        Toast.makeText(ctx, "🔄 1日かけてアビスカースを決め直しました → ${chosen.code}${chosen.title}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            })
+        }
+        if (RaxiaWorldRepository.getCurrentPartyRegionId(ctx).startsWith("aurelm_") && !w.note.contains("黄金呪刻:")) {
+            options.add("✨ ユシフの黄金呪刻術を刻む（オーレルム鍛冶秘伝）" to {
+                GriffonRoadCampaignEngine.showGoldEnchantmentForgeDialog(ctx) { onStateChanged() }
+            })
         }
 
         if (!abyssFocusOnly) {
@@ -1072,7 +1122,10 @@ object WorldFacilityDialogs {
             val freshPc = CharacterRepository.loadAll(ctx).first { it.id == pc.id }
             val wList = freshPc.weapons.toMutableList()
             val targetW = wList[weaponIdx]
-            wList[weaponIdx] = RaxiaWorldRepository.applyAbyssEnhancementToWeapon(targetW, enhanceCode, chosen)
+            RaxiaWorldRepository.advanceWorldHours(ctx, 24)
+            val baseCode = enhanceCode.substringBefore(":")
+            val subPick = enhanceCode.substringAfter(":", "")
+            wList[weaponIdx] = RaxiaWorldRepository.applyAbyssEnhancementToWeapon(targetW, baseCode, chosen, subPick)
             val paid = freshPc.withAppendedAssetLog(
                 timestamp = CharacterRepository.nowTimestamp(),
                 source = "自動/アビス強化",
@@ -1152,11 +1205,58 @@ object WorldFacilityDialogs {
         val options = mutableListOf<Pair<String, () -> Unit>>()
 
         if (abCnt < 2) {
-            options.add("🕳 アビス強化(${abCnt + 1}回目)【防護点+1】— ${fmtNum(abGold)}G ＋ シャード×$neededShards" to {
-                executeArmorAbyssEnhancement(ctx, pc, armorIdx, "def", abGold, neededShards, partyShards, isSuhbarSpecial, onStateChanged)
-            })
-            options.add("🕳 アビス強化(${abCnt + 1}回目)【回避力+1】— ${fmtNum(abGold)}G ＋ シャード×$neededShards" to {
-                executeArmorAbyssEnhancement(ctx, pc, armorIdx, "eva", abGold, neededShards, partyShards, isSuhbarSpecial, onStateChanged)
+            val isShield = a.category == "盾"
+            val targetKind = if (isShield) MartialSchoolCatalog.AbyssTargetGearKind.SHIELD else MartialSchoolCatalog.AbyssTargetGearKind.ARMOR
+            val armSpecs = MartialSchoolCatalog.OFFICIAL_ABYSS_ENHANCEMENTS.filter { it.gearKind == targetKind }
+            for (sp in armSpecs) {
+                options.add("🕳 アビス強化(${abCnt + 1}回目)【${sp.title}】— ${fmtNum(abGold)}G＋シャード×$neededShards［所要1日］" to {
+                    when {
+                        sp.needsCategoryPick -> StyledChoiceDialog.show(
+                            ctx = ctx, icon = "🛡", title = "防護強化する分類を選択",
+                            items = MartialSchoolCatalog.ABYSS_CATEGORIES.map { "${it.first}: ${it.second}" }.toTypedArray()
+                        ) { cIdx ->
+                            val cat = MartialSchoolCatalog.ABYSS_CATEGORIES[cIdx].second
+                            executeArmorAbyssEnhancement(ctx, pc, armorIdx, "${sp.code}:$cat", abGold, neededShards, partyShards, isSuhbarSpecial, onStateChanged)
+                        }
+                        sp.needsAttributePick -> StyledChoiceDialog.show(
+                            ctx = ctx, icon = "🔥", title = "ダメージ軽減する属性を選択",
+                            items = MartialSchoolCatalog.ABYSS_ATTRIBUTES.map { "${it.first}: ${it.second}" }.toTypedArray()
+                        ) { aIdx ->
+                            val attr = MartialSchoolCatalog.ABYSS_ATTRIBUTES[aIdx].second
+                            executeArmorAbyssEnhancement(ctx, pc, armorIdx, "${sp.code}:$attr", abGold, neededShards, partyShards, isSuhbarSpecial, onStateChanged)
+                        }
+                        sp.needsPackagePick -> StyledChoiceDialog.show(
+                            ctx = ctx, icon = "📦", title = "+1強化する判定パッケージを選択",
+                            items = MartialSchoolCatalog.ABYSS_PACKAGES.toTypedArray()
+                        ) { pIdx ->
+                            val pkg = MartialSchoolCatalog.ABYSS_PACKAGES[pIdx]
+                            executeArmorAbyssEnhancement(ctx, pc, armorIdx, "${sp.code}:$pkg", abGold, neededShards, partyShards, isSuhbarSpecial, onStateChanged)
+                        }
+                        else -> executeArmorAbyssEnhancement(ctx, pc, armorIdx, sp.code, abGold, neededShards, partyShards, isSuhbarSpecial, onStateChanged)
+                    }
+                })
+            }
+        }
+        if (abCnt >= 1) {
+            val rerollShards = if (abCnt == 1) 3 else 6
+            options.add("🔄 アビスカースの決め直し（シャード×$rerollShards 消費・所要1日・G費用なし）" to {
+                if (partyShards < rerollShards) {
+                    Toast.makeText(ctx, "〈アビスシャード〉が不足しています（必要:${rerollShards}個 / 所持:${partyShards}個）", Toast.LENGTH_LONG).show()
+                } else {
+                    val cands = RaxiaWorldRepository.rollAbyssCurseCandidates(pc, isSuhbarSpecial)
+                    val chosen = cands.first()
+                    if (RaxiaWorldRepository.consumePartyItem(ctx, "gear_dx_abyss_shard", "アビスシャード", rerollShards)) {
+                        RaxiaWorldRepository.advanceWorldHours(ctx, 24)
+                        val refreshed = CharacterRepository.loadAll(ctx).firstOrNull { it.id == pc.id } ?: pc
+                        val aList = refreshed.armors.toMutableList()
+                        val curA = aList[armorIdx]
+                        val (newNote, newReq) = RaxiaWorldRepository.rerollSingleAbyssCurseInNote(curA.note, curA.reqStr, chosen)
+                        aList[armorIdx] = curA.copy(note = newNote, reqStr = newReq)
+                        CharacterRepository.upsert(ctx, refreshed.copy(armors = aList))
+                        onStateChanged()
+                        Toast.makeText(ctx, "🔄 1日かけてアビスカースを決め直しました → ${chosen.code}${chosen.title}", Toast.LENGTH_LONG).show()
+                    }
+                }
             })
         }
 
@@ -1221,7 +1321,10 @@ object WorldFacilityDialogs {
             val freshPc = CharacterRepository.loadAll(ctx).first { it.id == pc.id }
             val aList = freshPc.armors.toMutableList()
             val targetA = aList[armorIdx]
-            aList[armorIdx] = RaxiaWorldRepository.applyAbyssEnhancementToArmor(targetA, enhanceCode, chosen)
+            RaxiaWorldRepository.advanceWorldHours(ctx, 24)
+            val baseCode = enhanceCode.substringBefore(":")
+            val subPick = enhanceCode.substringAfter(":", "")
+            aList[armorIdx] = RaxiaWorldRepository.applyAbyssEnhancementToArmor(targetA, baseCode, chosen, subPick)
             val paid = freshPc.withAppendedAssetLog(
                 timestamp = CharacterRepository.nowTimestamp(),
                 source = "自動/アビス強化",

@@ -7,6 +7,7 @@ import com.example.sw25floating.character.ArmorEntry
 import com.example.sw25floating.character.CharacterRepository
 import com.example.sw25floating.character.CharacterSheet
 import com.example.sw25floating.character.HonorItemEntry
+import com.example.sw25floating.character.MartialSchoolCatalog
 import com.example.sw25floating.character.OwnedItemEntry
 import com.example.sw25floating.character.WeaponEntry
 import com.example.sw25floating.data.MasterMonster
@@ -946,13 +947,40 @@ object RaxiaWorldRepository {
             isSuhbarSpecialForge -> 2
             else -> 1
         }
-        return ArcaneRelicRaceCatalog.ABYSS_CURSES.shuffled(Random(System.nanoTime())).take(count)
+        // ルールブックII p.276: 同一PCが所持する他のアビスカースと同じ出目は自動的に振り直す
+        val existingCodes = MartialSchoolCatalog.extractExistingAbyssCurseCodesOnSheet(sheet)
+        val pool = ArcaneRelicRaceCatalog.ABYSS_CURSES.filter { it.code !in existingCodes }
+            .ifEmpty { ArcaneRelicRaceCatalog.ABYSS_CURSES }
+        return pool.shuffled(Random(System.nanoTime())).take(count).map { c ->
+            when (c.code) {
+                "1-4" -> c.copy(title = "${c.title}(対:${MartialSchoolCatalog.rollRandomAbyssCategory()})")
+                "2-5" -> c.copy(title = "${c.title}(弱:${MartialSchoolCatalog.rollRandomAbyssAttribute()})")
+                else -> c
+            }
+        }
+    }
+
+    fun rerollSingleAbyssCurseInNote(
+        oldNote: String,
+        oldReqStr: Int,
+        newCurse: ArcaneRelicRaceCatalog.AbyssCurseEntry
+    ): Pair<String, Int> {
+        val curseRegex = Regex("""［アビスカース\(\d-\d\)[^］]*］\([^)]*\)""")
+        val matches = curseRegex.findAll(oldNote).toList()
+        if (matches.isEmpty()) return oldNote to oldReqStr
+        val targetMatch = matches.last()
+        val hadHeavy = targetMatch.value.contains("(2-1)")
+        val willHaveHeavy = newCurse.code == "2-1"
+        val updatedReq = (oldReqStr - (if (hadHeavy) 2 else 0) + (if (willHaveHeavy) 2 else 0)).coerceAtLeast(0)
+        val updatedNote = oldNote.replaceRange(targetMatch.range, newCurse.formattedTraitTag()).trim()
+        return updatedNote to updatedReq
     }
 
     fun applyAbyssEnhancementToWeapon(
         weapon: WeaponEntry,
-        enhanceType: String, // "hit" | "db" | "crit" | "magic"
-        chosenCurse: ArcaneRelicRaceCatalog.AbyssCurseEntry
+        enhanceType: String,
+        chosenCurse: ArcaneRelicRaceCatalog.AbyssCurseEntry,
+        subChoice: String = ""
     ): WeaponEntry {
         var newHit = weapon.hitMod
         var newDb = weapon.extraDb
@@ -962,27 +990,50 @@ object RaxiaWorldRepository {
         var extraAt = ""
 
         when (enhanceType) {
-            "hit" -> {
+            "hit", "wpn_hit" -> {
                 newHit += 1
                 tagLabel = "[アビス強化:命中+1]"
             }
-            "db" -> {
+            "db", "wpn_db" -> {
                 newDb += 1
                 tagLabel = "[アビス強化:追加D+1]"
             }
-            "crit" -> {
-                newCrit = (newCrit - 1).coerceAtLeast(8)
+            "wpn_reqstr" -> {
+                newReq = (newReq - 2).coerceAtLeast(1)
+                tagLabel = "[アビス強化:必筋-2]"
+            }
+            "crit", "wpn_crit" -> {
+                // ルールブックII p.277: クリティカル値下限は 7
+                newCrit = (newCrit - 1).coerceAtLeast(7)
                 tagLabel = "[アビス強化:C値-1]"
             }
-            "magic" -> {
-                tagLabel = "[アビス強化:魔力+1]"
+            "wpn_cat_db" -> {
+                val cat = subChoice.ifBlank { "蛮族" }
+                tagLabel = "[アビス強化:対${cat}追加D+2]"
+            }
+            "wpn_attr_db" -> {
+                val attr = subChoice.ifBlank { "炎" }
+                tagLabel = "[アビス強化:${attr}属性追加D+1]"
+            }
+            "magic", "wpn_cast" -> {
+                tagLabel = "[アビス強化:行使達成値+1(真語/操霊)]"
                 extraAt = " @魔力+1"
+            }
+            "wpn_mdmg" -> {
+                tagLabel = "[アビス強化:魔法D+1(真語/操霊・一瞬)]"
+            }
+            "wpn_mheal" -> {
+                tagLabel = "[アビス強化:魔法回復量+1(一瞬)]"
             }
         }
         if (chosenCurse.code == "2-1") {
             newReq += 2
         }
-        val cleanedPrevNote = weapon.note.trim()
+        if (chosenCurse.code == "5-3") {
+            newDb -= 1
+        }
+        val cleanedPrevNote = listOf(weapon.note.trim(), if (!weapon.note.contains("[魔法の武器]")) "[魔法の武器]" else "")
+            .filter { it.isNotBlank() }.joinToString(" ")
         val newNote = listOf(cleanedPrevNote, "$tagLabel$extraAt", chosenCurse.formattedTraitTag())
             .filter { it.isNotBlank() }
             .joinToString(" ")
@@ -997,23 +1048,52 @@ object RaxiaWorldRepository {
 
     fun applyAbyssEnhancementToArmor(
         armor: ArmorEntry,
-        enhanceType: String, // "def" | "eva"
-        chosenCurse: ArcaneRelicRaceCatalog.AbyssCurseEntry
+        enhanceType: String,
+        chosenCurse: ArcaneRelicRaceCatalog.AbyssCurseEntry,
+        subChoice: String = ""
     ): ArmorEntry {
         var newDef = armor.defPoint
         var newEva = armor.evaMod
         var newReq = armor.reqStr
-        val tagLabel = if (enhanceType == "eva") {
-            newEva += 1
-            "[アビス強化:回避+1]"
-        } else {
-            newDef += 1
-            "[アビス強化:防護+1]"
+        var extraAt = ""
+        val tagLabel = when (enhanceType) {
+            "eva", "shd_eva" -> {
+                newEva += 1
+                "[アビス強化:回避+1]"
+            }
+            "arm_reqstr", "shd_reqstr" -> {
+                newReq = (newReq - 2).coerceAtLeast(1)
+                "[アビス強化:必筋-2]"
+            }
+            "arm_mred", "shd_mred" -> {
+                "[アビス強化:被魔法D-1]"
+            }
+            "arm_cat_def", "shd_cat_def" -> {
+                val cat = subChoice.ifBlank { "蛮族" }
+                "[アビス強化:対${cat}防護+2]"
+            }
+            "arm_attr_red", "shd_attr_red" -> {
+                val attr = subChoice.ifBlank { "炎" }
+                "[アビス強化:対${attr}被物魔D-2]"
+            }
+            "arm_pkg" -> {
+                val pkg = subChoice.ifBlank { "観察" }
+                extraAt = " @${pkg}+1"
+                "[アビス強化:${pkg}パッケージ+1]"
+            }
+            else -> {
+                newDef += 1
+                "[アビス強化:防護+1]"
+            }
         }
         if (chosenCurse.code == "2-1") {
             newReq += 2
         }
-        val newNote = listOf(armor.note.trim(), tagLabel, chosenCurse.formattedTraitTag())
+        if (chosenCurse.code == "5-3") {
+            newDef = (newDef - 1).coerceAtLeast(0)
+        }
+        val baseMagicTag = if (!armor.note.contains("[魔法の防具]")) "[魔法の防具]" else ""
+        val newNote = listOf(armor.note.trim(), baseMagicTag, "$tagLabel$extraAt", chosenCurse.formattedTraitTag())
             .filter { it.isNotBlank() }
             .joinToString(" ")
         return armor.copy(

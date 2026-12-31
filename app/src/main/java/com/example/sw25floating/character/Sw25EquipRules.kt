@@ -200,7 +200,7 @@ object Sw25EquipRules {
     fun isGrapplerExclusiveWeapon(categoryJa: String, name: String, description: String): Boolean {
         if (isThrowWeapon(name, description)) return true
         if (description.contains("グラップラー専用")) return true
-        if (categoryJa == "格闘" && name !in setOf("パンチ", "キック", "尻尾", "牙", "甲殻爪", "甲殻鋭爪", "甲殻剛爪") && name.isNotBlank()) {
+        if (categoryJa == "格闘" && name !in setOf("パンチ", "キック", "尻尾", "牙", "甲殻爪", "甲殻鋭爪", "甲殻烈爪", "甲殻剛爪", "甲殻烈爪（甲殻剛爪）") && name.isNotBlank()) {
             return true
         }
         return false
@@ -435,7 +435,7 @@ object Sw25EquipRules {
                 )
             }
         }
-        if (mw.name in setOf("甲殻爪", "甲殻鋭爪", "甲殻剛爪")) {
+        if (mw.name in setOf("甲殻爪", "甲殻鋭爪", "甲殻烈爪", "甲殻剛爪", "甲殻烈爪（甲殻剛爪）")) {
             val isTannoz = sheet.race.contains("タンノズ") || sheet.raceAbility.contains("甲殻の手")
             if (!isTannoz) {
                 return WeaponCheckResult(false, "lvGra", "タンノズのウィークリング種族特徴［甲殻の手］専用武器です")

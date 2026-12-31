@@ -514,6 +514,23 @@ object MonsterAiEngine {
                 engine.log("  [敵補助] ${enemy.name}: 【高機動化】発動！（回避力+2）")
             }
 
+            // (3b) ビバルク【▶▶ショックバトン】（MP2消費：1R 雷属性魔法武器化＆打撃点+4・生死判定1ゾロ以外成功）
+            if (rawName.contains("ショックバトン") && core.currentMp >= 2 && enemy.effects.none { it.sourceKey == "cyk_shock_baton" }) {
+                core.currentMp -= 2
+                enemy.upsertEffect(
+                    TimedEffect(
+                        "cyk_shock_baton",
+                        "ショックバトン(雷魔法武器・打撃+4・非致死)",
+                        enemy.id,
+                        1,
+                        physDmgMod = 4,
+                        weaponMagical = true,
+                        weaponElement = "雷"
+                    )
+                )
+                engine.log("  ⚡ [敵補助] ${enemy.name}: 【ショックバトン】起動！(MP-2 / 1R 雷属性魔法武器＆打撃点+4)")
+            }
+
             // (4) 異臭を放つ
             if (rawName.contains("異臭") && core.currentMp >= 5 && !enemy.abilityCooldowns.containsKey("異臭")) {
                 val sameAreaPcs = engine.activeAllies().filter { it.area == enemy.area }
@@ -899,7 +916,12 @@ object MonsterAiEngine {
             return false
         }
 
+        val ghostWasTransparent = chosen.displayName.contains("バーストライト") &&
+            enemy.effects.none { it.sourceKey == "cyk_glowing_exposed" }
         part.currentMp -= chosen.mpCost
+        if (chosen.mpCost > 0 && enemy.rawAbilities.any { it.name.contains("平時透明") }) {
+            enemy.upsertEffect(TimedEffect("cyk_glowing_exposed", "発光(透明解除)", enemy.id, 1))
+        }
         markSpecialUsed(enemy, chosen)
 
         val targets = if (chosen.maxTargets > 1) {
@@ -932,13 +954,16 @@ object MonsterAiEngine {
                 continue
             }
 
-            var rawDmg = chosen.flatDmg
-            var calcInfo = "固定式(${chosen.flatDmg})"
+            val effFlat = if (chosen.displayName.contains("バーストライト")) {
+                if (ghostWasTransparent) 10 else 4
+            } else chosen.flatDmg
+            var rawDmg = effFlat
+            var calcInfo = "固定式($effFlat)"
             if (chosen.diceCount == 2) {
                 val (r1, r2) = engine.roll2d6()
                 val dSum = r1 + r2
                 rawDmg += dSum
-                val signFlat = if (chosen.flatDmg >= 0) "+${chosen.flatDmg}" else "${chosen.flatDmg}"
+                val signFlat = if (effFlat >= 0) "+$effFlat" else "$effFlat"
                 calcInfo = "ダイス目(2d$signFlat)[($r1,$r2)=$dSum]$signFlat=$rawDmg"
             }
             if (rawDmg > 0) {
@@ -1145,22 +1170,28 @@ object MonsterAiEngine {
         else (part.hitBase + enemy.totalHitMod(true) + engine.roll2d6().let { it.first + it.second })
 
         engine.log("  🌀 [敵範囲攻撃/知能:${profile.label}] ${enemy.name}(${part.name}): 【$cleanLabel】！（対象${targets.size}名 / 命中:$hitVal）")
+        val hitPcs = mutableListOf<CombatUnit>()
         for (pc in targets) {
             val tp = pc.primaryPart()
             val (e1, e2) = engine.roll2d6()
             if (e1 + e2 == 2) engine.awardPcFumbleExp(pc, "範囲攻撃回避判定")
             val evaVal = tp.evaBase + pc.totalEvaMod(true, tp) + e1 + e2
             if (e1 + e2 != 12 && (e1 + e2 == 2 || hitVal > evaVal)) {
-                val (baseB, _) = engine.parseMonsterDmgExpr(part.damageExpr ?: "2d")
-                val (r1, r2) = engine.roll2d6()
-                val rawDmg = r1 + r2 + baseB + enemy.totalPhysDmgMod()
-                val app = engine.absorbWithBarrier(pc, (rawDmg - tp.defPoint - pc.totalDefMod() - pc.effects.sumOf { it.physReduce }).coerceAtLeast(0))
-                tp.currentHp -= app
-                engine.log("    → ${pc.name}: 命中！ 物理D【$app 点】(残HP ${tp.currentHp}/${tp.maxHp})")
-                engine.handlePostDamage(pc, tp, enemy)
+                hitPcs.add(pc)
             } else {
                 engine.log("    → ${pc.name}: 回避($evaVal)")
             }
+        }
+        val multiHitPen = if (hitPcs.size >= 2 && sweepAb.description.contains("-3")) -3 else 0
+        for (pc in hitPcs) {
+            val tp = pc.primaryPart()
+            val (baseB, _) = engine.parseMonsterDmgExpr(part.damageExpr ?: "2d")
+            val (r1, r2) = engine.roll2d6()
+            val rawDmg = (r1 + r2 + baseB + enemy.totalPhysDmgMod() + multiHitPen).coerceAtLeast(0)
+            val app = engine.absorbWithBarrier(pc, (rawDmg - tp.defPoint - pc.totalDefMod() - pc.effects.sumOf { it.physReduce }).coerceAtLeast(0))
+            tp.currentHp -= app
+            engine.log("    → ${pc.name}: 命中！${if (multiHitPen < 0) "(複数命中-3) " else ""}物理D【$app 点】(残HP ${tp.currentHp}/${tp.maxHp})")
+            engine.handlePostDamage(pc, tp, enemy)
         }
         return true
     }
@@ -1202,6 +1233,15 @@ object MonsterAiEngine {
             if (slashBack != null && usedDecls < maxDeclCount) {
                 rerollMiss = true
                 usedDecls += 1
+            }
+
+            // (b2) サピンガ／イラサピンガ【〆宙返り攻撃】（近接命中+1・回避-1、連続手番不可）
+            val somersault = decls.firstOrNull { it.name.contains("宙返り攻撃") }
+            if (somersault != null && usedDecls < maxDeclCount && !enemy.abilityCooldowns.containsKey("宙返り攻撃")) {
+                enemy.abilityCooldowns["宙返り攻撃"] = 2
+                enemy.upsertEffect(TimedEffect("cyk_somersault", "宙返り攻撃(命中+1/回避-1)", enemy.id, 1, hitMod = 1, evaMod = -1))
+                usedDecls += 1
+                engine.log("  [敵宣言] ${enemy.name}(${part.name}): 【宙返り攻撃】(近接命中+1 / 回避-1)")
             }
 
             // (c) 魔力撃 / 全力攻撃 / 渾身攻撃（知能が高い場合、自身が瀕死で集中砲火を浴びる状況では回避低下リスクを控える判断も行う）

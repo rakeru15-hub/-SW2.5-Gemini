@@ -1,5 +1,7 @@
 package com.example.sw25floating.character
 
+import com.example.sw25floating.data.Sw25Database
+import org.json.JSONObject
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
@@ -250,51 +252,72 @@ object OutlawProfileCatalog {
     // 2. OPB 生まれた環境・派生サブ表（公式OPB p.67 ＆ 4Lv活躍表 p.109）
     // =========================================================================
     val NOBLE_ADVENTURE_REASONS: List<Pair<String, String>> = listOf(
-        "1" to "身分を隠し世直しの旅に（悪政や不正を自らの目で見極めるため）",
-        "2" to "出奔した／追放された（家督争いや理念の対立で屋敷を飛び出した）",
-        "3" to "家が没落した／滅ぼされた（蛮族の襲撃や政変で領地を失った）",
-        "4" to "政略結婚から逃れるため（決められた窮屈な人生を拒絶した）",
-        "5" to "見聞を広めるため（次代を担う者として広い世界を知る旅に出た）",
-        "6" to "武者修行のため（貴族の責務である武勇と名誉を自力で勝ち取るため）"
+        "1" to "修行（貴族としての責務を全うするため、知識と経験を深めるために、孤高の旅へと出た）",
+        "2" to "克己（家系と血筋に守られるのではなく、自らの力で生き方を見つけるために）",
+        "3" to "義務（恵まれた家系に生まれた以上、恵まれない者のために尽くすのは当然の義務だ）",
+        "4" to "勘当（貴族の生き方は性に合わなかった。とても家にはいられなかった）",
+        "5" to "没落（生まれこそは貴族だったが、いまは違う）",
+        "6" to "追放（跡目争いに敗れたか、単なる悪意によるものか。きみは家を追われた）"
     )
 
     val FREEDOM_REASONS: List<Pair<String, String>> = listOf(
-        "1" to "命からがら逃げ出した（隙を突いて鎖を断ち切り逃亡した）",
-        "2" to "冒険者やヴァグランツに助けられた（襲撃・摘発の際に解放された）",
-        "3" to "蛮族や魔物の襲撃に乗じて（混乱の中で束縛から解き放たれた）",
-        "4" to "親切な誰かに買い取られ解放された（恩人の手で自由の身となった）",
-        "5" to "主人が死んだ／組織が崩壊した（支配者の消滅により自由を得た）",
-        "6" to "取引や功績によって自由を勝ち取った（実力を示し契約を完遂した）"
+        "1" to "脱走した（誰もきみを縛れはしなかった）",
+        "2" to "優しい家人（自由を求めるきみの心の声を、聞き届けてくれる人がいた）",
+        "3" to "追放（ひとりで生きられると判断されたとき、きみは家を追い出された。喜びの日だった）",
+        "4" to "ゆるい幽閉（奥まった部屋などに隠されていたが、出ていくのは自由だった。だから自由にした）",
+        "5" to "自由を望んだ（親や家人に頼み、自由を得た。言葉を尽くすことの大切さを知った）",
+        "6" to "どさくさに逃亡（戦災や自然災害の混乱の中、逃げ出す。もう帰ることはない）"
     )
 
     val LYCANTHROPE_HEAD_SHAPES: List<Pair<String, String>> = listOf(
-        "11-16" to "犬・狼系（精悍なマズルと立ち耳）",
-        "21-26" to "猫・虎・豹系（しなやかな輪郭と鋭い瞳）",
-        "31-36" to "狐・ジャッカル系（細身で知的な顔立ちと大きな耳）",
-        "41-46" to "熊・アナグマ系（力強く頼もしい骨格と丸耳）",
-        "51-56" to "兎・鼠・リス系（敏感に動く耳と愛嬌ある顔立ち）",
-        "61-66" to "馬・鹿・牛・羊系（草食獣の穏やかで気高い頭部）"
+        "11-12" to "イヌ（犬）",
+        "13-14" to "オオカミ（狼）",
+        "15-16" to "キツネ（狐）",
+        "21-22" to "タヌキ／アライグマ",
+        "23-24" to "ネコ（猫）",
+        "25-26" to "トラ（虎）",
+        "31-32" to "ライオン（獅子）",
+        "33-34" to "ヒョウ／チーター（豹）",
+        "35-36" to "クマ（熊）",
+        "41-42" to "イノシシ（猪）",
+        "43-44" to "ウサギ（兎）",
+        "45-46" to "ネズミ／リス（鼠・栗鼠）",
+        "51-52" to "イタチ／カワウソ（鼬・獺）",
+        "53-54" to "ウマ（馬）",
+        "55-56" to "ウシ／スイギュウ（牛）",
+        "61-62" to "ヒツジ／ヤギ（羊・山羊）",
+        "63-64" to "シカ（鹿）",
+        "65-66" to "サル（猿）／任意の獣"
     )
 
     val LILDRAKEN_SCALE_COLORS: List<Pair<String, String>> = listOf(
-        "1" to "赤・緋色系（炎や太陽を思わせる鮮やかな赤鱗）",
-        "2" to "青・蒼碧系（大空や深海を思わせる澄んだ青鱗）",
-        "3" to "緑・翠玉系（森林や翡翠を思わせる深い緑鱗）",
-        "4" to "白・白銀系（氷雪や月光を思わせる輝く白銀鱗）",
-        "5" to "黒・黒鉄系（黒曜石や鋼を思わせる重厚な黒鱗）",
-        "6" to "金・琥珀系（黄金や大地を思わせる荘厳な金黄鱗）"
+        "1" to "赤／緋色",
+        "2" to "青／蒼色",
+        "3" to "緑／翠色",
+        "4" to "白／銀色",
+        "5" to "黒／鉄色",
+        "6" to "黄／金色"
     )
 
     val LV4_ACHIEVEMENTS_TABLE: List<Pair<String, String>> = listOf(
-        "2-3" to "死地からの生還：全滅寸前の危機から仲間を背負って生還し、確かな実力を得た",
-        "4" to "蛮族の小拠点を壊滅：村を脅かしていた蛮族の一団を討伐し、地域で名を知られた",
-        "5" to "遺跡の未踏区画を発見：古代遺跡の隠し部屋を解き明かし、貴重な遺物を持ち帰った",
-        "6" to "街道・隊商の護衛成功：幾度もの魔物襲撃を退け、商人や旅人たちから厚い信頼を得た",
-        "7" to "宿敵との初戦と決着：因縁ある魔物や悪党を打ち破り、一人前の戦士として認められた",
-        "8" to "魔域（シャロウアビス）の踏破：発生した奈落の魔域に突入し、アビスコアを破壊した",
-        "9" to "要人・恩人の救出：さらわれた人々や依頼人を救い出し、感謝と名誉を授かった",
-        "10" to "熟練者との共闘：高名な冒険者やヴァグランツの背中を見て戦い抜き、技を継承した",
-        "11-12" to "奇跡の大金星：格上の魔物を知略と連携で討ち取り、酒場で語り草になった"
+        "11-12" to "死地からの生還：全滅寸前の危機を乗り越え、仲間と共に生還して確かな実力を身につけた",
+        "13-14" to "蛮族の拠点を壊滅：村や街道を脅かしていた蛮族の小拠点を討伐し、地域で名を知られた",
+        "15-16" to "魔域（シャロウアビス）の踏破：発生した奈落の魔域へ突入し、アビスコアを破壊して帰還した",
+        "21-22" to "古代遺跡の未踏区画を発見：遺跡の仕掛けを解き明かし、貴重な遺物を持ち帰った",
+        "23-24" to "隊商・街道の護衛完遂：幾度もの魔物襲撃を退けて商隊を守り抜き、厚い信頼を勝ち取った",
+        "25-26" to "要人・恩人の救出：さらわれた人々や依頼人を敵の手から救い出し、深い感謝と名誉を得た",
+        "31-32" to "因縁の敵との決着：かつて苦杯をなめさせられた魔物や悪党を打ち破り、過去を乗り越えた",
+        "33-34" to "熟練者との共闘：高名な冒険者やヴァグランツと肩を並べて戦い、実戦の極意を学び取った",
+        "35-36" to "地下迷宮の探索行：危険な迷宮の深層へ挑み、数々の罠と魔物を潜り抜けて財宝を手にした",
+        "41-42" to "街の事件を解決：都市の裏で暗躍していた犯罪組織やカルトの陰謀を暴き、治安を守った",
+        "43-44" to "危険な討伐依頼の達成：懸賞金のかかった凶暴な魔獣や幻獣を討ち取り、ギルドで評判となった",
+        "45-46" to "辺境開拓の護衛：未開の森や山岳への調査・開拓団を護衛し、新たな道を切り拓いた",
+        "51-52" to "海・水路での激闘：船上や水辺での魔物襲撃を迎え撃ち、航路と乗客を守り抜いた",
+        "53-54" to "アンデッドの群れを鎮魂：墓地や廃村に溢れたアンデッドの群れを浄化し、安らぎを取り戻した",
+        "55-56" to "魔神の跳梁を阻止：召喚され暴走した魔神を封じ込め、大惨事を未然に防いだ",
+        "61-62" to "過酷な単独行・放浪の旅：各地を渡り歩きながら数々の修羅場をくぐり抜け、逞しく成長した",
+        "63-64" to "かけがえのない仲間との出会い：旅の中で信頼できる相棒やパーティと巡り会い、連携を磨いた",
+        "65-66" to "奇跡の大金星：格上の強敵を知略と勇気で打ち倒し、酒場の吟遊詩人に歌われる活躍を見せた"
     )
 
     // =========================================================================
@@ -415,7 +438,8 @@ object OutlawProfileCatalog {
     // 4. 幼少期の経験表（公式OPB 16種族 ＋ 未掲載種族・希少種バランス補完）
     // =========================================================================
     data class ChildhoodExperienceEntry(
-        val roll: Int, // 1..6
+        val roll: Int,
+        val rollLabel: String = roll.toString(),
         val category: OpbCategory,
         val title: String,
         val tendency: String, // 青年期の経験表と直結する傾向キー
@@ -560,12 +584,84 @@ object OutlawProfileCatalog {
      * 種族・希少種のダイス式（`2d`, `1d`, `2d+6`, `1d+6` 等）の最小値・最大値・期待値合計を厳密に守りながら、
      * カテゴリ×傾向（1〜6）ごとの能力値 A〜F を算出する。
      */
+    private fun officialRaceNameJa(parentRaceId: String): String? = when (parentRaceId) {
+        "human" -> "人間"
+        "elf" -> "エルフ"
+        "dwarf" -> "ドワーフ"
+        "tabbit" -> "タビット"
+        "runefolk" -> "ルーンフォーク"
+        "nightmare" -> "ナイトメア"
+        "lycanthrope" -> "リカント"
+        "lildraken" -> "リルドラケン"
+        "grassrunner" -> "グラスランナー"
+        "melia" -> "メリア"
+        "tience" -> "ティエンス"
+        "leprechaun" -> "レプラカーン"
+        "alf" -> "アルヴ"
+        "weakling" -> "ウィークリング"
+        "shadow" -> "シャドウ"
+        "soleil" -> "ソレイユ"
+        else -> null
+    }
+
     fun getChildhoodTableFor(
         variant: ArcaneRelicRaceCatalog.PlayableRaceVariant,
-        category: OpbCategory
+        category: OpbCategory,
+        db: Sw25Database? = null
     ): List<ChildhoodExperienceEntry> {
         val isGemini = !isOfficialOpbStandardVariant(variant)
         val (bTec, bPhy, bSpi) = pickCategoryBaseStats(variant, category)
+        // 公式OPB掲載16種族は sw25_master.db の公式D66『幼少期の経験』表（OPB pp.70-89）を最優先でロード！
+        val raceJa = officialRaceNameJa(variant.parentRaceId)
+        if (db != null && raceJa != null && !variant.isRareSpecies) {
+            val dbRows = db.loadCreationRows("childhood_experience", "$raceJa:${category.label}")
+            if (dbRows.isNotEmpty()) {
+                val parsed = dbRows.mapIndexedNotNull { idx, r ->
+                    try {
+                        val o = JSONObject(r.entryJson)
+                        val rawExp = o.optString("experience", "").trim()
+                        val openIdx = rawExp.lastIndexOf('(').takeIf { it >= 0 } ?: rawExp.lastIndexOf('（')
+                        val closeIdx = rawExp.lastIndexOf(')').takeIf { it >= 0 } ?: rawExp.lastIndexOf('）')
+                        val extractedTendency = if (openIdx >= 0 && closeIdx > openIdx + 1) {
+                            rawExp.substring(openIdx + 1, closeIdx).trim()
+                        } else {
+                            when (category) {
+                                OpbCategory.WARRIOR -> "バランス"
+                                OpbCategory.SCOUT -> "汎用"
+                                OpbCategory.SUPPORT -> "汎用魔法使い"
+                                OpbCategory.MAGIC_WARRIOR -> "バランス"
+                            }
+                        }
+                        val cleanTitle = if (openIdx > 0) rawExp.substring(0, openIdx).trim() else rawExp
+                        val mods = o.optJSONObject("ability_modification") ?: return@mapIndexedNotNull null
+                        val nonRec = o.optString("non_recommended_type", "").takeIf { it.isNotBlank() && it != "null" }
+                        val descBase = o.optString("description", "")
+                        val fullDesc = if (nonRec != null) "$descBase（※非推奨タイプ:$nonRec）" else descBase
+                        ChildhoodExperienceEntry(
+                            roll = idx + 1,
+                            rollLabel = o.optString("dice_roll", r.rollKey),
+                            category = category,
+                            title = cleanTitle.ifBlank { rawExp },
+                            tendency = extractedTendency,
+                            description = fullDesc,
+                            baseTec = bTec,
+                            basePhy = bPhy,
+                            baseSpi = bSpi,
+                            sttA = mods.optInt("A", 7),
+                            sttB = mods.optInt("B", 7),
+                            sttC = mods.optInt("C", 7),
+                            sttD = mods.optInt("D", 7),
+                            sttE = mods.optInt("E", 7),
+                            sttF = mods.optInt("F", 7),
+                            isGeminiSupplement = false
+                        )
+                    } catch (_: Exception) {
+                        null
+                    }
+                }
+                if (parsed.isNotEmpty()) return parsed
+            }
+        }
         val diceSpecs = listOf(variant.diceA, variant.diceB, variant.diceC, variant.diceD, variant.diceE, variant.diceF)
         val mins = IntArray(6)
         val maxs = IntArray(6)
@@ -937,38 +1033,59 @@ object OutlawProfileCatalog {
     val OPB_EXTRA_EQUIP_PACKS: List<OpbExtraEquipPack> = listOf(
         OpbExtraEquipPack(
             id = "pack_front_rings",
-            title = "前衛強化パック（巧み＆剛力の指輪＋救命草）",
-            targetRoleLabel = "戦士系・密偵系向け（約1,150G）",
+            title = "【1,000G】前衛強化パック（巧み＆剛力の指輪＋救命草×5）",
+            targetRoleLabel = "1,000G枠：戦士系・密偵系向け（1,150G）",
             itemsWithQty = listOf("巧みの指輪" to 1, "剛力の指輪" to 1, "救命草" to 5),
-            description = "命中・打点ラインを補強し、緊急時に割れる能力増強指輪2種と救命草5個の定番セット。"
+            description = "命中・打点ラインを補強し、緊急時に割れる能力増強指輪2種と救命草5個の1,000G帯セット（OPB p.115）。"
+        ),
+        OpbExtraEquipPack(
+            id = "pack_caster_1000",
+            title = "【1,000G】後衛知性＆魔晶石パック（知性の指輪＋魔晶石5点＋魔香草×2）",
+            targetRoleLabel = "1,000G枠：遠隔支援・魔法戦士向け（1,200G）",
+            itemsWithQty = listOf("知性の指輪" to 1, "魔晶石（5点）" to 1, "魔香草" to 2),
+            description = "知力補強とMP運用を1,000G帯でまとめる後衛基本パック（OPB p.115）。"
         ),
         OpbExtraEquipPack(
             id = "pack_agi_scout",
-            title = "軽戦士・斥候パック（疾風の腕輪＋巧みの指輪）",
-            targetRoleLabel = "フェンサー・グラップラー・スカウト向け（約1,500G）",
-            itemsWithQty = listOf("疾風の腕輪" to 1, "巧みの指輪" to 1),
-            description = "先制・回避を高める〈疾風の腕輪〉(@敏捷度増強+2)と〈巧みの指輪〉(@器用度増強+1)の実戦セット。"
+            title = "【2,000G】軽戦士・斥候パック（疾風の腕輪＋宗匠の腕輪）",
+            targetRoleLabel = "2,000G枠：フェンサー・グラップラー・スカウト向け（2,000G）",
+            itemsWithQty = listOf("疾風の腕輪" to 1, "宗匠の腕輪" to 1),
+            description = "先制・回避を高める〈疾風の腕輪〉(@敏捷度増強+2)と命中・技巧を高める〈宗匠の腕輪〉(@器用度増強+2)の2,000Gセット（OPB p.115）。"
         ),
         OpbExtraEquipPack(
             id = "pack_heavy_str",
-            title = "重戦士剛力パック（怪力の腕輪＋魔晶石3点）",
-            targetRoleLabel = "ファイター・シューター向け（約1,300G）",
-            itemsWithQty = listOf("怪力の腕輪" to 1, "魔晶石（3点）" to 1),
-            description = "装備必筋と追加Dを伸ばす〈怪力の腕輪〉(@筋力増強+2)と練技・補助魔法用の〈魔晶石（3点）〉。"
+            title = "【2,000G】重戦士剛力パック（怪力の腕輪＋巧みの指輪＋魔晶石3点＋救命草×5）",
+            targetRoleLabel = "2,000G枠：ファイター・シューター向け（1,950G）",
+            itemsWithQty = listOf("怪力の腕輪" to 1, "巧みの指輪" to 1, "魔晶石（3点）" to 1, "救命草" to 5),
+            description = "装備必筋と追加Dを伸ばす〈怪力の腕輪〉(@筋力増強+2)と〈巧みの指輪〉、練技用魔晶石の2,000Gセット（OPB p.115）。"
         ),
         OpbExtraEquipPack(
             id = "pack_caster_int",
-            title = "魔導師・神官パック（叡智の腕輪＋魔晶石5点＋魔香草×3）",
-            targetRoleLabel = "遠隔支援系・魔法戦士系向け（約1,800G）",
-            itemsWithQty = listOf("叡智の腕輪" to 1, "魔晶石（5点）" to 1, "魔香草" to 3),
-            description = "魔力を高める〈叡智の腕輪〉(@知力増強+2)と継戦能力を大幅に引き上げる魔晶石・魔香草パック。"
+            title = "【2,000G】魔導師・神官パック（叡智の腕輪＋魔晶石5点＋魔香草×5）",
+            targetRoleLabel = "2,000G枠：遠隔支援系・魔法戦士系向け（2,000G）",
+            itemsWithQty = listOf("叡智の腕輪" to 1, "魔晶石（5点）" to 1, "魔香草" to 5),
+            description = "魔力を高める〈叡智の腕輪〉(@知力増強+2)と継戦能力を大幅に引き上げる2,000Gパック（OPB p.115）。"
         ),
         OpbExtraEquipPack(
-            id = "pack_consumable_basic",
-            title = "冒険消耗品充実パック（救命草×5＋魔香草×3＋魔晶石3点）",
-            targetRoleLabel = "全タイプ共通（750G）",
-            itemsWithQty = listOf("救命草" to 5, "魔香草" to 3, "魔晶石（3点）" to 1),
-            description = "余った所持金でパーティ全体の回復・MPリソースを盤石にする実用消耗品パック。"
+            id = "pack_front_3000",
+            title = "【3,000G】フル強化前衛パック（怪力の腕輪＋宗匠の腕輪＋巧み＆剛力の指輪）",
+            targetRoleLabel = "3,000G枠：前衛アタッカー向け（3,000G）",
+            itemsWithQty = listOf("怪力の腕輪" to 1, "宗匠の腕輪" to 1, "巧みの指輪" to 1, "剛力の指輪" to 1),
+            description = "筋力+2・器用+2の腕輪2種と予備指輪を揃える3,000Gフル強化セット（OPB p.115）。"
+        ),
+        OpbExtraEquipPack(
+            id = "pack_caster_3000",
+            title = "【3,000G】フル強化魔導パック（叡智の腕輪＋知性の指輪×2＋魔晶石5点×2）",
+            targetRoleLabel = "3,000G枠：魔法使い特化向け（3,000G）",
+            itemsWithQty = listOf("叡智の腕輪" to 1, "知性の指輪" to 2, "魔晶石（5点）" to 2),
+            description = "知力腕輪＋割れる知性の指輪2個＋5点魔晶石2個の3,000G魔導師セット（OPB p.115）。"
+        ),
+        OpbExtraEquipPack(
+            id = "pack_demon_offering_lv4",
+            title = "【魔神供物】4Lvデーモンルーラー召喚供物パック（計470G）",
+            targetRoleLabel = "デーモンルーラーLv3〜4向け（470G）",
+            itemsWithQty = listOf("コウモリの羽" to 2, "動物の心臓（供物用）" to 2, "黒曜石の欠片（供物用）" to 1),
+            description = "インプ・グレムリン・Lv4上位魔神の召喚に対応した供物パック（OPB p.115）。"
         )
     )
 

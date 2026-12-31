@@ -174,7 +174,7 @@ object MountRuleCalculator {
 
     fun categoryJaFor(subCat: String): String = when (subCat) {
         "Magitech" -> "魔動機"
-        "Mythical" -> "幻獣"
+        "Mythical", "MythicalBeast" -> "幻獣"
         else -> "動物"
     }
 
@@ -185,8 +185,13 @@ object MountRuleCalculator {
         allArtsPoolNames: List<String>? = null
     ): ComputedMountStats {
         val riderLv = sheet.skillLevel("lvRid")
-        val eligible = riderLv >= mount.minLevel
-        val effLv = if (riderLv > 0) riderLv.coerceIn(mount.minLevel, mount.maxLevel) else mount.minLevel
+        val hasBeginnerSafe = mount.minLevel == 0 || mount.abilities.any { it.name.contains("初心者でも安全") }
+        val eligible = hasBeginnerSafe || riderLv >= mount.minLevel
+        val effLv = when {
+            riderLv > 0 -> riderLv.coerceIn(mount.minLevel, mount.maxLevel)
+            hasBeginnerSafe -> 0
+            else -> mount.minLevel
+        }
         val step = (effLv - mount.minLevel).coerceAtLeast(0)
 
         val learnedRideArts = (allArtsPoolNames ?: sheet.effectiveLearnedArts("騎芸")).toSet()
@@ -220,22 +225,32 @@ object MountRuleCalculator {
         }
 
         for (ab in mount.abilities) {
+            val directUnlockReq = ab.description.contains("前提：【特殊能力解放】")
+            val nonRiderFlightLost = hasBeginnerSafe && riderLv <= 0 && (ab.name.contains("飛行") || ab.name.contains("飛翔"))
             val requiresTrust = trustRequiredLv > 0 && mount.abilities.any {
                 (it.name.contains("信頼") || it.name.contains("特殊能力解放")) && it.description.contains(ab.name)
             }
-            val unlocked = if (!requiresTrust) {
-                true
-            } else {
-                val artOk = if (trustRequiredLv >= 10) (hasSpecialUnlock2 || hasSpecialUnlock1) else hasSpecialUnlock1
-                riderLv >= trustRequiredLv && artOk
+            val unlocked = when {
+                nonRiderFlightLost -> false
+                directUnlockReq -> riderLv >= mount.minLevel && (hasSpecialUnlock1 || hasSpecialUnlock2)
+                !requiresTrust -> true
+                else -> {
+                    val artOk = if (trustRequiredLv >= 10) (hasSpecialUnlock2 || hasSpecialUnlock1) else hasSpecialUnlock1
+                    riderLv >= trustRequiredLv && artOk
+                }
             }
-            val note = if (unlocked) "使用可" else "要:ライダーLv${trustRequiredLv.coerceAtLeast(5)}＋騎芸【特殊能力解放】"
+            val note = when {
+                unlocked -> "使用可"
+                nonRiderFlightLost -> "非ライダー搭乗時はLv0扱いのため喪失"
+                directUnlockReq -> "要:ライダーLv${mount.minLevel}＋騎芸【特殊能力解放】"
+                else -> "要:ライダーLv${trustRequiredLv.coerceAtLeast(5)}＋騎芸【特殊能力解放】"
+            }
             specialsOut.add(ComputedMountSpecial(ab.name, ab.description, unlocked, note))
 
             if (unlocked) {
                 if (ab.name.contains("硬い鱗") || ab.name.contains("防護点上昇")) innateDefBonus += 2
                 if (ab.name.contains("竜の鱗")) innateDefBonus += 3
-                if (ab.name.contains("飛行") || ab.name.contains("浮遊")) innateFlightBonus = 1
+                if (ab.name.contains("飛行") || ab.name.contains("飛翔") || ab.name.contains("浮遊")) innateFlightBonus = 1
                 if (ab.name.contains("鋭い爪")) sharpClawCrit = -1
                 if (ab.name.contains("二回攻撃") || ab.name.contains("2回攻撃")) innateTwoAttacks = true
                 if (ab.name.contains("騎乗者不要")) autonomousNoRider = true
@@ -264,43 +279,66 @@ object MountRuleCalculator {
         if ("騎獣用増加エンジン" in addons && mount.subCategory == "Magitech") addonMove += 5
         if (sheet.accessories.any { it.name.contains("黄金の拍車") }) addonMove += 5
 
-        val baseHpScaled = mount.baseHp + step * 4 + hpArtBonus + addonHp
-        val baseMpScaled = if (mount.baseMp > 0) mount.baseMp + step * 3 else 0
-        val defStepBonus = step / 2
-
-        val attackList = mount.attacks.ifEmpty {
-            listOf(
-                com.example.sw25floating.data.MountAttackSpec(
-                    name = "体当たり",
-                    hitBase = 4,
-                    dmgBonus = 2,
-                    evaBase = 4,
-                    defPoint = 2
+        val exactRow = mount.levelRows[effLv]
+        val computedParts = if (exactRow != null) {
+            exactRow.parts.map { p ->
+                var weaponAddonDmg = 0
+                if ("角当て" in addons && p.attack.contains("角")) weaponAddonDmg += 1
+                if ("爪" in addons && p.attack.contains("爪")) weaponAddonDmg += 2
+                if ("牙" in addons && (p.attack.contains("噛") || p.attack.contains("牙"))) weaponAddonDmg += 2
+                val noAttack = p.attack == "なし" || p.attack == "-"
+                val cMod = if (!noAttack && sharpClawCrit < 0 && p.attack.contains("爪")) -1 else 0
+                ComputedMountPart(
+                    partName = p.partName,
+                    attackMethod = p.attack,
+                    hitBase = if (noAttack) 0 else (p.hit + hitEvaArtBonus + innateFlightBonus),
+                    dmgBonus = if (noAttack) 0 else (p.dmgBonus + weaponAddonDmg),
+                    evaBase = (p.eva + hitEvaArtBonus + innateFlightBonus + addonEva).coerceAtLeast(0),
+                    defPoint = p.def + armorDef + addonDef + innateDefBonus,
+                    maxHp = p.hp + hpArtBonus + addonHp,
+                    maxMp = p.mp,
+                    critMod = cMod
                 )
-            )
+            }
+        } else {
+            val baseHpScaled = mount.baseHp + step * 4 + hpArtBonus + addonHp
+            val baseMpScaled = if (mount.baseMp > 0) mount.baseMp + step * 3 else 0
+            val defStepBonus = step / 2
+            val attackList = mount.attacks.ifEmpty {
+                listOf(
+                    com.example.sw25floating.data.MountAttackSpec(
+                        name = "体当たり",
+                        hitBase = 4,
+                        dmgBonus = 2,
+                        evaBase = 4,
+                        defPoint = 2
+                    )
+                )
+            }
+            attackList.mapIndexed { idx, atk ->
+                var weaponAddonDmg = 0
+                if ("角当て" in addons && atk.name.contains("角")) weaponAddonDmg += 1
+                if ("爪" in addons && atk.name.contains("爪")) weaponAddonDmg += 2
+                if ("牙" in addons && (atk.name.contains("噛") || atk.name.contains("牙"))) weaponAddonDmg += 2
+                val noAttack = atk.name == "なし" || atk.name == "-"
+                val cMod = if (!noAttack && sharpClawCrit < 0 && atk.name.contains("爪")) -1 else 0
+                ComputedMountPart(
+                    partName = if (attackList.size == 1) "本体" else "${idx + 1}:${atk.name}",
+                    attackMethod = atk.name,
+                    hitBase = if (noAttack) 0 else (atk.hitBase + step + hitEvaArtBonus + innateFlightBonus),
+                    dmgBonus = if (noAttack) 0 else (atk.dmgBonus + step + weaponAddonDmg),
+                    evaBase = (atk.evaBase + step + hitEvaArtBonus + innateFlightBonus + addonEva).coerceAtLeast(0),
+                    defPoint = atk.defPoint + defStepBonus + armorDef + addonDef + innateDefBonus,
+                    maxHp = baseHpScaled,
+                    maxMp = baseMpScaled,
+                    critMod = cMod
+                )
+            }
         }
 
-        val computedParts = attackList.mapIndexed { idx, atk ->
-            var weaponAddonDmg = 0
-            if ("角当て" in addons && atk.name.contains("角")) weaponAddonDmg += 1
-            if ("爪" in addons && atk.name.contains("爪")) weaponAddonDmg += 2
-            if ("牙" in addons && (atk.name.contains("噛") || atk.name.contains("牙"))) weaponAddonDmg += 2
-
-            val cMod = if (sharpClawCrit < 0 && atk.name.contains("爪")) -1 else 0
-            ComputedMountPart(
-                partName = if (attackList.size == 1) "本体" else "${idx + 1}:${atk.name}",
-                attackMethod = atk.name,
-                hitBase = atk.hitBase + step + hitEvaArtBonus + innateFlightBonus,
-                dmgBonus = atk.dmgBonus + step + weaponAddonDmg,
-                evaBase = (atk.evaBase + step + hitEvaArtBonus + innateFlightBonus + addonEva).coerceAtLeast(0),
-                defPoint = atk.defPoint + defStepBonus + armorDef + addonDef + innateDefBonus,
-                maxHp = baseHpScaled,
-                maxMp = baseMpScaled,
-                critMod = cMod
-            )
-        }
-
+        val hasAnyOffensivePart = computedParts.any { it.attackMethod != "なし" && it.attackMethod != "-" }
         val maxActions = when {
+            !hasAnyOffensivePart -> 0
             "八面六臂" in learnedRideArts -> computedParts.size.coerceAtLeast(1)
             "獅子奮迅" in learnedRideArts || innateTwoAttacks -> minOf(2, computedParts.size.coerceAtLeast(1))
             else -> 1
@@ -322,8 +360,8 @@ object MountRuleCalculator {
             effectiveLevel = effLv,
             isEligibleLevel = eligible,
             moveText = moveSuffix,
-            vitResBase = mount.baseVitRes + step,
-            mndResBase = mount.baseMndRes + step,
+            vitResBase = exactRow?.vitRes ?: (mount.baseVitRes + step),
+            mndResBase = exactRow?.mndRes ?: (mount.baseMndRes + step),
             maxActionsPerTurn = maxActions,
             autonomousWhenDismounted = autonomousNoRider || mount.subCategory != "Magitech",
             parts = computedParts,
@@ -610,6 +648,77 @@ object GolemRuleCatalog {
             breathSpecs = validEnh.filter { it.breathType.isNotBlank() },
             parts = expandedParts
         )
+    }
+}
+
+// =============================================================================
+// 3B. メイガスアーツ p.77【クリエイト・アンデッド】全9種 ＆ p.160-161 バード用ペット管理
+// =============================================================================
+
+data class CharacterUndeadConfig(
+    val enabled: Boolean = false,
+    val undeadMonsterId: String = "",
+    val customName: String = "",
+    val usedSubstituteItem: Boolean = false
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("enabled", enabled)
+        put("undeadMonsterId", undeadMonsterId)
+        put("customName", customName)
+        put("usedSubstituteItem", usedSubstituteItem)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): CharacterUndeadConfig {
+            if (obj == null) return CharacterUndeadConfig()
+            return CharacterUndeadConfig(
+                enabled = obj.optBoolean("enabled", false),
+                undeadMonsterId = obj.optString("undeadMonsterId", ""),
+                customName = obj.optString("customName", ""),
+                usedSubstituteItem = obj.optBoolean("usedSubstituteItem", false)
+            )
+        }
+    }
+}
+
+data class UndeadCreationSpec(
+    val reqConjurerLv: Int,
+    val mpCost: Int,
+    val monsterId: String,
+    val undeadName: String,
+    val monsterLv: Int,
+    val materialDesc: String,
+    val optionalItemName: String? = null,
+    val optionalItemPrice: Int = 0
+)
+
+object UndeadRuleCatalog {
+    // メイガスアーツ p.77【クリエイト・アンデッド】作製表（全9種完全収録）
+    val UNDEAD_SPECS: List<UndeadCreationSpec> = listOf(
+        UndeadCreationSpec(3, 4, "mon_アンデッド_lv1_スケルトン", "スケルトン", 1, "白骨化した死体", "魔力を帯びた骨", 500),
+        UndeadCreationSpec(4, 8, "mon_アンデッド_lv2_ゾンビ", "ゾンビ", 2, "死体"),
+        UndeadCreationSpec(5, 12, "mon_アンデッド_lv3_ドライコープス", "ドライコープス", 3, "死体"),
+        UndeadCreationSpec(6, 16, "mon_アンデッド_lv4_スケルトンアーチャー", "スケルトンアーチャー", 4, "白骨化した死体", "魔力を帯びた骨", 500),
+        UndeadCreationSpec(7, 20, "mon_アンデッド_lv5_スケルトンソルジャー", "スケルトンソルジャー", 5, "白骨化した死体", "魔力を帯びた骨", 500),
+        UndeadCreationSpec(8, 24, "mon_アンデッド_lv6_スケルトンヘビーアーチャー", "スケルトンヘビーアーチャー", 6, "白骨化した死体", "魔力を帯びた骨", 500),
+        UndeadCreationSpec(9, 28, "mon_アンデッド_lv7_スケルトンガーディアン", "スケルトンガーディアン", 7, "白骨化した死体", "魔力を帯びた骨", 500),
+        UndeadCreationSpec(11, 36, "mon_アンデッド_lv9_マミー", "マミー", 9, "防腐処理された死体（材料費600G必須）", "防腐処理用の材料（マミー用）", 600),
+        UndeadCreationSpec(13, 44, "mon_アンデッド_lv11_ロトンビースト", "ロトンビースト", 11, "幻獣の死体")
+    )
+
+    fun specFor(monsterIdOrName: String): UndeadCreationSpec? =
+        UNDEAD_SPECS.firstOrNull { it.monsterId == monsterIdOrName || it.undeadName == monsterIdOrName }
+}
+
+object BardPetRuleCatalog {
+    val PET_KINDS = listOf("小鳥", "蛙", "虫")
+    const val MIN_PET_PRICE = 100
+
+    fun maxPetSlots(bardLv: Int): Int = when {
+        bardLv >= 7 -> 3
+        bardLv >= 5 -> 2
+        bardLv >= 3 -> 1
+        else -> 0
     }
 }
 

@@ -17,7 +17,7 @@ class Sw25Database private constructor(private val appContext: Context) {
 
     companion object {
         private const val MASTER_DB_NAME = "sw25_master.db"
-        private const val MASTER_ASSET_VERSION = 15
+        private const val MASTER_ASSET_VERSION = 19
         private const val PREF_META = "sw25_db_meta"
         private const val PREF_KEY_VER = "master_asset_version"
 
@@ -1106,6 +1106,41 @@ class Sw25Database private constructor(private val appContext: Context) {
                     }
                 }
 
+                val levelRows = LinkedHashMap<Int, MountLevelRow>()
+                statsObj.optJSONObject("levels")?.let { lvMapObj ->
+                    val keys = lvMapObj.keys()
+                    while (keys.hasNext()) {
+                        val kStr = keys.next()
+                        val lvNum = kStr.toIntOrNull() ?: continue
+                        val rowObj = lvMapObj.optJSONObject(kStr) ?: continue
+                        val pArr = rowObj.optJSONArray("parts") ?: JSONArray()
+                        val pList = mutableListOf<MountLevelPartRow>()
+                        for (pi in 0 until pArr.length()) {
+                            val po = pArr.optJSONObject(pi) ?: continue
+                            pList.add(
+                                MountLevelPartRow(
+                                    partName = po.optString("partName", "本体"),
+                                    attack = po.optString("attack", "攻撃"),
+                                    hit = po.optInt("hit", 0),
+                                    dmgBonus = po.optInt("dmgBonus", 0),
+                                    eva = po.optInt("eva", 0),
+                                    def = po.optInt("def", 0),
+                                    hp = po.optInt("hp", 10),
+                                    mp = po.optInt("mp", 0)
+                                )
+                            )
+                        }
+                        if (pList.isNotEmpty()) {
+                            levelRows[lvNum] = MountLevelRow(
+                                level = lvNum,
+                                vitRes = rowObj.optInt("vitRes", 0),
+                                mndRes = rowObj.optInt("mndRes", 0),
+                                parts = pList
+                            )
+                        }
+                    }
+                }
+
                 out.add(
                     MasterMount(
                         id = id,
@@ -1126,7 +1161,8 @@ class Sw25Database private constructor(private val appContext: Context) {
                         baseMp = statsObj.optInt("mp", 0),
                         attacks = attacks,
                         abilities = abilities,
-                        description = desc
+                        description = desc,
+                        levelRows = levelRows
                     )
                 )
             }
@@ -1181,7 +1217,7 @@ class Sw25Database private constructor(private val appContext: Context) {
         openMaster().rawQuery(
             """
             SELECT id, name, feat_type, COALESCE(risk, ''), COALESCE(description, ''),
-                   COALESCE(modifiers_json, '[]'), COALESCE(prerequisites_json, '[]')
+                   COALESCE(modifiers_json, '[]'), COALESCE(prerequisites_json, '[]'), COALESCE(pack_id, 'core_v2')
             FROM combat_feats WHERE name LIKE ? OR description LIKE ?
             ORDER BY feat_type, name
             """.trimIndent(),
@@ -1196,7 +1232,8 @@ class Sw25Database private constructor(private val appContext: Context) {
                         risk = c.getString(3),
                         description = c.getString(4),
                         modifiersJson = c.getString(5),
-                        prerequisitesJson = c.getString(6)
+                        prerequisitesJson = c.getString(6),
+                        packId = c.getString(7)
                     )
                 )
             }

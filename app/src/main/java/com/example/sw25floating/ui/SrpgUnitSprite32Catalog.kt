@@ -98,6 +98,7 @@ object SrpgUnitSprite32Catalog {
             when (unit.companionType) {
                 "mount" -> return "comp_mount" to PAL_ALLY_BLUE
                 "golem" -> return "comp_golem" to PAL_FELLOW_TEAL
+                "undead" -> return "mon_undead" to PAL_FELLOW_TEAL
                 "fellow" -> {
                     val fSk = unit.fellowProfile?.skillsSummary.orEmpty()
                     val fSprite = when {

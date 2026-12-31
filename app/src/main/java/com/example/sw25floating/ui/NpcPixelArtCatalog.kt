@@ -138,6 +138,46 @@ object NpcPixelArtCatalog {
         NpcPortraitMeta("vc_fellow_nail", "ライフォス神官ネイル", "art_cheerful_girl", "warm"),
         NpcPortraitMeta("vc_fellow_riane", "ミルタバル高司祭リアーネ", "pc_priest", "warm"),
         NpcPortraitMeta("npc_vc_ben_grappler", "剛拳ルーンフォーク・ベン", "art_grappler_lv10", "silver"),
+        // ==================== v6: サイレックオード・ユーシズ・グリフォンロード主要NPC ====================
+        NpcPortraitMeta("npc_cyk_gilles", "“押さば動く”ジルス・ゴベリアリ伯爵", "art_noble_knight", "warm"),
+        NpcPortraitMeta("npc_cyk_christa", "“ふわふわ監察官”クリスタ・トウエラ", "art_guild_elf", "cool"),
+        NpcPortraitMeta("npc_cyk_gnogg", "“飛べる酒樽”グノッグ・ケースン", "pc_dwarf", "warm"),
+        NpcPortraitMeta("npc_cyk_muiare", "“決めさせる女”ミュイアーレ議長", "art_dwarf_paladin", "silver"),
+        NpcPortraitMeta("npc_cyk_hansbell", "“心臓にして頭脳”ハンスベル支部長", "pc_nightmare", "cool"),
+        NpcPortraitMeta("npc_cyk_westy", "“星姫”ウェスティ・フェムカーザ", "art_eria_noble_elf", "silver"),
+        NpcPortraitMeta("npc_cyk_reynard", "“空遊人”レイナード・ズーミル", "pc_lildraken", "emerald"),
+        NpcPortraitMeta("npc_cyk_vivi", "“雛姫”ヴィヴィ", "art_cheerful_girl", "warm"),
+        NpcPortraitMeta("npc_cyk_drac", "“銀狼の後継者”ドラックⅢ世", "art_beast_lycant", "silver"),
+        NpcPortraitMeta("npc_cyk_jigkhan", "“羽公”ジグカーン", "mon_boss", "warm"),
+        NpcPortraitMeta("npc_cyk_mystic_mary", "“霧の可愛子”ミスティック・マリー", "art_hime_fighter", "violet"),
+        NpcPortraitMeta("npc_cyk_nelgo", "“魔術私塾の師”ネルゴ・アランゾ", "pc_mage", "warm"),
+        NpcPortraitMeta("npc_cyk_baris", "“赤毛の見習い”バリス・ノス", "art_female_dwarf", "crimson"),
+        NpcPortraitMeta("npc_cyk_garock", "“第137支道の万屋”ガロック・ロア", "art_merchant_master", "warm"),
+        NpcPortraitMeta("npc_cyk_mutul", "“黒髭の背負い男”ムトゥル", "pc_dwarf", "violet"),
+        NpcPortraitMeta("npc_cyk_navari", "“千首落とし”ナーバリ", "art_melia_lv10", "silver"),
+        NpcPortraitMeta("npc_cyk_karl_decken", "〈朝の静寂荘〉カール・デッケン", "npc_cedric_montand", "cool"),
+        NpcPortraitMeta("npc_cyk_sheila_decken", "“白銀の少女”シェイラ・デッケン", "art_cheerful_girl", "cool"),
+        NpcPortraitMeta("npc_cyk_rovico", "“氷像の彫刻家”ロヴィコ", "art_scholar_elf", "silver"),
+        NpcPortraitMeta("npc_cyk_cody", "見習い迷宮案内人コディ", "art_beast_lycant", "emerald"),
+        NpcPortraitMeta("npc_cyk_thompson", "研究所助手トンプソン", "art_young_boy", "cool"),
+        NpcPortraitMeta("npc_cyk_roger", "空遊ギルドのロジャー", "art_hero_swordsman", "cool"),
+        NpcPortraitMeta("npc_cyk_galata", "“知識の剣”見習いガラータ", "art_noble_boy", "warm"),
+        NpcPortraitMeta("npc_cyk_zahn", "操霊の権威ザーン・プレグナー", "art_tiens_rider", "violet"),
+        NpcPortraitMeta("npc_cyk_rushau", "公認ガイド・ルシャウ", "art_fox_lycant_girl", "cool"),
+        NpcPortraitMeta("npc_cyk_taffy", "相棒魔術師タフィ", "pc_tabbit", "emerald"),
+        NpcPortraitMeta("npc_ysz_magisweeper_desk", "〈マギスイーパー〉学園依頼窓口", "pc_mage", "violet"),
+        NpcPortraitMeta("npc_gr_mauer", "さらわれた妹マウアー", "art_cheerful_girl", "none"),
+        NpcPortraitMeta("npc_gr_nio", "宿敵の吸血鬼ニオ", "art_scholar_elf", "crimson"),
+        NpcPortraitMeta("npc_gr_yushif", "黄金呪刻師ユシフ", "art_dwarf_smith", "warm"),
+        NpcPortraitMeta("npc_gr_ulrisa", "テケルロコ神徒ウルリサ", "art_paladin_lady", "warm"),
+        NpcPortraitMeta("npc_gr_sauril", "真語術徒サウリル", "pc_mage", "warm"),
+        NpcPortraitMeta("npc_gr_meze_ksenaui", "筆頭長老メゼー・クセナウイ", "art_beast_lycant", "warm"),
+        NpcPortraitMeta("npc_gr_shivanika", "戦闘メイド・シヴァニカ", "pc_runefolk", "silver"),
+        NpcPortraitMeta("npc_gr_kadea", "探求青年カデア・オーマ", "art_hero_swordsman", "warm"),
+        NpcPortraitMeta("npc_gr_yazan", "熟練戦士ヤザン", "pc_elf", "cool"),
+        NpcPortraitMeta("npc_gr_fadiya", "呪刻弟子ファディヤ", "pc_elf", "warm"),
+        NpcPortraitMeta("npc_gr_arnab", "少年魔術師アルナブ", "pc_tabbit", "violet"),
+        NpcPortraitMeta("npc_gr_yamiademia", "“三彩の魔女”ヤミアデミア", "art_glamour_lady", "crimson"),
         NpcPortraitMeta("vc_fellow_alicia", "麗剣エルフ・アリシア", "art_melia_lv10", "crimson"),
 
         // ==================== D. 冒険の国グランゼール全38名 ====================
@@ -418,6 +458,8 @@ object NpcPixelArtCatalog {
             "dl_fellow_zai" -> return "npc_dl_zai"
             "dl_fellow_tautumi" -> return "npc_dl_tautumi"
             "dl_fellow_nanaly" -> return "npc_dl_nanaly"
+            "cyk_fellow_cody" -> return "npc_cyk_cody"
+            "cyk_fellow_roger" -> return "npc_cyk_roger"
         }
         return resolveByNameAndTraits(fellow.name, fellow.skillsSummary, fellow.race, "")
     }
@@ -430,6 +472,38 @@ object NpcPixelArtCatalog {
     ): String {
         val s = "$name $roleOrTitle"
         return when {
+            s.contains("ハンスベル") || s.contains("星座の心臓") -> "npc_cyk_hansbell"
+            s.contains("グノッグ") || s.contains("飛べる酒樽") -> "npc_cyk_gnogg"
+            s.contains("ウェスティ") || s.contains("星姫") -> "npc_cyk_westy"
+            s.contains("レイナード・ズーミル") || s.contains("空遊人") -> "npc_cyk_reynard"
+            s.contains("ヴィヴィ") || s.contains("雛姫") -> "npc_cyk_vivi"
+            s.contains("ミスティック・マリー") -> "npc_cyk_mystic_mary"
+            s.contains("ネルゴ") -> "npc_cyk_nelgo"
+            s.contains("バリス") -> "npc_cyk_baris"
+            s.contains("ガロック") -> "npc_cyk_garock"
+            s.contains("ムトゥル") -> "npc_cyk_mutul"
+            s.contains("ナーバリ") || s.contains("千首落とし") -> "npc_cyk_navari"
+            s.contains("カール・デッケン") -> "npc_cyk_karl_decken"
+            s.contains("シェイラ") -> "npc_cyk_sheila_decken"
+            s.contains("ロヴィコ") -> "npc_cyk_rovico"
+            s.contains("コディ") -> "npc_cyk_cody"
+            s.contains("トンプソン") -> "npc_cyk_thompson"
+            s.contains("ロジャー") -> "npc_cyk_roger"
+            s.contains("ガラータ") -> "npc_cyk_galata"
+            s.contains("ザーン") -> "npc_cyk_zahn"
+            s.contains("ルシャウ") -> "npc_cyk_rushau"
+            s.contains("タフィ") -> "npc_cyk_taffy"
+            s.contains("マギスイーパー") -> "npc_ysz_magisweeper_desk"
+            s.contains("ユシフ") || s.contains("黄金呪刻") -> "npc_gr_yushif"
+            s.contains("ウルリサ") -> "npc_gr_ulrisa"
+            s.contains("サウリル") -> "npc_gr_sauril"
+            s.contains("クセナウイ") || s.contains("メゼー") -> "npc_gr_meze_ksenaui"
+            s.contains("シヴァニカ") -> "npc_gr_shivanika"
+            s.contains("カデア") -> "npc_gr_kadea"
+            s.contains("ヤザン") -> "npc_gr_yazan"
+            s.contains("ファディヤ") -> "npc_gr_fadiya"
+            s.contains("アルナブ") -> "npc_gr_arnab"
+            s.contains("ヤミアデミア") || s.contains("三彩の魔女") -> "npc_gr_yamiademia"
             s.contains("アレクサンドラ") || s.contains("黒狼使い") -> "npc_dl_alexandra"
             s.contains("カティア") || s.contains("英雄殺し") -> "npc_dl_katia"
             s.contains("ザイ") || s.contains("凶弾の魔手") -> "npc_dl_zai"

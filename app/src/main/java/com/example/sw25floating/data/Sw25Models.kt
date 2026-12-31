@@ -388,7 +388,7 @@ object Sw25EquipSort {
         "gear" to "冒険道具・一般"
     )
 
-    val INNATE_FREE_WEAPON_NAMES = setOf("パンチ", "キック", "投げ", "尻尾", "牙", "ストーン", "甲殻爪", "甲殻鋭爪", "甲殻剛爪")
+    val INNATE_FREE_WEAPON_NAMES = setOf("パンチ", "キック", "投げ", "尻尾", "牙", "ストーン", "甲殻爪", "甲殻鋭爪", "甲殻烈爪", "甲殻剛爪", "甲殻烈爪（甲殻剛爪）")
 
     fun shopKindOrder(kind: String): Int {
         val idx = SHOP_KIND_ORDER.indexOf(kind)
@@ -602,7 +602,8 @@ data class MasterFeat(
     val risk: String,
     val description: String,
     val modifiersJson: String,
-    val prerequisitesJson: String = "[]"
+    val prerequisitesJson: String = "[]",
+    val packId: String = "core_v2"
 ) {
     override fun toString(): String = "$name - $description"
 }
@@ -690,6 +691,24 @@ data class MountAbilitySpec(
     val description: String
 )
 
+data class MountLevelPartRow(
+    val partName: String,
+    val attack: String,
+    val hit: Int,
+    val dmgBonus: Int,
+    val eva: Int,
+    val def: Int,
+    val hp: Int,
+    val mp: Int
+)
+
+data class MountLevelRow(
+    val level: Int,
+    val vitRes: Int,
+    val mndRes: Int,
+    val parts: List<MountLevelPartRow>
+)
+
 data class MasterMount(
     val id: String,
     val name: String,
@@ -709,12 +728,13 @@ data class MasterMount(
     val baseMp: Int,
     val attacks: List<MountAttackSpec>,
     val abilities: List<MountAbilitySpec>,
-    val description: String = ""
+    val description: String = "",
+    val levelRows: Map<Int, MountLevelRow> = emptyMap()
 ) {
     val categoryJa: String
         get() = when (subCategory) {
             "Magitech" -> "魔動機"
-            "Mythical" -> "幻獣"
+            "Mythical", "MythicalBeast" -> "幻獣"
             else -> "動物"
         }
 

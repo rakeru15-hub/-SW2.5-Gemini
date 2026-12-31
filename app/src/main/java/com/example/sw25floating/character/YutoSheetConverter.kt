@@ -332,6 +332,11 @@ object YutoSheetConverter {
         put("sw25SwordGraceAvailable", s.swordGraceAvailable)
         put("sw25SwordGracePhrase", s.swordGracePhrase)
         put("sw25PixelIconId", s.pixelIconId)
+        put("sw25BottleDollConfig", s.bottleDollConfig.toJson())
+        put("sw25FairyContractPattern", s.fairyContractPattern)
+        put("sw25VagrantLv5LootFeat", s.vagrantLv5LootFeat)
+        put("sw25UndeadConfig", s.undeadConfig.toJson())
+        put("sw25BardPets", JSONArray(s.bardPets))
     }
 
     fun fromJsonString(raw: String): CharacterSheet = fromJson(JSONObject(raw))
@@ -852,7 +857,20 @@ object YutoSheetConverter {
             swordGraceEnabled = obj.optBoolean("sw25SwordGraceEnabled", false),
             swordGraceAvailable = obj.optBoolean("sw25SwordGraceAvailable", false),
             swordGracePhrase = obj.optString("sw25SwordGracePhrase", ""),
-            pixelIconId = obj.optString("sw25PixelIconId", "")
+            pixelIconId = obj.optString("sw25PixelIconId", ""),
+            bottleDollConfig = MartialSchoolCatalog.CharacterBottleDollConfig.fromJson(obj.optJSONObject("sw25BottleDollConfig")),
+            fairyContractPattern = obj.optString("sw25FairyContractPattern", "4系統").ifBlank { "4系統" },
+            vagrantLv5LootFeat = obj.optString("sw25VagrantLv5LootFeat", ""),
+            undeadConfig = CharacterUndeadConfig.fromJson(obj.optJSONObject("sw25UndeadConfig")),
+            bardPets = buildList {
+                val arr = obj.optJSONArray("sw25BardPets")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val v = arr.optString(i).trim()
+                        if (v.isNotBlank()) add(v)
+                    }
+                }
+            }
         )
     }
 }

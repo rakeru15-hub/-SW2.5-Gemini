@@ -320,6 +320,27 @@ object OutlawProfileDialogs {
         addLabel("⑤ 作成レギュレーション")
         box.addView(spReg)
 
+        val spLv4Growth = Spinner(context).apply {
+            adapter = ArrayAdapter(
+                context,
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf(
+                    "🅰 OPB固定成長A（任意の能力値5つを+1ずつ成長：OPB p.107）",
+                    "🅱 OPB固定成長B（主能力1つを+2、他3つを+1ずつ成長：OPB p.107）",
+                    "🎲 標準成長ダイス3回（2d振り選択×3回）"
+                )
+            )
+            setSelection(1)
+            visibility = View.GONE
+        }
+        spReg.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                spLv4Growth.visibility = if (position == 1) View.VISIBLE else View.GONE
+            }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        box.addView(spLv4Growth)
+
         // ⑥ 選択ルール＆自動処理チェックボックス群
         addLabel("⑥ 適用するOPBルール・自動処理")
         val cbAutoName = CheckBox(context).apply {
@@ -401,6 +422,11 @@ object OutlawProfileDialogs {
                 variant = chosenVariant,
                 buildType = chosenBuildType,
                 isLevel4Creation = spReg.selectedItemPosition == 1,
+                lv4GrowthMode = when (spLv4Growth.selectedItemPosition) {
+                    0 -> "growth_a"
+                    1 -> "growth_b"
+                    else -> "dice3"
+                },
                 autoNameFromTable = cbAutoName.isChecked,
                 applyOpbLifePath = cbLifePath.isChecked,
                 applyPersonality = cbPersonality.isChecked,
@@ -477,7 +503,7 @@ object OutlawProfileDialogs {
                         )
                     }
                     1 -> showBirthEnvironmentPicker(context, db, currentSheet, variant, onApplyUpdatedSheet)
-                    2 -> showChildhoodExperiencePicker(context, currentSheet, variant, onApplyUpdatedSheet)
+                    2 -> showChildhoodExperiencePicker(context, db, currentSheet, variant, onApplyUpdatedSheet)
                     3 -> {
                         val hap = OutlawProfileBuilder.rollHappeningsAndAge(db, variant)
                         val hapText = hap.events.joinToString(" ／ ")
@@ -546,6 +572,7 @@ object OutlawProfileDialogs {
 
     private fun showChildhoodExperiencePicker(
         context: Context,
+        db: Sw25Database,
         currentSheet: CharacterSheet,
         variant: ArcaneRelicRaceCatalog.PlayableRaceVariant,
         onApplyUpdatedSheet: (CharacterSheet, String) -> Unit
@@ -560,12 +587,13 @@ object OutlawProfileDialogs {
             .setTitle("幼少期の経験：カテゴリを選択（${variant.displayName}）")
             .setItems(catLabels) { _, cIdx ->
                 val cat = categories[cIdx]
-                val rows = OutlawProfileCatalog.getChildhoodTableFor(variant, cat)
+                val rows = OutlawProfileCatalog.getChildhoodTableFor(variant, cat, db)
                 val badge = OutlawProfileCatalog.provenanceBadge(rows.first().isGeminiSupplement)
-                val rowLabels = mutableListOf("🎲 1d6でランダムに幼少期の経験を決定")
+                val diceLabel = if (rows.size > 6) "D66" else "1d6"
+                val rowLabels = mutableListOf("🎲 ${diceLabel}でランダムに幼少期の経験を決定")
                 rowLabels.addAll(
                     rows.map { r ->
-                        "[1d:${r.roll}] ${r.title}［${r.tendency}］\n  能力値: ${r.previewStats(variant)}"
+                        "[${r.rollLabel}] ${r.title}［${r.tendency}］\n  能力値: ${r.previewStats(variant)}"
                     }
                 )
                 StyledChoiceDialog.Builder(context)
@@ -994,9 +1022,11 @@ object OutlawProfileDialogs {
 
         val bestSco = maxOf(currentSheet.skillLevel("lvSco"), currentSheet.skillLevel("lvRan"))
         val bestSag = maxOf(currentSheet.skillLevel("lvSag"), currentSheet.skillLevel("lvRan"))
+        val deathPenalty = if (currentSheet.raceAbility.contains("死に近い")) currentSheet.adventurerLevel() else 0
         val checks = mutableListOf(
             CheckOptionItem("生命抵抗力判定", currentSheet.vitResist()),
             CheckOptionItem("精神抵抗力判定", currentSheet.mndResist()),
+            CheckOptionItem("生死判定（生命抵抗基準＋抵抗強化）", currentSheet.vitResist() - deathPenalty),
             CheckOptionItem("魔物知識判定", currentSheet.monsterKnowledge()),
             CheckOptionItem("先制判定", currentSheet.initiative()),
             CheckOptionItem("技巧パッケージ（スカウト/レンジャー+器用B）", (if (bestSco > 0) bestSco + currentSheet.dexB() else 0) + currentSheet.packTecAdd),
@@ -1010,6 +1040,9 @@ object OutlawProfileDialogs {
         CharacterSheet.MAGIC_SKILL_KEYS.filter { currentSheet.skillLevel(it) > 0 }.forEach { mk ->
             val mName = CharacterSheet.SKILL_DEF_MAP[mk]?.name ?: mk
             checks.add(CheckOptionItem("魔法行使判定（$mName）", currentSheet.magicPower(mk)))
+        }
+        if (currentSheet.race.contains("ウィークリング")) {
+            checks.add(CheckOptionItem("弱点隠蔽判定（［蛮族の身体］冒険者Lv+知力B）", currentSheet.adventurerLevel() + currentSheet.intB()))
         }
 
         val box = LinearLayout(context).apply {

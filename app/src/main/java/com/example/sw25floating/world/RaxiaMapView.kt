@@ -345,8 +345,12 @@ class RaxiaMapView @JvmOverloads constructor(
         alframeMainPath.lineTo(px(690f), py(630f)) // ウルシラ南西岸
         alframeMainPath.lineTo(px(600f), py(565f)) // 鮮血海東岸
         alframeMainPath.lineTo(px(520f), py(555f)) // ランドール回廊南岸（フラドー河口）
-        alframeMainPath.lineTo(px(455f), py(645f)) // 鮮血海西岸〜ブルライト東岸
-        alframeMainPath.lineTo(px(460f), py(810f)) // 死骸区南東岬
+        alframeMainPath.lineTo(px(462f), py(625f)) // 鮮血海西岸
+        alframeMainPath.lineTo(px(490f), py(690f)) // オーレルム北岸
+        alframeMainPath.lineTo(px(655f), py(715f)) // オーレルム東岸（ゴード大河・マーティアス）
+        alframeMainPath.lineTo(px(665f), py(845f)) // オーレルム南東端
+        alframeMainPath.lineTo(px(510f), py(868f)) // オーレルム南岸（ゼルガ砂漠南縁）
+        alframeMainPath.lineTo(px(455f), py(815f)) // 死骸区南東岬
         alframeMainPath.lineTo(px(345f), py(845f)) // ブルライト南岸
         alframeMainPath.lineTo(px(250f), py(855f)) // ハーヴェス湾
         alframeMainPath.lineTo(px(160f), py(810f)) // マカジャハット南西岬
@@ -407,6 +411,7 @@ class RaxiaMapView @JvmOverloads constructor(
 
         // バイオーム陰影（カスロット砂漠・セブレイ大樹海・フレジア森・コルガナ雪原・奈落瘴気・ルアーナ大湖）
         canvas.drawOval(RectF(w * 0.10f, h * 0.56f, w * 0.24f, h * 0.76f), desertPaint)
+        canvas.drawOval(RectF(w * 0.47f, h * 0.71f, w * 0.65f, h * 0.85f), desertPaint)
         canvas.drawOval(RectF(w * 0.60f, h * 0.31f, w * 0.78f, h * 0.56f), forestPaint)
         canvas.drawOval(RectF(w * 0.34f, h * 0.27f, w * 0.44f, h * 0.36f), forestPaint)
         canvas.drawOval(RectF(w * 0.24f, h * 0.08f, w * 0.53f, h * 0.22f), snowNorthPaint)
@@ -429,11 +434,12 @@ class RaxiaMapView @JvmOverloads constructor(
         canvas.drawText("オーランドレック海", w * 0.27f, h * 0.91f, seaLabelPaint)
         canvas.drawText("スィーク海", w * 0.10f, h * 0.24f, seaLabelPaint)
         canvas.drawText("アビス海", w * 0.56f, h * 0.17f, seaLabelPaint)
-        canvas.drawText("鮮血海(ブラッドシー)", w * 0.56f, h * 0.71f, seaLabelPaint)
+        canvas.drawText("鮮血海(ブラッドシー)", w * 0.56f, h * 0.60f, seaLabelPaint)
         canvas.drawText("混沌海", w * 0.68f, h * 0.79f, seaLabelPaint)
 
         macroLabelPaint.textSize = dp(11f) * invTextScale
         canvas.drawText("ブルライト地方", w * 0.30f, h * 0.63f, macroLabelPaint)
+        canvas.drawText("オーレルム地方", w * 0.56f, h * 0.73f, macroLabelPaint)
         canvas.drawText("ドーデン地方", w * 0.31f, h * 0.36f, macroLabelPaint)
         canvas.drawText("ランドール地方", w * 0.53f, h * 0.45f, macroLabelPaint)
         canvas.drawText("ウルシラ地方", w * 0.77f, h * 0.39f, macroLabelPaint)

@@ -232,8 +232,13 @@ class CharacterActivity : AppCompatActivity() {
     private var sampleOriginIdState: String = ""
     private var mountConfigState: CharacterMountConfig = CharacterMountConfig()
     private var golemConfigState: CharacterGolemConfig = CharacterGolemConfig()
+    private var undeadConfigState: CharacterUndeadConfig = CharacterUndeadConfig()
+    private var bardPetsState: List<String> = emptyList()
     private var familiarConfigState: CharacterFamiliarConfig = CharacterFamiliarConfig()
     private var doorImpConfigState: MonstrousLoreCatalog.CharacterDoorImpConfig = MonstrousLoreCatalog.CharacterDoorImpConfig()
+    private var bottleDollConfigState: MartialSchoolCatalog.CharacterBottleDollConfig = MartialSchoolCatalog.CharacterBottleDollConfig()
+    private var fairyContractPatternState: String = "4系統"
+    private var vagrantLv5LootFeatState: String = "" 
     private var isVagrantState: Boolean = false
     private var opbCategoryTypeState: String = ""
     private var opbEnvironmentState: String = ""
@@ -578,6 +583,8 @@ class CharacterActivity : AppCompatActivity() {
                                 ownedInventoryList.addAll(latest.ownedInventory)
                                 mountConfigState = latest.mountConfig
                                 golemConfigState = latest.golemConfig
+                                undeadConfigState = latest.undeadConfig
+                                bardPetsState = latest.bardPets
                                 familiarConfigState = latest.familiarConfig
                                 doorImpConfigState = latest.doorImpConfig
                                 etExp.setText(fmtNum(initialExpState + earnedExpState + fumbleExpState))
@@ -3459,18 +3466,42 @@ class CharacterActivity : AppCompatActivity() {
         }
 
         btnOpenOpbWorkshop.setOnClickListener {
-            val curSheet = buildSheetFromUi()
-            val variant = currentMatchedVariant() ?: ArcaneRelicRaceCatalog.ALL_VARIANTS.first()
-            val neighborName = resolveLeftNeighborNameInParty(curSheet.id)
-            OutlawProfileDialogs.showInteractiveOpbWorkshopDialog(
+            val curSheet = saveCurrentCharacter(silent = true)
+            StyledChoiceDialog.show(
                 context = this,
-                db = db,
-                currentSheet = curSheet,
-                variant = variant,
-                leftNeighborName = neighborName
-            ) { updatedSheet, msg ->
-                applySheetToUi(updatedSheet, markDirty = true)
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                title = "🎭 OPB経歴 ＆ 流派・ボトルドール・MA/OPB拡張メニュー",
+                options = listOf(
+                    "🎭 OPB経歴・パーソナリティ・剣の恩寵ワークショップを開く",
+                    "🥋 流派・秘伝ワークショップ（イーヴァル狂闘術／『七色のマナ』特別魔法行使学／JSON流派）",
+                    "🧪 『魔導の学府ユーシズ』〈ボトルドール〉入手・強化・個性設定",
+                    "📘 MA・OPB詳細ルール（冒険者⇔ヴァグランツ転向／Lv5置換／妖精3・4・6契約／戦旗章・盾徽章）"
+                )
+            ) { pick ->
+                when (pick) {
+                    0 -> {
+                        val variant = currentMatchedVariant() ?: ArcaneRelicRaceCatalog.ALL_VARIANTS.first()
+                        val neighborName = resolveLeftNeighborNameInParty(curSheet.id)
+                        OutlawProfileDialogs.showInteractiveOpbWorkshopDialog(
+                            context = this,
+                            db = db,
+                            currentSheet = curSheet,
+                            variant = variant,
+                            leftNeighborName = neighborName
+                        ) { updatedSheet, msg ->
+                            applySheetToUi(updatedSheet, markDirty = true)
+                            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    1 -> MartialSchoolCatalog.showMartialSchoolWorkshopDialog(this, db, curSheet) { updated ->
+                        applySheetToUi(updated, markDirty = false)
+                    }
+                    2 -> MartialSchoolCatalog.showBottleDollDialog(this, curSheet) { updated ->
+                        applySheetToUi(updated, markDirty = false)
+                    }
+                    else -> MartialSchoolCatalog.showMaAndOpbAdvancedRulesDialog(this, curSheet) { updated ->
+                        applySheetToUi(updated, markDirty = false)
+                    }
+                }
             }
         }
 
@@ -3675,12 +3706,14 @@ class CharacterActivity : AppCompatActivity() {
                     "et_daily" to "☀ 汎用・日常のイベント表（ET p.66〜67 ／ +1日［24時間］経過）",
                     "kf_daily" to "🚂 キングスフォールでの日常のイベント表（KF p.86〜87 ／ +1日［24時間］経過）",
                     "kf_exp_a" to "📜 キングスフォール経歴表Aを振る（KF p.88 ／ キャラ設定追記・時間経過なし）",
-                    "kf_exp_b" to "📜 キングスフォール経歴表Bを振る（KF p.88 ／ キャラ設定追記・時間経過なし）"
+                    "kf_exp_b" to "📜 キングスフォール経歴表Bを振る（KF p.88 ／ キャラ設定追記・時間経過なし）",
+                    "cyk_exp_a" to "🌟 サイレックオード経歴表Aを振る（星座の町 p.108 ／ キャラ設定追記）",
+                    "cyk_exp_b" to "🌟 サイレックオード経歴表Bを振る（星座の町 p.108 ／ キャラ設定追記）"
                 )
             }
             StyledChoiceDialog.show(
                 context = this,
-                title = "☀ 日常のイベント表 ＆ キングスフォール経歴表（現在: ${curCal.formatDisplay()}）",
+                title = "☀ 日常のイベント表 ＆ 地域サプリ経歴表（現在: ${curCal.formatDisplay()}）",
                 options = menuItems.map { it.second }
             ) { idx ->
                 val actionKey = menuItems[idx].first
@@ -3696,6 +3729,10 @@ class CharacterActivity : AppCompatActivity() {
                         EpicTreasuryCatalog.rollKingsfallExperienceForPc(this, saved, useTableB = false)
                     "kf_exp_b" -> "📜 キングスフォール経歴表B（KF p.88）" to
                         EpicTreasuryCatalog.rollKingsfallExperienceForPc(this, saved, useTableB = true)
+                    "cyk_exp_a" -> "🌟 サイレックオード経歴表A（p.108）" to
+                        EpicTreasuryCatalog.rollCyrekodeExperienceForPc(this, saved, useTableB = false)
+                    "cyk_exp_b" -> "🌟 サイレックオード経歴表B（p.108）" to
+                        EpicTreasuryCatalog.rollCyrekodeExperienceForPc(this, saved, useTableB = true)
                     else -> "☀ 汎用・日常のイベント表（1日経過）" to
                         EpicTreasuryCatalog.executeDailyLifeEventForPc(
                             this,
@@ -4291,8 +4328,13 @@ class CharacterActivity : AppCompatActivity() {
             sampleOriginIdState = s.sampleOriginId
             mountConfigState = s.mountConfig
             golemConfigState = s.golemConfig
+            undeadConfigState = s.undeadConfig
+            bardPetsState = s.bardPets
             familiarConfigState = s.familiarConfig
             doorImpConfigState = s.doorImpConfig
+            bottleDollConfigState = s.bottleDollConfig
+            fairyContractPatternState = s.fairyContractPattern
+            vagrantLv5LootFeatState = s.vagrantLv5LootFeat
             isVagrantState = s.isVagrant
             opbCategoryTypeState = s.opbCategoryType
             opbEnvironmentState = s.opbEnvironment
@@ -4693,6 +4735,8 @@ class CharacterActivity : AppCompatActivity() {
             sampleOriginId = sampleOriginIdState,
             mountConfig = mountConfigState,
             golemConfig = golemConfigState,
+            undeadConfig = undeadConfigState,
+            bardPets = bardPetsState,
             familiarConfig = familiarConfigState,
             doorImpConfig = doorImpConfigState,
             isVagrant = isVagrantState,
@@ -4711,7 +4755,10 @@ class CharacterActivity : AppCompatActivity() {
             swordGraceEnabled = swordGraceEnabledState,
             swordGraceAvailable = swordGraceAvailableState,
             swordGracePhrase = swordGracePhraseState,
-            pixelIconId = pixelIconIdState
+            pixelIconId = pixelIconIdState,
+            bottleDollConfig = bottleDollConfigState,
+            fairyContractPattern = fairyContractPatternState,
+            vagrantLv5LootFeat = vagrantLv5LootFeatState
         )
 
         val syncedFeats = tempSheet.effectiveCombatFeats()
@@ -4959,10 +5006,15 @@ class CharacterActivity : AppCompatActivity() {
         val warLv = s.skillLevel("lvWar")
         val initExtra = s.packAgiAdd + at.initiativeMod
         val initExtraNote = if (initExtra != 0) " (補正${if (initExtra > 0) "+" else ""}$initExtra)" else ""
+        val cmdRangeSuffix = if (warLv > 0) {
+            val (_, m) = s.warleaderCommandRangeMeters()
+            " [指揮範囲:半径${m}m]"
+        } else ""
         tvInitiativeDetail.text = when {
             scoLv == 0 && warLv == 0 -> "未習得（平目 2d6）$initExtraNote"
-            scoLv >= warLv -> "スカウトLv$scoLv + 敏捷B${s.agiB()}$initExtraNote"
-            else -> "ウォーリーダーLv$warLv + 敏捷B${s.agiB()}$initExtraNote"
+            s.isUsingTacticianInitiative() -> "ウォーリーダーLv$warLv + 知力B${s.intB()} + 1【軍師の知略】$initExtraNote$cmdRangeSuffix"
+            scoLv >= warLv -> "スカウトLv$scoLv + 敏捷B${s.agiB()}$initExtraNote$cmdRangeSuffix"
+            else -> "ウォーリーダーLv$warLv + 敏捷B${s.agiB()}$initExtraNote$cmdRangeSuffix"
         }
         tvInitiativeBase.text = "${s.initiativeBase() + initExtra} + "
         tvInitiativeTotal.text = "= ${s.initiative()}"
@@ -4984,10 +5036,23 @@ class CharacterActivity : AppCompatActivity() {
         } else {
             val extraMag = s.raceMagicPowerBonus() + at.magicPowerMod
             val extraMagNote = if (extraMag != 0) "${if (extraMag > 0) "+" else ""}$extraMag" else ""
-            tvMagicPowerList.text = learnedMagics.joinToString("\n") { def ->
+            val magLines = learnedMagics.map { def ->
                 val lv = s.skillLevel(def.key)
-                "・${def.name} Lv.$lv : 魔力 ${s.magicPower(def.key)} （Lv$lv + 知力B${s.intB()}$extraMagNote）"
+                val fairySuffix = if (def.key == "lvFai") {
+                    val (eRank, spRank) = com.example.sw25floating.combat.BasicCombatEngine.fairyContractStaticMaxRanks(lv, s.fairyContractPattern)
+                    " ［${s.fairyContractPattern}:属性Rank$eRank${if (spRank > 0) "/カオスRank$spRank" else ""}］"
+                } else ""
+                "・${def.name} Lv.$lv : 魔力 ${s.magicPower(def.key)} （Lv$lv + 知力B${s.intB()}$extraMagNote）$fairySuffix"
+            }.toMutableList()
+            val sorLvForDeep = s.skillLevel("lvSor")
+            val conLvForDeep = s.skillLevel("lvCon")
+            if (sorLvForDeep >= 1 && conLvForDeep >= 1) {
+                val deepMaxLv = minOf(sorLvForDeep, conLvForDeep)
+                val deepBaseLv = maxOf(sorLvForDeep, conLvForDeep)
+                val deepPwr = deepBaseLv + s.intB() + extraMag
+                magLines.add("・深智魔法（ウィザード Lv.$deepMaxLv まで行使可） : 魔力 $deepPwr （高Lv$deepBaseLv + 知力B${s.intB()}$extraMagNote）")
             }
+            tvMagicPowerList.text = magLines.joinToString("\n")
             tvMagicPowerList.setTextColor(colorPrimary)
         }
 
@@ -5178,7 +5243,10 @@ class CharacterActivity : AppCompatActivity() {
         if (bar > 0) rows.add(PackRow("バード ($bar)", bar, "—", "—", "—", "${bar + s.intB() + s.packKnoAdd}*"))
 
         val war = s.skillLevel("lvWar")
-        if (war > 0) rows.add(PackRow("ウォーリーダー ($war)", war, "—", "${war + s.agiB() + s.packAgiAdd}*", "—", "—"))
+        if (war > 0) {
+            val warInit = if (s.hasTacticianInitiative()) maxOf(war + s.agiB(), war + s.intB() + 1) + s.packAgiAdd else war + s.agiB() + s.packAgiAdd
+            rows.add(PackRow("ウォーリーダー ($war)", war, "—", "${warInit}*", "—", "—"))
+        }
 
         rows.forEach { r ->
             val line = LinearLayout(this).apply {
@@ -5840,24 +5908,37 @@ class CharacterActivity : AppCompatActivity() {
             accessoryItems.add(MutableAccessory(slot = "他", isSubSlot = true))
             renderAccessoriesSection()
         }
-        if (variant.id == "weakling_tannoz" && weaponItems.none { it.name.startsWith("甲殻") }) {
-            val bestSk = listOf("lvGra", "lvFig", "lvBat", "lvFen")
-                .firstOrNull { (skillLevels[it] ?: 0) > 0 } ?: "lvGra"
-            weaponItems.add(
-                0,
-                MutableWeapon(
-                    name = "甲殻爪",
-                    usage = "1H拳",
-                    reqStr = 0,
-                    hitMod = 1,
-                    k = 10,
-                    critical = 10,
-                    category = "格闘",
-                    skillKey = bestSk,
-                    note = "[甲殻の手]"
+        if (variant.id == "weakling_tannoz") {
+            val featsJoined = featSlotValues.values.joinToString(" ")
+            val (targetClawName, targetClawK) = when {
+                featsJoined.contains("武器習熟S/格闘") || featsJoined.contains("武器の達人") -> "甲殻烈爪" to 20
+                featsJoined.contains("武器習熟A/格闘") -> "甲殻鋭爪" to 15
+                else -> "甲殻爪" to 10
+            }
+            val existingIdx = weaponItems.indexOfFirst { it.name.startsWith("甲殻") }
+            if (existingIdx < 0) {
+                val bestSk = listOf("lvGra", "lvFig", "lvBat", "lvFen")
+                    .firstOrNull { (skillLevels[it] ?: 0) > 0 } ?: "lvGra"
+                weaponItems.add(
+                    0,
+                    MutableWeapon(
+                        name = targetClawName,
+                        usage = "1H拳",
+                        reqStr = 0,
+                        hitMod = 1,
+                        k = targetClawK,
+                        critical = 10,
+                        category = "格闘",
+                        skillKey = bestSk,
+                        note = "[甲殻の手]"
+                    )
                 )
-            )
-            renderWeaponsSection()
+                renderWeaponsSection()
+            } else if (weaponItems[existingIdx].name != targetClawName || weaponItems[existingIdx].k != targetClawK) {
+                weaponItems[existingIdx].name = targetClawName
+                weaponItems[existingIdx].k = targetClawK
+                renderWeaponsSection()
+            }
         }
         cbPhysFang.isChecked = variant.parentRaceId == "lycanthrope"
         cbPhysTail.isChecked = variant.parentRaceId == "lildraken" && variant.id != "hairy_lildraken"
@@ -6706,6 +6787,57 @@ class CharacterActivity : AppCompatActivity() {
             showDoorImpConfigDialog(s)
         })
         golemCard.addView(impRow)
+
+        // メイガスアーツ p.77 操霊魔法【クリエイト・アンデッド】（全9種）同行設定バー
+        val undeadRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+        }
+        val activeUndeadSpec = if (undeadConfigState.enabled && undeadConfigState.undeadMonsterId.isNotBlank()) {
+            UndeadRuleCatalog.specFor(undeadConfigState.undeadMonsterId)
+        } else null
+        val undeadStatusText = if (activeUndeadSpec != null) {
+            val uName = undeadConfigState.customName.ifBlank { activeUndeadSpec.undeadName }
+            "💀 使役アンデッド: $uName ［魔物Lv.${activeUndeadSpec.monsterLv} / 要操霊Lv.${activeUndeadSpec.reqConjurerLv}・MP${activeUndeadSpec.mpCost}］"
+        } else {
+            "💀 【クリエイト・アンデッド】（MA p.77 全9種：スケルトンLv3〜ロトンビーストLv13）: 未使役"
+        }
+        undeadRow.addView(TextView(this).apply {
+            text = undeadStatusText
+            textSize = 11f
+            setTextColor(if (activeUndeadSpec != null) colorAmber else colorSecondary)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        undeadRow.addView(makeBtn(if (activeUndeadSpec != null) "アンデッド変更/解除" else "＋アンデッド作成", colorBlue, colorSurface, 0.72f, 0) {
+            showUndeadSelectionDialog(s)
+        })
+        golemCard.addView(undeadRow)
+
+        // メイガスアーツ p.160-161 バード用ペット（小鳥・蛙・虫）管理バー
+        val barLv = s.skillLevel("lvBar")
+        val maxPets = BardPetRuleCatalog.maxPetSlots(barLv)
+        val effPets = s.effectiveBardPets()
+        val petRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+        }
+        val petStatusText = if (effPets.isNotEmpty()) {
+            "🐦 バード用ペット(${effPets.size}/${maxPets}匹): ${effPets.joinToString("・")}（1日3曲・最大3分継続歌唱＆楽素減衰防止）"
+        } else {
+            "🐦 バード用ペット（MA p.160 小鳥/蛙/虫・バードLv3:1匹/Lv5:2匹/Lv7:3匹）: ${if (maxPets > 0) "未編成(最大${maxPets}匹)" else "要バードLv3"}"
+        }
+        petRow.addView(TextView(this).apply {
+            text = petStatusText
+            textSize = 11f
+            setTextColor(if (effPets.isNotEmpty()) colorGreen else colorSecondary)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        petRow.addView(makeBtn(if (effPets.isNotEmpty()) "ペット変更" else "＋ペット購入/編成", colorGreen, colorSurface, 0.72f, 0) {
+            showBardPetManagerDialog(s)
+        })
+        golemCard.addView(petRow)
         containerCompanionsDynamic.addView(golemCard)
 
         // ---------------------------------------------------------------------
@@ -6757,6 +6889,169 @@ class CharacterActivity : AppCompatActivity() {
         })
         fellowCard.addView(fRow)
         containerCompanionsDynamic.addView(fellowCard)
+    }
+
+    private fun showUndeadSelectionDialog(s: CharacterSheet) {
+        val conLv = s.skillLevel("lvCon")
+        val options = mutableListOf<Pair<String, () -> Unit>>()
+        if (undeadConfigState.enabled) {
+            options.add("❌ アンデッドの同行・使役を解除する" to {
+                undeadConfigState = CharacterUndeadConfig()
+                setDirty(true)
+                recalculateAll()
+                Toast.makeText(this, "アンデッドの使役を解除しました", Toast.LENGTH_SHORT).show()
+            })
+            val curSpec = UndeadRuleCatalog.specFor(undeadConfigState.undeadMonsterId)
+            if (curSpec != null) {
+                options.add("✏️ 使役中のアンデッドの名前を変更（現在: ${undeadConfigState.customName.ifBlank { curSpec.undeadName }}）" to {
+                    showRenameCompanionDialog("使役アンデッドの呼称", undeadConfigState.customName, curSpec.undeadName) { newName ->
+                        undeadConfigState = undeadConfigState.copy(customName = newName)
+                        setDirty(true)
+                        recalculateAll()
+                    }
+                })
+            }
+        }
+        for (sp in UndeadRuleCatalog.UNDEAD_SPECS) {
+            val ok = conLv >= sp.reqConjurerLv
+            val mark = if (ok) "✅" else "🔒"
+            val itemNote = if (sp.optionalItemName != null) " / 触媒:${sp.optionalItemName}(${sp.optionalItemPrice}G)" else ""
+            options.add("$mark 【${sp.undeadName}】(魔物Lv.${sp.monsterLv}) 要操霊Lv.${sp.reqConjurerLv}・MP${sp.mpCost}\n  素体:${sp.materialDesc}$itemNote" to {
+                if (sp.optionalItemName != null && sp.optionalItemPrice > 0) {
+                    val modes = arrayOf(
+                        "戦場の死体から無償で作製する（0G）",
+                        "〈${sp.optionalItemName}〉（${fmtNum(sp.optionalItemPrice)}G）を購入・消費して作製する"
+                    )
+                    StyledChoiceDialog.Builder(this)
+                        .setTitle("💀 【${sp.undeadName}】作製方法を選択（MA p.77）")
+                        .setItems(modes) { _, mIdx ->
+                            if (mIdx == 1) {
+                                if (moneyState < sp.optionalItemPrice) {
+                                    Toast.makeText(this, "所持金が不足しています（必要:${sp.optionalItemPrice}G）", Toast.LENGTH_LONG).show()
+                                    return@setItems
+                                }
+                                moneyState -= sp.optionalItemPrice
+                                etMoney.setText(fmtNum(moneyState))
+                                assetLogList.add(
+                                    0,
+                                    AssetLogEntry(
+                                        timestamp = CharacterRepository.nowTimestamp(),
+                                        source = "自動/アンデッド作成",
+                                        expDelta = 0,
+                                        expAfter = initialExpState + earnedExpState + fumbleExpState,
+                                        moneyDelta = -sp.optionalItemPrice,
+                                        moneyAfter = moneyState,
+                                        reason = "【クリエイト・アンデッド】${sp.undeadName}（${sp.optionalItemName}購入消費）"
+                                    )
+                                )
+                                renderAssetLogsSection()
+                            }
+                            undeadConfigState = CharacterUndeadConfig(
+                                enabled = true,
+                                undeadMonsterId = sp.monsterId,
+                                customName = sp.undeadName,
+                                usedSubstituteItem = (mIdx == 1)
+                            )
+                            setDirty(true)
+                            recalculateAll()
+                            Toast.makeText(this, "💀 アンデッド「${sp.undeadName}」を使役・同行設定しました", Toast.LENGTH_SHORT).show()
+                        }
+                        .show()
+                } else {
+                    undeadConfigState = CharacterUndeadConfig(
+                        enabled = true,
+                        undeadMonsterId = sp.monsterId,
+                        customName = sp.undeadName,
+                        usedSubstituteItem = false
+                    )
+                    setDirty(true)
+                    recalculateAll()
+                    Toast.makeText(this, "💀 アンデッド「${sp.undeadName}」を使役・同行設定しました", Toast.LENGTH_SHORT).show()
+                }
+            })
+        }
+        StyledChoiceDialog.Builder(this)
+            .setTitle("💀 【クリエイト・アンデッド】全9種（操霊Lv.$conLv / MA p.77）")
+            .setItems(options.map { it.first }.toTypedArray()) { _, which ->
+                options[which].second.invoke()
+            }
+            .setNegativeButton("閉じる", null)
+            .show()
+    }
+
+    private fun showBardPetManagerDialog(s: CharacterSheet) {
+        val barLv = s.skillLevel("lvBar")
+        val maxPets = BardPetRuleCatalog.maxPetSlots(barLv)
+        if (maxPets <= 0) {
+            Toast.makeText(this, "バード用ペットを所持するにはバード技能Lv3以上が必要です（Lv3:1匹 / Lv5:2匹 / Lv7:3匹：MA p.160）", Toast.LENGTH_LONG).show()
+            return
+        }
+        val checked = BooleanArray(BardPetRuleCatalog.PET_KINDS.size) { idx ->
+            BardPetRuleCatalog.PET_KINDS[idx] in s.effectiveBardPets()
+        }
+        val labels = arrayOf(
+            "小鳥（最低価格100G / アーリーバード・モラル・レジスタンス・クラップ等を継続歌唱）",
+            "蛙（最低価格100G / アンビエント・バラード・ブレイク・ダル等を継続歌唱）",
+            "虫（最低価格100G / ノイズ・レクイエム・アトリビュート・フォール等を継続歌唱）"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("🐦 バード用ペット編成（最大${maxPets}匹 / バードLv.$barLv）")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                checked[which] = isChecked
+            }
+            .setPositiveButton("編成を反映（新規追加1匹100G）") { _, _ ->
+                val chosen = BardPetRuleCatalog.PET_KINDS.filterIndexed { i, _ -> checked[i] }
+                if (chosen.size > maxPets) {
+                    Toast.makeText(this, "バードLv.$barLv では最大${maxPets}匹までしか編成できません", Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                val prev = s.effectiveBardPets().toSet()
+                val newlyBought = chosen.filter { it !in prev }
+                val cost = newlyBought.size * BardPetRuleCatalog.MIN_PET_PRICE
+                if (cost > 0 && moneyState >= cost) {
+                    moneyState -= cost
+                    etMoney.setText(fmtNum(moneyState))
+                    for (k in newlyBought) {
+                        val pName = "バード用ペット（$k）"
+                        val exIdx = ownedInventoryList.indexOfFirst { it.name == pName }
+                        if (exIdx >= 0) {
+                            val c = ownedInventoryList[exIdx]
+                            ownedInventoryList[exIdx] = c.copy(quantity = c.quantity + 1)
+                        } else {
+                            ownedInventoryList.add(
+                                OwnedItemEntry(
+                                    itemId = "gear_ma_bard_pet_$k",
+                                    name = pName,
+                                    kind = "skill_item",
+                                    subCategory = "バード用ペット",
+                                    unitPrice = 100,
+                                    quantity = 1
+                                )
+                            )
+                        }
+                    }
+                    assetLogList.add(
+                        0,
+                        AssetLogEntry(
+                            timestamp = CharacterRepository.nowTimestamp(),
+                            source = "自動/ペット購入",
+                            expDelta = 0,
+                            expAfter = initialExpState + earnedExpState + fumbleExpState,
+                            moneyDelta = -cost,
+                            moneyAfter = moneyState,
+                            reason = "バード用ペット（${newlyBought.joinToString("・")}）を購入（MA p.160）"
+                        )
+                    )
+                    renderOwnedInventorySection()
+                    renderAssetLogsSection()
+                }
+                bardPetsState = chosen
+                setDirty(true)
+                recalculateAll()
+                Toast.makeText(this, "🐦 バード用ペット編成を更新しました: ${chosen.joinToString("・").ifBlank { "なし" }}", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("キャンセル", null)
+            .show()
     }
 
     private fun showRenameCompanionDialog(title: String, current: String, placeholder: String, onApply: (String) -> Unit) {

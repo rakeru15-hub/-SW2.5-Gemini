@@ -155,6 +155,21 @@ object StyledChoiceDialog {
      * 各選択肢が明確な枠線と間隔で区切られた高視認性リストダイアログを表示
      */
     fun show(
+        ctx: Context,
+        icon: String,
+        title: String,
+        subtitle: String = "",
+        items: Array<String>,
+        onPicked: (Int) -> Unit
+    ): AlertDialog = show(
+        context = ctx,
+        title = if (icon.isNotBlank() && !title.startsWith(icon)) "$icon $title" else title,
+        options = items.toList(),
+        subtitle = subtitle,
+        onPicked = onPicked
+    )
+
+    fun show(
         context: Context,
         title: String,
         options: List<String>,

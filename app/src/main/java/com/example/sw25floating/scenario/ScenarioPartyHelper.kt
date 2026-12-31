@@ -19,6 +19,8 @@ import com.example.sw25floating.world.RaxiaWorldRepository
 object ScenarioPartyHelper {
 
     const val GEORGE_FELLOW_ID = "granzale_fellow_george_havoc"
+    const val CYK_CODY_FELLOW_ID = "cyk_fellow_cody"
+    const val CYK_ROGER_FELLOW_ID = "cyk_fellow_roger"
 
     fun loadActiveParty(context: Context): List<CharacterSheet> {
         val all = CharacterRepository.loadAll(context)
@@ -292,5 +294,177 @@ object ScenarioPartyHelper {
 
     fun dismissGeorgeHavocFromParty(context: Context) {
         FellowRepository.setPartyMembership(context, GEORGE_FELLOW_ID, false)
+    }
+
+    /**
+     * 『星座の町サイレックオード』p.105 シナリオソース②『時告ぐる水晶と迷宮案内人』同行フェロー：コディ（リカント・男・16歳）
+     */
+    fun buildCyrekodeCodyFellow(): FellowProfile = FellowProfile(
+        id = CYK_CODY_FELLOW_ID,
+        name = "コディ",
+        level = 2,
+        race = "リカント",
+        skillsSummary = "グラップラー2 / スカウト2（見習い迷宮案内人・報酬不要）",
+        inParty = true,
+        wantsReward = false,
+        preferFrontline = true,
+        bioNote = "カーリーヴェリ上層エンデリントの案内人ギルドに所属する16歳のリカント見習い案内人。〈カーリーヴェリクォーツ〉の色変化で時刻を読み、迷宮探索と前衛格闘でパーティを支える（公式シナリオソース p.105）。",
+        rows = listOf(
+            FellowActionRow(
+                rollRange = "1〜2",
+                assumedRoll = 7,
+                options = listOf(
+                    FellowActionOption(
+                        title = "迷宮案内＆スカウト観察（達成値10）／援護牽制",
+                        dialogue = "「クォーツの色が変わってきた！この先の通路、罠の匂いがするから気をつけて！」",
+                        actionKind = "cover_ally",
+                        achieveVal = 10,
+                        costNote = "なし"
+                    )
+                )
+            ),
+            FellowActionRow(
+                rollRange = "3〜4",
+                assumedRoll = 8,
+                options = listOf(
+                    FellowActionOption(
+                        title = "獣変貌の拳打で攻撃",
+                        dialogue = "「案内人だって迷宮の魔物くらい叩きのめせるさ！」",
+                        actionKind = "phys_melee",
+                        achieveVal = 12,
+                        k = 10,
+                        crit = 10,
+                        bonusVal = 5,
+                        costNote = "なし"
+                    )
+                )
+            ),
+            FellowActionRow(
+                rollRange = "5",
+                assumedRoll = 9,
+                options = listOf(
+                    FellowActionOption(
+                        title = "スカウト技巧判定（達成値11）／素早い連撃",
+                        dialogue = "「鍵も仕掛けも任せてよ！隙ありっ！」",
+                        actionKind = "phys_melee",
+                        achieveVal = 13,
+                        k = 10,
+                        crit = 10,
+                        bonusVal = 6,
+                        costNote = "なし"
+                    )
+                )
+            ),
+            FellowActionRow(
+                rollRange = "6",
+                assumedRoll = 10,
+                options = listOf(
+                    FellowActionOption(
+                        title = "渾身の飛び蹴り強襲",
+                        dialogue = "「エンデリントの案内人の意地を見せてやるーっ！」",
+                        actionKind = "phys_melee",
+                        achieveVal = 14,
+                        k = 15,
+                        crit = 10,
+                        bonusVal = 7,
+                        costNote = "なし"
+                    )
+                )
+            )
+        )
+    )
+
+    /**
+     * 『星座の町サイレックオード』p.107 シナリオソース④『白銀の来訪者』同行フェロー：ロジャー（人間・男・17歳）
+     */
+    fun buildCyrekodeRogerFellow(): FellowProfile = FellowProfile(
+        id = CYK_ROGER_FELLOW_ID,
+        name = "ロジャー",
+        level = 3,
+        race = "人間",
+        skillsSummary = "ファイター3 / ライダー3 / レンジャー2（空遊ギルド構成員・報酬不要）",
+        inParty = true,
+        wantsReward = false,
+        preferFrontline = true,
+        bioNote = "トリネスの星屑「空遊ギルド」に所属する17歳の若き空遊人。飛行騎獣キャルモを自在に操り、高空の天候予測と空中機動戦でパーティを援護する（公式シナリオソース p.107）。",
+        rows = listOf(
+            FellowActionRow(
+                rollRange = "1〜2",
+                assumedRoll = 7,
+                options = listOf(
+                    FellowActionOption(
+                        title = "気流読み＆騎乗護衛（達成値11）",
+                        dialogue = "「向かい風が来るぞ、俺の翼の後ろに続け！」",
+                        actionKind = "cover_ally",
+                        achieveVal = 11,
+                        costNote = "なし"
+                    )
+                )
+            ),
+            FellowActionRow(
+                rollRange = "3〜4",
+                assumedRoll = 8,
+                options = listOf(
+                    FellowActionOption(
+                        title = "騎乗スピア突撃（高所攻撃）",
+                        dialogue = "「上空から一気に突き抜くぜ、いけっ相棒！」",
+                        actionKind = "phys_melee",
+                        achieveVal = 13,
+                        k = 15,
+                        crit = 10,
+                        bonusVal = 7,
+                        costNote = "なし"
+                    )
+                )
+            ),
+            FellowActionRow(
+                rollRange = "5",
+                assumedRoll = 9,
+                options = listOf(
+                    FellowActionOption(
+                        title = "〈救命草〉による応急手当",
+                        dialogue = "「空の上じゃ早めの手当が命綱だ、これを使え！」",
+                        actionKind = "heal_hp",
+                        achieveVal = 12,
+                        k = 10,
+                        crit = 13,
+                        bonusVal = 4,
+                        costNote = "救命草×1"
+                    )
+                )
+            ),
+            FellowActionRow(
+                rollRange = "6",
+                assumedRoll = 10,
+                options = listOf(
+                    FellowActionOption(
+                        title = "人馬一体の急降下強撃",
+                        dialogue = "「これが空遊ギルドの急降下突撃だァッ！」",
+                        actionKind = "phys_melee",
+                        achieveVal = 15,
+                        k = 20,
+                        crit = 10,
+                        bonusVal = 8,
+                        costNote = "なし"
+                    )
+                )
+            )
+        )
+    )
+
+    fun recruitCyrekodeCody(context: Context) {
+        FellowRepository.upsert(context, buildCyrekodeCodyFellow())
+    }
+
+    fun dismissCyrekodeCody(context: Context) {
+        FellowRepository.setPartyMembership(context, CYK_CODY_FELLOW_ID, false)
+    }
+
+    fun recruitCyrekodeRoger(context: Context) {
+        FellowRepository.upsert(context, buildCyrekodeRogerFellow())
+    }
+
+    fun dismissCyrekodeRoger(context: Context) {
+        FellowRepository.setPartyMembership(context, CYK_ROGER_FELLOW_ID, false)
     }
 }
