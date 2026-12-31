@@ -41,6 +41,7 @@ import com.example.sw25floating.ui.PixelArtIconRenderer
 import com.example.sw25floating.ui.StyledChoiceDialog
 import com.example.sw25floating.data.Sw25EquipSort
 import com.example.sw25floating.shop.ShopActivity
+import com.example.sw25floating.world.RaxiaWorldRepository
 import org.json.JSONArray
 import java.text.NumberFormat
 import java.util.Locale
@@ -232,6 +233,7 @@ class CharacterActivity : AppCompatActivity() {
     private var mountConfigState: CharacterMountConfig = CharacterMountConfig()
     private var golemConfigState: CharacterGolemConfig = CharacterGolemConfig()
     private var familiarConfigState: CharacterFamiliarConfig = CharacterFamiliarConfig()
+    private var doorImpConfigState: MonstrousLoreCatalog.CharacterDoorImpConfig = MonstrousLoreCatalog.CharacterDoorImpConfig()
     private var isVagrantState: Boolean = false
     private var opbCategoryTypeState: String = ""
     private var opbEnvironmentState: String = ""
@@ -560,6 +562,7 @@ class CharacterActivity : AppCompatActivity() {
                             latest.ownedInventory != ownedInventoryList ||
                             latest.mountConfig != mountConfigState ||
                             latest.golemConfig != golemConfigState ||
+                            latest.doorImpConfig != doorImpConfigState ||
                             latest.swordGraceAvailable != swordGraceAvailableState
                         if (expChanged || moneyOrInvChanged) {
                             isBindingUi = true
@@ -576,6 +579,7 @@ class CharacterActivity : AppCompatActivity() {
                                 mountConfigState = latest.mountConfig
                                 golemConfigState = latest.golemConfig
                                 familiarConfigState = latest.familiarConfig
+                                doorImpConfigState = latest.doorImpConfig
                                 etExp.setText(fmtNum(initialExpState + earnedExpState + fumbleExpState))
                                 etMoney.setText(fmtNum(moneyState))
                             } finally {
@@ -3656,17 +3660,61 @@ class CharacterActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btn_roll_et_daily_event).setOnClickListener {
             val saved = buildSheetFromUi()
             CharacterRepository.upsert(this, saved)
-            val resultMsg = EpicTreasuryCatalog.executeDailyLifeEventForPc(this, saved)
-            characters = CharacterRepository.loadAll(this)
-            val reloaded = characters.firstOrNull { it.id == saved.id }
-            if (reloaded != null) {
-                applySheetToUi(reloaded, markDirty = false)
+            val curRegion = RaxiaWorldRepository.getCurrentPartyRegionId(this)
+            val curCal = RaxiaWorldRepository.loadCalendar(this)
+            val inKingsfall = curRegion == "dorden_kingsfall"
+            val menuItems = if (inKingsfall) {
+                listOf(
+                    "kf_daily" to "🚂 キングスフォールでの日常のイベント表（KF p.86〜87 ／ +1日［24時間］経過）",
+                    "et_daily" to "☀ 汎用・日常のイベント表（ET p.66〜67 ／ +1日［24時間］経過）",
+                    "kf_exp_a" to "📜 キングスフォール経歴表Aを振る（KF p.88 ／ キャラ設定追記・時間経過なし）",
+                    "kf_exp_b" to "📜 キングスフォール経歴表Bを振る（KF p.88 ／ キャラ設定追記・時間経過なし）"
+                )
+            } else {
+                listOf(
+                    "et_daily" to "☀ 汎用・日常のイベント表（ET p.66〜67 ／ +1日［24時間］経過）",
+                    "kf_daily" to "🚂 キングスフォールでの日常のイベント表（KF p.86〜87 ／ +1日［24時間］経過）",
+                    "kf_exp_a" to "📜 キングスフォール経歴表Aを振る（KF p.88 ／ キャラ設定追記・時間経過なし）",
+                    "kf_exp_b" to "📜 キングスフォール経歴表Bを振る（KF p.88 ／ キャラ設定追記・時間経過なし）"
+                )
             }
-            AlertDialog.Builder(this)
-                .setTitle("☀ 冒険の合間に：日常のイベント表（ET p.66〜67）")
-                .setMessage(resultMsg)
-                .setPositiveButton("OK", null)
-                .show()
+            StyledChoiceDialog.show(
+                context = this,
+                title = "☀ 日常のイベント表 ＆ キングスフォール経歴表（現在: ${curCal.formatDisplay()}）",
+                options = menuItems.map { it.second }
+            ) { idx ->
+                val actionKey = menuItems[idx].first
+                val (dlgTitle, resultMsg) = when (actionKey) {
+                    "kf_daily" -> "🚂 キングスフォールでの日常のイベント表（1日経過）" to
+                        EpicTreasuryCatalog.executeDailyLifeEventForPc(
+                            this,
+                            saved,
+                            EpicTreasuryCatalog.DailyEventTableKind.KINGSFALL,
+                            advanceCalendarHours = 24
+                        )
+                    "kf_exp_a" -> "📜 キングスフォール経歴表A（KF p.88）" to
+                        EpicTreasuryCatalog.rollKingsfallExperienceForPc(this, saved, useTableB = false)
+                    "kf_exp_b" -> "📜 キングスフォール経歴表B（KF p.88）" to
+                        EpicTreasuryCatalog.rollKingsfallExperienceForPc(this, saved, useTableB = true)
+                    else -> "☀ 汎用・日常のイベント表（1日経過）" to
+                        EpicTreasuryCatalog.executeDailyLifeEventForPc(
+                            this,
+                            saved,
+                            EpicTreasuryCatalog.DailyEventTableKind.ET_GENERIC,
+                            advanceCalendarHours = 24
+                        )
+                }
+                characters = CharacterRepository.loadAll(this)
+                val reloaded = characters.firstOrNull { it.id == saved.id }
+                if (reloaded != null) {
+                    applySheetToUi(reloaded, markDirty = false)
+                }
+                AlertDialog.Builder(this)
+                    .setTitle(dlgTitle)
+                    .setMessage(resultMsg)
+                    .setPositiveButton("OK", null)
+                    .show()
+            }
         }
 
         findViewById<Button>(R.id.btn_add_language).setOnClickListener {
@@ -4244,6 +4292,7 @@ class CharacterActivity : AppCompatActivity() {
             mountConfigState = s.mountConfig
             golemConfigState = s.golemConfig
             familiarConfigState = s.familiarConfig
+            doorImpConfigState = s.doorImpConfig
             isVagrantState = s.isVagrant
             opbCategoryTypeState = s.opbCategoryType
             opbEnvironmentState = s.opbEnvironment
@@ -4645,6 +4694,7 @@ class CharacterActivity : AppCompatActivity() {
             mountConfig = mountConfigState,
             golemConfig = golemConfigState,
             familiarConfig = familiarConfigState,
+            doorImpConfig = doorImpConfigState,
             isVagrant = isVagrantState,
             opbCategoryType = opbCategoryTypeState,
             opbEnvironment = opbEnvironmentState,
@@ -6628,6 +6678,34 @@ class CharacterActivity : AppCompatActivity() {
             showFamiliarPickerDialog(s)
         })
         golemCard.addView(famRow)
+
+        // デーモンルーラー「“扉の小魔”＆封入具」設定バー（ML p.29-30, 47）
+        val impRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+        }
+        val impStatusText = if (doorImpConfigState.enabled) {
+            val vSpec = doorImpConfigState.vesselSpec()
+            val modSummary = listOfNotNull(
+                vSpec.castMod.takeIf { it != 0 }?.let { "行使${if (it > 0) "+${it}" else "${it}"}" },
+                vSpec.returnMod.takeIf { it != 0 }?.let { "送還+${it}" },
+                vSpec.demonAchieveMod.takeIf { it != 0 }?.let { "魔神達成+${it}" }
+            ).joinToString("・").ifBlank { "修正なし" }
+            "${doorImpConfigState.summaryLine()}\n（出会い:${doorImpConfigState.encounter} ／ 封入具効果:${modSummary}）"
+        } else {
+            "😈 “扉の小魔”（デーモンルーラー専用・外見/性格/封入具6種）: 未契約"
+        }
+        impRow.addView(TextView(this).apply {
+            text = impStatusText
+            textSize = 11f
+            setTextColor(if (doorImpConfigState.enabled) colorAmber else colorSecondary)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        impRow.addView(makeBtn(if (doorImpConfigState.enabled) "小魔設定/解除" else "＋扉の小魔", colorAmber, colorSurface, 0.65f, 0) {
+            showDoorImpConfigDialog(s)
+        })
+        golemCard.addView(impRow)
         containerCompanionsDynamic.addView(golemCard)
 
         // ---------------------------------------------------------------------
@@ -7024,4 +7102,95 @@ class CharacterActivity : AppCompatActivity() {
             .show()
     }
 
+
+    private fun showDoorImpConfigDialog(s: CharacterSheet) {
+        val demLv = s.skillLevel("lvDem")
+        val cur = doorImpConfigState
+        val vessel = cur.vesselSpec()
+        val menu = listOf(
+            "random" to "🎲 外見・性格・出会いをランダム一括決定（1d6×3・ML p.47）",
+            "vessel" to "🔮 〈小魔の封入具〉を選択（現在: ${vessel.name}［${vessel.summary}］）",
+            "appearance" to "👁 “扉の小魔”の外見を選択（現在: ${cur.appearance}）",
+            "personality" to "💬 “扉の小魔”の性格を選択（現在: ${cur.personality}）",
+            "encounter" to "📖 “扉の小魔”との出会いを選択（現在: ${cur.encounter}）",
+            "rename" to "✏ 小魔の名前を設定（現在: ${cur.customName.ifBlank { "未設定" }}）",
+            "disable" to "❌ “扉の小魔”設定を解除"
+        )
+        StyledChoiceDialog.show(
+            context = this,
+            title = "😈 “扉の小魔”＆封入具設定（デーモンルーラーLv.${demLv}）",
+            options = menu.map { it.second }
+        ) { idx ->
+            when (menu[idx].first) {
+                "random" -> {
+                    val rolled = MonstrousLoreCatalog.CharacterDoorImpConfig.rollRandom(cur.vesselKey)
+                        .copy(customName = cur.customName)
+                    doorImpConfigState = rolled
+                    setDirty(true)
+                    recalculateAll()
+                    Toast.makeText(this, "扉の小魔を決定：${rolled.appearance} ／ ${rolled.personality}", Toast.LENGTH_LONG).show()
+                }
+                "vessel" -> {
+                    val vList = MonstrousLoreCatalog.DOOR_IMP_VESSELS
+                    StyledChoiceDialog.show(
+                        context = this,
+                        title = "🔮 〈小魔の封入具〉の選択（ML p.29〜30）",
+                        options = vList.map { "${it.name}（${it.usageSlot} / ${if (it.price > 0) "${it.price}G" else "取引不能"}）— ${it.summary}" }
+                    ) { vIdx ->
+                        doorImpConfigState = cur.copy(enabled = true, vesselKey = vList[vIdx].key)
+                        setDirty(true)
+                        recalculateAll()
+                    }
+                }
+                "appearance" -> {
+                    val aList = MonstrousLoreCatalog.DOOR_IMP_APPEARANCES
+                    StyledChoiceDialog.show(
+                        context = this,
+                        title = "👁 “扉の小魔”の外見（ML p.47）",
+                        options = aList.map { "${it.first}：${it.second}" }
+                    ) { aIdx ->
+                        doorImpConfigState = cur.copy(enabled = true, appearance = aList[aIdx].first)
+                        setDirty(true)
+                        recalculateAll()
+                    }
+                }
+                "personality" -> {
+                    val pList = MonstrousLoreCatalog.DOOR_IMP_PERSONALITIES
+                    StyledChoiceDialog.show(
+                        context = this,
+                        title = "💬 “扉の小魔”の性格（ML p.47）",
+                        options = pList.map { "${it.first}：${it.second}" }
+                    ) { pIdx ->
+                        doorImpConfigState = cur.copy(enabled = true, personality = pList[pIdx].first)
+                        setDirty(true)
+                        recalculateAll()
+                    }
+                }
+                "encounter" -> {
+                    val eList = MonstrousLoreCatalog.DOOR_IMP_ENCOUNTERS
+                    StyledChoiceDialog.show(
+                        context = this,
+                        title = "📖 “扉の小魔”との出会い（ML p.47）",
+                        options = eList.map { "${it.first}：${it.second}" }
+                    ) { eIdx ->
+                        doorImpConfigState = cur.copy(enabled = true, encounter = eList[eIdx].first)
+                        setDirty(true)
+                        recalculateAll()
+                    }
+                }
+                "rename" -> {
+                    showRenameCompanionDialog("“扉の小魔”の名前", cur.customName, "ピピ") { newName ->
+                        doorImpConfigState = cur.copy(enabled = true, customName = newName)
+                        setDirty(true)
+                        recalculateAll()
+                    }
+                }
+                "disable" -> {
+                    doorImpConfigState = cur.copy(enabled = false)
+                    setDirty(true)
+                    recalculateAll()
+                }
+            }
+        }
+    }
 }

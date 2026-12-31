@@ -8,6 +8,7 @@ import com.example.sw25floating.combat.ExpertCombatRules.setHexCoord
 import com.example.sw25floating.combat.ExpertCombatRules.syncIntPosAndBasicArea
 import com.example.sw25floating.character.MountRuleCalculator
 import com.example.sw25floating.character.GolemRuleCatalog
+import com.example.sw25floating.character.MonstrousLoreCatalog
 import com.example.sw25floating.character.GolemEnhanceSpec
 import com.example.sw25floating.character.FellowProfile
 import com.example.sw25floating.character.FellowActionRow
@@ -375,7 +376,19 @@ data class CombatUnit(
     var swordGraceSelfPreDeclared: Boolean = false,
     var swordGraceAllySupportBonus: Int = 0,
     var shadowStepEvaRerollTier: Int = 0,
-    val castSpellCounts: MutableMap<String, Int> = mutableMapOf()
+    val castSpellCounts: MutableMap<String, Int> = mutableMapOf(),
+    val doorImpVesselKey: String = "emblem",
+    var activeSummonedDemon: MonstrousLoreCatalog.SummonableDemonSpec? = null,
+    var demonDirectMpSpent: Int = 0,
+    var demonActedThisRound: Boolean = false,
+    var demonReturnPenalty: Int = 0,
+    var demonPotentialMod: Int = 0,
+    var demonEvilContract: Boolean = false,
+    var demonMighty: Boolean = false,
+    var demonRecommandReady: Boolean = false,
+    var demonBranchReady: Boolean = false,
+    var demonDismissRetryCount: Int = 0,
+    val symbolicLoreAppliedGroups: MutableSet<String> = mutableSetOf()
 ) {
     fun skillLv(key: String): Int = skillLevels[key] ?: 0
 
@@ -1016,6 +1029,14 @@ class BasicCombatEngine(
             swordGraceEnabled = sheet.swordGraceEnabled,
             swordGraceAvailable = sheet.swordGraceEnabled && sheet.swordGraceAvailable,
             swordGracePhrase = sheet.swordGracePhrase,
+            doorImpVesselKey = when {
+                sheet.doorImpConfig.enabled -> sheet.doorImpConfig.vesselKey
+                allOwnedAndEquippedNames.any { it.contains("魔神の苗床") } -> "seedbed"
+                allOwnedAndEquippedNames.any { it.contains("魔神の大型容器") } -> "large_vessel"
+                allOwnedAndEquippedNames.any { it.contains("魔神の小型容器") } -> "small_vessel"
+                allOwnedAndEquippedNames.any { it.contains("召異の刺青") || it.contains("悪魔の印") } -> "tattoo"
+                else -> "emblem"
+            },
             parts = mutableListOf(
                 UnitPart(
                     name = "本体",
@@ -1466,6 +1487,7 @@ class BasicCombatEngine(
             }
             u.kohoUsedThisRound = false
             u.jinritsuUsedThisRound = false
+            u.demonActedThisRound = false
             u.usedKohoThisRoundRank = 0
         }
         // インスタント・ゴーレム残り時間カウントダウン（6ラウンド）
@@ -3696,7 +3718,11 @@ class BasicCombatEngine(
                 unit.hasHeavyNonMetalArmor -> -2
                 else -> 0
             }
-            "lvFai", "lvDem" -> if (unit.hasMetalArmor) -4 else 0
+            "lvFai" -> if (unit.hasMetalArmor) -4 else 0
+            "lvDem" -> {
+                val vesselMod = MonstrousLoreCatalog.DOOR_IMP_VESSELS.firstOrNull { it.key == unit.doorImpVesselKey }?.castMod ?: 0
+                (if (unit.hasMetalArmor) -4 else 0) + vesselMod
+            }
             else -> 0 // 神聖魔法・魔動機術は鎧制限なし（MA p.92, p.117）
         }
     }
@@ -3833,10 +3859,10 @@ class BasicCombatEngine(
         customTargetCoord: Pair<Double, Double>? = null
     ): String {
         if (caster.isActionLocked()) return "行動不能状態のため魔法を行使できません。"
-        if (caster.effects.any { it.sourceKey == "race:beast_form" }) {
-            return "［獣変貌］中は発声できないため魔法を行使できません（補助動作で獣変貌を解除してください）。"
-        }
         val skKey = magicSkillKeyFor(magic)
+        if (caster.effects.any { it.sourceKey == "race:beast_form" } && skKey != "lvDru") {
+            return "［獣変貌］中は森羅魔法以外の魔法を行使できません（ML p.10：森羅魔法のみ行使可）。"
+        }
         val isAux = magic.isAuxiliaryMagic
 
         if (!isPrep) {
@@ -4029,6 +4055,21 @@ class BasicCombatEngine(
 
         val countMult = if (!isAreaSpell && cleanSpellName != "ダブルストンプ" && allTargets.size > 1) allTargets.size else 1
         val expandMultiplier = countMult * effRangeMult * (1 + effAreaSteps)
+        val symGroup = if (skKey == "lvDru") MonstrousLoreCatalog.symbolicLoreBaseGroup(cleanSpellName) else null
+        if (symGroup != null) {
+            if (expandMultiplier > 1) {
+                return "シンボリックロア【${magic.name}】には《魔法拡大／＊》を適用できません（ML p.12）。"
+            }
+            val invalidTarget = allTargets.firstOrNull { !it.isAlly && it.category !in MonstrousLoreCatalog.SYMBOLIC_LORE_ELIGIBLE_CATEGORIES }
+                ?: allTargets.firstOrNull { it.companionType == "golem" || it.category in setOf("魔法生物", "魔動機", "アンデッド", "魔神", "ゴーレム") }
+            if (invalidTarget != null) {
+                return "シンボリックロアは「人族・蛮族・動物・植物・幻獣・妖精」（〈受益者のシンボル〉所持者）にしか行使できません（対象外: ${invalidTarget.name}・ML p.11）。"
+            }
+            val already = allTargets.firstOrNull { symGroup in it.symbolicLoreAppliedGroups }
+            if (already != null) {
+                return "同じ対象（${already.name}）に同系統のシンボリックロア【${symGroup}】を重複・1日2回以上付与することはできません（ML p.11-12）。"
+            }
+        }
         val quickCastEligible = caster.isAlly && !caster.isDeclarationLocked() &&
             (caster.selectedDeclFeat.contains("クイックキャスト") || caster.hasFeat("クイックキャスト")) &&
             !isAreaSpell && expandMultiplier == 1 && magic.resistance.contains("消滅")
@@ -4722,7 +4763,43 @@ class BasicCombatEngine(
                 clean == "ウイングフライヤー" -> t.upsertEffect(TimedEffect("mag:ウイングフライヤー", "飛行(近接命回+1)", caster.id, 1, isMagic = true, hitMod = 1, evaMod = 1))
                 clean == "ウイングフライヤーII" -> t.upsertEffect(TimedEffect("mag:ウイングフライヤー", "高飛行(近接命回+2)", caster.id, 1, isMagic = true, hitMod = 2, evaMod = 2))
                 clean == "シャープアタッカー" -> t.upsertEffect(TimedEffect("mag:シャープアタッカー", "牽制付与(命+1)", caster.id, 1, isMagic = true, hitMod = 1))
-                clean.startsWith("ビッグディフェンダー") -> t.upsertEffect(TimedEffect("mag:ビッグディフェンダー", "ビッグディフェンダー(回避+4)", caster.id, 1, isMagic = true, evaMod = 4))
+                clean.startsWith("ビッグディフェンダー") -> {
+                    t.symbolicLoreAppliedGroups.add("ビッグディフェンダー")
+                    t.upsertEffect(TimedEffect("mag:ビッグディフェンダー", "${clean}(回避+2/防護+3)", caster.id, 18, isMagic = true, evaMod = 2, defMod = 3))
+                }
+                clean.startsWith("マルチプルアクター") -> {
+                    t.symbolicLoreAppliedGroups.add("マルチプルアクター")
+                    t.upsertEffect(TimedEffect("mag:マルチプルアクター", "${clean}(命中+2/物理D+2)", caster.id, 18, isMagic = true, hitMod = 2, physDmgMod = 2))
+                }
+                clean.startsWith("ギフテッドプラント") -> {
+                    t.symbolicLoreAppliedGroups.add("ギフテッドプラント")
+                    t.upsertEffect(TimedEffect("mag:ギフテッドプラント", "${clean}(生命・精神抵抗+2/再生3)", caster.id, 18, isMagic = true, vitResMod = 2, mndResMod = 2, regenHp = 3))
+                }
+                clean.contains("イビルコントラクト") -> {
+                    caster.demonEvilContract = true
+                    caster.demonReturnPenalty = (caster.demonReturnPenalty - 1).coerceAtLeast(-8)
+                    log("  😈 【イビルコントラクト】召喚魔神の近接・遠隔達成値+2＆物理D+2！（送還判定累積 ${caster.demonReturnPenalty}）")
+                }
+                clean.contains("デモンズポテンシャル") -> {
+                    caster.demonPotentialMod = maxOf(caster.demonPotentialMod, if (clean.contains("Ⅱ") || clean.contains("II")) 2 else 1)
+                    caster.demonReturnPenalty = (caster.demonReturnPenalty - 1).coerceAtLeast(-8)
+                    log("  😈 【${clean}】召喚魔神の達成値+${caster.demonPotentialMod}！（送還判定累積 ${caster.demonReturnPenalty}）")
+                }
+                clean.contains("マイティデーモン") -> {
+                    caster.demonMighty = true
+                    caster.demonReturnPenalty = (caster.demonReturnPenalty - 2).coerceAtLeast(-8)
+                    log("  😈 【マイティデーモン】召喚魔神の物理・魔法ダメージ+3！（送還判定累積 ${caster.demonReturnPenalty}）")
+                }
+                clean.contains("リコマンド") -> {
+                    caster.demonRecommandReady = true
+                    caster.demonReturnPenalty = (caster.demonReturnPenalty - 1).coerceAtLeast(-8)
+                    log("  😈 【リコマンド】次の魔神行動表1d6を1回振り直し可能！（送還判定累積 ${caster.demonReturnPenalty}）")
+                }
+                clean.contains("ブランチ") -> {
+                    caster.demonBranchReady = true
+                    caster.demonReturnPenalty = (caster.demonReturnPenalty - 2).coerceAtLeast(-8)
+                    log("  😈 【ブランチ】次の魔神行動表で2回行動可能！（送還判定累積 ${caster.demonReturnPenalty}）")
+                }
                 clean == "フォトニックバリア" -> t.upsertEffect(TimedEffect("mag:フォトニックバリア", "光障壁(50点)", caster.id, 18, isMagic = true, barrierHp = 50))
                 clean == "ハーベスト・フィールド" -> t.upsertEffect(TimedEffect("mag:ハーベスト", "回復量2倍", caster.id, 1, isMagic = true))
                 clean == "ウォークライ" -> if (t.category == "蛮族") t.upsertEffect(TimedEffect("mag:ウォークライ", "ウォークライ(D+2)", caster.id, 1, isMagic = true, physDmgMod = 2))
@@ -6128,6 +6205,9 @@ class BasicCombatEngine(
                 }
             }
             resolveEndOfTurnGeomancies(cur)
+            if (cur.activeSummonedDemon != null && !cur.demonActedThisRound && !cur.isDefeated()) {
+                executeSummonedDemonAutoTurn(cur)
+            }
             cur.remainingMainActions = 0
             cur.hasActed = true
         }
@@ -6376,4 +6456,338 @@ class BasicCombatEngine(
         }
         return sb.toString().trimEnd()
     }
+
+    // =========================================================================
+    // モンストラスロア：デーモンルーラー【異界の門】魔神召喚・魔神行動表・送還判定（ML p.26〜46）
+    // =========================================================================
+    fun summonDemonViaGate(
+        summoner: CombatUnit,
+        demon: MonstrousLoreCatalog.SummonableDemonSpec,
+        useCrystal: Boolean = true
+    ): String {
+        if (summoner.isActionLocked()) return "行動不能のため【異界の門】を使用できません。"
+        val demLv = summoner.skillLv("lvDem")
+        if (demLv <= 0) return "デーモンルーラー技能を習得していません。"
+        if (summoner.movedThisTurn == MoveType.NORMAL || summoner.movedThisTurn == MoveType.FULL) {
+            return "通常移動・全力移動を行った手番は魔神を召喚できません（制限移動が必要）。"
+        }
+        val mpCost = demon.summonMp
+        if (!canAffordMpWithCrystal(summoner, mpCost, useCrystal)) {
+            return "召喚に必要なMPが不足しています（必要MP:${mpCost} / 現在MP:${summoner.primaryPart().currentMp}）。"
+        }
+        val mpBefore = summoner.primaryPart().currentMp
+        spendMpWithCrystal(summoner, mpCost, useCrystal)
+        val directSpent = (mpBefore - summoner.primaryPart().currentMp).coerceAtLeast(0)
+
+        if (summoner.movedThisTurn == MoveType.NONE) summoner.movedThisTurn = MoveType.LIMITED
+        summoner.activeSummonedDemon = demon
+        summoner.demonDirectMpSpent = directSpent
+        summoner.demonActedThisRound = false
+        summoner.demonDismissRetryCount = 0
+
+        val vessel = MonstrousLoreCatalog.DOOR_IMP_VESSELS.firstOrNull { it.key == summoner.doorImpVesselKey }
+        val vNote = if (vessel != null) "［封入具:${vessel.name}］" else ""
+        log("🚪 【異界の門】${summoner.name}${vNote} は供物（${demon.summonOffering}）を捧げ、Lv.${demon.level} 魔神『${demon.name}』を召喚した！(消費MP:${mpCost})")
+        consumeMainAction(summoner)
+        return "OK"
+    }
+
+    fun cancelSummonedDemonAction(summoner: CombatUnit, d6: Int, row: MonstrousLoreCatalog.DemonActionRowSpec): String {
+        val demon = summoner.activeSummonedDemon ?: return "召喚中の魔神がいません。"
+        val cost = demon.cancelMp
+        if (!canAffordMpWithCrystal(summoner, cost, true)) {
+            return "行動キャンセルに必要なMP（${cost}点）が不足しています！"
+        }
+        spendMpWithCrystal(summoner, cost, true)
+        summoner.demonActedThisRound = true
+        log("⏹ [魔神キャンセル] ${summoner.name} は MP${cost}点を消費して『${demon.name}』の出目[${d6}]（${row.actionTitle}）を強制キャンセルした！（ML p.26）")
+        return "OK"
+    }
+
+    fun executeSummonedDemonAutoTurn(summoner: CombatUnit) {
+        val demon = summoner.activeSummonedDemon ?: return
+        val rolls = if (summoner.demonBranchReady) {
+            summoner.demonBranchReady = false
+            listOf(roll1d6(), roll1d6())
+        } else {
+            listOf(roll1d6())
+        }
+        for (d6 in rolls) {
+            if (checkCombatEnd()) break
+            val row = demon.rowForRoll(d6)
+            executeSummonedDemonRow(summoner, demon, d6, row, chosenTargets = emptyList())
+        }
+        summoner.demonActedThisRound = true
+    }
+
+    fun executeSummonedDemonRow(
+        summoner: CombatUnit,
+        demon: MonstrousLoreCatalog.SummonableDemonSpec,
+        d6: Int,
+        row: MonstrousLoreCatalog.DemonActionRowSpec,
+        chosenTargets: List<CombatUnit> = emptyList()
+    ) {
+        summoner.demonActedThisRound = true
+        val vessel = MonstrousLoreCatalog.DOOR_IMP_VESSELS.firstOrNull { it.key == summoner.doorImpVesselKey }
+        val vesselAchMod = vessel?.demonAchieveMod ?: 0
+        val contractAchMod = if (summoner.demonEvilContract && row.actionKind in setOf("melee", "ranged", "multi_melee_rating")) 2 else 0
+        val contractDmgMod = if (summoner.demonEvilContract && row.actionKind in setOf("melee", "ranged", "multi_melee_rating")) 2 else 0
+        val mightyDmgMod = if (summoner.demonMighty) 3 else 0
+        val achTotal = row.achieveVal + vesselAchMod + summoner.demonPotentialMod + contractAchMod
+
+        val activeFoes = activeEnemies()
+        val activeAll = (activeAllies() + activeFoes).filter { it.isActiveOnField() }
+        if (activeAll.isEmpty()) return
+
+        val targets: List<CombatUnit> = when (row.targetMode) {
+            "INDISC_1" -> listOf(activeAll[random.nextInt(activeAll.size)])
+            "INDISC_2" -> activeAll.shuffled(random).take(2)
+            "INDISC_3" -> activeAll.shuffled(random).take(3)
+            "INDISC_5" -> activeAll.shuffled(random).take(5)
+            "INDISC_6" -> activeAll.shuffled(random).take(6)
+            "INDISC_ALL" -> activeAll.filter { it.area == summoner.area }.ifEmpty { activeAll }
+            "ALLY_1" -> chosenTargets.filter { it.isAlly && it.isActiveOnField() }.take(1)
+                .ifEmpty { listOf(summoner) }
+            "ANY_ALL_CTRL" -> activeFoes
+            "ANY_2" -> chosenTargets.filter { it.isActiveOnField() }.take(2).ifEmpty { activeFoes.take(2) }
+            "ANY_3" -> chosenTargets.filter { it.isActiveOnField() }.take(3).ifEmpty { activeFoes.take(3) }
+            "ANY_5" -> chosenTargets.filter { it.isActiveOnField() }.take(5).ifEmpty { activeFoes.take(5) }
+            else -> chosenTargets.filter { it.isActiveOnField() }.take(1).ifEmpty { activeFoes.take(1) }
+        }
+
+        if (targets.isEmpty()) {
+            log("😈 [魔神行動 1d6=${d6}] ${demon.name}：『${row.actionTitle}』→ 有効な対象がいないため待機")
+            return
+        }
+
+        val tgtLabel = targets.joinToString("、") { it.name }
+        log("😈 [魔神行動 1d6=${d6} (${row.rollRangeLabel}欄)] Lv.${demon.level} ${demon.name} → ${tgtLabel} に『${row.actionTitle}』(達成値:${achTotal})！")
+
+        when (row.actionKind) {
+            "guard_buff" -> {
+                for (t in targets) {
+                    if (row.extraEffectKey == "stone_guard") {
+                        t.upsertEffect(TimedEffect("demon:stone_guard", "ストーンガード(防護+5)", summoner.id, 18, isMagic = true, defMod = 5))
+                        log("  🛡 → ${t.name} の防護点+5（18R）！")
+                    } else if (row.extraEffectKey == "argagis_cover") {
+                        t.upsertEffect(TimedEffect("demon:argagis", "アルガギス護衛(被物理-9/魔法-13)", summoner.id, 1, physReduce = 9, magicReduce = 13))
+                        log("  🛡 → アルガギスが ${t.name} を護衛（1Rの間、被物理D-9／被魔法D-13）！")
+                    }
+                }
+            }
+            "debuff" -> {
+                for (t in targets) {
+                    val isMind = row.resistKind.startsWith("mnd")
+                    val resVal = resolveResistance(t, isMind = isMind)
+                    if (resVal >= achTotal) {
+                        log("  → ${t.name}: 抵抗成功(${resVal} ≥ ${achTotal}) → 無効化")
+                    } else {
+                        val ef = when (row.extraEffectKey) {
+                            "confusion_gaze" -> TimedEffect("demon:confuse", "混乱の眼差し(行動-1)", summoner.id, 1, isHarmful = true, hitMod = -1, evaMod = -1)
+                            "frenzy_gaze" -> TimedEffect("demon:frenzy", "狂熱の視線(行動+2/HP-5)", summoner.id, 3, isHarmful = true, hitMod = 2, dotDmg = 5)
+                            "awe_gaze" -> TimedEffect("demon:awe", "威圧の視線(行動-2)", summoner.id, 1, isHarmful = true, hitMod = -2, evaMod = -2)
+                            "red_eye" -> TimedEffect("demon:redeye", "赤い目の威嚇(命回-2)", summoner.id, 1, isHarmful = true, hitMod = -2, evaMod = -2)
+                            "stench" -> TimedEffect("demon:stench", "異臭(精神抵抗-2)", summoner.id, 3, isHarmful = true, mndResMod = -2)
+                            "mana_mist" -> TimedEffect("demon:manamist", "マナ縛りの霧(魔力-5)", summoner.id, 3, isHarmful = true, magicPowerMod = -5)
+                            else -> TimedEffect("demon:curse", row.actionTitle, summoner.id, 3, isHarmful = true, evaMod = -1)
+                        }
+                        t.upsertEffect(ef)
+                        log("  ☠ → ${t.name}: 抵抗失敗(${resVal} < ${achTotal}) → [${ef.label}]付与！")
+                    }
+                }
+            }
+            "magic_2d" -> {
+                for (t in targets) {
+                    val isMind = row.resistKind.startsWith("mnd")
+                    val resVal = resolveResistance(t, isMind = isMind)
+                    val (r1, r2) = roll2d6()
+                    var rawDmg = r1 + r2 + row.flatDmgBonus + mightyDmgMod
+                    if (resVal >= achTotal) {
+                        rawDmg = (rawDmg + 1) / 2
+                        log("  → ${t.name}: 抵抗成功(${resVal} ≥ ${achTotal}) 半減！")
+                    }
+                    val tp = t.primaryPart()
+                    val applied = (rawDmg - t.effects.sumOf { it.magicReduce }).coerceAtLeast(0)
+                    tp.currentHp -= applied
+                    log("  🔥 → ${t.name}(${tp.name}) に ${applied} 点の${row.element.ifBlank { "魔法" }}ダメージ (2d=[${r1},${r2}]+${row.flatDmgBonus + mightyDmgMod} / 残HP ${tp.currentHp}/${tp.maxHp})")
+                    handlePostDamage(t, tp, summoner)
+                }
+            }
+            "magic_rating" -> {
+                for (t in targets) {
+                    val isMind = row.resistKind.startsWith("mnd")
+                    val resVal = resolveResistance(t, isMind = isMind)
+                    val resisted = resVal >= achTotal
+                    val effC = if (resisted) 13 else row.magicCrit
+                    val calcRes = calculator.calculate(row.magicK, effC, row.magicFlatBonus + mightyDmgMod, random)
+                    var dmg = if (calcRes.isFumble) 0 else calcRes.totalDamage
+                    if (resisted) dmg = (dmg + 1) / 2
+                    val tp = t.primaryPart()
+                    val applied = (dmg - t.effects.sumOf { it.magicReduce }).coerceAtLeast(0)
+                    tp.currentHp -= applied
+                    log("  ⚡ → ${t.name}(${tp.name}) [${if (resisted) "抵抗半減" else "突破"}] ${applied} 点ダメージ (k${row.magicK}+${row.magicFlatBonus + mightyDmgMod} / 残HP ${tp.currentHp}/${tp.maxHp})")
+                    handlePostDamage(t, tp, summoner)
+                }
+            }
+            "melee", "ranged", "multi_melee_rating" -> {
+                val totalHitsToDistribute = row.attackCount.coerceAtLeast(1)
+                for (hitIdx in 0 until totalHitsToDistribute) {
+                    val aliveTargets = targets.filter { it.isActiveOnField() }
+                    if (aliveTargets.isEmpty()) break
+                    val t = aliveTargets[hitIdx % aliveTargets.size]
+                    var extraLoop = 0
+                    while (true) {
+                        val tp = t.primaryPart()
+                        val isMeleeAtk = row.actionKind != "ranged"
+                        val evaMod = t.totalEvaMod(isMeleeAtk, tp)
+                        val evaVal = if (!t.isAlly && useMonsterFixedValue) tp.evaFixed + evaMod else tp.evaBase + evaMod + roll2d6().let { it.first + it.second }
+                        if (evaVal >= achTotal) {
+                            log("  → ${t.name}(${tp.name}): 回避成功！(回避${evaVal} ≥ 達成${achTotal})")
+                            break
+                        }
+                        val (d1, d2) = roll2d6()
+                        val diceSum = d1 + d2
+                        val critExtra = if (row.critThresholdDice > 0 && diceSum >= row.critThresholdDice) row.critBonusAdd else 0
+                        val rawPhys = diceSum + row.flatDmgBonus + contractDmgMod + mightyDmgMod + critExtra
+                        val rawDef = (tp.defPoint + t.totalDefMod()).coerceAtLeast(0)
+                        val effDef = if (row.armorPiercingHalf) (rawDef + 1) / 2 else rawDef
+                        val applied = (rawPhys - effDef - t.effects.sumOf { it.physReduce }).coerceAtLeast(0)
+                        tp.currentHp -= applied
+                        val critNote = if (critExtra > 0) "［痛恨/急所+${critExtra}!］" else ""
+                        log("  ⚔ → ${t.name}(${tp.name}) に命中！ ${applied} 点物理ダメージ (2d=[${d1},${d2}]+${row.flatDmgBonus + contractDmgMod + mightyDmgMod}${critNote} - 防護${effDef} / 残HP ${tp.currentHp}/${tp.maxHp})")
+                        if (row.acidMeltDef && applied >= 0) {
+                            t.upsertEffect(TimedEffect("demon:acid_${hitIdx}", "酸の唾液(防護-1)", summoner.id, 18, isHarmful = true, defMod = -1))
+                        }
+                        if (applied > 0 && row.extraEffectKey.isNotBlank()) {
+                            val secAch = (if (row.secondAchieveVal > 0) row.secondAchieveVal else row.achieveVal) + vesselAchMod + summoner.demonPotentialMod
+                            val vitRes = resolveResistance(t, isMind = row.extraEffectKey == "hallucination")
+                            if (vitRes < secAch) {
+                                when (row.extraEffectKey) {
+                                    "rot_venom" -> {
+                                        t.upsertEffect(TimedEffect("demon:rot_venom", "腐毒(毎手番HP-2)", summoner.id, 18, isHarmful = true, dotDmg = 2))
+                                        log("    ☠ 腐毒の注入！（抵抗失敗 ${vitRes} < ${secAch}）")
+                                    }
+                                    "deadly_venom_8", "deadly_venom_12" -> {
+                                        val vBonus = if (row.extraEffectKey == "deadly_venom_12") 12 else 8
+                                        val (v1, v2) = roll2d6()
+                                        val vDmg = (v1 + v2 + vBonus - t.effects.sumOf { it.magicReduce }).coerceAtLeast(0)
+                                        tp.currentHp -= vDmg
+                                        log("    ☠ 猛毒の注入！さらに ${vDmg} 点の毒魔法ダメージ (2d+${vBonus} / 残HP ${tp.currentHp}/${tp.maxHp})")
+                                    }
+                                    "black_smoke" -> {
+                                        t.upsertEffect(TimedEffect("demon:black_smoke", "黒煙毒(行動-1)", summoner.id, 6, isHarmful = true, hitMod = -1, evaMod = -1))
+                                        log("    ☠ 黒煙毒付与！（行動判定-1）")
+                                    }
+                                    "hallucination" -> {
+                                        t.upsertEffect(TimedEffect("demon:hallucination", "幻覚の毒針(行動制限)", summoner.id, 1, isHarmful = true, hitMod = -2))
+                                        log("    ☠ 幻覚の毒針！（1Rの間、魔神と魔神使いへの攻撃が封じられる）")
+                                    }
+                                }
+                            }
+                        }
+                        handlePostDamage(t, tp, summoner)
+                        if (!t.isActiveOnField() || extraLoop >= row.continuousMax) break
+                        extraLoop += 1
+                        log("    ⚡ [連続攻撃] ${demon.name} の追撃！")
+                    }
+                }
+                if (row.actionKind == "multi_melee_rating") {
+                    val magAch = row.secondAchieveVal + vesselAchMod + summoner.demonPotentialMod
+                    for (t in targets.filter { it.isActiveOnField() }) {
+                        val resVal = resolveResistance(t, isMind = !row.resistKind.startsWith("vit"))
+                        val resisted = resVal >= magAch
+                        val calcRes = calculator.calculate(row.magicK, if (resisted) 13 else row.magicCrit, row.magicFlatBonus + mightyDmgMod, random)
+                        var mDmg = if (calcRes.isFumble) 0 else calcRes.totalDamage
+                        if (resisted) mDmg = (mDmg + 1) / 2
+                        val tp = t.primaryPart()
+                        val applied = (mDmg - t.effects.sumOf { it.magicReduce }).coerceAtLeast(0)
+                        tp.currentHp -= applied
+                        log("  ⚡ [マルチ追撃魔法] → ${t.name}(${tp.name}) に ${applied} 点ダメージ (達成${magAch} / 残HP ${tp.currentHp}/${tp.maxHp})")
+                        handlePostDamage(t, tp, summoner)
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * 魔神の送還処理（ML p.27〜28 完全準拠）
+     * - デーモンルーラーLv >= 魔神Lv かつ useReturnOffering=true → 自動成功！
+     * - デーモンルーラーLv < 魔神Lv → 送還供物必須＋送還判定に+4ボーナス
+     * - 送還成功時は召喚時に直接消費したMP（demonDirectMpSpent）が魔神使いに返還！
+     * - 送還失敗時は「魔物Lv + 2d」点の確定ダメージを受け、最大6回まで再挑戦可能
+     */
+    fun dismissSummonedDemon(summoner: CombatUnit, useReturnOffering: Boolean): String {
+        val demon = summoner.activeSummonedDemon ?: return "現在召喚中の魔神はいません。"
+        val demLv = summoner.skillLv("lvDem")
+        val vessel = MonstrousLoreCatalog.DOOR_IMP_VESSELS.firstOrNull { it.key == summoner.doorImpVesselKey }
+        val vesselRetMod = vessel?.returnMod ?: 0
+        val armorPen = if (summoner.ignoresArmorCastPenalty) 0 else when {
+            summoner.hasMetalArmor -> -4
+            summoner.hasHeavyNonMetalArmor -> -2
+            else -> 0
+        }
+        val higherLevelDemon = demon.level > demLv
+        if (higherLevelDemon && !useReturnOffering) {
+            return "技能レベル(Lv.${demLv})を超える魔神『${demon.name}(Lv.${demon.level})』の送還には送還供物（${demon.returnOfferingG}G相当）が必須です（ML p.27）。"
+        }
+
+        // 自動成功ケース（技能Lv >= 魔物Lv かつ 送還供物使用）
+        if (!higherLevelDemon && useReturnOffering) {
+            val refund = summoner.demonDirectMpSpent
+            val p = summoner.primaryPart()
+            val beforeMp = p.currentMp
+            p.currentMp = (p.currentMp + refund).coerceAtMost(p.maxMp)
+            summoner.activeSummonedDemon = null
+            summoner.demonDirectMpSpent = 0
+            summoner.demonPotentialMod = 0
+            summoner.demonEvilContract = false
+            summoner.demonMighty = false
+            val msg = "🔮 [魔神送還・自動成功] ${summoner.name} は送還供物（${demon.returnOfferingG}G相当）を用いて『${demon.name}』を安全に異界へ送還した！（召喚MP +${p.currentMp - beforeMp} 返還 → 現在MP ${p.currentMp}/${p.maxMp}）"
+            log(msg)
+            return msg
+        }
+
+        // 送還判定ロール（ML p.28: 達成値の比べあいで魔神使いが上回れば成功、同点以下は失敗）
+        val offeringBonus = if (higherLevelDemon && useReturnOffering) 4 else 0
+        val baseScore = demLv + summoner.intB + vesselRetMod + armorPen + summoner.demonReturnPenalty + offeringBonus
+        val (d1, d2) = roll2d6()
+        val isFumble = d1 == 1 && d2 == 1
+        val isSixZoro = d1 == 6 && d2 == 6
+        val total = if (isFumble) 0 else baseScore + d1 + d2
+        val targetRes = demon.mndResistFixed
+        val success = isSixZoro || (!isFumble && total > targetRes)
+
+        return if (success) {
+            val refund = summoner.demonDirectMpSpent
+            val p = summoner.primaryPart()
+            val beforeMp = p.currentMp
+            p.currentMp = (p.currentMp + refund).coerceAtMost(p.maxMp)
+            summoner.activeSummonedDemon = null
+            summoner.demonDirectMpSpent = 0
+            summoner.demonPotentialMod = 0
+            summoner.demonEvilContract = false
+            summoner.demonMighty = false
+            val msg = "🔮 [送還判定・成功！] ${summoner.name} 達成値【${total}】(基準${baseScore}+[${d1},${d2}]) > ${demon.name}精神抵抗【${targetRes}】\n『${demon.name}』を異界へ送還し、“異界の門”を閉じた！（召喚MP +${p.currentMp - beforeMp} 返還 → 現在MP ${p.currentMp}/${p.maxMp}）"
+            log(msg)
+            msg
+        } else {
+            summoner.demonDismissRetryCount += 1
+            if (isFumble) awardPcFumbleExp(summoner, "魔神送還判定")
+            val (b1, b2) = roll2d6()
+            val backlash = demon.level + b1 + b2
+            val p = summoner.primaryPart()
+            p.currentHp -= backlash
+            handlePostDamage(summoner, p)
+            val retryLeft = (6 - summoner.demonDismissRetryCount).coerceAtLeast(0)
+            val msg = "💥 [送還判定・失敗…] ${summoner.name} 達成値【${total}】(基準${baseScore}+[${d1},${d2}]) ≤ ${demon.name}精神抵抗【${targetRes}】\n魔神の反撃により ${summoner.name} に確定ダメージ【${backlash}点】(Lv${demon.level}+2d[${b1},${b2}])！（残HP ${p.currentHp}/${p.maxHp} ／ 残り送還挑戦回数:${retryLeft}回）"
+            log(msg)
+            if (retryLeft == 0) {
+                summoner.activeSummonedDemon = null
+                log("⚠ 6回の送還挑戦に失敗したため“異界の門”が固定され、『${demon.name}』が完全解放されました！（ML p.28）")
+            }
+            msg
+        }
+    }
+
 }

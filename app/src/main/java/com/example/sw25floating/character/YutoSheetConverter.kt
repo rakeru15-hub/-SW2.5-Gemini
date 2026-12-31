@@ -218,6 +218,7 @@ object YutoSheetConverter {
         put("sw25MountConfig", s.mountConfig.toJson())
         put("sw25GolemConfig", s.golemConfig.toJson())
         put("sw25FamiliarConfig", s.familiarConfig.toJson())
+        put("sw25DoorImpConfig", s.doorImpConfig.toJson())
         if (s.mountConfig.enabled) {
             put("horseName", s.mountConfig.customName.ifBlank { s.mountConfig.mountId })
         }
@@ -834,6 +835,7 @@ object YutoSheetConverter {
             mountConfig = CharacterMountConfig.fromJson(obj.optJSONObject("sw25MountConfig")),
             golemConfig = CharacterGolemConfig.fromJson(obj.optJSONObject("sw25GolemConfig")),
             familiarConfig = CharacterFamiliarConfig.fromJson(obj.optJSONObject("sw25FamiliarConfig")),
+            doorImpConfig = MonstrousLoreCatalog.CharacterDoorImpConfig.fromJson(obj.optJSONObject("sw25DoorImpConfig")),
             isVagrant = obj.optBoolean("sw25IsVagrant", obj.optBoolean("allowVagrantFeats", false)),
             opbCategoryType = obj.optString("sw25OpbCategoryType", ""),
             opbEnvironment = obj.optString("sw25OpbEnvironment", ""),

@@ -241,6 +241,14 @@ class GmScenarioActivity : AppCompatActivity() {
         when (scenarioId) {
             ScenarioSaveRepository.SCENARIO_1_ID, ScenarioSaveRepository.SCENARIO_2_ID ->
                 RaxiaWorldRepository.setPartyRegion(this, "bullight_granzale")
+            KingsfallScenarioEngine.SCENARIO_KF1_ID, KingsfallScenarioEngine.SCENARIO_KF2_ID ->
+                RaxiaWorldRepository.setPartyRegion(this, "dorden_kingsfall")
+            DemonsLineCampaignEngine.SCENARIO_ID -> {
+                val cur = RaxiaWorldRepository.getCurrentPartyRegionId(this)
+                if (cur !in setOf("kolgana_kurzholm", "kolgana_tuulhidar", "kolgana_oksushilda")) {
+                    RaxiaWorldRepository.setPartyRegion(this, "kolgana_kurzholm")
+                }
+            }
             ViceCityCampaignEngine.SCENARIO_ID -> {
                 val cur = RaxiaWorldRepository.getCurrentPartyRegionId(this)
                 if (cur != "kolgana_vice_city") {
@@ -261,6 +269,8 @@ class GmScenarioActivity : AppCompatActivity() {
         when (scenarioId) {
             ScenarioSaveRepository.SCENARIO_1_ID -> Scenario1ShardEaterEngine.ensureInitialized(this, state)
             ScenarioSaveRepository.SCENARIO_2_ID -> Scenario2ChaseNightEyeEngine.ensureInitialized(this, state)
+            KingsfallScenarioEngine.SCENARIO_KF1_ID, KingsfallScenarioEngine.SCENARIO_KF2_ID -> KingsfallScenarioEngine.ensureInitialized(this, state)
+            DemonsLineCampaignEngine.SCENARIO_ID -> DemonsLineCampaignEngine.ensureInitialized(this, state)
             ViceCityCampaignEngine.SCENARIO_ID -> ViceCityCampaignEngine.ensureInitialized(this, state, focusTarget)
             else -> ensureCustomScenarioInitialized(scenarioId)
         }
@@ -476,6 +486,21 @@ class GmScenarioActivity : AppCompatActivity() {
                     tvHeaderSub.text = Scenario2ChaseNightEyeEngine.buildStatusSummaryBanner(this, state)
                     currentChoices = Scenario2ChaseNightEyeEngine.buildChoices(this, state)
                 }
+                KingsfallScenarioEngine.SCENARIO_KF1_ID -> {
+                    tvHeaderTitle.text = "🚂 ラブソングの行方（鉄道の都キングスフォール①）"
+                    tvHeaderSub.text = KingsfallScenarioEngine.buildStatusSummaryBanner(this, state)
+                    currentChoices = KingsfallScenarioEngine.buildChoices(this, state)
+                }
+                KingsfallScenarioEngine.SCENARIO_KF2_ID -> {
+                    tvHeaderTitle.text = "🚇 地下鉄遺跡にて……（鉄道の都キングスフォール②）"
+                    tvHeaderSub.text = KingsfallScenarioEngine.buildStatusSummaryBanner(this, state)
+                    currentChoices = KingsfallScenarioEngine.buildChoices(this, state)
+                }
+                DemonsLineCampaignEngine.SCENARIO_ID -> {
+                    tvHeaderTitle.text = "🐺 デモンズライン ―追憶の守人―"
+                    tvHeaderSub.text = DemonsLineCampaignEngine.buildStatusSummaryBanner(this, state)
+                    currentChoices = DemonsLineCampaignEngine.buildChoices(this, state)
+                }
                 ViceCityCampaignEngine.SCENARIO_ID -> {
                     tvHeaderTitle.text = "🏙 悪徳の都ヴァイスシティ ―悪徳の贄―"
                     tvHeaderSub.text = ViceCityCampaignEngine.buildStatusSummaryBanner(this, state)
@@ -518,6 +543,10 @@ class GmScenarioActivity : AppCompatActivity() {
             if (activeScenarioId == ViceCityCampaignEngine.SCENARIO_ID) {
                 val demonPts = state.count("demon_pts_${pc.id}", 0)
                 if (demonPts > 0) tags.add("😈魔神化($demonPts)")
+            }
+            if (activeScenarioId == DemonsLineCampaignEngine.SCENARIO_ID) {
+                val fat = DemonsLineCampaignEngine.getFatigue(state, pc.id)
+                if (fat > 0) tags.add("😫疲労:${fat}")
             }
             val tagSuffix = if (tags.isEmpty()) "" else " " + tags.joinToString("")
             val lowHp = st.currentHp <= st.maxHp / 3
@@ -578,6 +607,18 @@ class GmScenarioActivity : AppCompatActivity() {
                 tvMapLegend.text = "📍現在地 ｜ 枯れた迷宮 ｜ 隣接区画タップで移動"
                 Scenario2ChaseNightEyeEngine.DRIED_LABYRINTH_SPEC
             }
+            KingsfallScenarioEngine.SCENARIO_KF1_ID -> {
+                tvMapLegend.text = "📍現在地 ｜ キングスフォール環城線＆東西線 ｜ 駅タップで列車移動(15分)"
+                KingsfallScenarioEngine.LOVE_SONG_CITY_SPEC
+            }
+            KingsfallScenarioEngine.SCENARIO_KF2_ID -> {
+                tvMapLegend.text = "📍現在地 ｜ アウンガルテン地下鉄遺跡（全20エリア） ｜ 隣接区画タップで移動"
+                KingsfallScenarioEngine.SUBWAY_RUINS_SPEC
+            }
+            DemonsLineCampaignEngine.SCENARIO_ID -> {
+                tvMapLegend.text = "📍現在地 ｜ 北西8都市(A〜H)＆8探索エリア(1〜8) ｜ 隣接拠点タップで移動"
+                DemonsLineCatalog.DEMONS_LINE_MAP_SPEC
+            }
             ViceCityCampaignEngine.SCENARIO_ID -> {
                 tvMapLegend.text = "📍現在地 ｜ 6×9街区マップ ｜ 隣接ブロックタップで移動・d66街区発見"
                 ViceCityCampaignEngine.buildDynamicFloorSpec(state)
@@ -592,6 +633,8 @@ class GmScenarioActivity : AppCompatActivity() {
         dungeonMapView.discoveredSecrets = state.discoveredSecrets
         dungeonMapView.hasWhiteMap = when (activeScenarioId) {
             ScenarioSaveRepository.SCENARIO_1_ID -> Scenario1ShardEaterEngine.hasWhiteMap(party, state)
+            KingsfallScenarioEngine.SCENARIO_KF1_ID, DemonsLineCampaignEngine.SCENARIO_ID -> true
+            KingsfallScenarioEngine.SCENARIO_KF2_ID -> state.flag("kf2_r01_checked")
             ViceCityCampaignEngine.SCENARIO_ID -> true // ヴァイスシティは6×9空白ブロック配置が最初から視認可能
             else -> false
         }
@@ -947,6 +990,26 @@ class GmScenarioActivity : AppCompatActivity() {
                 Scenario1ShardEaterEngine.handleChoice(this, state, choice, requestCheck, requestBattle, onUpdated)
             ScenarioSaveRepository.SCENARIO_2_ID ->
                 Scenario2ChaseNightEyeEngine.handleChoice(this, state, choice, requestCheck, requestBattle, onUpdated)
+            KingsfallScenarioEngine.SCENARIO_KF1_ID, KingsfallScenarioEngine.SCENARIO_KF2_ID ->
+                KingsfallScenarioEngine.handleChoice(
+                    context = this,
+                    state = state,
+                    choice = choice,
+                    onRequestCheck = requestCheck,
+                    onRequestBattle = requestBattle,
+                    onUiUpdated = onUpdated,
+                    onExitToWorldMap = { destRegionId -> navigateToWorldMapRegion(destRegionId) }
+                )
+            DemonsLineCampaignEngine.SCENARIO_ID ->
+                DemonsLineCampaignEngine.handleChoice(
+                    context = this,
+                    state = state,
+                    choice = choice,
+                    onRequestCheck = requestCheck,
+                    onRequestBattle = requestBattle,
+                    onUiUpdated = onUpdated,
+                    onExitToWorldMap = { destRegionId -> navigateToWorldMapRegion(destRegionId) }
+                )
             ViceCityCampaignEngine.SCENARIO_ID ->
                 ViceCityCampaignEngine.handleChoice(
                     context = this,
@@ -992,6 +1055,8 @@ class GmScenarioActivity : AppCompatActivity() {
         ScenarioSaveRepository.saveState(this, state)
 
         val battleRegionId = when (activeScenarioId) {
+            KingsfallScenarioEngine.SCENARIO_KF1_ID, KingsfallScenarioEngine.SCENARIO_KF2_ID -> "dorden_kingsfall"
+            DemonsLineCampaignEngine.SCENARIO_ID -> "kolgana_kurzholm"
             ViceCityCampaignEngine.SCENARIO_ID -> "kolgana_vice_city"
             ScenarioSaveRepository.SCENARIO_1_ID, ScenarioSaveRepository.SCENARIO_2_ID -> "bullight_granzale"
             else -> ScenarioSaveRepository.loadCustomScenarios(db)
@@ -1018,6 +1083,10 @@ class GmScenarioActivity : AppCompatActivity() {
                 Scenario1ShardEaterEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum)
             ScenarioSaveRepository.SCENARIO_2_ID ->
                 Scenario2ChaseNightEyeEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum)
+            KingsfallScenarioEngine.SCENARIO_KF1_ID, KingsfallScenarioEngine.SCENARIO_KF2_ID ->
+                KingsfallScenarioEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum)
+            DemonsLineCampaignEngine.SCENARIO_ID ->
+                DemonsLineCampaignEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum)
             ViceCityCampaignEngine.SCENARIO_ID ->
                 ViceCityCampaignEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum) { destReg ->
                     navigateToWorldMapRegion(destReg)
@@ -1043,8 +1112,46 @@ class GmScenarioActivity : AppCompatActivity() {
         val antidotePot = ScenarioPartyHelper.countItem(party, "vc_antidote_potion", "アンチドーテポーション")
         val mushrooms = ScenarioPartyHelper.countItem(party, "grz_medicinal_mushroom", "薬用キノコ")
         val shards = ScenarioPartyHelper.countItem(party, "gear_dx_sword_shard", "剣のかけら")
+        val nomariFatigue = ScenarioPartyHelper.countItem(party, "dl_itm_nomari_fatigue", "ノマリの疲労回復薬")
+        val fairyPrincessGems = ScenarioPartyHelper.countItem(party, "dl_itm_fairy_princess_gem", "妖精姫の宝石")
 
         val actions = mutableListOf<Pair<String, () -> Unit>>()
+
+        if (nomariFatigue > 0) {
+            actions.add("🧪 〈ノマリの疲労回復薬〉で疲労度を1段階回復（所持:${nomariFatigue}個）" to {
+                promptTargetPc("ノマリの疲労回復薬を服用する対象", party) { pc ->
+                    if (ScenarioPartyHelper.consumeItem(this, "dl_itm_nomari_fatigue", "ノマリの疲労回復薬", 1)) {
+                        val curFat = DemonsLineCampaignEngine.getFatigue(state, pc.id)
+                        val nextFat = (curFat - 1).coerceAtLeast(0)
+                        state.setCount("dl_fatigue_${pc.id}", nextFat)
+                        state.appendSystem("🧪 ${pc.characterName} が〈ノマリの疲労回復薬〉を服用し、疲労度が ${curFat} ➔ ${nextFat} に回復しました！", "疲労回復")
+                        if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+                        renderAll(false)
+                    }
+                }
+            })
+        }
+
+        if (fairyPrincessGems > 0) {
+            actions.add("💎 〈妖精姫の宝石〉を砕く（HP・MP全回復＆状態異常解除＆疲労度0！）［所持:${fairyPrincessGems}個］" to {
+                promptTargetPc("妖精姫の宝石を使用する対象", party) { pc ->
+                    if (ScenarioPartyHelper.consumeItem(this, "dl_itm_fairy_princess_gem", "妖精姫の宝石", 1)) {
+                        val cur = state.pcStatuses[pc.id] ?: PcScenarioStatus.fromSheet(pc)
+                        state.pcStatuses[pc.id] = cur.copy(
+                            currentHp = cur.maxHp,
+                            currentMp = cur.maxMp,
+                            hasPoisonDebuff = false,
+                            hasRotLungDisease = false,
+                            hasWraithCurse = false
+                        )
+                        state.setCount("dl_fatigue_${pc.id}", 0)
+                        state.appendSystem("💎 〈妖精姫の宝石〉が眩い光を放ち、${pc.characterName} のHP・MPが全回復、状態異常と疲労度が完全解消されました！", "妖精姫の奇跡")
+                        if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+                        renderAll(false)
+                    }
+                }
+            })
+        }
 
         if (potions > 0) {
             actions.add("🧪 〈ヒーリングポーション〉でHP回復（所持:${potions}本）" to {

@@ -660,6 +660,9 @@ object ScenarioSaveRepository {
     const val SCENARIO_1_ID = "granzale_s1_shard_eater"
     const val SCENARIO_2_ID = "granzale_s2_chase_night_eye"
     const val VICE_CITY_SCENARIO_ID = "vice_city_openworld_campaign"
+    const val KINGSFALL_S1_ID = "kingsfall_s1_love_song"
+    const val KINGSFALL_S2_ID = "kingsfall_s2_subway_ruins"
+    const val DEMONS_LINE_SCENARIO_ID = "demons_line_openworld_campaign"
 
     data class RegionalScenarioEntry(
         val scenarioId: String,
@@ -672,6 +675,37 @@ object ScenarioSaveRepository {
     fun listScenariosForRegion(db: Sw25Database, regionId: String): List<RegionalScenarioEntry> {
         val out = mutableListOf<RegionalScenarioEntry>()
         when (regionId) {
+            "dorden_kingsfall" -> {
+                out.add(
+                    RegionalScenarioEntry(
+                        scenarioId = KINGSFALL_S1_ID,
+                        regionId = "dorden_kingsfall",
+                        title = "ラブソングの行方（キングスフォール公式①）",
+                        recommendedLv = "1〜2",
+                        summary = "〈軌上の鉄獣〉ダン支部長＆クルーク家未亡人からの極秘依頼・15分刻み環城線捜査＆天誅祭前夜の救出劇"
+                    )
+                )
+                out.add(
+                    RegionalScenarioEntry(
+                        scenarioId = KINGSFALL_S2_ID,
+                        regionId = "dorden_kingsfall",
+                        title = "地下鉄遺跡にて……（キングスフォール公式②）",
+                        recommendedLv = "3〜4",
+                        summary = "〈智恵の鍵〉マデリンから挑むアウンガルテン地下20エリア地下鉄遺跡・保線管理者クヤ同行＆魔動小艇探索"
+                    )
+                )
+            }
+            "kolgana_kurzholm", "kolgana_tuulhidar", "kolgana_oksushilda" -> {
+                out.add(
+                    RegionalScenarioEntry(
+                        scenarioId = DEMONS_LINE_SCENARIO_ID,
+                        regionId = regionId,
+                        title = "デモンズライン ―追憶の守人―",
+                        recommendedLv = "3〜12",
+                        summary = "コルガナ北西部8都市＆8探索エリア・疲労度＆★成長清算・5人の守人フェロー＆遺品20種・オクスシルダ防衛戦"
+                    )
+                )
+            }
             "kolgana_vice_city" -> {
                 out.add(
                     RegionalScenarioEntry(

@@ -263,31 +263,56 @@ object WorldFacilityDialogs {
         root.addView(
             StyledChoiceDialog.makeActionCardButton(
                 context = ctx,
-                title = "☀ 冒険の合間に：日常のイベント表（ET p.66〜67）",
-                subtitle = "d66全36種の日常イベントをパーティ全員／代表PCでロール（収支も自動精算）",
+                title = if (region.id == "dorden_kingsfall") {
+                    "🚂 冒険の合間に：日常のイベント表（キングスフォール編／汎用ET・1日経過）"
+                } else {
+                    "☀ 冒険の合間に：日常のイベント表（汎用ET／キングスフォール編・1日経過）"
+                },
+                subtitle = "d66全36種をロールして収支を自動精算し、カレンダー時間を1日（24時間）進めます",
                 bgHex = "#1E3A8A",
                 pressedHex = "#1E40AF",
                 borderHex = "#60A5FA",
                 minHeightDp = 48
             ) {
-                val latestParty = CharacterRepository.loadPartyMembers(ctx).ifEmpty { CharacterRepository.loadAll(ctx).take(1) }
-                val opts = listOf("🌟 パーティ全員それぞれ日常イベントを1回ずつ振る（${latestParty.size}名）") +
-                    latestParty.map { "👤 ${it.characterName} (Lv.${it.adventurerLevel()} / 所持金 ${it.money}G) のみ振る" }
+                val tables = if (region.id == "dorden_kingsfall") {
+                    listOf(
+                        EpicTreasuryCatalog.DailyEventTableKind.KINGSFALL,
+                        EpicTreasuryCatalog.DailyEventTableKind.ET_GENERIC
+                    )
+                } else {
+                    listOf(
+                        EpicTreasuryCatalog.DailyEventTableKind.ET_GENERIC,
+                        EpicTreasuryCatalog.DailyEventTableKind.KINGSFALL
+                    )
+                }
                 StyledChoiceDialog.show(
                     context = ctx,
-                    title = "☀ 日常のイベント表（エピックトレジャリー p.66〜67）",
-                    options = opts
-                ) { pickIdx ->
-                    val targets = if (pickIdx == 0) latestParty else listOf(latestParty[pickIdx - 1])
-                    val reports = targets.map { pc ->
-                        "■ ${pc.characterName}\n" + EpicTreasuryCatalog.executeDailyLifeEventForPc(ctx, pc)
+                    title = "🎲 使用する「日常のイベント表」を選択（+1日［24時間］経過）",
+                    options = tables.map { it.titleJa }
+                ) { tIdx ->
+                    val chosenTable = tables[tIdx]
+                    val latestParty = CharacterRepository.loadPartyMembers(ctx).ifEmpty { CharacterRepository.loadAll(ctx).take(1) }
+                    val opts = listOf("🌟 パーティ全員それぞれ日常イベントを1回ずつ振る（${latestParty.size}名 ／ 計1日経過）") +
+                        latestParty.map { "👤 ${it.characterName} (Lv.${it.adventurerLevel()} / 所持金 ${it.money}G) のみ振る（1日経過）" }
+                    StyledChoiceDialog.show(
+                        context = ctx,
+                        title = "☀ ${chosenTable.titleJa}",
+                        options = opts
+                    ) { pickIdx ->
+                        val targets = if (pickIdx == 0) latestParty else listOf(latestParty[pickIdx - 1])
+                        val fullReport = EpicTreasuryCatalog.executeDailyLifeEventForParty(
+                            context = ctx,
+                            targets = targets,
+                            tableKind = chosenTable,
+                            advanceCalendarHours = 24
+                        )
+                        onStateChanged()
+                        AlertDialog.Builder(ctx)
+                            .setTitle("☀ ${chosenTable.shortTag}イベント結果（+1日経過）")
+                            .setMessage(fullReport)
+                            .setPositiveButton("OK", null)
+                            .show()
                     }
-                    onStateChanged()
-                    AlertDialog.Builder(ctx)
-                        .setTitle("☀ 冒険者たちの日常イベント結果")
-                        .setMessage(reports.joinToString("\n\n"))
-                        .setPositiveButton("OK", null)
-                        .show()
                 }
             }.apply {
                 layoutParams = LinearLayout.LayoutParams(
@@ -296,6 +321,72 @@ object WorldFacilityDialogs {
                 ).apply { topMargin = dp(ctx, 7) }
             }
         )
+
+        // キングスフォール滞在時：城壁環状線（環城線）＆首都東西線 乗車・時刻表案内
+        if (region.id == "dorden_kingsfall") {
+            root.addView(
+                StyledChoiceDialog.makeActionCardButton(
+                    context = ctx,
+                    title = "🚃 城壁環状線（環城線）＆首都東西線・都内魔動列車に乗る",
+                    subtitle = "運賃1回5G（1日パス所持で無料）／全駅区案内・〈守りの剣〉特別車両ダイヤ確認",
+                    bgHex = "#065F46",
+                    pressedHex = "#047857",
+                    borderHex = "#34D399",
+                    minHeightDp = 48
+                ) {
+                    showKingsfallTransitDialog(ctx, onStateChanged)
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(ctx, 7) }
+                }
+            )
+        }
+
+        // デモンズライン北西コルガナ滞在時：大浴場（20G・疲労-1）／エルヤビビ火山温泉（50G・疲労-2）
+        if (region.id in setOf("kolgana_kurzholm", "kolgana_tuulhidar", "kolgana_oksushilda")) {
+            val isOnsen = facility.id.contains("elyabibi") || facility.name.contains("温泉")
+            val bathCost = if (isOnsen) 50 else 20
+            val healSteps = if (isOnsen) 2 else 1
+            val bathTitle = if (isOnsen) "♨ エルヤビビ火山温泉に入浴する（1人${bathCost}G ／ 疲労度-${healSteps}・HP/MP回復）"
+            else "♨ 宿の大浴場で疲れを癒やす（1人${bathCost}G ／ 疲労度-${healSteps}）"
+            root.addView(
+                StyledChoiceDialog.makeActionCardButton(
+                    context = ctx,
+                    title = bathTitle,
+                    subtitle = "『デモンズライン ―追憶の守人―』の蓄積疲労度を回復し時間を2時間進めます",
+                    bgHex = "#7C2D12",
+                    pressedHex = "#9A3412",
+                    borderHex = "#FB923C",
+                    minHeightDp = 48
+                ) {
+                    val latestParty = CharacterRepository.loadPartyMembers(ctx).ifEmpty { CharacterRepository.loadAll(ctx).take(1) }
+                    val totalCost = bathCost * latestParty.size.coerceAtLeast(1)
+                    val (ok, msg) = RaxiaWorldRepository.settlePartyExpense(
+                        context = ctx,
+                        totalGoldCost = totalCost,
+                        reason = if (isOnsen) "エルヤビビ火山温泉入浴" else "北西宿場の大浴場入浴",
+                        sourceTag = "自動/温泉入浴",
+                        splitAcrossParty = RaxiaWorldRepository.isSplitFareEnabled(ctx)
+                    )
+                    if (!ok) {
+                        Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                        return@makeActionCardButton
+                    }
+                    RaxiaWorldRepository.advanceWorldHours(ctx, 2)
+                    recoverDemonsLineFatigueFromWorld(ctx, healSteps)
+                    RaxiaWorldRepository.appendTravelLog(ctx, "【入浴】${facility.name}で湯に浸かり、疲労度が ${healSteps} 段階回復した（+2時間経過）。")
+                    onStateChanged()
+                    Toast.makeText(ctx, "湯上がりの温もりで疲労度が ${healSteps} 段階回復しました！（+2時間経過）", Toast.LENGTH_LONG).show()
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(ctx, 7) }
+                }
+            )
+        }
 
         dlg = AlertDialog.Builder(ctx)
             .setTitle("🛏 ${facility.name}")
@@ -1259,5 +1350,109 @@ object WorldFacilityDialogs {
             }
             .setNegativeButton("閉じる", null)
             .show()
+    }
+
+    /**
+     * 『鉄道の都キングスフォール』p.42〜43 城壁環状線（環城線）＆首都東西線 乗車・時刻表ダイアログ
+     */
+    fun showKingsfallTransitDialog(ctx: Context, onStateChanged: () -> Unit) {
+        val party = CharacterRepository.loadPartyMembers(ctx).ifEmpty { CharacterRepository.loadAll(ctx).take(1) }
+        val pSize = party.size.coerceAtLeast(1)
+        val cal = RaxiaWorldRepository.loadCalendar(ctx)
+        val hasPass = RaxiaWorldRepository.countPartyItem(party, "kf_itm_ring_pass_1d", "環城線・1日フリーパス") >= pSize ||
+            RaxiaWorldRepository.countPartyItem(party, "kf_itm_ring_pass_1m", "環城線・1ヶ月定期パス") >= pSize ||
+            RaxiaWorldRepository.countPartyItem(party, "kf_itm_guild_free_pass", "冒険者無料鉄道パス") >= 1
+        val isOperatingHours = cal.hour in 6..23
+        val swordStatus = if (cal.hour in 6..19) {
+            "日中巡回中（環城線内回り・外回りの“特別車両”に〈守りの剣〉6本が連結巡回中！）"
+        } else {
+            "夜間安置中（〈守りの剣〉特別車両は主要駅の厳重な安置室へ格納中）"
+        }
+        val twinActive = if ((cal.month / 3) % 2 == 0) "青のアルフェント駅（直近のザルファー戦車祭：青組勝利！）"
+        else "赤のベラフェント駅（直近のザルファー戦車祭：赤組勝利！）"
+
+        val stations = listOf(
+            "① グランドターミナル駅（11階複合駅舎・ギルド・百貨店・議事堂）",
+            "② 北東・トライネヤ駅（服飾芸術街・歌声工房・アステリア神殿）",
+            "③ 北部・アウンガルテン駅（最大手ギルド〈智恵の鍵〉・遺跡群学究院）",
+            "④ カルメンテ駅（高炉製鉄街・サンビアード重工）",
+            "⑤ 西部・グロッソ港駅（魚河岸・〈月と錨亭〉・ハルーラ双灯台）",
+            "⑥ 南西・双子駅［現在停車: ${twinActive}］",
+            "⑦ ゾルウォンド駅［屑鉄町駅］（魔動機スクラップ＆掘り出し物市）",
+            "⑧ 南東・ガグホーゲン＆ホルン駅（石火消防隊・香辛料街・〈ピックオブデドロンド〉）",
+            "⑨ 首都東西線・中央平和公園駅（ザークルセス討伐騎士像・天誅祭会場）"
+        )
+        val farePerRide = if (hasPass) 0 else 5 * pSize
+        val passLabel = if (hasPass) "🎫 パス所持（運賃無料）" else "切符 5G×${pSize}名 = ${farePerRide}G"
+        val options = stations.map { "🚃 ${it} へ移動（${passLabel} ／ 約1時間経過）" } +
+            listOf("🎫 環城線・1日フリーパスを全員分購入する（10G×${pSize}名 = ${10 * pSize}G）")
+
+        StyledChoiceDialog.show(
+            context = ctx,
+            title = "🚂 キングスフォール都内鉄道（06:00〜23:55運行・30分間隔）\n🛡 ${swordStatus}",
+            options = options
+        ) { idx ->
+            if (idx == stations.size) {
+                val cost = 10 * pSize
+                val (ok, msg) = RaxiaWorldRepository.settlePartyExpense(
+                    ctx, cost, "環城線・1日フリーパス全員分購入", "自動/都内鉄道",
+                    RaxiaWorldRepository.isSplitFareEnabled(ctx)
+                )
+                if (!ok) {
+                    Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                    return@show
+                }
+                val fresh = CharacterRepository.loadPartyMembers(ctx).ifEmpty { CharacterRepository.loadAll(ctx).take(1) }
+                for (pc in fresh) {
+                    val inv = RaxiaWorldRepository.addInventoryItem(
+                        pc.ownedInventory.toMutableList(),
+                        "kf_itm_ring_pass_1d", "環城線・1日フリーパス", "gear", "乗車券・通行証", 10, 1
+                    )
+                    CharacterRepository.upsert(ctx, pc.copy(ownedInventory = inv))
+                }
+                onStateChanged()
+                Toast.makeText(ctx, "🎫 パーティ全員分の〈環城線・1日フリーパス〉を購入しました！", Toast.LENGTH_LONG).show()
+                return@show
+            }
+
+            if (!isOperatingHours) {
+                Toast.makeText(ctx, "現在は深夜（00:00〜05:59）のため環城線・首都東西線は運休中です（始発06:00）。宿屋で朝まで休むか徒歩移動してください。", Toast.LENGTH_LONG).show()
+                return@show
+            }
+            if (farePerRide > 0) {
+                val (ok, msg) = RaxiaWorldRepository.settlePartyExpense(
+                    ctx, farePerRide, "キングスフォール都内魔動列車運賃", "自動/都内鉄道",
+                    RaxiaWorldRepository.isSplitFareEnabled(ctx)
+                )
+                if (!ok) {
+                    Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                    return@show
+                }
+            }
+            val destName = stations[idx].substringBefore("（").substringBefore("［")
+            val nextCal = RaxiaWorldRepository.advanceWorldHours(ctx, 1)
+            RaxiaWorldRepository.appendTravelLog(ctx, "【環城線】魔動列車で『${destName}』へ移動した（${nextCal.formatDisplay()}）。")
+            onStateChanged()
+            Toast.makeText(ctx, "🚃 魔動列車に揺られて『${destName}』へ到着しました！（+1時間経過）", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun recoverDemonsLineFatigueFromWorld(ctx: Context, steps: Int) {
+        val db = Sw25Database.getInstance(ctx)
+        val kvKey = "sw25_scenario_state_v1_demons_line_openworld_campaign"
+        val raw = db.getKv(kvKey, "")
+        if (raw.isBlank()) return
+        try {
+            val obj = JSONObject(raw)
+            val counters = obj.optJSONObject("counters") ?: return
+            for (k in counters.keys().asSequence().toList()) {
+                if (k.startsWith("dl_fatigue_")) {
+                    val cur = counters.optInt(k, 0)
+                    counters.put(k, (cur - steps).coerceAtLeast(0))
+                }
+            }
+            db.setKv(kvKey, obj.toString())
+        } catch (_: Exception) {
+        }
     }
 }

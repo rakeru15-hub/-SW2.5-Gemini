@@ -922,6 +922,7 @@ data class CharacterSheet(
     val mountConfig: CharacterMountConfig = CharacterMountConfig(),
     val golemConfig: CharacterGolemConfig = CharacterGolemConfig(),
     val familiarConfig: CharacterFamiliarConfig = CharacterFamiliarConfig(),
+    val doorImpConfig: MonstrousLoreCatalog.CharacterDoorImpConfig = MonstrousLoreCatalog.CharacterDoorImpConfig(),
     val isVagrant: Boolean = false,
     val opbCategoryType: String = "",
     val opbEnvironment: String = "",
@@ -1566,7 +1567,10 @@ data class CharacterSheet(
             accessories.any { it.name == "レースアップコルセット" && !it.note.contains("@防護") }
         ) 1 else 0
         val masteryDef = armorMasteryDefBonus(selectedArmors.filter { it.name.isNotBlank() }.map { it.category })
-        val totalDef = armorDefSum + corsetBonus + raceDefBonus() + masteryDef + at.defMod + rowHash.defDelta
+        val staffDefBonus = if (weapons.any {
+                it.name in setOf("オークスタッフ", "アイアンバンド", "デンスオークスタッフ", "ポーラースタッフ") && !it.note.contains("@防護")
+            }) 1 else 0
+        val totalDef = armorDefSum + corsetBonus + staffDefBonus + raceDefBonus() + masteryDef + at.defMod + rowHash.defDelta
         return totalEva to totalDef
     }
 
@@ -1731,6 +1735,10 @@ data class CharacterSheet(
                 "使い魔$tier(${familiarConfig.animalKind})"
             }
             tags.add("🐈$fLabel")
+        }
+        if (doorImpConfig.enabled) {
+            val dLabel = doorImpConfig.customName.ifBlank { "扉の小魔(${doorImpConfig.personality})" }
+            tags.add("😈${dLabel}")
         }
         return tags.joinToString(" ")
     }

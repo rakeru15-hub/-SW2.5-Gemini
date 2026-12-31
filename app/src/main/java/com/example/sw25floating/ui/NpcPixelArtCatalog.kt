@@ -185,7 +185,59 @@ object NpcPixelArtCatalog {
         NpcPortraitMeta("npc_homunculus_maria", "“灼光”のマリア／ホムンクルス", "art_dark_sorceress", "crimson"),
         NpcPortraitMeta("starter_fellow_milly", "新米魔術師ミリィ", "art_lute_milly", "none"),
         NpcPortraitMeta("starter_fellow_gard", "重装神官戦士ガルド", "art_dwarf_paladin", "none"),
-        NpcPortraitMeta("npc_night_eye_dealer", "〈ナイトアイ〉密売人", "pc_warleader", "violet")
+        NpcPortraitMeta("npc_night_eye_dealer", "〈ナイトアイ〉密売人", "pc_warleader", "violet"),
+
+        // ==================== F. 鉄道の都キングスフォール公式NPC＆フェロー ====================
+        NpcPortraitMeta("npc_kf_alice_alicedale", "“幼き元老”アリス・アリスデール", "art_cheerful_girl", "cool"),
+        NpcPortraitMeta("npc_kf_rad_hollyhock", "“シェイプシフター”ラッド", "pc_runefolk", "silver"),
+        NpcPortraitMeta("npc_kf_aurocks_ironox", "“鉄牛”オーロックス", "art_dwarf_paladin", "warm"),
+        NpcPortraitMeta("npc_kf_friedrich_strasford", "“神の末裔”フリードリヒ", "npc_dulgrock_sunbeard", "silver"),
+        NpcPortraitMeta("npc_kf_karen_gilliam", "“アイドル機関士”カレン・ギリアム", "art_goggle_girl", "warm"),
+        NpcPortraitMeta("npc_kf_noi_numeric", "“チクタクマン”ノイ・ヌメリック", "art_tiens_rider", "cool"),
+        NpcPortraitMeta("npc_kf_hanna", "“クレープ屋のお姉さん”ハンナ", "art_cheerful_girl", "warm"),
+        NpcPortraitMeta("npc_kf_fritz_schreiber", "“クレイジースピーディー”フリッツ", "npc_matti_hautaniemi", "crimson"),
+        NpcPortraitMeta("npc_kf_duston_gransberry", "“鉄道大司祭”ダストン", "pc_priest", "silver"),
+        NpcPortraitMeta("npc_kf_lillian_byron", "“学園の慈母”リリアン・バイロン", "art_eria_noble_elf", "emerald"),
+        NpcPortraitMeta("npc_kf_gaius", "“笑顔の蜜穴熊”ガイウス", "pc_nightmare", "warm"),
+        NpcPortraitMeta("npc_kf_vivica_farg", "“港の守護女神”ヴィヴィカ", "art_glamour_lady", "cool"),
+        NpcPortraitMeta("npc_kf_beol", "“荒海の狼”ベオル船長", "art_beast_lycant", "cool"),
+        NpcPortraitMeta("npc_kf_alberan_faharis", "“魚河岸のヌシ”アルベラン", "art_scholar_elf", "warm"),
+        NpcPortraitMeta("npc_kf_suou", "“包丁の芸術家”スオウ", "art_tavern_dragon", "crimson"),
+        NpcPortraitMeta("npc_kf_deringi_boyle", "“火と土の”デリンギ・ボイル", "art_dwarf_smith", "crimson"),
+        NpcPortraitMeta("npc_kf_zalbed_isis", "“ミスタースパイス”ザルベド", "art_grass_hat", "warm"),
+        NpcPortraitMeta("npc_kf_tau_cotini", "“砂を追うもの”ターウ", "art_melia_lv10", "emerald"),
+        NpcPortraitMeta("npc_kf_poshpo_chikichikon", "“混乱フルスロットル”ポシュポ", "art_goggle_girl", "violet"),
+        NpcPortraitMeta("npc_kf_nira_sisk", "“変わらぬ絹糸”ニラ・シスク", "art_glamour_lady", "none"),
+        NpcPortraitMeta("npc_kf_permot_irad", "“水色マジック”パーモット", "art_goggle_girl", "cool"),
+        NpcPortraitMeta("npc_kf_casenum", "“垂れる蜘蛛”ケースナム", "pc_scout", "violet"),
+        NpcPortraitMeta("npc_kf_bam_mortane", "“平等主義者”バム・モルタネ", "art_dwarf_smith", "emerald"),
+        NpcPortraitMeta("npc_kf_maria_tarl", "“日々探究”マリア・タール", "art_guild_elf", "emerald"),
+        NpcPortraitMeta("npc_kf_vincent_andre", "“古泉”ビンセント・アンドレ", "art_merchant_master", "silver"),
+        NpcPortraitMeta("npc_kf_ernst_kirchner", "“白炎の吸血鬼殺し”エルンスト", "art_dwarf_paladin", "crimson"),
+        NpcPortraitMeta("npc_kf_hartmut_stalf", "“豹変君子”ハルトムート", "art_beast_lycant", "violet"),
+        NpcPortraitMeta("npc_kf_lou_alay", "“いまだ果てなき”ルー・アレー", "art_dark_sorceress", "violet"),
+        NpcPortraitMeta("npc_kf_tanto_spirianu", "“ふわふわギルド長”タント", "pc_tabbit", "warm"),
+        NpcPortraitMeta("npc_kf_chiche", "“まどろむ記録係”チーチェ", "npc_falfa_fresia", "warm"),
+        NpcPortraitMeta("npc_kf_ryan_nazuolta", "“青年団長”ライアン", "art_hero_swordsman", "crimson"),
+        NpcPortraitMeta("npc_kf_gargandio", "“子供好かれ”ガルガンディオ", "art_grappler_lv10", "warm"),
+        NpcPortraitMeta("npc_kf_dan_rusher", "〈軌上の鉄獣〉ダン・ラッシャー", "pc_dwarf", "warm"),
+        NpcPortraitMeta("npc_kf_madeline", "〈智恵の鍵〉受付嬢マデリン", "art_guild_elf", "warm"),
+        NpcPortraitMeta("npc_kf_sendor_prof", "学究院センドア教授", "pc_lildraken", "cool"),
+        NpcPortraitMeta("npc_kf_kuya", "保線管理者クヤ", "pc_gunner", "cool"),
+
+        // ==================== G. デモンズライン追憶の守人5名＆主要NPC ====================
+        NpcPortraitMeta("npc_dl_alexandra", "“黒狼使い”アレクサンドラ", "art_paladin_lady", "cool"),
+        NpcPortraitMeta("npc_dl_katia", "“英雄殺し”カティア・ロッサ", "pc_priest", "cool"),
+        NpcPortraitMeta("npc_dl_zai", "“凶弾の魔手”ザイ", "pc_gunner", "violet"),
+        NpcPortraitMeta("npc_dl_tautumi", "“鉄機無双”タウトゥミ", "art_beast_lycant", "silver"),
+        NpcPortraitMeta("npc_dl_nanaly", "“奪命の妾姫”ナナリィ", "art_melia_lv10", "emerald"),
+        NpcPortraitMeta("npc_dl_jarno", "ヤルノ・ユリマキ支部長", "art_veteran_captain", "cool"),
+        NpcPortraitMeta("npc_dl_irichina", "守人部隊長イリーチナ", "art_hime_fighter", "crimson"),
+        NpcPortraitMeta("npc_dl_urshuma", "隠棲の槍使いウルシュマ", "art_dragon_admiral", "warm"),
+        NpcPortraitMeta("npc_dl_filwick", "森の学者フィルイック", "art_scholar_elf", "emerald"),
+        NpcPortraitMeta("npc_dl_totoru", "遺品研究家トトル", "pc_tabbit", "emerald"),
+        NpcPortraitMeta("npc_dl_vilma", "少女ヴィルマ・リオッサ", "art_cheerful_girl", "cool"),
+        NpcPortraitMeta("npc_dl_skadi", "妖精の門番スカディ", "pc_fairy", "cool")
     )
 
     private val allMetaMap: Map<String, NpcPortraitMeta> by lazy {
@@ -360,6 +412,12 @@ object NpcPixelArtCatalog {
             "vc_fellow_alicia" -> return "vc_fellow_alicia"
             "starter_fellow_milly" -> return "starter_fellow_milly"
             "starter_fellow_gard" -> return "starter_fellow_gard"
+            "kf_fellow_kuya" -> return "npc_kf_kuya"
+            "dl_fellow_alexandra" -> return "npc_dl_alexandra"
+            "dl_fellow_katia" -> return "npc_dl_katia"
+            "dl_fellow_zai" -> return "npc_dl_zai"
+            "dl_fellow_tautumi" -> return "npc_dl_tautumi"
+            "dl_fellow_nanaly" -> return "npc_dl_nanaly"
         }
         return resolveByNameAndTraits(fellow.name, fellow.skillsSummary, fellow.race, "")
     }
@@ -372,6 +430,27 @@ object NpcPixelArtCatalog {
     ): String {
         val s = "$name $roleOrTitle"
         return when {
+            s.contains("アレクサンドラ") || s.contains("黒狼使い") -> "npc_dl_alexandra"
+            s.contains("カティア") || s.contains("英雄殺し") -> "npc_dl_katia"
+            s.contains("ザイ") || s.contains("凶弾の魔手") -> "npc_dl_zai"
+            s.contains("タウトゥミ") || s.contains("鉄機無双") -> "npc_dl_tautumi"
+            s.contains("ナナリィ") || s.contains("奪命の妾姫") -> "npc_dl_nanaly"
+            s.contains("ヤルノ") -> "npc_dl_jarno"
+            s.contains("イリーチナ") -> "npc_dl_irichina"
+            s.contains("ウルシュマ") -> "npc_dl_urshuma"
+            s.contains("フィルイック") -> "npc_dl_filwick"
+            s.contains("トトル") -> "npc_dl_totoru"
+            s.contains("ヴィルマ") -> "npc_dl_vilma"
+            s.contains("スカディ") || s.contains("ムーンライトプリンセス") -> "npc_dl_skadi"
+            s.contains("アリス・アリスデール") || s.contains("幼き元老") -> "npc_kf_alice_alicedale"
+            s.contains("カレン・ギリアム") || s.contains("アイドル機関士") -> "npc_kf_karen_gilliam"
+            s.contains("ルー・アレー") || s.contains("いまだ果てなき") -> "npc_kf_lou_alay"
+            s.contains("クヤ") -> "npc_kf_kuya"
+            s.contains("ダン・ラッシャー") -> "npc_kf_dan_rusher"
+            s.contains("マデリン") -> "npc_kf_madeline"
+            s.contains("センドア") -> "npc_kf_sendor_prof"
+            s.contains("ジェーン・クルーク") -> "npc_kf_vivica_farg"
+            s.contains("ロバート・デキャン") -> "npc_grz_dr_zee"
             s.contains("ユイニー") || s.contains("ユーニ") -> "npc_vc_yuinie"
             s.contains("クエリア") -> "npc_vc_queria"
             s.contains("チェザーリ") -> "npc_vc_cesare"

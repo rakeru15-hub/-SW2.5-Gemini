@@ -82,11 +82,16 @@ object ArcaneRelicRaceCatalog {
         val phy: Int,
         val spi: Int,
         val remainingExp: Int, // 初期所有技能を除いた残初期経験点（総獲得はすべて3,000点）
-        val isArcaneRelicAdditional: Boolean = false
+        val isArcaneRelicAdditional: Boolean = false,
+        val sourceBadge: String = ""
     ) {
         fun summaryLabel(): String {
-            val arTag = if (isArcaneRelicAdditional) "[AR追加] " else ""
-            return "$arTag$birthName（初期:$initialSkillsSpec ｜ 技$tec/体$phy/心$spi ｜ 残EXP:$remainingExp）"
+            val tag = when {
+                sourceBadge.isNotBlank() -> "[${sourceBadge}] "
+                isArcaneRelicAdditional -> "[AR追加] "
+                else -> ""
+            }
+            return "${tag}${birthName}（初期:${initialSkillsSpec} ｜ 技${tec}/体${phy}/心${spi} ｜ 残EXP:${remainingExp}）"
         }
     }
 
@@ -979,8 +984,8 @@ object ArcaneRelicRaceCatalog {
     // =========================================================================
     private fun b(
         raceId: String, roll: String, name: String, skills: String,
-        tec: Int, phy: Int, spi: Int, remExp: Int, arAdd: Boolean = false
-    ) = RaceBirthEntry(raceId, roll, name, skills, tec, phy, spi, remExp, arAdd)
+        tec: Int, phy: Int, spi: Int, remExp: Int, arAdd: Boolean = false, badge: String = ""
+    ) = RaceBirthEntry(raceId, roll, name, skills, tec, phy, spi, remExp, arAdd, badge)
 
     val ALL_BIRTHS: List<RaceBirthEntry> = listOf(
         // --- 人間 ---
@@ -1226,7 +1231,52 @@ object ArcaneRelicRaceCatalog {
         b("weakling", "表2 5-6", "射手", "シューター", 10, 8, 5, 2500),
         b("weakling", "表2 7", "拳闘士", "グラップラー", 9, 9, 5, 2000),
         b("weakling", "表2 8-9", "森羅導師", "ドルイド", 7, 7, 9, 2000),
-        b("weakling", "表2 10-12", "魔神使い", "デーモンルーラー", 7, 8, 8, 2000)
+        b("weakling", "表2 10-12", "魔神使い", "デーモンルーラー", 7, 8, 8, 2000),
+
+        // --- 『モンストラスロア』p.8〜9「生まれ表の新要素」追加データ ---
+        b("human", "ML追加", "魔神使い", "デーモンルーラー", 6, 6, 9, 2000, true, "ML追加"),
+        b("human", "ML追加", "森羅導師", "ドルイド", 5, 6, 10, 2000, true, "ML追加"),
+        b("human", "ML追加", "騎手", "ライダー", 8, 8, 5, 2500, true, "ML追加"),
+        b("human", "ML追加", "錬金術師", "アルケミスト", 7, 6, 8, 2500, true, "ML追加"),
+
+        b("elf", "ML追加", "魔神使い(ML)", "デーモンルーラー", 10, 4, 12, 2000, true, "ML追加"),
+        b("elf", "ML追加", "森羅導師(ML)", "ドルイド", 8, 5, 13, 2000, true, "ML追加"),
+        b("elf", "ML追加", "騎手", "ライダー", 12, 6, 8, 2500, true, "ML追加"),
+
+        b("dwarf", "ML追加", "森羅導師", "ドルイド", 4, 7, 9, 2000, true, "ML追加"),
+        b("dwarf", "ML追加", "騎手", "ライダー", 4, 10, 6, 2500, true, "ML追加"),
+        b("dwarf", "ML追加", "錬金術師", "アルケミスト", 5, 9, 6, 2500, true, "ML追加"),
+
+        b("tabbit", "ML追加", "魔神使い(ML)", "デーモンルーラー", 6, 6, 10, 2000, true, "ML追加"),
+        b("tabbit", "ML追加", "森羅導師(ML)", "ドルイド", 5, 6, 11, 2000, true, "ML追加"),
+        b("tabbit", "ML追加", "錬金術師(ML)", "アルケミスト", 6, 7, 9, 2500, true, "ML追加"),
+
+        b("runefolk", "ML追加", "騎手", "ライダー", 10, 11, 5, 2500, true, "ML追加"),
+        b("runefolk", "ML追加", "錬金術師(ML)", "アルケミスト", 10, 9, 7, 2500, true, "ML追加"),
+
+        b("nightmare", "ML追加", "魔神使い(ML)", "デーモンルーラー", 7, 11, 12, 2000, true, "ML追加"),
+        b("nightmare", "ML追加", "森羅導師(ML)", "ドルイド", 8, 10, 12, 2000, true, "ML追加"),
+        b("nightmare", "ML追加", "騎手", "ライダー", 10, 13, 7, 2500, true, "ML追加"),
+        b("nightmare", "ML追加", "錬金術師", "アルケミスト", 11, 9, 10, 2500, true, "ML追加"),
+
+        b("lycanthrope", "ML追加", "森羅導師", "ドルイド", 9, 7, 9, 2000, true, "ML追加"),
+
+        b("lildraken", "ML追加", "魔神使い", "デーモンルーラー", 5, 12, 8, 2000, true, "ML追加"),
+        b("lildraken", "ML追加", "森羅導師(ML)", "ドルイド", 4, 12, 9, 2000, true, "ML追加"),
+        b("lildraken", "ML追加", "騎手", "ライダー", 6, 13, 6, 2500, true, "ML追加"),
+        b("lildraken", "ML追加", "錬金術師(ML)", "アルケミスト", 5, 13, 7, 2500, true, "ML追加"),
+
+        b("grassrunner", "ML追加", "騎手", "ライダー", 13, 1, 11, 2500, true, "ML追加"),
+        b("grassrunner", "ML追加", "錬金術師(ML)", "アルケミスト", 13, 0, 12, 2500, true, "ML追加"),
+
+        b("melia", "ML追加", "騎手", "ライダー", 8, 9, 12, 2500, true, "ML追加"),
+        b("melia", "ML追加", "錬金術師", "アルケミスト", 9, 7, 13, 2500, true, "ML追加"),
+
+        b("tience", "ML追加", "魔神使い(ML)", "デーモンルーラー", 7, 12, 9, 2000, true, "ML追加"),
+        b("tience", "ML追加", "錬金術師", "アルケミスト", 9, 11, 8, 2500, true, "ML追加"),
+
+        b("leprechaun", "ML追加", "魔神使い(ML)", "デーモンルーラー", 12, 4, 7, 2000, true, "ML追加"),
+        b("leprechaun", "ML追加", "騎手", "ライダー", 13, 6, 4, 2500, true, "ML追加")
     )
 
     fun birthsForParentRace(parentRaceId: String): List<RaceBirthEntry> =

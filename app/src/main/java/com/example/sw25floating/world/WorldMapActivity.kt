@@ -32,6 +32,8 @@ import com.example.sw25floating.data.WorldRegion
 import com.example.sw25floating.data.WorldRoute
 import com.example.sw25floating.scenario.GmScenarioActivity
 import com.example.sw25floating.scenario.ScenarioSaveRepository
+import com.example.sw25floating.scenario.DemonsLineCampaignEngine
+import com.example.sw25floating.scenario.KingsfallScenarioEngine
 import com.example.sw25floating.scenario.ViceCityCampaignEngine
 import org.json.JSONObject
 import com.example.sw25floating.shop.ShopActivity
@@ -615,6 +617,8 @@ class WorldMapActivity : AppCompatActivity() {
         val isHere = region.id == currentPartyRegionId
         val isGranzale = region.id == "bullight_granzale"
         val isViceCity = region.id == "kolgana_vice_city"
+        val isKingsfall = region.id == "dorden_kingsfall"
+        val isDemonsLine = region.id in setOf("kolgana_kurzholm", "kolgana_tuulhidar", "kolgana_oksushilda")
 
         val scCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -624,6 +628,8 @@ class WorldMapActivity : AppCompatActivity() {
         }
         scCard.addView(TextView(this).apply {
             text = when {
+                isKingsfall -> "🚂 鉄道の都キングスフォール・都内魔動列車＆公式シナリオ"
+                isDemonsLine -> "🐺 デモンズライン ―追憶の守人―（北西8都市＆8エリア探索キャンペーン）"
                 isViceCity -> "🏙 悪徳の都ヴァイスシティ ―悪徳の贄―（オープンワールド街区探索）"
                 isGranzale -> "🎭 冒険の国グランゼール・地域イベント＆迷宮探索"
                 else -> "🎭 この地域で発生する物語（アプリGM進行）"
@@ -639,11 +645,16 @@ class WorldMapActivity : AppCompatActivity() {
         }
 
         if (isHere) {
-            val subInfo = if (isViceCity && ScenarioSaveRepository.hasSavedProgress(this, ViceCityCampaignEngine.SCENARIO_ID)) {
-                val vcSt = ScenarioSaveRepository.loadState(this, ViceCityCampaignEngine.SCENARIO_ID)
-                "現在状況: ${ViceCityCampaignEngine.buildStatusSummaryBanner(this, vcSt)}\n重要NPCへの会話または下のボタンから街区探索を進行できます。"
-            } else {
-                "現在この地域に滞在中です！重要NPC（👤 NPCタブ）に話しかけるか、下の地域イベントからすぐ冒険を進行できます。"
+            val subInfo = when {
+                isViceCity && ScenarioSaveRepository.hasSavedProgress(this, ViceCityCampaignEngine.SCENARIO_ID) -> {
+                    val vcSt = ScenarioSaveRepository.loadState(this, ViceCityCampaignEngine.SCENARIO_ID)
+                    "現在状況: ${ViceCityCampaignEngine.buildStatusSummaryBanner(this, vcSt)}\n重要NPCへの会話または下のボタンから街区探索を進行できます。"
+                }
+                isDemonsLine && ScenarioSaveRepository.hasSavedProgress(this, DemonsLineCampaignEngine.SCENARIO_ID) -> {
+                    val dlSt = ScenarioSaveRepository.loadState(this, DemonsLineCampaignEngine.SCENARIO_ID)
+                    "現在状況: ${DemonsLineCampaignEngine.buildStatusSummaryBanner(this, dlSt)}\n守人フェローや重要NPCへの会話、または下のボタンから北西探索を再開できます。"
+                }
+                else -> "現在この地域に滞在中です！重要NPC（👤 NPCタブ）に話しかけるか、下の地域イベントからすぐ冒険を進行できます。"
             }
             scCard.addView(TextView(this).apply {
                 text = subInfo
@@ -706,20 +717,42 @@ class WorldMapActivity : AppCompatActivity() {
             })
         }
 
-        // 地域固有ロア・アコーディオン（グランゼール9街区 ／ ヴァイスシティ4人の実力者）
+        if (isHere && isKingsfall) {
+            scCard.addView(Button(this).apply {
+                minHeight = dp(42)
+                minimumHeight = dp(42)
+                isAllCaps = false
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                text = "🚃 城壁環状線（環城線）＆首都東西線・乗車案内／1日パス購入"
+                textSize = 11f
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#059669"))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(5) }
+                setOnClickListener {
+                    WorldFacilityDialogs.showKingsfallTransitDialog(this@WorldMapActivity) {
+                        reloadWorldData()
+                        refreshAllUi()
+                    }
+                }
+            })
+        }
+
+        // 地域固有ロア・アコーディオン（キングスフォール全駅区 ／ デモンズライン北西概況 ／ グランゼール9街区 ／ ヴァイスシティ4人の実力者）
         try {
             val extObj = JSONObject(region.extJson)
             val arr = extObj.optJSONArray(if (isViceCity) "factions" else "districts")
             if (arr != null && arr.length() > 0) {
-                val closedLbl = if (isViceCity) {
-                    "▶ ヴァイスシティを牛耳る『4人の実力者』と渡河制限を表示"
-                } else {
-                    "▶ グランゼール全9街区・〈守りの剣〉8本の保護範囲を表示"
+                val closedLbl = when {
+                    isKingsfall -> "▶ キングスフォール全駅区・環城線・〈守りの剣〉8本＋1本の詳細を表示"
+                    isDemonsLine -> "▶ デモンズライン北西8都市・8探索エリア・5人の守人概況を表示"
+                    isViceCity -> "▶ ヴァイスシティを牛耳る『4人の実力者』と渡河制限を表示"
+                    else -> "▶ グランゼール全9街区・〈守りの剣〉8本の保護範囲を表示"
                 }
-                val openLbl = if (isViceCity) {
-                    "▼ ヴァイスシティを牛耳る『4人の実力者』と渡河制限を隠す"
-                } else {
-                    "▼ グランゼール全9街区・〈守りの剣〉8本の保護範囲を隠す"
+                val openLbl = when {
+                    isKingsfall -> "▼ キングスフォール全駅区・環城線・〈守りの剣〉詳細を隠す"
+                    isDemonsLine -> "▼ デモンズライン北西8都市・8探索エリア・5人の守人概況を隠す"
+                    isViceCity -> "▼ ヴァイスシティを牛耳る『4人の実力者』と渡河制限を隠す"
+                    else -> "▼ グランゼール全9街区・〈守りの剣〉8本の保護範囲を隠す"
                 }
                 val bodyTv = TextView(this).apply {
                     val sb = StringBuilder()

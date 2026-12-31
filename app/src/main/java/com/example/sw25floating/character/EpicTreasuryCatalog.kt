@@ -1,6 +1,7 @@
 package com.example.sw25floating.character
 
 import android.content.Context
+import com.example.sw25floating.world.RaxiaWorldRepository
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -691,10 +692,167 @@ object EpicTreasuryCatalog {
         DailyLifeEvent(6, 6, "演し物を鑑賞した", "演劇、歌劇、サーカスなどの興行を鑑賞して感性を磨いた。")
     )
 
-    fun executeDailyLifeEventForPc(context: Context, pc: CharacterSheet): String {
+    enum class DailyEventTableKind(val titleJa: String, val shortTag: String) {
+        ET_GENERIC("汎用・日常のイベント表（ET p.66〜67）", "ET日常"),
+        KINGSFALL("キングスフォールでの日常のイベント表（KF p.86〜87）", "KF日常")
+    }
+
+    // 『鉄道の都キングスフォール』p.86〜87「キングスフォールでの日常のイベント表」（d66全36種）
+    val KINGSFALL_DAILY_LIFE_EVENTS_36: List<DailyLifeEvent> = listOf(
+        DailyLifeEvent(1, 1, "魔動列車と競走", "環城線の1駅区間で、5分先に出発して魔動列車より先に次の駅へ着けるか競走した（仲間と賭けをしてもよい）。"),
+        DailyLifeEvent(1, 2, "鉄道警察からの依頼", "鉄道警察（鉄警）に招かれ、冒険者の実戦知識をレクチャーして大いに喜ばれた。"),
+        DailyLifeEvent(1, 3, "脱線車両を押して", "引き込み線で脱線した古い車両を、通りすがりの市民たちと力を合わせて押し戻した。"),
+        DailyLifeEvent(1, 4, "選挙に参加", "「鉄の代議」臨時代議員選挙の会場で、熱気あふれる聴衆の人員整理を手伝った。"),
+        DailyLifeEvent(1, 5, "環城線のご案内 1", "巨大なグランドターミナル駅構内で迷っていた老人を目的地まで同行案内した。"),
+        DailyLifeEvent(1, 6, "環城線のご案内 2", "内回りと外回りの反対列車ですれ違った男女を引き合わせるため駅間を奔走した。"),
+        DailyLifeEvent(2, 1, "数を数える簡単なお仕事", "駅の利用客数を数える交通量調査のアルバイトに参加した。［冒険者Lv×10G 獲得］", "kf_survey_job"),
+        DailyLifeEvent(2, 2, "ホームの転落にご注意", "ホームから線路へ転落した酔っ払いを間一髪で救出し、駅員と乗客から拍手を浴びた。"),
+        DailyLifeEvent(2, 3, "よくある列車事故？ 1", "脱線した家畜運搬列車から逃げ出した羊や家畜たちを追い回して回収した。"),
+        DailyLifeEvent(2, 4, "よくある列車事故？ 2", "鉄道ギルドからの賠償金を目当てにした不器用な当たり屋騒動に出くわした。"),
+        DailyLifeEvent(2, 5, "水も滴る冒険者", "整備中の魔動列車の洗浄水を頭からかぶってしまい、地元住民に立ち位置を説教された。"),
+        DailyLifeEvent(2, 6, "降られても安心", "急な通り雨に降られたが、駅の「忘れ物傘の無料貸出サービス」に助けられた。"),
+        DailyLifeEvent(3, 1, "わたしは即興モデル", "トライネヤの服飾デザイナーにスカウトされ、新機軸衣装の即興ファッションモデルを務めた。"),
+        DailyLifeEvent(3, 2, "最新モードのお買い物", "都の最新トレンドを取り入れてイメージチェンジ！［冒険者Lv×10G 支出］", "kf_fashion_buy"),
+        DailyLifeEvent(3, 3, "次の冒険への準備", "鉄鋼の都の充実した工房街で、武具や道具の入念なメンテナンスを行った。"),
+        DailyLifeEvent(3, 4, "留学？ 出向？", "名門バイロン学園で実戦経験の臨時講師を務めるか、魔動工学の特別講義を聴講した。"),
+        DailyLifeEvent(3, 5, "裁判の傍聴", "グランドターミナル駅上層で開かれた陪審裁判を傍聴し、共和国の法と弁論に触れた。"),
+        DailyLifeEvent(3, 6, "博物館の特設展示", "大陸各地から集まる物流都市ならではの珍しい特設展示を見学した。"),
+        DailyLifeEvent(4, 1, "冒険者ギルドの修繕", "所属する冒険者ギルド支部の扉や床の建てつけ修繕を手伝い、支部長に感謝された。"),
+        DailyLifeEvent(4, 2, "中央平和公園の演説会", "休日の公園で開かれた市民意見交換会に参加し、現役冒険者としてコメントを求められた。"),
+        DailyLifeEvent(4, 3, "アリスデールファンクラブ会合", "“幼き元老”アリス・アリスデールを応援する熱狂的な会合に巻き込まれ一昼夜を過ごした。"),
+        DailyLifeEvent(4, 4, "うちのネコ知りませんか", "駅の遺失物取扱所から逃げ出した飼い猫の大捕物騒動を目撃した。"),
+        DailyLifeEvent(4, 5, "自分と駅ですれ違う 1", "人混みの駅で自分と瓜二つの他人と出会い、意気投合して一緒に食事を楽しんだ。"),
+        DailyLifeEvent(4, 6, "自分と駅ですれ違う 2", "人混みのホームで自分そっくりの人物を見かけたが、雑踏の中へ見失ってしまった。"),
+        DailyLifeEvent(5, 1, "引ったくりに遭遇！", "駅構内で引ったくり犯を取り押さえ、被害者から謝礼を受け取った！［1d×10G 獲得］", "kf_catch_thief"),
+        DailyLifeEvent(5, 2, "スリに遭遇！", "混雑する切符売り場で移動用の小銭入れを掏られてしまった……。［1d×10G 損失］", "kf_pickpocket"),
+        DailyLifeEvent(5, 3, "スラムの子供たち", "外縁スラムの子供たちにちょっとした食べ物や小銭を分けてやった。［1d×10G（10〜50G）支出］", "kf_slum_kids"),
+        DailyLifeEvent(5, 4, "子供のおもちゃ", "駅のベンチで、どこかで聞き覚えのある名前が書かれた魔動列車のミニチュアを拾い届けた。"),
+        DailyLifeEvent(5, 5, "食べ道楽／クレープ編", "駅前で人気のクレープ〈カルディアの恩寵〉や香辛料通りのケバブラップを食べ比べた。"),
+        DailyLifeEvent(5, 6, "食べ道楽／駅弁編", "環城線各駅の名物駅弁と土産を満喫した！［おみやげ代 10G×個数 支出］", "kf_ekiben"),
+        DailyLifeEvent(6, 1, "車窓を堪能していた", "環城線の魔動列車に揺られ、移り変わる街並みの車窓を眺めて良い気分転換になった。"),
+        DailyLifeEvent(6, 2, "楽団列車", "客車1両を貸し切った楽団の移動リサイタルに同乗し、蒸気音と音楽の調和を満喫した。"),
+        DailyLifeEvent(6, 3, "魔動列車の魅力", "駅のホームで熱狂的な鉄道マニアに捕まり、列車が一番セクシーに見える角度を力説された。"),
+        DailyLifeEvent(6, 4, "後世に残る壁画？", "城壁の一角に、一夜にして描かれた芸術的な巨大壁画を目撃した。"),
+        DailyLifeEvent(6, 5, "海を見ていた", "グロッソ港の双灯台の下から、スィーク海の水平線と行き交う魔動船を静かに眺めた。"),
+        DailyLifeEvent(6, 6, "海釣り体験会", "グロッソ港の海釣り1日体験会に参加し、釣り上げた魚を船上で塩焼きにして味わった。")
+    )
+
+    // 『鉄道の都キングスフォール』p.88「キングスフォール経歴表A・B」（各36種）
+    val KINGSFALL_EXPERIENCE_A_36: List<Pair<String, String>> = listOf(
+        "1-1" to "“鉄鋼総裁”ゴーティエと握手したことがある",
+        "1-2" to "環城線を丸一日乗り続けたことがある",
+        "1-3" to "グランドターミナル駅の中で迷子になった",
+        "1-4" to "魔動列車の連結器を外す手伝いをしたことがある",
+        "1-5" to "鉄道警察（鉄警）に表彰された、あるいは職務質問された",
+        "1-6" to "バイロン学園の試験を受けた（合否は任意）",
+        "2-1" to "百貨店〈グランマール〉で迷子センターのお世話になった",
+        "2-2" to "高級ホテル〈グラン・フィアンナ〉の天空プールに憧れている",
+        "2-3" to "国会議事堂ツアーの抽選に当たったことがある",
+        "2-4" to "カジノ〈ハニーバッジャー〉で大勝ち（または大負け）した",
+        "2-5" to "グロッソ港の魚河岸で競りの声を真似て怒られた",
+        "2-6" to "昼限定のアラ塩スープのために早朝から並んだ",
+        "3-1" to "高塔レストラン〈スィークのもてなし〉のラック列車に乗った",
+        "3-2" to "ハルーラの双灯台から夜の海を眺めて誓いを立てた",
+        "3-3" to "石火消防隊の消火活動に巻き込まれたことがある",
+        "3-4" to "“香辛料と油の道”の激辛料理で火を噴いた",
+        "3-5" to "ホルン駅の〈ピックオブデドロンド〉を拝んだことがある",
+        "3-6" to "円五百教の信者と一緒に環城線を何周もした",
+        "4-1" to "トライネヤの春覧祭でランウェイを歩いた（または裏方をした）",
+        "4-2" to "アリガ・コアルコ記念館の3階迷路から出られなくなった",
+        "4-3" to "クローシェンデ劇場の舞台に感動して涙した",
+        "4-4" to "モルタネ工房の録音魔動機に自分の声を吹き込んだことがある",
+        "4-5" to "雨の日に水分発色顔料の壁画や雨具を見て驚いた",
+        "4-6" to "アウンガルテン遺跡群の浅層で道に迷いかけた",
+        "5-1" to "学究院の七不思議“蒼白い扉”を目撃した気がする",
+        "5-2" to "“学びの道”で教授の奇妙な実験に付き合わされた",
+        "5-3" to "ザルファー戦車祭で青組か赤組の戦車を全力で押した",
+        "5-4" to "戦車祭の勝敗のせいで最寄り駅に列車が止まらなくなり困った",
+        "5-5" to "ゾルウォンド（屑鉄町）のスクラップ山から宝物を見つけた",
+        "5-6" to "カルメンテの高炉の熱気で髪や服を焦がしたことがある",
+        "6-1" to "中央平和公園の天誅祭でザークルセス人形を叩いた",
+        "6-2" to "移動式ギルド支部〈鋼の水牛号〉で依頼を受けたことがある",
+        "6-3" to "サウスロンド駅で妖精ムリアンの駅員に切符を切ってもらった",
+        "6-4" to "幼き元老アリス・アリスデールを間近で見たことがある",
+        "6-5" to "自分の名前やイニシャルが彫られた古い切符を持っている",
+        "6-6" to "聖婚祭にパートナー（あるいは友人）と出席したことがある"
+    )
+
+    val KINGSFALL_EXPERIENCE_B_36: List<Pair<String, String>> = listOf(
+        "1-1" to "大鉄道祭で蒸気機関車の神輿を担いだことがある",
+        "1-2" to "蒸気機関の汽笛の音を聞くと実家のような安心感を覚える",
+        "1-3" to "鉄道卿13家のいずれかに恩義（または因縁）がある",
+        "1-4" to "代議員選挙の応援演説でサクラの拍手バイトをした",
+        "1-5" to "駅の遺失物取扱所に自分の荷物を預けっぱなしにした過去がある",
+        "1-6" to "喫茶〈小鳥のさえずり〉の常連客に顔を覚えられている",
+        "2-1" to "〈カルディアの恩寵〉のクレープ全種類制覇を目指している",
+        "2-2" to "ストラスフォード大鉄堂の歯車装飾に見惚れて遅刻した",
+        "2-3" to "魔動機ギルドの試作品暴走騒ぎに居合わせた",
+        "2-4" to "酒場〈月と錨亭〉の魚醤“月の雫”が隠し味の料理が得意",
+        "2-5" to "ライザン造船所で進水式の紙テープを投げたことがある",
+        "2-6" to "ドワーフ料理〈火炎の隠れ家〉の火酒で記憶を飛ばした",
+        "3-1" to "闇ギルド〈日没の側線〉の勧誘を断った（または撃退した）",
+        "3-2" to "外縁スラムの子供たちにパンや小銭を分けたことがある",
+        "3-3" to "〈蜘蛛の巣団〉のチンピラと路地裏で睨み合った",
+        "3-4" to "〈ベクトゥマ食堂〉の羊肉串焼きの匂いにつられて財布が軽くなった",
+        "3-5" to "〈智恵の鍵〉併設の格安アパートに住んでいた（または友人がいた）",
+        "3-6" to "〈深淵の浄火〉でアンデッド対策の講話を聞いた",
+        "4-1" to "ナリズ岩礁で潮干狩りや磯釣りをしたことがある",
+        "4-2" to "サシャ職人街の職人に道具を直してもらった",
+        "4-3" to "ファイラーニ森林公園で昼寝をして終電を逃しかけた",
+        "4-4" to "マトックブッチャー駅で羊肉料理の大食い勝負に挑んだ",
+        "4-5" to "時刻表（スジ）を読むのが意外と好きだ",
+        "4-6" to "鉄道員用の懐中時計を大切に持っている",
+        "5-1" to "魔動列車の屋根の上を走ってみたいと密かに思っている",
+        "5-2" to "ホームの反対側にいた運命的な誰かと目が合ったまま列車が出発した",
+        "5-3" to "駅弁の掛け紙や記念切符をコレクションしていた時期がある",
+        "5-4" to "雨のキングスフォールの石畳と蒸気煙の匂いが好きだ",
+        "5-5" to "廃線跡や地下トンネルを見ると冒険心が疼く",
+        "5-6" to "いつか自分専用の一等貸切列車を走らせるのが夢だ",
+        "6-1" to "鉄道事故から乗客や動物を助け出した経験がある",
+        "6-2" to "鍛冶場や機関室の油の匂いを嗅ぐと落ち着く",
+        "6-3" to "新聞の三面記事に「謎の協力者」として小さく載ったことがある",
+        "6-4" to "キングスフォールの複雑な乗り換え案内を完璧に暗記している",
+        "6-5" to "旅立つ友人をグランドターミナル駅のホームで見送った",
+        "6-6" to "線路の上（廃線）で眠ったことがある"
+    )
+
+    fun rollKingsfallExperienceForPc(context: Context, pc: CharacterSheet, useTableB: Boolean): String {
         val d1 = Random.nextInt(1, 7)
         val d2 = Random.nextInt(1, 7)
-        val ev = DAILY_LIFE_EVENTS_36.first { it.d1 == d1 && it.d2 == d2 }
+        val key = "${d1}-${d2}"
+        val table = if (useTableB) KINGSFALL_EXPERIENCE_B_36 else KINGSFALL_EXPERIENCE_A_36
+        val tableLabel = if (useTableB) "キングスフォール経歴表B" else "キングスフォール経歴表A"
+        val text = table.firstOrNull { it.first == key }?.second ?: table.first().second
+        val line = "[${tableLabel}(${key})] ${text}"
+        val nextHistory = (pc.sessionHistoryText + "\n" + line).trim()
+        CharacterRepository.upsert(context, pc.copy(sessionHistoryText = nextHistory))
+        return "🎲 ${tableLabel}（KF p.88）出目【${key}】\n『${text}』\n\n（キャラクター履歴・メモへ追記しました）"
+    }
+
+    /**
+     * 日常のイベント表（汎用ET p.66〜67 ／ キングスフォール編 KF p.86〜87）を1名のPCに実行する。
+     * advanceCalendarHours > 0 の場合、ワールドカレンダーを指定時間（標準1日＝24時間）進め、旅ログにも記録する。
+     */
+    fun executeDailyLifeEventForPc(
+        context: Context,
+        pc: CharacterSheet,
+        tableKind: DailyEventTableKind = DailyEventTableKind.ET_GENERIC,
+        advanceCalendarHours: Int = 24
+    ): String {
+        val beforeCal = RaxiaWorldRepository.loadCalendar(context)
+        val afterCal = if (advanceCalendarHours > 0) {
+            RaxiaWorldRepository.advanceWorldHours(context, advanceCalendarHours)
+        } else {
+            beforeCal
+        }
+
+        val d1 = Random.nextInt(1, 7)
+        val d2 = Random.nextInt(1, 7)
+        val pool = when (tableKind) {
+            DailyEventTableKind.ET_GENERIC -> DAILY_LIFE_EVENTS_36
+            DailyEventTableKind.KINGSFALL -> KINGSFALL_DAILY_LIFE_EVENTS_36
+        }
+        val ev = pool.first { it.d1 == d1 && it.d2 == d2 }
         val lv = pc.adventurerLevel().coerceAtLeast(1)
         var goldDelta = 0
         var extraNote = ""
@@ -705,7 +863,7 @@ object EpicTreasuryCatalog {
                     goldDelta = lv * 50
                     extraNote = "（1d=[6]優勝！賞金 +${goldDelta}G！）"
                 } else {
-                    extraNote = "（1d=[$r]入賞ならず）"
+                    extraNote = "（1d=[${r}]入賞ならず）"
                 }
             }
             "entertainer" -> goldDelta = -(lv * 50)
@@ -713,28 +871,57 @@ object EpicTreasuryCatalog {
             "part_time" -> {
                 val r = Random.nextInt(1, 7) + Random.nextInt(1, 7)
                 goldDelta = lv * 10 * r
-                extraNote = "（2d=[$r] 収入 +${goldDelta}G！）"
+                extraNote = "（2d=[${r}] 収入 +${goldDelta}G！）"
             }
             "donate" -> goldDelta = -10
             "gamble" -> {
                 val r = Random.nextInt(1, 7)
                 goldDelta = lv * 20 * (r - 4)
-                extraNote = "（1d=[$r] 収支 ${if (goldDelta >= 0) "+$goldDelta" else "$goldDelta"}G）"
+                extraNote = "（1d=[${r}] 収支 ${if (goldDelta >= 0) "+${goldDelta}" else "${goldDelta}"}G）"
             }
             "goods" -> goldDelta = -(lv * 50)
+            "kf_survey_job" -> {
+                goldDelta = lv * 10
+                extraNote = "（調査バイト報酬 +${goldDelta}G！）"
+            }
+            "kf_fashion_buy" -> {
+                goldDelta = -(lv * 10)
+                extraNote = "（衣装代 ${goldDelta}G）"
+            }
+            "kf_catch_thief" -> {
+                val r = Random.nextInt(1, 7)
+                goldDelta = r * 10
+                extraNote = "（1d=[${r}] 謝礼 +${goldDelta}G！）"
+            }
+            "kf_pickpocket" -> {
+                val r = Random.nextInt(1, 7)
+                goldDelta = -(r * 10)
+                extraNote = "（1d=[${r}] 被害 ${goldDelta}G）"
+            }
+            "kf_slum_kids" -> {
+                val r = Random.nextInt(1, 6)
+                goldDelta = -(r * 10)
+                extraNote = "（子供たちへの援助 ${goldDelta}G）"
+            }
+            "kf_ekiben" -> {
+                val r = Random.nextInt(1, 4)
+                goldDelta = -(r * 10)
+                extraNote = "（おみやげ${r}個 ${goldDelta}G）"
+            }
         }
-        if (ev.d1 == 3 && ev.d2 == 2) {
+        if (tableKind == DailyEventTableKind.ET_GENERIC && ev.d1 == 3 && ev.d2 == 2) {
             val catRoll = Random.nextInt(1, 7)
-            extraNote = if (catRoll >= 4) "（1d=[$catRoll] 野良猫に大いに懐かれた！）" else "（1d=[$catRoll] 猫は気まぐれに去っていった）"
+            extraNote = if (catRoll >= 4) "（1d=[${catRoll}] 野良猫に大いに懐かれた！）" else "（1d=[${catRoll}] 猫は気まぐれに去っていった）"
         }
 
         val actualDelta = if (goldDelta < 0) -minOf(-goldDelta, pc.money) else goldDelta
         val nextMoney = (pc.money + actualDelta).coerceAtLeast(0)
-        val memoLine = "[ET日常($d1-$d2)] ${ev.title}$extraNote"
+        val dateStamp = "${afterCal.month}/${afterCal.day}"
+        val memoLine = "[${tableKind.shortTag}(${d1}-${d2}) ${dateStamp}] ${ev.title}${extraNote}"
         val updated = if (actualDelta != 0) {
             pc.withAppendedAssetLog(
                 timestamp = CharacterRepository.nowTimestamp(),
-                source = "自動/ET日常表",
+                source = "自動/${tableKind.shortTag}表",
                 moneyDelta = actualDelta,
                 reason = "日常イベント『${ev.title}』",
                 newMoney = nextMoney
@@ -744,10 +931,61 @@ object EpicTreasuryCatalog {
         }
         CharacterRepository.upsert(context, updated)
 
+        if (advanceCalendarHours > 0) {
+            val days = advanceCalendarHours / 24
+            val durLabel = if (days >= 1 && advanceCalendarHours % 24 == 0) "${days}日(${advanceCalendarHours}時間)" else "${advanceCalendarHours}時間"
+            RaxiaWorldRepository.appendTravelLog(
+                context,
+                "【${tableKind.shortTag}】${pc.characterName}：『${ev.title}』${extraNote}（+${durLabel}経過）"
+            )
+        }
+
         val moneyLine = if (actualDelta != 0) {
-            "\n💰 所持金変動: ${if (actualDelta > 0) "+$actualDelta" else "$actualDelta"}G（現在 ${nextMoney}G）"
+            "\n💰 所持金変動: ${if (actualDelta > 0) "+${actualDelta}" else "${actualDelta}"}G（現在 ${nextMoney}G）"
         } else ""
-        return "🎲 日常のイベント表の出目【$d1-$d2】：『${ev.title}』\n${ev.description}$extraNote$moneyLine"
+        val timeLine = if (advanceCalendarHours > 0) {
+            val days = advanceCalendarHours / 24
+            val durLabel = if (days >= 1 && advanceCalendarHours % 24 == 0) "${days}日（${advanceCalendarHours}時間）" else "${advanceCalendarHours}時間"
+            "\n⏰ 時間経過: +${durLabel}\n📅 ${beforeCal.formatDisplay()} ➔ ${afterCal.formatDisplay()}"
+        } else ""
+        return "🎲 ${tableKind.shortTag}【${d1}-${d2}】：『${ev.title}』\n${ev.description}${extraNote}${moneyLine}${timeLine}"
+    }
+
+    /**
+     * パーティ全員（または選択メンバー）で日常のイベント表を振り、オフの1日（標準24時間）をワールドカレンダー上で経過させる。
+     */
+    fun executeDailyLifeEventForParty(
+        context: Context,
+        targets: List<CharacterSheet>,
+        tableKind: DailyEventTableKind = DailyEventTableKind.ET_GENERIC,
+        advanceCalendarHours: Int = 24
+    ): String {
+        if (targets.isEmpty()) return "対象キャラクターがいません。"
+        val beforeCal = RaxiaWorldRepository.loadCalendar(context)
+        val afterCal = if (advanceCalendarHours > 0) {
+            RaxiaWorldRepository.advanceWorldHours(context, advanceCalendarHours)
+        } else {
+            beforeCal
+        }
+        val reports = targets.map { pc ->
+            "■ ${pc.characterName}\n" + executeDailyLifeEventForPc(
+                context = context,
+                pc = pc,
+                tableKind = tableKind,
+                advanceCalendarHours = 0
+            )
+        }
+        if (advanceCalendarHours > 0) {
+            val names = targets.joinToString("・") { it.characterName }
+            RaxiaWorldRepository.appendTravelLog(
+                context,
+                "【${tableKind.shortTag}】${names} が冒険の合間の日常を過ごした（+1日［${advanceCalendarHours}時間］経過）。"
+            )
+        }
+        val days = advanceCalendarHours / 24
+        val durLabel = if (days >= 1 && advanceCalendarHours % 24 == 0) "${days}日（${advanceCalendarHours}時間）" else "${advanceCalendarHours}時間"
+        val header = "⏰ 時間経過: +${durLabel}\n📅 ${beforeCal.formatDisplay()} ➔ ${afterCal.formatDisplay()}\n"
+        return header + "\n" + reports.joinToString("\n\n")
     }
 
     // =========================================================================

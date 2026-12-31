@@ -27,6 +27,7 @@ import com.example.sw25floating.R
 import com.example.sw25floating.calc.RatingCalculator
 import android.widget.FrameLayout
 import com.example.sw25floating.character.CharacterRepository
+import com.example.sw25floating.character.MonstrousLoreCatalog
 import com.example.sw25floating.character.EpicTreasuryCatalog
 import kotlin.math.min
 import com.example.sw25floating.character.FellowRepository
@@ -1664,6 +1665,26 @@ class CombatActivity : AppCompatActivity() {
             return
         }
 
+        // 7.1 モンストラスロア：デーモンルーラー【異界の門】魔神召喚・魔神行動表1d6・送還判定（ML p.26〜46）
+        val demLvForMenu = u.skillLv("lvDem")
+        if (!isPrep && demLvForMenu > 0) {
+            val curDemon = u.activeSummonedDemon
+            if (curDemon == null) {
+                entries.add("🚪 [主動作] 【異界の門】魔神を召喚する（Lv.${(demLvForMenu + 2).coerceAtMost(16)}まで選択可）" to {
+                    showDemonSummonPickerDialog(u)
+                })
+            } else {
+                if (!u.demonActedThisRound) {
+                    entries.add("🎲 [魔神使役] 召喚魔神『${curDemon.name}(Lv.${curDemon.level})』の1d6魔神行動表を振る" to {
+                        showSummonedDemon1d6Dialog(u, curDemon)
+                    })
+                }
+                entries.add("🔮 [送還] 召喚中の魔神『${curDemon.name}(Lv.${curDemon.level})』を送還する（MP返還）" to {
+                    showSummonedDemonDismissDialog(u, curDemon)
+                })
+            }
+        }
+
         // 7.2 騎獣・ゴーレム固有特殊能力（火炎ブレス・電光・氷雪ブレス・テイルスイング・渾身攻撃・レーザーガン等）
         if (!isPrep && (u.companionType == "golem" || u.companionType == "mount")) {
             for (ca in engine.availableCompanionSpecialActions(u)) {
@@ -3118,6 +3139,145 @@ class CombatActivity : AppCompatActivity() {
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
                 refreshUi()
             }
+        }
+    }
+
+
+    // =========================================================================
+    // デーモンルーラー【異界の門】魔神召喚・1d6魔神行動表・キャンセル・送還ダイアログ
+    // =========================================================================
+    private fun showDemonSummonPickerDialog(summoner: CombatUnit) {
+        val demLv = summoner.skillLv("lvDem")
+        val maxSummonLv = (demLv + 2).coerceAtMost(16)
+        val candidates = MonstrousLoreCatalog.summonableDemonsForLevel(
+            maxDemonLevel = maxSummonLv,
+            allowLaguadlog16 = demLv >= 14
+        )
+        val labels = candidates.map { d ->
+            val overWarn = if (d.level > demLv) " ★格上(要送還供物${d.returnOfferingG}G)" else ""
+            "Lv.${d.level} ${d.name}（消費MP:${d.summonMp} / 打消MP:${d.cancelMp} / 精抵:${d.mndResistFixed}）${overWarn}\n  ${d.rows.joinToString(" ｜ ") { "${it.rollRangeLabel}:${it.actionTitle}" }}"
+        }
+        StyledChoiceDialog.show(
+            context = this,
+            title = "🚪 【異界の門】召喚する魔神を選択（現在MP:${summoner.primaryPart().currentMp} / 召異Lv.${demLv}）",
+            options = labels
+        ) { idx ->
+            val chosen = candidates[idx]
+            val res = engine.summonDemonViaGate(summoner, chosen, useCrystal = true)
+            if (res != "OK") {
+                Toast.makeText(this, res, Toast.LENGTH_LONG).show()
+                refreshUi()
+                return@show
+            }
+            refreshUi()
+            // ML p.26: 呼び出されたラウンドから手番終了直後に魔神行動表で行動！
+            showSummonedDemon1d6Dialog(summoner, chosen, finishSummonerTurnAfter = summoner.hasActed)
+        }
+    }
+
+    private fun showSummonedDemon1d6Dialog(
+        summoner: CombatUnit,
+        demon: MonstrousLoreCatalog.SummonableDemonSpec,
+        forcedRoll: Int? = null,
+        finishSummonerTurnAfter: Boolean = false
+    ) {
+        val d6 = forcedRoll ?: kotlin.random.Random.nextInt(1, 7)
+        val row = demon.rowForRoll(d6)
+        val opts = mutableListOf<Pair<String, () -> Unit>>()
+
+        opts.add("😈 この行動を実行する：${row.compactSummary()}" to {
+            val needManualPick = row.targetMode in setOf("ANY_1", "ANY_2", "ANY_3", "ANY_5", "ALLY_1")
+            val pool = if (row.targetMode == "ALLY_1") engine.activeAllies() else engine.activeEnemies()
+            if (needManualPick && pool.size > 1) {
+                StyledChoiceDialog.show(
+                    context = this,
+                    title = "🎯 『${demon.name}』の【${row.actionTitle}】対象を選択",
+                    options = pool.map { "${it.name} [${engine.areaDisplayName(it.area)}] ${it.hpSummary()}" }
+                ) { tIdx ->
+                    val primary = pool[tIdx]
+                    val maxCnt = when (row.targetMode) {
+                        "ANY_2" -> 2; "ANY_3" -> 3; "ANY_5" -> 5; else -> 1
+                    }
+                    val targetList = (listOf(primary) + pool.filter { it.id != primary.id }).take(maxCnt)
+                    engine.executeSummonedDemonRow(summoner, demon, d6, row, targetList)
+                    afterDemonActionStep(summoner, demon, finishSummonerTurnAfter)
+                }
+            } else {
+                engine.executeSummonedDemonRow(summoner, demon, d6, row, pool.take(1))
+                afterDemonActionStep(summoner, demon, finishSummonerTurnAfter)
+            }
+        })
+
+        if (summoner.demonRecommandReady) {
+            opts.add("🔄 【リコマンド】を使用して1d6を振り直す" to {
+                summoner.demonRecommandReady = false
+                engine.log("  🔄 ${summoner.name}: 【リコマンド】で『${demon.name}』の行動表出目[${d6}]を振り直し！")
+                showSummonedDemon1d6Dialog(summoner, demon, forcedRoll = null, finishSummonerTurnAfter = finishSummonerTurnAfter)
+            })
+        }
+
+        opts.add("⏹ 魔神の行動をキャンセルする（消費MP:${demon.cancelMp}点・ML p.26）" to {
+            val res = engine.cancelSummonedDemonAction(summoner, d6, row)
+            if (res != "OK") {
+                Toast.makeText(this, res, Toast.LENGTH_LONG).show()
+                showSummonedDemon1d6Dialog(summoner, demon, forcedRoll = d6, finishSummonerTurnAfter = finishSummonerTurnAfter)
+            } else {
+                afterDemonActionStep(summoner, demon, finishSummonerTurnAfter)
+            }
+        })
+
+        StyledChoiceDialog.show(
+            context = this,
+            title = "🎲 魔神行動表ロール：Lv.${demon.level} ${demon.name} ⇒ 出目【${d6}】",
+            options = opts.map { it.first }
+        ) { pick ->
+            opts[pick].second.invoke()
+        }
+    }
+
+    private fun afterDemonActionStep(
+        summoner: CombatUnit,
+        demon: MonstrousLoreCatalog.SummonableDemonSpec,
+        finishSummonerTurnAfter: Boolean
+    ) {
+        if (summoner.demonBranchReady && engine.phase != CombatPhase.FINISHED) {
+            summoner.demonBranchReady = false
+            engine.log("  🌿 【ブランチ】発動！『${demon.name}』が続けて2回目の行動を行います！")
+            showSummonedDemon1d6Dialog(summoner, demon, forcedRoll = null, finishSummonerTurnAfter = finishSummonerTurnAfter)
+            return
+        }
+        if (finishSummonerTurnAfter && summoner.hasActed && engine.phase != CombatPhase.FINISHED) {
+            engine.finishCurrentUnitTurn()
+        }
+        refreshUi()
+    }
+
+    private fun showSummonedDemonDismissDialog(
+        summoner: CombatUnit,
+        demon: MonstrousLoreCatalog.SummonableDemonSpec
+    ) {
+        val demLv = summoner.skillLv("lvDem")
+        val higher = demon.level > demLv
+        val choices = mutableListOf<Pair<String, Boolean>>()
+        if (!higher) {
+            choices.add("🎲 送還供物なしで「送還判定」を行う（コスト0G ／ 目標:精神抵抗${demon.mndResistFixed}超え）" to false)
+            choices.add("🕯 送還供物（${demon.returnOfferingG}G相当）を使用して【自動成功】で送還する" to true)
+        } else {
+            choices.add("🕯 送還供物（${demon.returnOfferingG}G相当・必須）を捧げて「送還判定（+4ボーナス）」を行う" to true)
+        }
+        StyledChoiceDialog.show(
+            context = this,
+            title = "🔮 魔神『${demon.name}(Lv.${demon.level})』の送還（返還予定MP:+${summoner.demonDirectMpSpent}）",
+            options = choices.map { it.first }
+        ) { idx ->
+            val useOff = choices[idx].second
+            val report = engine.dismissSummonedDemon(summoner, useReturnOffering = useOff)
+            refreshUi()
+            AlertDialog.Builder(this)
+                .setTitle("🔮 魔神送還結果")
+                .setMessage(report)
+                .setPositiveButton("OK", null)
+                .show()
         }
     }
 

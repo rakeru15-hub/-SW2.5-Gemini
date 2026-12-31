@@ -2038,7 +2038,7 @@
                         android:backgroundTint="#1E3A8A"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
-                        android:text="☀ 冒険の合間に：日常のイベント表を振る（ET p.66〜67 d66全36種）"
+                        android:text="☀ 冒険の合間に：日常のイベント表（汎用ET／KF・1日経過）＆KF経歴表"
                         android:textColor="#F8FAFC"
                         android:textSize="11.2sp"
                         android:textStyle="bold" />

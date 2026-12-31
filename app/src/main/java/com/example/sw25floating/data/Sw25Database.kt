@@ -17,7 +17,7 @@ class Sw25Database private constructor(private val appContext: Context) {
 
     companion object {
         private const val MASTER_DB_NAME = "sw25_master.db"
-        private const val MASTER_ASSET_VERSION = 14
+        private const val MASTER_ASSET_VERSION = 15
         private const val PREF_META = "sw25_db_meta"
         private const val PREF_KEY_VER = "master_asset_version"
 
@@ -524,7 +524,8 @@ class Sw25Database private constructor(private val appContext: Context) {
         ): Pair<String, String> {
             if (id.startsWith("acc_ma_geograph_") || id.startsWith("acc_ma_gunshi_") ||
                 id.startsWith("acc_ma_meisei_gunshi_") || id.startsWith("acc_ma_eiyo_gunshi_") ||
-                id == "acc_ma_kabi_houseki_kazari"
+                id == "acc_ma_kabi_houseki_kazari" ||
+                id.startsWith("gear_skill_")
             ) {
                 return "skill_item" to "技能用アイテム"
             }
@@ -577,7 +578,9 @@ class Sw25Database private constructor(private val appContext: Context) {
                 "AdventureSet" -> "gear" to "冒険者セット"
                 "AdventuringGear" -> "gear" to "冒険道具"
                 "Lighting" -> "gear" to "照明・火起こし"
-                "CampingGear" -> "gear" to "野営・生活道具"
+                "CampingGear", "Camp" -> "gear" to "野営・生活道具"
+                "Ticket" -> "gear" to "乗車券・通行証"
+                "Specialty" -> "gear" to "地域特産品"
                 "Bag" -> "gear" to "袋・収納具"
                 "Clothing" -> "gear" to "衣服・日用品"
                 "MountEquipment", "ServiceAnimal" -> "gear" to "騎獣・動物関連"

@@ -427,61 +427,90 @@ object GolemRuleCatalog {
     )
 
     val ENHANCE_ITEMS: List<GolemEnhanceSpec> = listOf(
-        // 命中強化系（同一familyKey="aim"は重複不可）
-        GolemEnhanceSpec("aim", "猫目石の鋲（小）", "小", 200, hitBonus = 1, summary = "命中力+1"),
-        GolemEnhanceSpec("aim", "猫目石の鋲（中）", "中", 600, hitBonus = 1, summary = "命中力+1"),
-        GolemEnhanceSpec("aim", "猫目石の鋲（大）", "大", 3000, hitBonus = 1, summary = "命中力+1"),
-        GolemEnhanceSpec("aim", "虎目石の金鋲（小）", "小", 600, hitBonus = 2, summary = "命中力+2"),
-        GolemEnhanceSpec("aim", "虎目石の金鋲（中）", "中", 1800, hitBonus = 2, summary = "命中力+2"),
-        GolemEnhanceSpec("aim", "虎目石の金鋲（大）", "大", 9000, hitBonus = 2, summary = "命中力+2"),
-        GolemEnhanceSpec("aim", "琥珀の目（小）", "小", 700, hitBonus = 4, summary = "究極の狙い(命中+4)"),
-        GolemEnhanceSpec("aim", "琥珀の目（中）", "中", 2000, hitBonus = 4, summary = "究極の狙い(命中+4)"),
-        GolemEnhanceSpec("aim", "琥珀の目（大）", "大", 10000, hitBonus = 4, summary = "究極の狙い(命中+4)"),
+        // モンストラスロア p.218〜219 完全準拠 全24系統
+        GolemEnhanceSpec("cateye1", "猫目石の鋲（小）", "小", 200, summary = "▶2回攻撃(同一対象2回)"),
+        GolemEnhanceSpec("cateye1", "猫目石の鋲（中）", "中", 800, summary = "▶2回攻撃(同一対象2回)"),
+        GolemEnhanceSpec("cateye1", "猫目石の鋲（大）", "大", 4000, summary = "▶2回攻撃(同一対象2回)"),
+        GolemEnhanceSpec("cateye2", "猫目石の金鋲（小）", "小", 200, summary = "▶2回攻撃＆双撃(要:猫目石の鋲)"),
+        GolemEnhanceSpec("cateye2", "猫目石の金鋲（中）", "中", 800, summary = "▶2回攻撃＆双撃(要:猫目石の鋲)"),
+        GolemEnhanceSpec("cateye2", "猫目石の金鋲（大）", "大", 4000, summary = "▶2回攻撃＆双撃(要:猫目石の鋲)"),
 
-        // かばう＆ガーディアン
-        GolemEnhanceSpec("obsidian", "黒曜石の盾（小）", "小", 200, grantsCoverTier = 1, summary = "《かばうⅠ》習得(1回)"),
-        GolemEnhanceSpec("obsidian", "黒曜石の盾（中）", "中", 600, grantsCoverTier = 2, summary = "《かばうⅡ》習得(3回)"),
-        GolemEnhanceSpec("obsidian", "黒曜石の盾（大）", "大", 3000, grantsCoverTier = 2, summary = "《かばうⅡ》習得(3回)"),
-        GolemEnhanceSpec("corundum", "鋼玉の守護（小）", "小", 400, defBonus = 1, extraCoverCount = 1, summary = "ガーディアンⅠ(防護+1/かばう+1)"),
-        GolemEnhanceSpec("corundum", "鋼玉の守護（中）", "中", 1200, defBonus = 1, extraCoverCount = 1, summary = "ガーディアンⅠ(防護+1/かばう+1)"),
-        GolemEnhanceSpec("corundum", "鋼玉の守護（大）", "大", 2000, defBonus = 2, extraCoverCount = 2, summary = "ガーディアンⅡ(防護+2/かばう+2)"),
+        GolemEnhanceSpec("tigereye1", "虎目石の鋲（小）", "小", 150, summary = "○連続攻撃(命中時もう1回)"),
+        GolemEnhanceSpec("tigereye1", "虎目石の鋲（中）", "中", 600, summary = "○連続攻撃(命中時もう1回)"),
+        GolemEnhanceSpec("tigereye1", "虎目石の鋲（大）", "大", 3000, summary = "○連続攻撃(命中時もう1回)"),
+        GolemEnhanceSpec("tigereye2", "虎目石の金鋲（小）", "小", 300, summary = "○連続攻撃Ⅱ(要:虎目石の鋲)"),
+        GolemEnhanceSpec("tigereye2", "虎目石の金鋲（中）", "中", 1200, summary = "○連続攻撃Ⅱ(要:虎目石の鋲)"),
+        GolemEnhanceSpec("tigereye2", "虎目石の金鋲（大）", "大", 6000, summary = "○連続攻撃Ⅱ(要:虎目石の鋲)"),
 
-        // HP増強（活力と生命力は別familyなので併用可能）
-        GolemEnhanceSpec("garnet1", "柘榴石の活力（小）", "小", 300, hpBonus = 5, summary = "最大HP+5"),
-        GolemEnhanceSpec("garnet1", "柘榴石の活力（中）", "中", 800, hpBonus = 10, summary = "最大HP+10"),
-        GolemEnhanceSpec("garnet1", "柘榴石の活力（大）", "大", 4000, hpBonus = 15, summary = "最大HP+15"),
-        GolemEnhanceSpec("garnet2", "柘榴石の生命力（小）", "小", 500, hpBonus = 5, summary = "最大HPさらに+5"),
-        GolemEnhanceSpec("garnet2", "柘榴石の生命力（中）", "中", 1500, hpBonus = 10, summary = "最大HPさらに+10"),
-        GolemEnhanceSpec("garnet2", "柘榴石の生命力（大）", "大", 6000, hpBonus = 15, summary = "最大HPさらに+15"),
+        GolemEnhanceSpec("jet", "黒玉の印（小）", "小", 100, hitBonus = 2, summary = "○狙い打つ(命中+2/打撃-4)"),
+        GolemEnhanceSpec("jet", "黒玉の印（中）", "中", 400, hitBonus = 2, summary = "○狙い打つ(命中+2/打撃-4)"),
+        GolemEnhanceSpec("jet", "黒玉の印（大）", "大", 2000, hitBonus = 2, summary = "○狙い打つ(命中+2/打撃-4)"),
+
+        GolemEnhanceSpec("sunstone", "太陽石の輝き（中）", "中", 1200, summary = "▶振りかぶる(次手番必中＆打撃上昇)"),
+        GolemEnhanceSpec("sunstone", "太陽石の輝き（大）", "大", 6000, summary = "▶振りかぶる(次手番必中＆打撃上昇)"),
+
+        GolemEnhanceSpec("amber", "琥珀の目（小）", "小", 500, hitBonus = 4, summary = "○究極の狙い(命中+4)"),
+        GolemEnhanceSpec("amber", "琥珀の目（中）", "中", 2000, hitBonus = 4, summary = "○究極の狙い(命中+4)"),
+        GolemEnhanceSpec("amber", "琥珀の目（大）", "大", 10000, hitBonus = 4, summary = "○究極の狙い(命中+4)"),
+
+        GolemEnhanceSpec("obsidian", "黒曜石の盾（小）", "小", 150, grantsCoverTier = 1, summary = "○かばうⅠ(1回)"),
+        GolemEnhanceSpec("obsidian", "黒曜石の盾（中）", "中", 600, grantsCoverTier = 2, summary = "○かばうⅡ(3回)"),
+        GolemEnhanceSpec("obsidian", "黒曜石の盾（大）", "大", 3000, grantsCoverTier = 2, summary = "○かばうⅡ(3回)"),
+        GolemEnhanceSpec("corundum", "鋼玉の守護（小）", "小", 100, defBonus = 1, extraCoverCount = 1, summary = "○ガーディアンⅠ(防護+1/かばう+1)"),
+        GolemEnhanceSpec("corundum", "鋼玉の守護（中）", "中", 400, defBonus = 1, extraCoverCount = 1, summary = "○ガーディアンⅠ(防護+1/かばう+1)"),
+        GolemEnhanceSpec("corundum", "鋼玉の守護（大）", "大", 2000, defBonus = 2, extraCoverCount = 2, summary = "○ガーディアンⅡ(防護+2/かばう+2)"),
+        GolemEnhanceSpec("coral", "珊瑚の枝（小）", "小", 100, summary = "○ブロッキング(移動妨害強化)"),
+        GolemEnhanceSpec("coral", "珊瑚の枝（中）", "中", 400, summary = "○ブロッキング(移動妨害強化)"),
+        GolemEnhanceSpec("coral", "珊瑚の枝（大）", "大", 2000, summary = "○ブロッキング(移動妨害強化)"),
+
+        GolemEnhanceSpec("garnet1", "柘榴石の活力（小）", "小", 200, hpBonus = 5, summary = "○HP強化(最大HP+5)"),
+        GolemEnhanceSpec("garnet1", "柘榴石の活力（中）", "中", 800, hpBonus = 10, summary = "○HP強化(最大HP+10)"),
+        GolemEnhanceSpec("garnet1", "柘榴石の活力（大）", "大", 4000, hpBonus = 15, summary = "○HP強化(最大HP+15)"),
+        GolemEnhanceSpec("garnet2", "柘榴石の生命力（小）", "小", 300, hpBonus = 5, summary = "○HP超強化(最大HPさらに+5)"),
+        GolemEnhanceSpec("garnet2", "柘榴石の生命力（中）", "中", 1200, hpBonus = 10, summary = "○HP超強化(最大HPさらに+10)"),
+        GolemEnhanceSpec("garnet2", "柘榴石の生命力（大）", "大", 6000, hpBonus = 15, summary = "○HP超強化(最大HPさらに+15)"),
         GolemEnhanceSpec("legacy_life", "生命の石", "全", 2000, hpBonus = 10, summary = "最大HP+10"),
 
-        // 防御・機動・特殊打撃
-        GolemEnhanceSpec("onyx", "縞瑪瑙の揺らぎ（小）", "小", 200, magicReduce = 3, summary = "被魔法D-3"),
-        GolemEnhanceSpec("onyx", "縞瑪瑙の揺らぎ（中）", "中", 600, magicReduce = 3, summary = "被魔法D-3"),
-        GolemEnhanceSpec("onyx", "縞瑪瑙の揺らぎ（大）", "大", 3000, magicReduce = 3, summary = "被魔法D-3"),
-        GolemEnhanceSpec("malachite", "孔雀石の羽根（小）", "小", 200, allOutDmgBonus = 4, summary = "《渾身攻撃》(D+4/回-3)"),
-        GolemEnhanceSpec("malachite", "孔雀石の羽根（中）", "中", 600, allOutDmgBonus = 8, summary = "《渾身攻撃》(D+8/回-3)"),
-        GolemEnhanceSpec("malachite", "孔雀石の羽根（大）", "大", 3000, allOutDmgBonus = 8, summary = "《渾身攻撃》(D+8/回-3)"),
-        GolemEnhanceSpec("hematite", "血肉の赤鉄（小）", "小", 100, moveBonus = 5, summary = "移動速度+5m"),
-        GolemEnhanceSpec("hematite", "血肉の赤鉄（中）", "中", 400, moveBonus = 5, summary = "移動速度+5m"),
-        GolemEnhanceSpec("hematite", "血肉の赤鉄（大）", "大", 2000, moveBonus = 5, summary = "移動速度+5m"),
-        GolemEnhanceSpec("pyrite", "石火の黄鉄（小）", "小", 300, grantsFootwork = true, summary = "《足さばき》習得"),
-        GolemEnhanceSpec("pyrite", "石火の黄鉄（中）", "中", 800, grantsFootwork = true, summary = "《足さばき》習得"),
-        GolemEnhanceSpec("pyrite", "石火の黄鉄（大）", "大", 4000, grantsFootwork = true, summary = "《足さばき》習得"),
-        GolemEnhanceSpec("spinel", "尖晶石の角（小）", "小", 200, chargeDmgBonus = 3, summary = "▶チャージ(移動攻撃D+3)"),
+        GolemEnhanceSpec("onyx", "縞瑪瑙の揺らぎ（小）", "小", 200, magicReduce = 3, summary = "○マナブロック(被魔法D-3)"),
+        GolemEnhanceSpec("onyx", "縞瑪瑙の揺らぎ（中）", "中", 600, magicReduce = 3, summary = "○マナブロック(被魔法D-3)"),
+        GolemEnhanceSpec("onyx", "縞瑪瑙の揺らぎ（大）", "大", 3000, magicReduce = 3, summary = "○マナブロック(被魔法D-3)"),
+        GolemEnhanceSpec("malachite", "孔雀石の羽根（小）", "小", 150, allOutDmgBonus = 8, summary = "○渾身攻撃(打撃+8/回避-3)"),
+        GolemEnhanceSpec("malachite", "孔雀石の羽根（中）", "中", 600, allOutDmgBonus = 8, summary = "○渾身攻撃(打撃+8/回避-3)"),
+        GolemEnhanceSpec("malachite", "孔雀石の羽根（大）", "大", 3000, allOutDmgBonus = 8, summary = "○渾身攻撃(打撃+8/回避-3)"),
+        GolemEnhanceSpec("hematite", "血肉の赤鉄（小）", "小", 100, moveBonus = 5, summary = "○移動力強化(移動速度+5m)"),
+        GolemEnhanceSpec("hematite", "血肉の赤鉄（中）", "中", 400, moveBonus = 5, summary = "○移動力強化(移動速度+5m)"),
+        GolemEnhanceSpec("hematite", "血肉の赤鉄（大）", "大", 2000, moveBonus = 5, summary = "○移動力強化(移動速度+5m)"),
+        GolemEnhanceSpec("pyrite", "石火の黄鉄（小）", "小", 300, grantsFootwork = true, summary = "○高速反応(《足さばき》)"),
+        GolemEnhanceSpec("pyrite", "石火の黄鉄（中）", "中", 800, grantsFootwork = true, summary = "○高速反応(《足さばき》)"),
+        GolemEnhanceSpec("pyrite", "石火の黄鉄（大）", "大", 4000, grantsFootwork = true, summary = "○高速反応(《足さばき》)"),
+        GolemEnhanceSpec("spinel", "尖晶石の角（小）", "小", 150, chargeDmgBonus = 3, summary = "▶チャージ(移動攻撃D+3)"),
         GolemEnhanceSpec("spinel", "尖晶石の角（中）", "中", 600, chargeDmgBonus = 4, summary = "▶チャージ(移動攻撃D+4)"),
         GolemEnhanceSpec("spinel", "尖晶石の角（大）", "大", 3000, chargeDmgBonus = 6, summary = "▶チャージ(移動攻撃D+6)"),
-        GolemEnhanceSpec("lapis", "瑠璃の錘（中）", "中", 1000, grantsTailSwing = true, summary = "▶テイルスイング(乱戦5体)"),
-        GolemEnhanceSpec("lapis", "瑠璃の錘（大）", "大", 4000, grantsTailSwing = true, summary = "▶テイルスイング(乱戦5体)"),
+        GolemEnhanceSpec("lapis1", "瑠璃の錘（小）", "小", 200, grantsTailSwing = true, summary = "▶テイルスイングⅠ(3体/命中-1)"),
+        GolemEnhanceSpec("lapis1", "瑠璃の錘（中）", "中", 800, grantsTailSwing = true, summary = "▶テイルスイングⅠ(3体/命中-1)"),
+        GolemEnhanceSpec("lapis1", "瑠璃の錘（大）", "大", 4000, grantsTailSwing = true, summary = "▶テイルスイングⅠ(3体/命中-1)"),
+        GolemEnhanceSpec("lapis2", "玻璃の増錘（小）", "小", 300, grantsTailSwing = true, summary = "▶テイルスイングⅡ(5体/要:瑠璃の錘)"),
+        GolemEnhanceSpec("lapis2", "玻璃の増錘（中）", "中", 1200, grantsTailSwing = true, summary = "▶テイルスイングⅡ(5体/要:瑠璃の錘)"),
+        GolemEnhanceSpec("lapis2", "玻璃の増錘（大）", "大", 6000, grantsTailSwing = true, summary = "▶テイルスイングⅡ(5体/要:瑠璃の錘)"),
 
-        // ブレス・遠隔攻撃系
         GolemEnhanceSpec("ruby", "紅蓮の紅玉（中）", "中", 1600, breathType = "fire", breathBaseBonus = 6, summary = "▶火炎のブレス(2d+6炎範囲)"),
         GolemEnhanceSpec("ruby", "紅蓮の紅玉（大）", "大", 8000, breathType = "fire", breathBaseBonus = 10, summary = "▶火炎のブレス(2d+10炎範囲)"),
+        GolemEnhanceSpec("amethyst", "紫電の紫水晶（小）", "小", 600, breathType = "lightning", breathBaseBonus = 3, summary = "▶電撃(2d+3雷遠隔)"),
         GolemEnhanceSpec("amethyst", "紫電の紫水晶（中）", "中", 1600, breathType = "lightning", breathBaseBonus = 6, summary = "▶電光(2d+6雷遠隔)"),
-        GolemEnhanceSpec("amethyst", "紫電の紫水晶（大）", "大", 8000, breathType = "lightning", breathBaseBonus = 10, summary = "▶電光(2d+10雷遠隔)"),
+        GolemEnhanceSpec("amethyst", "紫電の紫水晶（大）", "大", 8000, breathType = "lightning", breathBaseBonus = 10, summary = "▶電光(2d+10雷貫通)"),
+        GolemEnhanceSpec("sapphire", "青蓮の青玉（小）", "小", 600, breathType = "ice", breathBaseBonus = 4, summary = "▶氷鉄岩(2d+4水・氷)"),
+        GolemEnhanceSpec("sapphire", "青蓮の青玉（中）", "中", 1600, breathType = "ice", breathBaseBonus = 8, summary = "▶氷雪のブレス(2d+8水・氷)"),
         GolemEnhanceSpec("sapphire", "青蓮の青玉（大）", "大", 8000, breathType = "ice", breathBaseBonus = 12, summary = "▶氷雪のブレス(2d+12氷範囲)"),
         GolemEnhanceSpec("calcite", "方解石の複眼（中）", "中", 800, grantsBreathControl = true, summary = "○ブレス制御(味方誤射なし)"),
-        GolemEnhanceSpec("calcite", "方解石の複眼（大）", "大", 4000, grantsBreathControl = true, summary = "○ブレス制御(味方誤射なし)")
+        GolemEnhanceSpec("calcite", "方解石の複眼（大）", "大", 4000, grantsBreathControl = true, summary = "○ブレス制御(味方誤射なし)"),
+
+        GolemEnhanceSpec("cordierite", "異方の菫青石（小）", "小", 150, summary = "○水中特化(水中ペナ無効/地上-2)"),
+        GolemEnhanceSpec("cordierite", "異方の菫青石（中）", "中", 600, summary = "○水中特化(水中ペナ無効/地上-2)"),
+        GolemEnhanceSpec("moonstone", "月長石の安らぎ（小）", "小", 250, summary = "弱点を「なし」に変更・［○＊に弱い］除去"),
+        GolemEnhanceSpec("moonstone", "月長石の安らぎ（中）", "中", 1000, summary = "弱点を「なし」に変更・［○＊に弱い］除去"),
+        GolemEnhanceSpec("moonstone", "月長石の安らぎ（大）", "大", 5000, summary = "弱点を「なし」に変更・［○＊に弱い］除去"),
+        GolemEnhanceSpec("quartz", "石英の途絶（中）", "中", 1000, summary = "○属性耐性(選択1属性半減＆副次無効)"),
+        GolemEnhanceSpec("quartz", "石英の途絶（大）", "大", 5000, summary = "○属性耐性(選択1属性半減＆副次無効)")
     )
 
     fun materialInfoFor(monsterIdOrName: String): GolemMaterialInfo? =
@@ -1324,6 +1353,8 @@ object FellowGenerator {
                     ))
                 )
             )
-        ) + com.example.sw25floating.scenario.ViceCityFellowsCatalog.allStarterAndEventFellows()
+        ) + com.example.sw25floating.scenario.ViceCityFellowsCatalog.allStarterAndEventFellows() +
+            listOf(com.example.sw25floating.scenario.KingsfallScenarioEngine.buildKuyaFellow()) +
+            com.example.sw25floating.scenario.DemonsLineCatalog.allDefaultGuardianFellows()
     }
 }
