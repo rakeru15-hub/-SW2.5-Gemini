@@ -41,7 +41,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:singleLine="true"
-                android:text="🎭 グランゼール公式シナリオGM"
+                android:text="🎭 オープンワールドGM進行"
                 android:textColor="@color/text_primary"
                 android:textSize="13.5sp"
                 android:textStyle="bold" />
@@ -52,7 +52,7 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:singleLine="true"
-                android:text="GM進行・現代チャット会話＆迷宮探索"
+                android:text="地域シナリオ・NPC会話＆街区/迷宮探索"
                 android:textColor="@color/accent_amber"
                 android:textSize="10.5sp" />
         </LinearLayout>
@@ -82,7 +82,7 @@
             android:insetBottom="0dp"
             android:minWidth="0dp"
             android:paddingHorizontal="9dp"
-            android:text="🎒 回復/案内"
+            android:text="🎒 回復/支援"
             android:textColor="#FFFFFF"
             android:textSize="11sp" />
 
@@ -95,7 +95,7 @@
             android:insetBottom="0dp"
             android:minWidth="0dp"
             android:paddingHorizontal="9dp"
-            android:text="一覧"
+            android:text="🗺 世界地図"
             android:textColor="@color/accent_blue"
             android:textSize="11sp" />
     </LinearLayout>
@@ -122,7 +122,7 @@
         android:layout_height="1dp"
         android:background="@color/stroke_subtle" />
 
-    <!-- ==================== 折りたたみ式・迷宮探索ビジュアルマップ ==================== -->
+    <!-- ==================== 折りたたみ式・迷宮/街区探索ビジュアルマップ ==================== -->
     <FrameLayout
         android:id="@+id/frame_dungeon_map_panel"
         android:layout_width="match_parent"

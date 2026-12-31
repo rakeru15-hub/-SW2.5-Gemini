@@ -23,6 +23,8 @@ import com.example.sw25floating.character.CharacterSheet
 import com.example.sw25floating.character.Sw25Calc
 import com.example.sw25floating.combat.CombatActivity
 import com.example.sw25floating.scenario.GmScenarioActivity
+import com.example.sw25floating.scenario.ScenarioSaveRepository
+import com.example.sw25floating.scenario.ViceCityCampaignEngine
 import com.example.sw25floating.data.Sw25Database
 import com.example.sw25floating.data.WorldFacility
 import com.example.sw25floating.data.WorldRegion
@@ -84,6 +86,42 @@ object WorldFacilityDialogs {
         })
 
         var dlg: AlertDialog? = null
+
+        if (region.id == "bullight_granzale" && facility.id == "fac_granzale_inn_goddess") {
+            root.addView(Button(ctx).apply {
+                text = "💬 女主人ヤーラに話しかける（〈欠片喰らい〉の冒険へ移行）"
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#4F46E5"))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { bottomMargin = dp(ctx, 8) }
+                setOnClickListener {
+                    dlg?.dismiss()
+                    ctx.startActivity(
+                        Intent(ctx, GmScenarioActivity::class.java)
+                            .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, ScenarioSaveRepository.SCENARIO_1_ID)
+                            .putExtra(GmScenarioActivity.EXTRA_TRIGGER_NPC_NAME, "ヤーラ・エルティナーサ")
+                    )
+                }
+            })
+        } else if (region.id == "kolgana_vice_city") {
+            root.addView(Button(ctx).apply {
+                text = "🏙 ヴァイスシティ街区探索・〈ドワーフの火祭り亭〉イベントへ入る"
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#4F46E5"))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { bottomMargin = dp(ctx, 8) }
+                setOnClickListener {
+                    dlg?.dismiss()
+                    ctx.startActivity(
+                        Intent(ctx, GmScenarioActivity::class.java)
+                            .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, ViceCityCampaignEngine.SCENARIO_ID)
+                            .putExtra(GmScenarioActivity.EXTRA_FOCUS_NPC_TARGET, "P11_inn")
+                    )
+                }
+            })
+        }
 
         val stayPlans = listOf(
             Triple("🛏 馬小屋の隅・大部屋雑魚寝", 5, "1泊（翌朝6:00まで休息）"),
@@ -333,15 +371,57 @@ object WorldFacilityDialogs {
 
         if (region.id == "bullight_granzale") {
             root.addView(Button(ctx).apply {
-                text = "🎭 公式シナリオ＆迷宮探索（GM進行・会話＆〈欠片喰らい〉／夜の目を追え）"
+                text = "💬 ギルド受付嬢ジャクリーンに話しかける（〈欠片喰らい〉の冒険）"
                 textSize = 11f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.WHITE)
                 backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0284C7"))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 40)).apply { bottomMargin = dp(ctx, 5) }
+                setOnClickListener {
+                    dlg?.dismiss()
+                    ctx.startActivity(
+                        Intent(ctx, GmScenarioActivity::class.java)
+                            .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, ScenarioSaveRepository.SCENARIO_1_ID)
+                            .putExtra(GmScenarioActivity.EXTRA_TRIGGER_NPC_NAME, "ジャクリーン・シールズ")
+                    )
+                }
+            })
+            root.addView(Button(ctx).apply {
+                text = "🌙 盗賊ギルドのファティマと密会する（『夜の目を追え』捜査）"
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#4F46E5"))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 40)).apply { bottomMargin = dp(ctx, 8) }
                 setOnClickListener {
                     dlg?.dismiss()
-                    ctx.startActivity(Intent(ctx, GmScenarioActivity::class.java))
+                    ctx.startActivity(
+                        Intent(ctx, GmScenarioActivity::class.java)
+                            .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, ScenarioSaveRepository.SCENARIO_2_ID)
+                            .putExtra(GmScenarioActivity.EXTRA_TRIGGER_NPC_NAME, "ファティマ・ファタール")
+                    )
+                }
+            })
+        } else if (region.id == "kolgana_vice_city") {
+            val isCastle = facility.id == "fac_vc_morgananshin_castle"
+            root.addView(Button(ctx).apply {
+                text = if (isCastle) {
+                    "⚔ 黒剣騎士団詰め所・“深雪の”ユイニー団長イベントへ移行"
+                } else {
+                    "🛡 〈黄金の盾〉窓口（住民証・渡河許可証・預金・保険・フェロー・★成長）へ移行"
+                }
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#4F46E5"))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 42)).apply { bottomMargin = dp(ctx, 8) }
+                setOnClickListener {
+                    dlg?.dismiss()
+                    ctx.startActivity(
+                        Intent(ctx, GmScenarioActivity::class.java)
+                            .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, ViceCityCampaignEngine.SCENARIO_ID)
+                            .putExtra(GmScenarioActivity.EXTRA_FOCUS_NPC_TARGET, if (isCastle) "A4_castle" else "FIXED_A")
+                    )
                 }
             })
         }
@@ -1020,6 +1100,32 @@ object WorldFacilityDialogs {
     // 5. 闘技場ダイアログ（ジニアスタ闘技場・地下闘技場等）
     // =========================================================================
     fun showArenaDialog(
+        ctx: Context,
+        region: WorldRegion,
+        facility: WorldFacility
+    ) {
+        if (region.id == "kolgana_vice_city") {
+            AlertDialog.Builder(ctx)
+                .setTitle("🏟 ${facility.name}")
+                .setMessage("常夜紅城の地下格闘場では、連勝を重ねることで4人の実力者のひとり“紅霧の”ナグーザーバラ本人を引きずり出すことができます！")
+                .setPositiveButton("🐉 常夜紅城・地下格闘場（本編イベント）へ突入") { _, _ ->
+                    ctx.startActivity(
+                        Intent(ctx, GmScenarioActivity::class.java)
+                            .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, ViceCityCampaignEngine.SCENARIO_ID)
+                            .putExtra(GmScenarioActivity.EXTRA_FOCUS_NPC_TARGET, "P41_arena")
+                    )
+                }
+                .setNeutralButton("⚔ 通常の模擬興行戦を行う") { _, _ ->
+                    showStandardArenaTiers(ctx, region, facility)
+                }
+                .setNegativeButton("閉じる", null)
+                .show()
+            return
+        }
+        showStandardArenaTiers(ctx, region, facility)
+    }
+
+    private fun showStandardArenaTiers(
         ctx: Context,
         region: WorldRegion,
         facility: WorldFacility

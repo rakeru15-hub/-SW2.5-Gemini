@@ -170,24 +170,25 @@
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
                             android:singleLine="true"
-                            android:text="🗺 ラクシア世界地図（街・移動・NPC・アビス）"
+                            android:text="🗺 ラクシア世界地図（街移動・重要NPC・冒険）"
                             android:textColor="#FFFFFF"
                             android:textSize="13sp"
                             android:textStyle="bold" />
 
                         <Button
-                            android:id="@+id/btn_open_gm_scenario"
+                            android:id="@+id/btn_resume_regional_adventure"
                             android:layout_width="match_parent"
-                            android:layout_height="42dp"
+                            android:layout_height="40dp"
                             android:layout_marginTop="6dp"
                             android:backgroundTint="#4F46E5"
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
                             android:singleLine="true"
-                            android:text="🎭 シナリオ・迷宮探索（GM進行・グランゼール収録）"
+                            android:text="▶ 現在地の冒険を再開"
                             android:textColor="#FFFFFF"
-                            android:textSize="12.5sp"
-                            android:textStyle="bold" />
+                            android:textSize="12sp"
+                            android:textStyle="bold"
+                            android:visibility="gone" />
                     </LinearLayout>
 
                     <LinearLayout

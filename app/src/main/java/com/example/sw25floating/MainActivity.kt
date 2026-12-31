@@ -47,6 +47,7 @@ import com.example.sw25floating.data.DataPackImporter
 import com.example.sw25floating.data.StatModifier
 import com.example.sw25floating.data.Sw25Database
 import com.example.sw25floating.scenario.GmScenarioActivity
+import com.example.sw25floating.scenario.ScenarioSaveRepository
 import com.example.sw25floating.shop.ShopActivity
 import com.example.sw25floating.world.RaxiaWorldRepository
 import com.example.sw25floating.world.WorldMapActivity
@@ -71,6 +72,7 @@ class MainActivity : AppCompatActivity() {
 
     // Tab 0: パーティ・冒険
     private lateinit var tvMainWorldBanner: TextView
+    private lateinit var btnResumeRegionalAdventure: Button
     private lateinit var tvPartySectionTitle: TextView
     private lateinit var tvPartySummaryBanner: TextView
     private lateinit var containerPartyMembers: LinearLayout
@@ -188,6 +190,7 @@ class MainActivity : AppCompatActivity() {
         panelHomeTools = findViewById(R.id.panel_home_tools)
 
         tvMainWorldBanner = findViewById(R.id.tv_main_world_banner)
+        btnResumeRegionalAdventure = findViewById(R.id.btn_resume_regional_adventure)
         tvPartySectionTitle = findViewById(R.id.tv_party_section_title)
         tvPartySummaryBanner = findViewById(R.id.tv_party_summary_banner)
         containerPartyMembers = findViewById(R.id.container_party_members)
@@ -269,8 +272,18 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btn_open_world_map).setOnClickListener {
             startActivity(Intent(this, WorldMapActivity::class.java))
         }
-        findViewById<Button>(R.id.btn_open_gm_scenario).setOnClickListener {
-            startActivity(Intent(this, GmScenarioActivity::class.java))
+        btnResumeRegionalAdventure.setOnClickListener {
+            val curRegId = RaxiaWorldRepository.getCurrentPartyRegionId(this)
+            val entry = ScenarioSaveRepository.resolveArrivalScenarioForRegion(this, db, curRegId)
+                ?: ScenarioSaveRepository.listScenariosForRegion(db, curRegId).firstOrNull()
+            if (entry != null) {
+                startActivity(
+                    Intent(this, GmScenarioActivity::class.java)
+                        .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, entry.scenarioId)
+                )
+            } else {
+                startActivity(Intent(this, WorldMapActivity::class.java))
+            }
         }
         findViewById<Button>(R.id.btn_open_combat).setOnClickListener {
             startActivity(Intent(this, CombatActivity::class.java))
@@ -376,6 +389,20 @@ class MainActivity : AppCompatActivity() {
         val curReg = db.loadWorldRegions().firstOrNull { it.id == curRegId }
         val cal = RaxiaWorldRepository.loadCalendar(this)
         tvMainWorldBanner.text = "📍 現在地: ${curReg?.fullTitle ?: "ハーヴェス王国"} ｜ ${cal.formatDisplay()}"
+
+        // 現在地に進行中・発生可能な地域シナリオがある時のみオープンワールド再開ボタンを表示
+        val activeLocalScenario = ScenarioSaveRepository.resolveArrivalScenarioForRegion(this, db, curRegId)
+            ?: ScenarioSaveRepository.listScenariosForRegion(db, curRegId).firstOrNull {
+                ScenarioSaveRepository.hasSavedProgress(this, it.scenarioId)
+            }
+        if (activeLocalScenario != null) {
+            val hasProg = ScenarioSaveRepository.hasSavedProgress(this, activeLocalScenario.scenarioId)
+            val prefix = if (hasProg) "▶ 現在地の冒険を再開" else "🎭 現在地の物語へ入る"
+            btnResumeRegionalAdventure.text = "$prefix：『${activeLocalScenario.title}』"
+            btnResumeRegionalAdventure.visibility = View.VISIBLE
+        } else {
+            btnResumeRegionalAdventure.visibility = View.GONE
+        }
 
         tvPartySectionTitle.text = "🛡 現在のパーティ（${partyList.size}名）"
         tvHomeHeaderSub.text = if (partyList.isEmpty()) {

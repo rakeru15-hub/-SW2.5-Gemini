@@ -32,6 +32,8 @@ import com.example.sw25floating.data.WorldRegion
 import com.example.sw25floating.data.WorldRoute
 import com.example.sw25floating.scenario.GmScenarioActivity
 import com.example.sw25floating.scenario.ScenarioSaveRepository
+import com.example.sw25floating.scenario.ViceCityCampaignEngine
+import org.json.JSONObject
 import com.example.sw25floating.shop.ShopActivity
 import java.text.NumberFormat
 import java.util.Locale
@@ -80,6 +82,7 @@ class WorldMapActivity : AppCompatActivity() {
     private var npcScopeMode: Int = 0            // 0:この街, 1:この地方全域, 2:大陸全NPC
     private var isMapExpanded: Boolean = false
     private var isTravelLogExpanded: Boolean = false
+    private var pendingArrivalScenarioRegionId: String = ""
 
     private val importSupplementLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
@@ -130,6 +133,13 @@ class WorldMapActivity : AppCompatActivity() {
         mapView.selectedRegionId = selectedRegionId
         mapView.post { mapView.focusOnRegionId(selectedRegionId, 1.75f) }
         refreshAllUi()
+        if (pendingArrivalScenarioRegionId.isNotBlank()) {
+            val destId = pendingArrivalScenarioRegionId
+            pendingArrivalScenarioRegionId = ""
+            allRegions.firstOrNull { it.id == destId }?.let { destReg ->
+                onPartyArrivedAtRegion(destReg)
+            }
+        }
     }
 
     override fun onResume() {
@@ -212,12 +222,13 @@ class WorldMapActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.btn_gm_instant_jump).setOnClickListener {
             val target = selectedRegion() ?: return@setOnClickListener
-            RaxiaWorldRepository.setPartyRegion(this, target.id)
-            currentPartyRegionId = target.id
-            RaxiaWorldRepository.appendTravelLog(this, "【拠点切替】${target.fullTitle} へ滞在拠点を移動しました。")
-            reloadWorldData()
-            refreshAllUi()
-            Toast.makeText(this, "現在地を「${target.fullTitle}」に設定しました", Toast.LENGTH_SHORT).show()
+            if (checkViscuneRiverExitLock(target, allowGmForceOverride = true) {
+                    performDirectArrival(target)
+                }
+            ) {
+                return@setOnClickListener
+            }
+            performDirectArrival(target)
         }
 
         tabs.forEachIndexed { idx, tv ->
@@ -592,9 +603,12 @@ class WorldMapActivity : AppCompatActivity() {
         val colBlue = ContextCompat.getColor(this, R.color.accent_blue)
         val colGreen = ContextCompat.getColor(this, R.color.accent_green)
 
-        val customForRegion = ScenarioSaveRepository.loadCustomScenarios(db).filter { it.regionId == region.id }
+        val regionalScenarios = ScenarioSaveRepository.listScenariosForRegion(db, region.id)
+        if (regionalScenarios.isEmpty()) return
+
+        val isHere = region.id == currentPartyRegionId
         val isGranzale = region.id == "bullight_granzale"
-        if (!isGranzale && customForRegion.isEmpty()) return
+        val isViceCity = region.id == "kolgana_vice_city"
 
         val scCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -603,101 +617,127 @@ class WorldMapActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
         }
         scCard.addView(TextView(this).apply {
-            text = if (isGranzale) "🎭 冒険の国グランゼール・シナリオ＆迷宮探索（アプリGM進行）" else "🎭 この地域のシナリオ（アプリGM進行）"
+            text = when {
+                isViceCity -> "🏙 悪徳の都ヴァイスシティ ―悪徳の贄―（オープンワールド街区探索）"
+                isGranzale -> "🎭 冒険の国グランゼール・地域イベント＆迷宮探索"
+                else -> "🎭 この地域で発生する物語（アプリGM進行）"
+            }
             textSize = 13.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(colAmber)
         })
-        scCard.addView(TextView(this).apply {
-            text = "アプリがGMを務め、現代的なチャット会話画面・選択肢・状況別行為判定（代表者／パーティ全体）・ビジュアル迷宮探索マップで冒険を進行します！"
-            textSize = 11f
-            setTextColor(colSecondary)
-            setPadding(0, dp(3), 0, dp(7))
-        })
 
         fun statusBadge(id: String): String {
-            if (!ScenarioSaveRepository.hasSavedProgress(this, id)) return "［新規］"
-            return if (ScenarioSaveRepository.loadState(this, id).isCompleted) "［🏆クリア済］" else "［▶進行中］"
+            if (!ScenarioSaveRepository.hasSavedProgress(this, id)) return "［未発生］"
+            return if (ScenarioSaveRepository.loadState(this, id).isCompleted) "［🏆完結済］" else "［▶進行中］"
         }
 
-        if (isGranzale) {
-            scCard.addView(Button(this).apply {
-                text = "⚔ ${statusBadge(ScenarioSaveRepository.SCENARIO_1_ID)} 公式①『魔剣の迷宮〈欠片喰らい〉の冒険』(推奨Lv.2〜3)"
-                textSize = 11f
-                setTextColor(Color.WHITE)
-                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0284C7"))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply { bottomMargin = dp(5) }
-                setOnClickListener {
-                    startActivity(
-                        Intent(this@WorldMapActivity, GmScenarioActivity::class.java)
-                            .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, ScenarioSaveRepository.SCENARIO_1_ID)
-                    )
-                }
-            })
-            scCard.addView(Button(this).apply {
-                text = "🌙 ${statusBadge(ScenarioSaveRepository.SCENARIO_2_ID)} 公式②『夜の目を追え』(推奨Lv.4 都市捜査＆枯迷宮)"
-                textSize = 11f
-                setTextColor(Color.WHITE)
-                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#4F46E5"))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply { bottomMargin = dp(4) }
-                setOnClickListener {
-                    startActivity(
-                        Intent(this@WorldMapActivity, GmScenarioActivity::class.java)
-                            .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, ScenarioSaveRepository.SCENARIO_2_ID)
-                    )
-                }
-            })
-
-            // グランゼール全9街区＆〈守りの剣〉8本の保護範囲ガイド（アコーディオン）
-            try {
-                val extObj = org.json.JSONObject(region.extJson)
-                val dArr = extObj.optJSONArray("districts")
-                if (dArr != null && dArr.length() > 0) {
-                    val bodyTv = TextView(this).apply {
-                        val sb = StringBuilder()
-                        for (i in 0 until dArr.length()) {
-                            sb.append("・").append(dArr.optString(i)).append("\n")
-                        }
-                        text = sb.toString().trimEnd()
-                        textSize = 10.8f
-                        setLineSpacing(dp(2).toFloat(), 1f)
-                        setTextColor(colPrimary)
-                        setPadding(dp(4), dp(6), dp(4), dp(2))
-                        visibility = View.GONE
-                    }
-                    val toggleTv = TextView(this).apply {
-                        text = "▶ グランゼール全9街区・〈守りの剣〉8本の保護範囲を表示"
-                        textSize = 11f
-                        setTypeface(null, Typeface.BOLD)
-                        setTextColor(colGreen)
-                        setPadding(dp(2), dp(6), dp(2), dp(2))
-                        setOnClickListener {
-                            val show = bodyTv.visibility != View.VISIBLE
-                            bodyTv.visibility = if (show) View.VISIBLE else View.GONE
-                            text = if (show) "▼ グランゼール全9街区・〈守りの剣〉8本の保護範囲を隠す" else "▶ グランゼール全9街区・〈守りの剣〉8本の保護範囲を表示"
-                        }
-                    }
-                    scCard.addView(toggleTv)
-                    scCard.addView(bodyTv)
-                }
-            } catch (_: Exception) {
+        if (isHere) {
+            val subInfo = if (isViceCity && ScenarioSaveRepository.hasSavedProgress(this, ViceCityCampaignEngine.SCENARIO_ID)) {
+                val vcSt = ScenarioSaveRepository.loadState(this, ViceCityCampaignEngine.SCENARIO_ID)
+                "現在状況: ${ViceCityCampaignEngine.buildStatusSummaryBanner(this, vcSt)}\n重要NPCへの会話または下のボタンから街区探索を進行できます。"
+            } else {
+                "現在この地域に滞在中です！重要NPC（👤 NPCタブ）に話しかけるか、下の地域イベントからすぐ冒険を進行できます。"
             }
-        }
-
-        for (c in customForRegion) {
-            scCard.addView(Button(this).apply {
-                text = "🎭 ${statusBadge(c.id)} 拡張『${c.title}』(推奨Lv.${c.recommendedLv})"
+            scCard.addView(TextView(this).apply {
+                text = subInfo
                 textSize = 11f
+                setTextColor(colSecondary)
+                setPadding(0, dp(3), 0, dp(7))
+            })
+
+            regionalScenarios.forEachIndexed { idx, entry ->
+                val tintHex = when {
+                    entry.scenarioId == ViceCityCampaignEngine.SCENARIO_ID -> "#7C3AED"
+                    idx == 0 -> "#0284C7"
+                    else -> "#4F46E5"
+                }
+                scCard.addView(Button(this).apply {
+                    text = "🎭 ${statusBadge(entry.scenarioId)} 『${entry.title}』(推奨Lv.${entry.recommendedLv})"
+                    textSize = 11f
+                    setTextColor(Color.WHITE)
+                    backgroundTintList = ColorStateList.valueOf(Color.parseColor(tintHex))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40)).apply { bottomMargin = dp(5) }
+                    setOnClickListener {
+                        startActivity(
+                            Intent(this@WorldMapActivity, GmScenarioActivity::class.java)
+                                .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, entry.scenarioId)
+                        )
+                    }
+                })
+            }
+        } else {
+            // オープンワールド方式：遠隔地を閲覧中は現地へ移動して到着した段階で自動移行！
+            val previewLines = regionalScenarios.joinToString("\n") { e ->
+                "・${statusBadge(e.scenarioId)} 『${e.title}』（推奨Lv.${e.recommendedLv}）\n  ${e.summary}"
+            }
+            scCard.addView(TextView(this).apply {
+                text = "📍 この地域に到着する、または現地の重要NPCに話しかけるとシナリオへ移行します：\n$previewLines"
+                textSize = 11f
+                setLineSpacing(dp(2).toFloat(), 1f)
+                setTextColor(colSecondary)
+                setPadding(0, dp(4), 0, dp(8))
+            })
+            scCard.addView(Button(this).apply {
+                text = "🧭 移動タブを開いて「${region.name.substringBefore("（")}」へ向かう（到着時に発生）"
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.WHITE)
                 backgroundTintList = ColorStateList.valueOf(colBlue)
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38)).apply { topMargin = dp(4) }
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(40))
                 setOnClickListener {
-                    startActivity(
-                        Intent(this@WorldMapActivity, GmScenarioActivity::class.java)
-                            .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, c.id)
-                    )
+                    activeTabIndex = 1
+                    refreshAllUi()
                 }
             })
+        }
+
+        // 地域固有ロア・アコーディオン（グランゼール9街区 ／ ヴァイスシティ4人の実力者）
+        try {
+            val extObj = JSONObject(region.extJson)
+            val arr = extObj.optJSONArray(if (isViceCity) "factions" else "districts")
+            if (arr != null && arr.length() > 0) {
+                val closedLbl = if (isViceCity) {
+                    "▶ ヴァイスシティを牛耳る『4人の実力者』と渡河制限を表示"
+                } else {
+                    "▶ グランゼール全9街区・〈守りの剣〉8本の保護範囲を表示"
+                }
+                val openLbl = if (isViceCity) {
+                    "▼ ヴァイスシティを牛耳る『4人の実力者』と渡河制限を隠す"
+                } else {
+                    "▼ グランゼール全9街区・〈守りの剣〉8本の保護範囲を隠す"
+                }
+                val bodyTv = TextView(this).apply {
+                    val sb = StringBuilder()
+                    for (i in 0 until arr.length()) {
+                        sb.append("・").append(arr.optString(i)).append("\n")
+                    }
+                    if (isViceCity) {
+                        sb.append("・【ビスクーネ河の掟】一度北岸のヴァイスシティへ渡ると、〈ビスクーネ渡河許可証〉を入手するか【61:魔神窟】地下の古代転移装置を起動するまで南岸へ戻る舟には乗れません。")
+                    }
+                    text = sb.toString().trimEnd()
+                    textSize = 10.8f
+                    setLineSpacing(dp(2).toFloat(), 1f)
+                    setTextColor(colPrimary)
+                    setPadding(dp(4), dp(6), dp(4), dp(2))
+                    visibility = View.GONE
+                }
+                val toggleTv = TextView(this).apply {
+                    text = closedLbl
+                    textSize = 11f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(colGreen)
+                    setPadding(dp(2), dp(6), dp(2), dp(2))
+                    setOnClickListener {
+                        val show = bodyTv.visibility != View.VISIBLE
+                        bodyTv.visibility = if (show) View.VISIBLE else View.GONE
+                        text = if (show) openLbl else closedLbl
+                    }
+                }
+                scCard.addView(toggleTv)
+                scCard.addView(bodyTv)
+            }
+        } catch (_: Exception) {
         }
 
         containerTabContent.addView(scCard)
@@ -724,6 +764,16 @@ class WorldMapActivity : AppCompatActivity() {
                     refreshAllUi()
                 }
                 .setNeutralButton("⚡ 即時移動して利用") { _, _ ->
+                    if (checkViscuneRiverExitLock(region, allowGmForceOverride = true) {
+                            RaxiaWorldRepository.setPartyRegion(this, region.id)
+                            currentPartyRegionId = region.id
+                            reloadWorldData()
+                            refreshAllUi()
+                            openLocalFacilityDialog(region, fac)
+                        }
+                    ) {
+                        return@setNeutralButton
+                    }
                     RaxiaWorldRepository.setPartyRegion(this, region.id)
                     currentPartyRegionId = region.id
                     reloadWorldData()
@@ -1064,6 +1114,77 @@ class WorldMapActivity : AppCompatActivity() {
         return card
     }
 
+    private fun performDirectArrival(destRegion: WorldRegion) {
+        RaxiaWorldRepository.setPartyRegion(this, destRegion.id)
+        currentPartyRegionId = destRegion.id
+        selectedRegionId = destRegion.id
+        RaxiaWorldRepository.appendTravelLog(this, "【拠点到着】${destRegion.fullTitle} へ到着しました。")
+        reloadWorldData()
+        mapView.focusOnRegionId(destRegion.id, 1.9f)
+        activeTabIndex = 0
+        refreshAllUi()
+        if (!onPartyArrivedAtRegion(destRegion)) {
+            Toast.makeText(this, "現在地を「${destRegion.fullTitle}」に移動しました", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /**
+     * ヴァイスシティ（モルガナンシン公国）からの出国制限（〈ビスクーネ渡河許可証〉未所持時は南岸行きの舟に乗れない！）
+     */
+    private fun checkViscuneRiverExitLock(
+        destRegion: WorldRegion,
+        allowGmForceOverride: Boolean = false,
+        onGmForced: (() -> Unit)? = null
+    ): Boolean {
+        if (currentPartyRegionId != "kolgana_vice_city" || destRegion.id == "kolgana_vice_city") return false
+        val vcState = ScenarioSaveRepository.loadState(this, ViceCityCampaignEngine.SCENARIO_ID)
+        if (vcState.isCompleted || ViceCityCampaignEngine.hasViscuneRiverPermit(this, vcState)) return false
+
+        val builder = AlertDialog.Builder(this)
+            .setTitle("💂 ビスクーネ河・船着き場の渡河検問")
+            .setMessage(
+                "衛兵「待て！“千年の”チェザーリ様とナグーザーバラの掟により、〈ビスクーネ渡河許可証〉を持たぬ者は南岸（サンリオン方面）へ渡るゴンドラには一切乗せん！」\n\n" +
+                    "【脱出方法】\n" +
+                    "① 新市街地〈黄金の盾〉で住民証＋かけら15個を納めて許可証を得る\n" +
+                    "② 西街区チェザーリ邸で住民証＋3,000Gを支払って許可証を買う\n" +
+                    "③ 旧市街【12:船乗りの家】マシューの依頼を達成して許可証を得る\n" +
+                    "④ 旧市街【61:魔神窟】地下の古代転移装置からグランゼールへ転移脱出する"
+            )
+            .setPositiveButton("🏙 ヴァイスシティ街区探索へ戻る") { _, _ ->
+                startActivity(
+                    Intent(this, GmScenarioActivity::class.java)
+                        .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, ViceCityCampaignEngine.SCENARIO_ID)
+                )
+            }
+            .setNegativeButton("とどまる", null)
+        if (allowGmForceOverride && onGmForced != null) {
+            builder.setNeutralButton("⚡ GM特権で強制移動") { _, _ -> onGmForced() }
+        }
+        builder.show()
+        return true
+    }
+
+    /**
+     * オープンワールド地域到着トリガー：シナリオ発生地域に到着した段階で自動的にGMシナリオ画面へ移行！
+     */
+    private fun onPartyArrivedAtRegion(destRegion: WorldRegion): Boolean {
+        val entry = ScenarioSaveRepository.resolveArrivalScenarioForRegion(this, db, destRegion.id) ?: return false
+        RaxiaWorldRepository.appendTravelLog(
+            this,
+            "【物語発生】「${destRegion.fullTitle}」到着に伴い『${entry.title}』へ移行！"
+        )
+        Toast.makeText(
+            this,
+            "🎭 ${destRegion.name.substringBefore("（")}に到着 — 『${entry.title}』へ移行します！",
+            Toast.LENGTH_LONG
+        ).show()
+        startActivity(
+            Intent(this, GmScenarioActivity::class.java)
+                .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, entry.scenarioId)
+        )
+        return true
+    }
+
     private fun executeTravel(
         destRegion: WorldRegion,
         routeTitle: String,
@@ -1073,6 +1194,8 @@ class WorldMapActivity : AppCompatActivity() {
         encounterTags: List<String>,
         needsRations: Boolean
     ) {
+        if (checkViscuneRiverExitLock(destRegion)) return
+
         val (paidOk, payMsg) = RaxiaWorldRepository.settlePartyExpense(
             context = this,
             totalGoldCost = totalPartyCost,
@@ -1107,11 +1230,11 @@ class WorldMapActivity : AppCompatActivity() {
         activeTabIndex = 0
         refreshAllUi()
 
-        // 道中イベント判定
+        // 道中イベント判定 → 到着完了時に地域シナリオがあればオープンワールド自動移行！
         val roll100 = Random.nextInt(1, 101)
         if (dangerRate > 0 && roll100 <= dangerRate) {
             showTravelAmbushEventDialog(destRegion, routeTitle, encounterTags, payMsg + rationNote)
-        } else if (roll100 in 88..95) {
+        } else if (roll100 in 88..95 && ScenarioSaveRepository.resolveArrivalScenarioForRegion(this, db, destRegion.id) == null) {
             // オーロラ／シャロウアビス前兆目撃イベント
             val ab = RaxiaWorldRepository.spawnNewShallowAbyss(this, destRegion)
             reloadWorldData()
@@ -1126,11 +1249,13 @@ class WorldMapActivity : AppCompatActivity() {
                 }
                 .show()
         } else {
-            Toast.makeText(
-                this,
-                "「${destRegion.fullTitle}」へ到着しました！（${newCal.formatDisplay()} / $payMsg）",
-                Toast.LENGTH_LONG
-            ).show()
+            if (!onPartyArrivedAtRegion(destRegion)) {
+                Toast.makeText(
+                    this,
+                    "「${destRegion.fullTitle}」へ到着しました！（${newCal.formatDisplay()} / $payMsg）",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 
@@ -1167,6 +1292,7 @@ class WorldMapActivity : AppCompatActivity() {
                     suggestedExpPerPc = foe.level * 90,
                     suggestedHonor = 5
                 )
+                pendingArrivalScenarioRegionId = destRegion.id
                 startActivity(
                     Intent(this, CombatActivity::class.java)
                         .putExtra(CombatActivity.EXTRA_WORLD_ENCOUNTER_JSON, payload.toJsonString())
@@ -1183,6 +1309,7 @@ class WorldMapActivity : AppCompatActivity() {
                     refreshAllUi()
                     Toast.makeText(this, "🎲 回避失敗（達成値 $ach < $targetDc）…強行突破で3時間余計にかかりましたが「${destRegion.name}」へ到着しました。", Toast.LENGTH_LONG).show()
                 }
+                onPartyArrivedAtRegion(destRegion)
             }
             .setCancelable(false)
             .show()
@@ -1246,6 +1373,12 @@ class WorldMapActivity : AppCompatActivity() {
         }
 
         for (npc in npcs) {
+            val extObj = try { JSONObject(npc.extJson) } catch (_: Exception) { JSONObject() }
+            val scenarioTriggerId = extObj.optString("scenario_trigger_id", "")
+            val altScenarioId = extObj.optString("alt_scenario_id", "")
+            val viceFocusTarget = extObj.optString("vice_focus_target", "")
+            val isKeyNpc = scenarioTriggerId.isNotBlank()
+
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setBackgroundResource(R.drawable.bg_result_panel)
@@ -1255,11 +1388,16 @@ class WorldMapActivity : AppCompatActivity() {
 
             val isHostile = npc.alignment == "hostile"
             card.addView(TextView(this).apply {
-                val badge = if (isHostile) "☠ [敵対・討伐対象] " else "👤 "
+                val badge = when {
+                    isHostile && isKeyNpc -> "☠🌟 [重要敵対NPC・イベント] "
+                    isKeyNpc -> "🌟 [重要NPC・シナリオ発生] "
+                    isHostile -> "☠ [敵対・討伐対象] "
+                    else -> "👤 "
+                }
                 text = "$badge${npc.fullDisplayName}"
                 textSize = 13.5f
                 setTypeface(null, Typeface.BOLD)
-                setTextColor(if (isHostile) colRed else colAmber)
+                setTextColor(if (isHostile) colRed else if (isKeyNpc) Color.parseColor("#C084FC") else colAmber)
             })
 
             val locName = regNameMap[npc.regionId] ?: npc.regionId
@@ -1276,6 +1414,27 @@ class WorldMapActivity : AppCompatActivity() {
                 text = "${npc.description}$ben"
                 textSize = 11.5f
                 setTextColor(colSecondary)
+            })
+
+            // オープンワールド会話＆重要NPCシナリオ移行ボタン
+            val isAtNpcRegion = currentPartyRegionId == npc.regionId
+            val talkBtnText = when {
+                isKeyNpc && isAtNpcRegion -> "💬 ${npc.name}に話しかける（重要NPC・シナリオへ移行）"
+                isKeyNpc -> "🧭 ${locName}へ赴き『${npc.name}』に会う（重要NPC・シナリオ発生）"
+                isAtNpcRegion -> "💬 ${npc.name}に話しかける（会話・情報収集）"
+                else -> "🧭 ${locName}へ移動して『${npc.name}』と話す"
+            }
+            val talkBtnColor = if (isKeyNpc) Color.parseColor("#4F46E5") else colBlue
+            card.addView(Button(this).apply {
+                text = talkBtnText
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(talkBtnColor)
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38)).apply { topMargin = dp(8) }
+                setOnClickListener {
+                    handleTalkToWorldNpc(npc, locName, scenarioTriggerId, altScenarioId, viceFocusTarget)
+                }
             })
 
             if (npc.isConnectable) {
@@ -1316,6 +1475,109 @@ class WorldMapActivity : AppCompatActivity() {
                 card.addView(tierRow)
             }
             containerTabContent.addView(card)
+        }
+    }
+
+    private fun handleTalkToWorldNpc(
+        npc: WorldNpc,
+        locName: String,
+        scenarioTriggerId: String,
+        altScenarioId: String,
+        viceFocusTarget: String
+    ) {
+        if (currentPartyRegionId != npc.regionId) {
+            val targetReg = allRegions.firstOrNull { it.id == npc.regionId }
+            AlertDialog.Builder(this)
+                .setTitle("🧭 『${npc.fullDisplayName}』のいる街へ移動")
+                .setMessage("現在パーティは「${currentRegion()?.name ?: ""}」にいます。\n『${npc.fullDisplayName}』が滞在する「$locName」へ移動して接触しますか？")
+                .setPositiveButton("🚂 移動ルートを選んで向かう") { _, _ ->
+                    if (targetReg != null) {
+                        selectedRegionId = targetReg.id
+                        mapView.selectedRegionId = targetReg.id
+                        mapView.focusOnRegionId(targetReg.id, 1.9f)
+                    }
+                    activeTabIndex = 1
+                    refreshAllUi()
+                }
+                .setNeutralButton("⚡ 現地へ直行して話しかける") { _, _ ->
+                    if (targetReg != null) {
+                        if (checkViscuneRiverExitLock(targetReg, allowGmForceOverride = true) {
+                                RaxiaWorldRepository.setPartyRegion(this, targetReg.id)
+                                currentPartyRegionId = targetReg.id
+                                selectedRegionId = targetReg.id
+                                reloadWorldData()
+                                refreshAllUi()
+                                launchNpcConversationOrScenario(npc, scenarioTriggerId, altScenarioId, viceFocusTarget)
+                            }
+                        ) {
+                            return@setNeutralButton
+                        }
+                        RaxiaWorldRepository.setPartyRegion(this, targetReg.id)
+                        currentPartyRegionId = targetReg.id
+                        selectedRegionId = targetReg.id
+                        reloadWorldData()
+                        refreshAllUi()
+                        launchNpcConversationOrScenario(npc, scenarioTriggerId, altScenarioId, viceFocusTarget)
+                    }
+                }
+                .setNegativeButton("キャンセル", null)
+                .show()
+            return
+        }
+        launchNpcConversationOrScenario(npc, scenarioTriggerId, altScenarioId, viceFocusTarget)
+    }
+
+    private fun launchNpcConversationOrScenario(
+        npc: WorldNpc,
+        scenarioTriggerId: String,
+        altScenarioId: String,
+        viceFocusTarget: String
+    ) {
+        if (scenarioTriggerId.isNotBlank()) {
+            if (altScenarioId.isNotBlank()) {
+                // ジャクリーンのように複数シナリオに関与する重要NPCは状況に応じた話題選択が可能
+                val s1Done = ScenarioSaveRepository.hasSavedProgress(this, scenarioTriggerId) &&
+                    ScenarioSaveRepository.loadState(this, scenarioTriggerId).isCompleted
+                if (!ScenarioSaveRepository.hasSavedProgress(this, scenarioTriggerId) &&
+                    !ScenarioSaveRepository.hasSavedProgress(this, altScenarioId)
+                ) {
+                    startActivity(
+                        Intent(this, GmScenarioActivity::class.java)
+                            .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, scenarioTriggerId)
+                            .putExtra(GmScenarioActivity.EXTRA_TRIGGER_NPC_NAME, npc.fullDisplayName)
+                    )
+                    return
+                }
+                val opts = arrayOf(
+                    "⚔ 『魔剣の迷宮〈欠片喰らい〉の冒険』の依頼について話す" + (if (s1Done) "［クリア済］" else ""),
+                    "🌙 『夜の目を追え』（違法魔香草事件）について話す"
+                )
+                AlertDialog.Builder(this)
+                    .setTitle("💬 ${npc.fullDisplayName}との会話")
+                    .setItems(opts) { _, which ->
+                        val chosen = if (which == 0) scenarioTriggerId else altScenarioId
+                        startActivity(
+                            Intent(this, GmScenarioActivity::class.java)
+                                .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, chosen)
+                                .putExtra(GmScenarioActivity.EXTRA_TRIGGER_NPC_NAME, npc.fullDisplayName)
+                        )
+                    }
+                    .setNegativeButton("キャンセル", null)
+                    .show()
+                return
+            }
+
+            startActivity(
+                Intent(this, GmScenarioActivity::class.java)
+                    .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, scenarioTriggerId)
+                    .putExtra(GmScenarioActivity.EXTRA_FOCUS_NPC_TARGET, viceFocusTarget)
+                    .putExtra(GmScenarioActivity.EXTRA_TRIGGER_NPC_NAME, npc.fullDisplayName)
+            )
+        } else {
+            startActivity(
+                Intent(this, GmScenarioActivity::class.java)
+                    .putExtra(GmScenarioActivity.EXTRA_FREE_TALK_NPC_ID, npc.id)
+            )
         }
     }
 

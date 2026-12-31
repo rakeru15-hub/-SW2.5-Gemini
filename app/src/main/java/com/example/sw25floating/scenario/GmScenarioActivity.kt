@@ -2,7 +2,6 @@ package com.example.sw25floating.scenario
 
 import android.app.Activity
 import android.content.Intent
-import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -20,29 +19,35 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
 import com.example.sw25floating.R
 import com.example.sw25floating.calc.RatingCalculator
 import com.example.sw25floating.character.CharacterActivity
 import com.example.sw25floating.character.CharacterSheet
 import com.example.sw25floating.combat.CombatActivity
 import com.example.sw25floating.data.Sw25Database
+import com.example.sw25floating.data.WorldNpc
+import com.example.sw25floating.data.WorldRegion
 import com.example.sw25floating.shop.ShopActivity
 import com.example.sw25floating.world.RaxiaWorldRepository
 import com.example.sw25floating.world.WorldCombatPayload
+import com.example.sw25floating.world.WorldMapActivity
 import org.json.JSONObject
-import kotlin.random.Random
 
 /**
- * アプリGM進行・現代的会話画面＋状況別行為判定＋ビジュアルダンジョン探索アクティビティ
- * - 『冒険の国グランゼール』公式シナリオ①『魔剣の迷宮〈欠片喰らい〉の冒険』
- * - 『冒険の国グランゼール』公式シナリオ②『夜の目を追え』
- * - DataPackImporter で追加された拡張JSONシナリオ（今後の地域サプリ対応）
+ * オープンワールド地域連動・アプリGM進行＆現代的会話画面・状況別行為判定・ビジュアル街区/迷宮探索アクティビティ
+ * - シナリオ発生地域への到着または重要NPCとの会話からシームレスに移行
+ * - 『ヴァイスシティ ―悪徳の贄―』6×9街区探索＆キャンペーン（全36街区d66配置・4大実力者・魔神化・全3導入＆3エンディング）
+ * - 『冒険の国グランゼール』公式シナリオ①『魔剣の迷宮〈欠片喰らい〉の冒険』＆公式シナリオ②『夜の目を追え』
+ * - ラクシア各地の一般有名人NPCとのオープンワールド現代チャット会話モード
+ * - DataPackImporter で追加された地域拡張JSONシナリオ
  */
 class GmScenarioActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_SCENARIO_ID = "extra_scenario_id"
+        const val EXTRA_FOCUS_NPC_TARGET = "extra_focus_npc_target"
+        const val EXTRA_TRIGGER_NPC_NAME = "extra_trigger_npc_name"
+        const val EXTRA_FREE_TALK_NPC_ID = "extra_free_talk_npc_id"
     }
 
     private lateinit var db: Sw25Database
@@ -55,6 +60,7 @@ class GmScenarioActivity : AppCompatActivity() {
     private lateinit var frameMapPanel: FrameLayout
     private lateinit var dungeonMapView: DungeonMapView
     private lateinit var btnMapResize: Button
+    private lateinit var tvMapLegend: TextView
     private lateinit var scrollChat: ScrollView
     private lateinit var containerChat: LinearLayout
     private lateinit var tvChoicePrompt: TextView
@@ -62,6 +68,8 @@ class GmScenarioActivity : AppCompatActivity() {
     private lateinit var containerChoices: LinearLayout
 
     private var activeScenarioId: String = ""
+    private var freeTalkNpc: WorldNpc? = null
+    private var freeTalkRegion: WorldRegion? = null
     private var state: ScenarioRuntimeState = ScenarioRuntimeState(ScenarioSaveRepository.SCENARIO_1_ID)
     private var isMapPanelVisible: Boolean = true
     private var isMapPanelExpanded: Boolean = false
@@ -99,7 +107,9 @@ class GmScenarioActivity : AppCompatActivity() {
             }
 
             dispatchBattleFinished(pendingId, victory, defeatedLvSum)
-            ScenarioSaveRepository.saveState(this, state)
+            if (freeTalkNpc == null) {
+                ScenarioSaveRepository.saveState(this, state)
+            }
             renderAll(scrollToBottom = true)
         }
 
@@ -113,13 +123,32 @@ class GmScenarioActivity : AppCompatActivity() {
         bindViews()
         setupControls()
 
+        val freeNpcId = intent.getStringExtra(EXTRA_FREE_TALK_NPC_ID).orEmpty()
         val requestedId = intent.getStringExtra(EXTRA_SCENARIO_ID).orEmpty()
+        val focusTarget = intent.getStringExtra(EXTRA_FOCUS_NPC_TARGET).orEmpty()
+        val triggerNpcName = intent.getStringExtra(EXTRA_TRIGGER_NPC_NAME).orEmpty()
+
+        if (freeNpcId.isNotBlank()) {
+            val npc = db.loadWorldNpcs().firstOrNull { it.id == freeNpcId }
+            if (npc != null) {
+                startFreeTalkNpcSession(npc)
+                return
+            }
+        }
+
         if (requestedId.isNotBlank()) {
-            loadAndStartScenario(requestedId)
+            loadAndStartScenario(requestedId, focusTarget, triggerNpcName)
         } else {
-            // デフォルトでシナリオ1を読み込みつつ、シナリオ選択ハブを表示
-            loadAndStartScenario(ScenarioSaveRepository.SCENARIO_1_ID)
-            showScenarioSelectorDialog(cancelable = true)
+            // 現在地に紐づくシナリオを解決（グローバル選択メニューは出さず現在地オープンワールド準拠）
+            val curRegId = RaxiaWorldRepository.getCurrentPartyRegionId(this)
+            val regional = ScenarioSaveRepository.resolveArrivalScenarioForRegion(this, db, curRegId)
+                ?: ScenarioSaveRepository.listScenariosForRegion(db, curRegId).firstOrNull()
+            if (regional != null) {
+                loadAndStartScenario(regional.scenarioId, focusTarget, triggerNpcName)
+            } else {
+                Toast.makeText(this, "現在地には進行中のシナリオがありません。世界地図から各地を旅して重要NPCや街を訪ねましょう！", Toast.LENGTH_LONG).show()
+                navigateToWorldMapRegion(curRegId)
+            }
         }
     }
 
@@ -143,6 +172,7 @@ class GmScenarioActivity : AppCompatActivity() {
         frameMapPanel = findViewById(R.id.frame_dungeon_map_panel)
         dungeonMapView = findViewById(R.id.dungeon_map_view)
         btnMapResize = findViewById(R.id.btn_dungeon_map_resize)
+        tvMapLegend = findViewById(R.id.tv_dungeon_map_legend)
         scrollChat = findViewById(R.id.scroll_chat_timeline)
         containerChat = findViewById(R.id.container_chat_messages)
         tvChoicePrompt = findViewById(R.id.tv_choice_dock_prompt)
@@ -152,12 +182,12 @@ class GmScenarioActivity : AppCompatActivity() {
 
     private fun setupControls() {
         findViewById<Button>(R.id.btn_scenario_back).setOnClickListener {
-            ScenarioSaveRepository.saveState(this, state)
+            if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
             finish()
         }
         findViewById<Button>(R.id.btn_scenario_switch).setOnClickListener {
-            ScenarioSaveRepository.saveState(this, state)
-            showScenarioSelectorDialog(cancelable = true)
+            if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+            navigateToWorldMapRegion(RaxiaWorldRepository.getCurrentPartyRegionId(this))
         }
         findViewById<Button>(R.id.btn_scenario_party_menu).setOnClickListener {
             showExplorationSupportDialog()
@@ -183,98 +213,276 @@ class GmScenarioActivity : AppCompatActivity() {
         }
     }
 
-    private fun loadAndStartScenario(scenarioId: String) {
-        activeScenarioId = scenarioId
-        // グランゼールシナリオ開始時は現在地もグランゼールに同期
-        if (scenarioId == ScenarioSaveRepository.SCENARIO_1_ID || scenarioId == ScenarioSaveRepository.SCENARIO_2_ID) {
-            RaxiaWorldRepository.setPartyRegion(this, "bullight_granzale")
+    private fun navigateToWorldMapRegion(regionId: String) {
+        if (freeTalkNpc == null && activeScenarioId.isNotBlank()) {
+            ScenarioSaveRepository.saveState(this, state)
         }
+        val intent = Intent(this, WorldMapActivity::class.java)
+            .putExtra(WorldMapActivity.EXTRA_FOCUS_REGION_ID, regionId)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        startActivity(intent)
+        finish()
+    }
+
+    private fun loadAndStartScenario(
+        scenarioId: String,
+        focusTarget: String = "",
+        triggerNpcName: String = ""
+    ) {
+        freeTalkNpc = null
+        freeTalkRegion = null
+        activeScenarioId = scenarioId
+
+        // シナリオの舞台地域へオープンワールド現在地を同期
+        when (scenarioId) {
+            ScenarioSaveRepository.SCENARIO_1_ID, ScenarioSaveRepository.SCENARIO_2_ID ->
+                RaxiaWorldRepository.setPartyRegion(this, "bullight_granzale")
+            ViceCityCampaignEngine.SCENARIO_ID -> {
+                val cur = RaxiaWorldRepository.getCurrentPartyRegionId(this)
+                if (cur != "kolgana_vice_city") {
+                    RaxiaWorldRepository.setPartyRegion(this, "kolgana_vice_city")
+                }
+            }
+            else -> {
+                val custom = ScenarioSaveRepository.loadCustomScenarios(db).firstOrNull { it.id == scenarioId }
+                if (custom != null && custom.regionId.isNotBlank()) {
+                    RaxiaWorldRepository.setPartyRegion(this, custom.regionId)
+                }
+            }
+        }
+
         state = ScenarioSaveRepository.loadState(this, scenarioId)
+        val wasEmpty = state.chatHistory.isEmpty()
+
         when (scenarioId) {
             ScenarioSaveRepository.SCENARIO_1_ID -> Scenario1ShardEaterEngine.ensureInitialized(this, state)
             ScenarioSaveRepository.SCENARIO_2_ID -> Scenario2ChaseNightEyeEngine.ensureInitialized(this, state)
+            ViceCityCampaignEngine.SCENARIO_ID -> ViceCityCampaignEngine.ensureInitialized(this, state, focusTarget)
             else -> ensureCustomScenarioInitialized(scenarioId)
         }
+
+        if (!wasEmpty && triggerNpcName.isNotBlank() && scenarioId != ViceCityCampaignEngine.SCENARIO_ID) {
+            state.appendGm("街で『$triggerNpcName』を訪ね、現在の冒険の進行を確認しました。", "🗣 $triggerNpcName")
+        }
+
         isMapPanelVisible = true
         ScenarioSaveRepository.saveState(this, state)
         renderAll(scrollToBottom = true)
     }
 
-    private fun showScenarioSelectorDialog(cancelable: Boolean) {
-        val customList = ScenarioSaveRepository.loadCustomScenarios(db)
-        data class Entry(val id: String, val label: String)
+    // =========================================================================
+    // オープンワールド一般NPC会話モード（ラクシア全土の有名人NPCと現代チャット対話）
+    // =========================================================================
+    private fun startFreeTalkNpcSession(npc: WorldNpc) {
+        freeTalkNpc = npc
+        freeTalkRegion = db.loadWorldRegions().firstOrNull { it.id == npc.regionId }
+        activeScenarioId = "freetalk_${npc.id}"
+        state = ScenarioRuntimeState(activeScenarioId)
+        val party = ScenarioPartyHelper.loadActiveParty(this)
+        state.syncPartySheets(party)
+        state.inDungeonMapMode = false
 
-        fun badge(id: String): String {
-            if (!ScenarioSaveRepository.hasSavedProgress(this, id)) return "［新規］"
-            val st = ScenarioSaveRepository.loadState(this, id)
-            return if (st.isCompleted) "［🏆クリア済］" else "［▶進行中］"
+        val regTitle = freeTalkRegion?.fullTitle ?: "街の拠点"
+        state.appendGm(
+            "$regTitle にて、${npc.roleTitle.ifBlank { "地域の有力者" }}『${npc.fullDisplayName}』と対面しました。",
+            "📍 $regTitle"
+        )
+        val greeting = when (npc.alignment) {
+            "hostile" -> "「ほう……俺の前に姿を現すとは命知らずな冒険者だな。何の用だ？」"
+            else -> "「ようこそ、冒険者諸君。私は${npc.fullDisplayName}（${npc.roleTitle}）。この地で聞きたいことや力になれることがあれば遠慮なく話してくれたまえ」"
         }
+        state.appendNpc(
+            name = npc.fullDisplayName,
+            title = listOf(npc.roleTitle, npc.race, npc.age).filter { it.isNotBlank() }.joinToString("・"),
+            emoji = if (npc.alignment == "hostile") "☠" else "🗣",
+            colorHex = if (npc.alignment == "hostile") "#F43F5E" else "#38BDF8",
+            speech = greeting
+        )
+        renderAll(scrollToBottom = true)
+    }
 
-        val entries = mutableListOf(
-            Entry(
-                ScenarioSaveRepository.SCENARIO_1_ID,
-                "${badge(ScenarioSaveRepository.SCENARIO_1_ID)} 公式①『魔剣の迷宮〈欠片喰らい〉の冒険』\n  推奨Lv.2〜3 ｜ 迷宮探索（全18エリア・5大依頼・星の鍵パズル）"
-            ),
-            Entry(
-                ScenarioSaveRepository.SCENARIO_2_ID,
-                "${badge(ScenarioSaveRepository.SCENARIO_2_ID)} 公式②『夜の目を追え』\n  推奨Lv.4 ｜ 都市捜査＆枯れた迷宮（時間帯・★警戒値・秘密製造所潜入）"
+    private fun buildFreeTalkChoices(npc: WorldNpc): List<ScenarioChoiceOption> {
+        val out = mutableListOf<ScenarioChoiceOption>()
+        out.add(
+            ScenarioChoiceOption(
+                "ft_ask_region", "🏛", "この街の統治・風土・守りの剣について尋ねる",
+                "「この地域の情勢や風土について教えていただけますか？」",
+                freeTalkRegion?.name ?: "", "primary"
             )
         )
-        for (c in customList) {
-            entries.add(
-                Entry(
-                    c.id,
-                    "${badge(c.id)} 拡張『${c.title}』（推奨Lv.${c.recommendedLv}）\n  ${c.summary.ifBlank { "地域拡張パック追加シナリオ" }}"
+        out.add(
+            ScenarioChoiceOption(
+                "ft_ask_abyss_rumor", "🎲", "近隣の“奈落の魔域”や事件の噂を聞き込む［聞き込み判定］",
+                "「最近この周辺で“奈落の魔域”や不穏な噂はありませんか？」",
+                "代表者またはパーティ全体で聞き込み判定を実行", "check"
+            )
+        )
+        if (npc.specialtyBenefit.isNotBlank() || npc.description.isNotBlank()) {
+            out.add(
+                ScenarioChoiceOption(
+                    "ft_ask_specialty", "✨", "${npc.name}の専門分野・人脈の助言を求める",
+                    "「あなたの専門や、私たちが頼れる事柄について伺いたいです」",
+                    npc.specialtyBenefit.ifBlank { "人物詳細を確認" }, "sub"
                 )
             )
         }
+        if (npc.isConnectable) {
+            val costInfo = listOfNotNull(
+                npc.honorAcquaintance?.let { "顔見知り:${it}点" },
+                npc.honorFriend?.let { "友人:${it}点" },
+                npc.honorCloseFriend?.let { "貴重な友人:${it}点" }
+            ).joinToString(" / ")
+            out.add(
+                ScenarioChoiceOption(
+                    "ft_make_connection", "🤝", "名誉点を使って『${npc.name}』とコネクションを結ぶ",
+                    "「今後とも良き誼（よしみ）を結ばせてください！」",
+                    costInfo, "warn"
+                )
+            )
+        }
+        out.add(
+            ScenarioChoiceOption(
+                "ft_leave", "🗺", "会話を終えて街へ戻る（ラクシア世界地図へ）",
+                "「貴重なお話をありがとうございました。それではまた！」",
+                "", "move"
+            )
+        )
+        return out
+    }
 
-        AlertDialog.Builder(this)
-            .setTitle("🎭 プレイするシナリオを選択（自動セーブ対応）")
-            .setItems(entries.map { it.label }.toTypedArray()) { _, which ->
-                loadAndStartScenario(entries[which].id)
+    private fun handleFreeTalkChoice(
+        npc: WorldNpc,
+        choice: ScenarioChoiceOption,
+        onRequestCheck: (ActionCheckSpec, (ActionCheckResult) -> Unit) -> Unit
+    ) {
+        if (choice.playerSpeechText.isNotBlank()) state.appendPlayer(choice.playerSpeechText)
+        val reg = freeTalkRegion
+        when (choice.id) {
+            "ft_ask_region" -> {
+                val msg = if (reg != null) {
+                    "「ここ『${reg.fullTitle}』は${reg.ruler.ifBlank { "地元の領主・議会" }}が治めておる（${reg.defenseSwordLabel()}）。\n" +
+                        "${reg.climateCulture.ifBlank { reg.description }}\n" +
+                        "旅の支度が必要なら、街の店舗やギルドにも顔を出していくといい」"
+                } else {
+                    "「${npc.description}」"
+                }
+                state.appendNpc(npc.fullDisplayName, npc.roleTitle, "🗣", "#38BDF8", msg)
+                renderAll(true)
             }
-            .setNeutralButton("🔄 現在のシナリオを最初からやり直す") { _, _ ->
+            "ft_ask_abyss_rumor" -> {
+                val baseLv = Regex("\\d+").find(reg?.recommendedLv.orEmpty())?.value?.toIntOrNull() ?: 3
+                val dc = (baseLv + 7).coerceIn(9, 17)
+                onRequestCheck(
+                    ActionCheckSpec(
+                        checkId = "ft_rumor_${npc.id}",
+                        title = "${npc.name}からの情報収集（聞き込み判定）",
+                        skillKind = CheckSkillKind.GATHER_INFO,
+                        mode = CheckExecutionMode.PARTY_ANY_ONE,
+                        targetDc = dc,
+                        description = "近隣の“奈落の魔域”（シャロウアビス）や依頼の情報を聞き出します。"
+                    )
+                ) { res ->
+                    state.appendSystem(res.formatChipText(), "聞き込み判定")
+                    if (reg != null) {
+                        val abyss = RaxiaWorldRepository.getOrSpawnShallowAbyssForRegion(this, reg)
+                        if (res.overallSuccess) {
+                            val map = RaxiaWorldRepository.loadActiveShallowAbysses(this)
+                            map[reg.id] = abyss.copy(isAppraised = true)
+                            RaxiaWorldRepository.saveActiveShallowAbysses(this, map)
+                            state.appendNpc(
+                                npc.fullDisplayName, npc.roleTitle, "🗣", "#34D399",
+                                "「さすが耳が早いな。実は近郊で『${abyss.title}』が確認されていてな、脅威度は【${abyss.threatLevel}】前後、内部環境は『${abyss.warpEnvironment}』と報告されている。世界地図の『🕳 アビス』タブからいつでも討伐へ向かえるぞ！」"
+                            )
+                        } else {
+                            state.appendNpc(
+                                npc.fullDisplayName, npc.roleTitle, "🗣", "#94A3B8",
+                                "「近郊に『${abyss.title}』の歪みが観測されているのだが、正確な脅威度まではまだ掴めておらん。〈悪魔の血盤〉を用意して現地で確かめてくれ」"
+                            )
+                        }
+                    }
+                    renderAll(true)
+                }
+            }
+            "ft_ask_specialty" -> {
+                val ben = if (npc.specialtyBenefit.isNotBlank()) "\n（★人脈恩恵: ${npc.specialtyBenefit}）" else ""
+                state.appendNpc(
+                    npc.fullDisplayName, npc.roleTitle, "🗣", "#FBBF24",
+                    "「私について知りたいか？ ${npc.description}$ben」"
+                )
+                renderAll(true)
+            }
+            "ft_make_connection" -> {
+                val party = ScenarioPartyHelper.loadActiveParty(this)
+                val tiers = listOfNotNull(
+                    npc.honorAcquaintance?.let { "顔見知り" to it },
+                    npc.honorFriend?.let { "友人" to it },
+                    npc.honorCloseFriend?.let { "貴重な友人" to it }
+                )
+                if (party.isEmpty() || tiers.isEmpty()) return
+                val tierLabels = tiers.map { "${it.first}（消費名誉点: ${it.second}点）" }.toTypedArray()
                 AlertDialog.Builder(this)
-                    .setTitle("進行状況のリセット確認")
-                    .setMessage("現在開いているシナリオの進行状況を初期化して最初から遊び直しますか？（獲得済みのPC経験点や所持品は維持されます）")
-                    .setPositiveButton("最初から始める") { _, _ ->
-                        ScenarioSaveRepository.resetState(this, activeScenarioId)
-                        loadAndStartScenario(activeScenarioId)
+                    .setTitle("🤝 ${npc.name} と結ぶ関係段階")
+                    .setItems(tierLabels) { _, tIdx ->
+                        val (tName, cost) = tiers[tIdx]
+                        val pcLabels = party.map { "${it.characterName}（残名誉点: ${it.remainingHonorPoints()}点）" }.toTypedArray()
+                        AlertDialog.Builder(this)
+                            .setTitle("コネクションを取得するPCを選択")
+                            .setItems(pcLabels) { _, pIdx ->
+                                val (ok, msg) = RaxiaWorldRepository.acquireNpcConnection(this, party[pIdx], npc, tName, cost)
+                                if (ok) {
+                                    state.appendSystem("🤝 $msg", "コネクション成立")
+                                    state.appendNpc(npc.fullDisplayName, npc.roleTitle, "🤝", "#34D399", "「よろしく頼むぞ、${party[pIdx].characterName}。困った時はいつでも私の名を出すといい！」")
+                                } else {
+                                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                                }
+                                renderAll(true)
+                            }
+                            .setNegativeButton("キャンセル", null)
+                            .show()
                     }
                     .setNegativeButton("キャンセル", null)
                     .show()
             }
-            .apply {
-                if (cancelable) setNegativeButton("閉じる", null)
-                setCancelable(cancelable)
-            }
-            .show()
+            "ft_leave" -> finish()
+        }
     }
 
     // =========================================================================
-    // 画面全体レンダリング（ヘッダー・パーティHUD・ダンジョンマップ・現代チャット・選択肢ドック）
+    // 画面全体レンダリング（ヘッダー・パーティHUD・ダンジョン/街区マップ・現代チャット・選択肢ドック）
     // =========================================================================
     private fun renderAll(scrollToBottom: Boolean) {
         val party = ScenarioPartyHelper.loadActiveParty(this)
         state.syncPartySheets(party)
 
-        when (activeScenarioId) {
-            ScenarioSaveRepository.SCENARIO_1_ID -> {
-                tvHeaderTitle.text = "⚔ 魔剣の迷宮〈欠片喰らい〉の冒険"
-                tvHeaderSub.text = Scenario1ShardEaterEngine.buildStatusSummaryBanner(this, state)
-                currentChoices = Scenario1ShardEaterEngine.buildChoices(this, state)
-            }
-            ScenarioSaveRepository.SCENARIO_2_ID -> {
-                tvHeaderTitle.text = "🌙 夜の目を追え（グランゼール捜査）"
-                tvHeaderSub.text = Scenario2ChaseNightEyeEngine.buildStatusSummaryBanner(this, state)
-                currentChoices = Scenario2ChaseNightEyeEngine.buildChoices(this, state)
-            }
-            else -> {
-                val custom = ScenarioSaveRepository.loadCustomScenarios(db).firstOrNull { it.id == activeScenarioId }
-                tvHeaderTitle.text = "🎭 ${custom?.title ?: "拡張シナリオ"}"
-                tvHeaderSub.text = "推奨Lv.${custom?.recommendedLv ?: "1〜5"} ｜ 地域拡張シナリオ"
-                currentChoices = buildCustomScenarioChoices(custom)
+        val npc = freeTalkNpc
+        if (npc != null) {
+            val regShort = freeTalkRegion?.name?.substringBefore("（") ?: "ラクシア"
+            tvHeaderTitle.text = "💬 ${npc.fullDisplayName}（$regShort）"
+            tvHeaderSub.text = listOf(npc.roleTitle, npc.race, npc.gender, npc.age).filter { it.isNotBlank() }.joinToString(" ／ ")
+            currentChoices = buildFreeTalkChoices(npc)
+        } else {
+            when (activeScenarioId) {
+                ScenarioSaveRepository.SCENARIO_1_ID -> {
+                    tvHeaderTitle.text = "⚔ 魔剣の迷宮〈欠片喰らい〉の冒険"
+                    tvHeaderSub.text = Scenario1ShardEaterEngine.buildStatusSummaryBanner(this, state)
+                    currentChoices = Scenario1ShardEaterEngine.buildChoices(this, state)
+                }
+                ScenarioSaveRepository.SCENARIO_2_ID -> {
+                    tvHeaderTitle.text = "🌙 夜の目を追え（グランゼール捜査）"
+                    tvHeaderSub.text = Scenario2ChaseNightEyeEngine.buildStatusSummaryBanner(this, state)
+                    currentChoices = Scenario2ChaseNightEyeEngine.buildChoices(this, state)
+                }
+                ViceCityCampaignEngine.SCENARIO_ID -> {
+                    tvHeaderTitle.text = "🏙 悪徳の都ヴァイスシティ ―悪徳の贄―"
+                    tvHeaderSub.text = ViceCityCampaignEngine.buildStatusSummaryBanner(this, state)
+                    currentChoices = ViceCityCampaignEngine.buildChoices(this, state)
+                }
+                else -> {
+                    val custom = ScenarioSaveRepository.loadCustomScenarios(db).firstOrNull { it.id == activeScenarioId }
+                    tvHeaderTitle.text = "🎭 ${custom?.title ?: "地域イベント"}"
+                    tvHeaderSub.text = "推奨Lv.${custom?.recommendedLv ?: "1〜5"} ｜ オープンワールド地域シナリオ"
+                    currentChoices = buildCustomScenarioChoices(custom)
+                }
             }
         }
 
@@ -292,7 +500,11 @@ class GmScenarioActivity : AppCompatActivity() {
         containerPartyHud.removeAllViews()
         for (pc in party) {
             val st = state.pcStatuses[pc.id] ?: PcScenarioStatus.fromSheet(pc)
-            val tags = st.statusTags()
+            val tags = st.statusTags().toMutableList()
+            if (activeScenarioId == ViceCityCampaignEngine.SCENARIO_ID) {
+                val demonPts = state.count("demon_pts_${pc.id}", 0)
+                if (demonPts > 0) tags.add("😈魔神化($demonPts)")
+            }
             val tagSuffix = if (tags.isEmpty()) "" else " " + tags.joinToString("")
             val lowHp = st.currentHp <= st.maxHp / 3
 
@@ -317,7 +529,7 @@ class GmScenarioActivity : AppCompatActivity() {
     }
 
     private fun renderDungeonMapSection() {
-        if (!state.inDungeonMapMode) {
+        if (!state.inDungeonMapMode || freeTalkNpc != null) {
             btnToggleMap.visibility = View.GONE
             frameMapPanel.visibility = View.GONE
             return
@@ -328,8 +540,18 @@ class GmScenarioActivity : AppCompatActivity() {
 
         val party = ScenarioPartyHelper.loadActiveParty(this)
         val floor = when (activeScenarioId) {
-            ScenarioSaveRepository.SCENARIO_1_ID -> Scenario1ShardEaterEngine.FLOOR_SPEC
-            ScenarioSaveRepository.SCENARIO_2_ID -> Scenario2ChaseNightEyeEngine.DRIED_LABYRINTH_SPEC
+            ScenarioSaveRepository.SCENARIO_1_ID -> {
+                tvMapLegend.text = "📍現在地 ｜ 緑枠:制圧済 ｜ 隣接部屋タップで移動/調査"
+                Scenario1ShardEaterEngine.FLOOR_SPEC
+            }
+            ScenarioSaveRepository.SCENARIO_2_ID -> {
+                tvMapLegend.text = "📍現在地 ｜ 枯れた迷宮 ｜ 隣接区画タップで移動"
+                Scenario2ChaseNightEyeEngine.DRIED_LABYRINTH_SPEC
+            }
+            ViceCityCampaignEngine.SCENARIO_ID -> {
+                tvMapLegend.text = "📍現在地 ｜ 6×9街区マップ ｜ 隣接ブロックタップで移動・d66街区発見"
+                ViceCityCampaignEngine.buildDynamicFloorSpec(state)
+            }
             else -> null
         }
         dungeonMapView.floorSpec = floor
@@ -340,6 +562,7 @@ class GmScenarioActivity : AppCompatActivity() {
         dungeonMapView.discoveredSecrets = state.discoveredSecrets
         dungeonMapView.hasWhiteMap = when (activeScenarioId) {
             ScenarioSaveRepository.SCENARIO_1_ID -> Scenario1ShardEaterEngine.hasWhiteMap(party, state)
+            ViceCityCampaignEngine.SCENARIO_ID -> true // ヴァイスシティは6×9空白ブロック配置が最初から視認可能
             else -> false
         }
         dungeonMapView.invalidate()
@@ -489,7 +712,7 @@ class GmScenarioActivity : AppCompatActivity() {
         val (bgHex, borderHex, textHex) = when {
             txt.contains("🏆") || txt.contains("✨") || txt.contains("成功") || txt.contains("獲得") || txt.contains("達成") ->
                 Triple("#082F28", "#10B981", "#A7F3D0")
-            txt.contains("💥") || txt.contains("❌") || txt.contains("☠") || txt.contains("⚠") ->
+            txt.contains("💥") || txt.contains("❌") || txt.contains("☠") || txt.contains("⚠") || txt.contains("😈") ->
                 Triple("#3B1219", "#F43F5E", "#FECDD3")
             else ->
                 Triple("#1E2433", "#F59E0B", "#FDE68A")
@@ -521,7 +744,6 @@ class GmScenarioActivity : AppCompatActivity() {
         containerChoices.removeAllViews()
         tvChoicePrompt.text = "💬 選択肢をタップして進行（${currentChoices.size}件）"
 
-        // 選択肢が多い場合も会話欄を圧迫しないようドック高さを自動調整
         val scrollLp = scrollChoices.layoutParams
         scrollLp.height = if (currentChoices.size >= 4) dp(185) else ViewGroup.LayoutParams.WRAP_CONTENT
         scrollChoices.layoutParams = scrollLp
@@ -579,7 +801,7 @@ class GmScenarioActivity : AppCompatActivity() {
         val requestCheck: (ActionCheckSpec, (ActionCheckResult) -> Unit) -> Unit = { spec, cb ->
             ActionCheckResolver.promptAndExecuteCheck(this, spec, party, state) { res ->
                 cb(res)
-                ScenarioSaveRepository.saveState(this, state)
+                if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
                 renderAll(scrollToBottom = true)
             }
         }
@@ -587,8 +809,14 @@ class GmScenarioActivity : AppCompatActivity() {
             launchScenarioBattle(battleSpec)
         }
         val onUpdated = {
-            ScenarioSaveRepository.saveState(this, state)
+            if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
             renderAll(scrollToBottom = true)
+        }
+
+        val npc = freeTalkNpc
+        if (npc != null) {
+            handleFreeTalkChoice(npc, choice, requestCheck)
+            return
         }
 
         when (activeScenarioId) {
@@ -596,6 +824,16 @@ class GmScenarioActivity : AppCompatActivity() {
                 Scenario1ShardEaterEngine.handleChoice(this, state, choice, requestCheck, requestBattle, onUpdated)
             ScenarioSaveRepository.SCENARIO_2_ID ->
                 Scenario2ChaseNightEyeEngine.handleChoice(this, state, choice, requestCheck, requestBattle, onUpdated)
+            ViceCityCampaignEngine.SCENARIO_ID ->
+                ViceCityCampaignEngine.handleChoice(
+                    context = this,
+                    state = state,
+                    choice = choice,
+                    onRequestCheck = requestCheck,
+                    onRequestBattle = requestBattle,
+                    onUiUpdated = onUpdated,
+                    onExitToWorldMap = { destRegionId -> navigateToWorldMapRegion(destRegionId) }
+                )
             else ->
                 handleCustomScenarioChoice(choice, requestCheck, requestBattle, onUpdated)
         }
@@ -606,9 +844,9 @@ class GmScenarioActivity : AppCompatActivity() {
             Toast.makeText(this, "現在地: [${tapped.code}] ${tapped.name}", Toast.LENGTH_SHORT).show()
             return
         }
-        // 現在の選択肢の中に該当部屋への移動または扉操作があればそのまま実行
         val match = currentChoices.firstOrNull { opt ->
             opt.id == "move_${tapped.id}" ||
+                opt.id == "vc_move_${tapped.id}" ||
                 opt.id == "dl_move_${tapped.id.removePrefix("DL")}" ||
                 (tapped.id == "P1" && opt.id in setOf("move_P1_via_pit", "warp_to_P1")) ||
                 (tapped.id == "P2" && opt.id in setOf("move_P2_from_O", "warp_to_P2")) ||
@@ -622,7 +860,7 @@ class GmScenarioActivity : AppCompatActivity() {
         if (match != null) {
             onPlayerChoiceSelected(match)
         } else {
-            Toast.makeText(this, "[${tapped.code}] ${tapped.name}（隣接する部屋から順番に進めます）", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "[${tapped.code}] ${tapped.name}（隣接区画から順番に移動できます）", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -630,11 +868,18 @@ class GmScenarioActivity : AppCompatActivity() {
         state.pendingBattleId = spec.battleId
         ScenarioSaveRepository.saveState(this, state)
 
+        val battleRegionId = when (activeScenarioId) {
+            ViceCityCampaignEngine.SCENARIO_ID -> "kolgana_vice_city"
+            ScenarioSaveRepository.SCENARIO_1_ID, ScenarioSaveRepository.SCENARIO_2_ID -> "bullight_granzale"
+            else -> ScenarioSaveRepository.loadCustomScenarios(db)
+                .firstOrNull { it.id == activeScenarioId }?.regionId ?: RaxiaWorldRepository.getCurrentPartyRegionId(this)
+        }
+
         val payload = WorldCombatPayload(
             sourceKind = "scenario_battle",
             referenceId = spec.battleId,
             title = spec.title,
-            regionId = "bullight_granzale",
+            regionId = battleRegionId,
             monsterIds = spec.monsters,
             swordShardsOnLeader = spec.leaderSwordShards
         )
@@ -650,13 +895,17 @@ class GmScenarioActivity : AppCompatActivity() {
                 Scenario1ShardEaterEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum)
             ScenarioSaveRepository.SCENARIO_2_ID ->
                 Scenario2ChaseNightEyeEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum)
+            ViceCityCampaignEngine.SCENARIO_ID ->
+                ViceCityCampaignEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum) { destReg ->
+                    navigateToWorldMapRegion(destReg)
+                }
             else ->
                 onCustomBattleFinished(battleId, victory, defeatedLvSum)
         }
     }
 
     // =========================================================================
-    // 🎒 探索サポートメニュー（回復ポーション・治癒魔法・薬用キノコ・迷宮の案内人呼出・地上準備）
+    // 🎒 探索サポートメニュー（回復ポーション・治癒魔法・ヴァイスシティ特製薬・地域内切替）
     // =========================================================================
     private fun showExplorationSupportDialog() {
         val party = ScenarioPartyHelper.loadActiveParty(this)
@@ -665,6 +914,10 @@ class GmScenarioActivity : AppCompatActivity() {
         val potions = ScenarioPartyHelper.countItem(party, "itm_healing_potion", "ヒーリングポーション")
         val herbs = ScenarioPartyHelper.countItem(party, "itm_lifesaving_grass", "救命草")
         val manaHerbs = ScenarioPartyHelper.countItem(party, "itm_magic_herb", "魔香草")
+        val raychenHerbs = ScenarioPartyHelper.countItem(party, "vc_raychen_herb", "レイチェン特製救命草")
+        val raychenMana = ScenarioPartyHelper.countItem(party, "vc_raychen_mana_herb", "レイチェン特製魔香草")
+        val expDrug19 = ScenarioPartyHelper.countItem(party, "vc_exp_drug_19", "実験薬19号")
+        val antidotePot = ScenarioPartyHelper.countItem(party, "vc_antidote_potion", "アンチドーテポーション")
         val mushrooms = ScenarioPartyHelper.countItem(party, "grz_medicinal_mushroom", "薬用キノコ")
         val shards = ScenarioPartyHelper.countItem(party, "gear_dx_sword_shard", "剣のかけら")
 
@@ -680,7 +933,24 @@ class GmScenarioActivity : AppCompatActivity() {
                         val nextHp = (cur.currentHp + roll.totalDamage).coerceAtMost(cur.maxHp)
                         state.pcStatuses[pc.id] = cur.copy(currentHp = nextHp)
                         state.appendSystem("🧪 ${pc.characterName} に〈ヒーリングポーション〉を使用！HP +${roll.totalDamage} 回復（${nextHp}/${cur.maxHp}）", "HP回復")
-                        ScenarioSaveRepository.saveState(this, state)
+                        if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+                        renderAll(false)
+                    }
+                }
+            })
+        }
+
+        if (raychenHerbs > 0) {
+            actions.add("🌿 〈レイチェン特製救命草〉でHP回復［威力10+5+レンジャー器用］（所持:${raychenHerbs}個）" to {
+                promptTargetPc("レイチェン特製救命草を使用する対象", party) { pc ->
+                    if (ScenarioPartyHelper.consumeItem(this, "vc_raychen_herb", "レイチェン特製救命草", 1)) {
+                        val bestRanger = party.maxOfOrNull { if (it.skillLevel("lvRan") > 0) it.skillLevel("lvRan") + it.dexB() else 0 } ?: 0
+                        val roll = ratingCalculator.calculate(10, 13, bestRanger + 5)
+                        val cur = state.pcStatuses[pc.id] ?: PcScenarioStatus.fromSheet(pc)
+                        val nextHp = (cur.currentHp + roll.totalDamage).coerceAtMost(cur.maxHp)
+                        state.pcStatuses[pc.id] = cur.copy(currentHp = nextHp)
+                        state.appendSystem("🌿 ${pc.characterName} に〈レイチェン特製救命草〉を使用！HP +${roll.totalDamage} 回復（${nextHp}/${cur.maxHp}）", "特製HP回復")
+                        if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
                         renderAll(false)
                     }
                 }
@@ -697,7 +967,39 @@ class GmScenarioActivity : AppCompatActivity() {
                         val nextHp = (cur.currentHp + roll.totalDamage).coerceAtMost(cur.maxHp)
                         state.pcStatuses[pc.id] = cur.copy(currentHp = nextHp)
                         state.appendSystem("🌿 ${pc.characterName} に〈救命草〉を使用！HP +${roll.totalDamage} 回復（${nextHp}/${cur.maxHp}）", "HP回復")
-                        ScenarioSaveRepository.saveState(this, state)
+                        if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+                        renderAll(false)
+                    }
+                }
+            })
+        }
+
+        if (expDrug19 > 0) {
+            actions.add("💉 〈実験薬19号〉でHP 20点即効回復（所持:${expDrug19}本）" to {
+                promptTargetPc("実験薬19号を使用する対象", party) { pc ->
+                    if (ScenarioPartyHelper.consumeItem(this, "vc_exp_drug_19", "実験薬19号", 1)) {
+                        val cur = state.pcStatuses[pc.id] ?: PcScenarioStatus.fromSheet(pc)
+                        val nextHp = (cur.currentHp + 20).coerceAtMost(cur.maxHp)
+                        state.pcStatuses[pc.id] = cur.copy(currentHp = nextHp)
+                        state.appendSystem("💉 ${pc.characterName} に〈実験薬19号〉を使用！HP +20 回復（${nextHp}/${cur.maxHp}）", "HP回復")
+                        if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+                        renderAll(false)
+                    }
+                }
+            })
+        }
+
+        if (raychenMana > 0) {
+            actions.add("💠 〈レイチェン特製魔香草〉でMP回復［威力0+3+レンジャー器用］（所持:${raychenMana}個）" to {
+                promptTargetPc("レイチェン特製魔香草を使用する対象", party) { pc ->
+                    if (ScenarioPartyHelper.consumeItem(this, "vc_raychen_mana_herb", "レイチェン特製魔香草", 1)) {
+                        val bestRanger = party.maxOfOrNull { if (it.skillLevel("lvRan") > 0) it.skillLevel("lvRan") + it.dexB() else 0 } ?: 0
+                        val roll = ratingCalculator.calculate(0, 13, bestRanger + 3)
+                        val cur = state.pcStatuses[pc.id] ?: PcScenarioStatus.fromSheet(pc)
+                        val nextMp = (cur.currentMp + roll.totalDamage).coerceAtMost(cur.maxMp)
+                        state.pcStatuses[pc.id] = cur.copy(currentMp = nextMp)
+                        state.appendSystem("💠 ${pc.characterName} に〈レイチェン特製魔香草〉を使用！MP +${roll.totalDamage} 回復（${nextMp}/${cur.maxMp}）", "特製MP回復")
+                        if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
                         renderAll(false)
                     }
                 }
@@ -714,7 +1016,21 @@ class GmScenarioActivity : AppCompatActivity() {
                         val nextMp = (cur.currentMp + roll.totalDamage).coerceAtMost(cur.maxMp)
                         state.pcStatuses[pc.id] = cur.copy(currentMp = nextMp)
                         state.appendSystem("💠 ${pc.characterName} に〈魔香草〉を使用！MP +${roll.totalDamage} 回復（${nextMp}/${cur.maxMp}）", "MP回復")
-                        ScenarioSaveRepository.saveState(this, state)
+                        if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+                        renderAll(false)
+                    }
+                }
+            })
+        }
+
+        if (antidotePot > 0 && party.any { state.pcStatuses[it.id]?.let { s -> s.hasPoisonDebuff || s.hasRotLungDisease } == true }) {
+            actions.add("🧴 〈アンチドーテポーション〉で毒・病気を中和（所持:${antidotePot}本）" to {
+                promptTargetPc("毒を中和する対象", party) { target ->
+                    if (ScenarioPartyHelper.consumeItem(this, "vc_antidote_potion", "アンチドーテポーション", 1)) {
+                        val cur = state.pcStatuses[target.id] ?: PcScenarioStatus.fromSheet(target)
+                        state.pcStatuses[target.id] = cur.copy(hasPoisonDebuff = false, hasRotLungDisease = false)
+                        state.appendSystem("🧴 ${target.characterName} に〈アンチドーテポーション〉を使用し、毒・病気状態を解除しました！", "解毒完了")
+                        if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
                         renderAll(false)
                     }
                 }
@@ -737,7 +1053,7 @@ class GmScenarioActivity : AppCompatActivity() {
                     val nextHp = (cur.currentHp + healAmt).coerceAtMost(cur.maxHp)
                     state.pcStatuses[target.id] = cur.copy(currentHp = nextHp)
                     state.appendSystem("✨ ${h.characterName} の治癒魔法（MP-3）！${target.characterName} のHPが +${healAmt} 回復（${nextHp}/${cur.maxHp}）", "魔法治療")
-                    ScenarioSaveRepository.saveState(this, state)
+                    if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
                     renderAll(false)
                 }
             })
@@ -753,13 +1069,13 @@ class GmScenarioActivity : AppCompatActivity() {
                     val cur = state.pcStatuses[target.id] ?: PcScenarioStatus.fromSheet(target)
                     state.pcStatuses[target.id] = cur.copy(hasRotLungDisease = false, hasPoisonDebuff = false, hasWraithCurse = false)
                     state.appendSystem("⛪ ${caster.characterName} の浄化魔法（MP-4）により ${target.characterName} の状態異常がすべて解除されました！", "状態異常解除")
-                    ScenarioSaveRepository.saveState(this, state)
+                    if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
                     renderAll(false)
                 }
             })
         }
 
-        // シナリオ1で『迷宮の案内人』に出会っている場合、迷宮内どこでも呼出可能（Book p.56準拠！）
+        // シナリオ1で『迷宮の案内人』に出会っている場合、迷宮内どこでも呼出可能（Book p.56準拠）
         if (activeScenarioId == ScenarioSaveRepository.SCENARIO_1_ID &&
             state.inDungeonMapMode &&
             (state.flag("met_labyrinth_guide") || "D" in state.visitedRooms)
@@ -786,20 +1102,59 @@ class GmScenarioActivity : AppCompatActivity() {
             })
         }
 
-        // 地上にいる間はキャラクター成長画面・グランゼール地域ショップへ直接アクセス可能
-        if (!state.inDungeonMapMode) {
-            actions.add("👤 キャラクター管理・経験点成長を開く（地上拠点）" to {
+        // 街拠点（非ダンジョン または ヴァイスシティ新市街地 FIXED_A）にいる間はキャラクター成長・店舗へアクセス可能
+        val isSafeTownHub = !state.inDungeonMapMode ||
+            (activeScenarioId == ViceCityCampaignEngine.SCENARIO_ID && state.currentRoomId == "FIXED_A")
+        if (isSafeTownHub) {
+            actions.add("👤 キャラクター管理・経験点成長・装備変更を開く" to {
                 val firstId = party.firstOrNull()?.id ?: ""
                 startActivity(Intent(this, CharacterActivity::class.java).putExtra(CharacterActivity.EXTRA_CHAR_ID, firstId))
             })
-            actions.add("🛒 グランゼールの店舗・バザールで買い物をする（地上拠点）" to {
-                val firstId = party.firstOrNull()?.id ?: ""
-                startActivity(
-                    Intent(this, ShopActivity::class.java)
-                        .putExtra(ShopActivity.EXTRA_CHAR_ID, firstId)
-                        .putExtra(ShopActivity.EXTRA_REGION_ID, "bullight_granzale")
-                        .putExtra(ShopActivity.EXTRA_FACILITY_ID, "fac_granzale_shop")
-                )
+            if (activeScenarioId == ViceCityCampaignEngine.SCENARIO_ID) {
+                actions.add("🛒 ヴァイスシティ大通りの武装商店群を開く" to {
+                    val firstId = party.firstOrNull()?.id ?: ""
+                    startActivity(
+                        Intent(this, ShopActivity::class.java)
+                            .putExtra(ShopActivity.EXTRA_CHAR_ID, firstId)
+                            .putExtra(ShopActivity.EXTRA_REGION_ID, "kolgana_vice_city")
+                            .putExtra(ShopActivity.EXTRA_FACILITY_ID, "fac_vc_main_street_shops")
+                    )
+                })
+            } else if (activeScenarioId in setOf(ScenarioSaveRepository.SCENARIO_1_ID, ScenarioSaveRepository.SCENARIO_2_ID)) {
+                actions.add("🛒 グランゼールの店舗・バザールで買い物をする" to {
+                    val firstId = party.firstOrNull()?.id ?: ""
+                    startActivity(
+                        Intent(this, ShopActivity::class.java)
+                            .putExtra(ShopActivity.EXTRA_CHAR_ID, firstId)
+                            .putExtra(ShopActivity.EXTRA_REGION_ID, "bullight_granzale")
+                            .putExtra(ShopActivity.EXTRA_FACILITY_ID, "fac_granzale_shop")
+                    )
+                })
+            }
+        }
+
+        // 同一地域内に複数のイベントが存在する場合（例：グランゼールの〈欠片喰らい〉と『夜の目を追え』）、現在地内のイベント間のみ切替可
+        if (freeTalkNpc == null) {
+            val curRegId = RaxiaWorldRepository.getCurrentPartyRegionId(this)
+            val regionalScenarios = ScenarioSaveRepository.listScenariosForRegion(db, curRegId)
+                .filter { it.scenarioId != activeScenarioId }
+            for (other in regionalScenarios) {
+                actions.add("🎭 現在地内の別イベント『${other.title}』(推奨Lv.${other.recommendedLv})へ移行" to {
+                    ScenarioSaveRepository.saveState(this, state)
+                    loadAndStartScenario(other.scenarioId)
+                })
+            }
+
+            actions.add("🔄 この地域シナリオの進行状況を最初からやり直す" to {
+                AlertDialog.Builder(this)
+                    .setTitle("進行状況のリセット確認")
+                    .setMessage("現在プレイ中の地域シナリオの進行を初期化して最初から遊び直しますか？（PCの経験点・所持金・装備は維持されます）")
+                    .setPositiveButton("最初から始める") { _, _ ->
+                        ScenarioSaveRepository.resetState(this, activeScenarioId)
+                        loadAndStartScenario(activeScenarioId)
+                    }
+                    .setNegativeButton("キャンセル", null)
+                    .show()
             })
         }
 
@@ -812,7 +1167,7 @@ class GmScenarioActivity : AppCompatActivity() {
         val builder = AlertDialog.Builder(this)
             .setTitle("🎒 パーティ探索メニュー（所持金計:${ScenarioPartyHelper.totalPartyGold(party)}G）")
         if (actions.isEmpty()) {
-            builder.setMessage("$statusReport\n\n現在この場で使用できるポーションや回復MPがありません（地上拠点にいる間はショップ購入や宿休養が可能です）。")
+            builder.setMessage("$statusReport\n\n現在この場で使用できるポーションや回復MPがありません。")
         } else {
             val labels = actions.map { it.first }.toTypedArray()
             builder.setItems(labels) { _, idx -> actions[idx].second.invoke() }
@@ -856,7 +1211,10 @@ class GmScenarioActivity : AppCompatActivity() {
         if (def == null) return emptyList()
         val node = def.nodes[state.sceneId]
         if (node == null || node.choices.isEmpty()) {
-            return listOf(ScenarioChoiceOption("custom_reset", "🔄", "最初からもう一度プレイする", accentStyle = "sub"))
+            return listOf(
+                ScenarioChoiceOption("custom_return_map", "🗺", "ラクシア世界地図へ戻る", accentStyle = "primary"),
+                ScenarioChoiceOption("custom_reset", "🔄", "最初からもう一度プレイする", accentStyle = "sub")
+            )
         }
         return node.choices.map { c ->
             val icon = when {
@@ -880,6 +1238,10 @@ class GmScenarioActivity : AppCompatActivity() {
         onUiUpdated: () -> Unit
     ) {
         val def = ScenarioSaveRepository.loadCustomScenarios(db).firstOrNull { it.id == activeScenarioId } ?: return
+        if (choice.id == "custom_return_map") {
+            navigateToWorldMapRegion(def.regionId)
+            return
+        }
         if (choice.id == "custom_reset") {
             ScenarioSaveRepository.resetState(this, activeScenarioId)
             loadAndStartScenario(activeScenarioId)

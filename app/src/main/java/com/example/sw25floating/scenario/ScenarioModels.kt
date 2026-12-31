@@ -659,6 +659,77 @@ object ScenarioSaveRepository {
 
     const val SCENARIO_1_ID = "granzale_s1_shard_eater"
     const val SCENARIO_2_ID = "granzale_s2_chase_night_eye"
+    const val VICE_CITY_SCENARIO_ID = "vice_city_openworld_campaign"
+
+    data class RegionalScenarioEntry(
+        val scenarioId: String,
+        val regionId: String,
+        val title: String,
+        val recommendedLv: String,
+        val summary: String
+    )
+
+    fun listScenariosForRegion(db: Sw25Database, regionId: String): List<RegionalScenarioEntry> {
+        val out = mutableListOf<RegionalScenarioEntry>()
+        when (regionId) {
+            "kolgana_vice_city" -> {
+                out.add(
+                    RegionalScenarioEntry(
+                        scenarioId = VICE_CITY_SCENARIO_ID,
+                        regionId = "kolgana_vice_city",
+                        title = "悪徳の都ヴァイスシティ ―悪徳の贄―",
+                        recommendedLv = "2〜7",
+                        summary = "ビスクーネ河北岸の閉鎖都市探索・全36街区d66配置・4大実力者・魔神化・全3導入＆3エンディング"
+                    )
+                )
+            }
+            "bullight_granzale" -> {
+                out.add(
+                    RegionalScenarioEntry(
+                        scenarioId = SCENARIO_1_ID,
+                        regionId = "bullight_granzale",
+                        title = "魔剣の迷宮〈欠片喰らい〉の冒険",
+                        recommendedLv = "2〜3",
+                        summary = "〈女神の微笑み亭〉ヤーラ＆冒険者ギルドのジャクリーンから始まる全18エリア迷宮探索"
+                    )
+                )
+                out.add(
+                    RegionalScenarioEntry(
+                        scenarioId = SCENARIO_2_ID,
+                        regionId = "bullight_granzale",
+                        title = "夜の目を追え",
+                        recommendedLv = "4",
+                        summary = "盗賊ギルドのファティマ・情報屋トーマスと追う違法魔香草事件＆枯れた迷宮捜査"
+                    )
+                )
+            }
+        }
+        for (c in loadCustomScenarios(db).filter { it.regionId == regionId }) {
+            out.add(
+                RegionalScenarioEntry(
+                    scenarioId = c.id,
+                    regionId = c.regionId,
+                    title = c.title,
+                    recommendedLv = c.recommendedLv,
+                    summary = c.summary.ifBlank { "地域拡張パック追加シナリオ" }
+                )
+            )
+        }
+        return out
+    }
+
+    /**
+     * オープンワールドで指定地域に到着した際、自動移行すべき未完了シナリオを返す（すべてクリア済なら null）
+     */
+    fun resolveArrivalScenarioForRegion(context: Context, db: Sw25Database, regionId: String): RegionalScenarioEntry? {
+        val candidates = listScenariosForRegion(db, regionId)
+        if (candidates.isEmpty()) return null
+        // すでに進行中（未クリア）のシナリオがあれば最優先で再開
+        val inProgress = candidates.firstOrNull { hasSavedProgress(context, it.scenarioId) && !loadState(context, it.scenarioId).isCompleted }
+        if (inProgress != null) return inProgress
+        // まだ開始していない新規シナリオがあれば順番に発生
+        return candidates.firstOrNull { !hasSavedProgress(context, it.scenarioId) }
+    }
 
     fun hasSavedProgress(context: Context, scenarioId: String): Boolean {
         val raw = Sw25Database.getInstance(context).getKv("$KV_PREFIX$scenarioId", "")

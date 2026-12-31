@@ -1324,6 +1324,6 @@ object FellowGenerator {
                     ))
                 )
             )
-        )
+        ) + com.example.sw25floating.scenario.ViceCityFellowsCatalog.allStarterAndEventFellows()
     }
 }

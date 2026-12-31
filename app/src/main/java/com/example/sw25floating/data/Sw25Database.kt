@@ -10,14 +10,14 @@ import java.io.FileOutputStream
 
 /**
  * 2層SQLite統合マネージャー
- * - sw25_master.db : assets同梱の読み取り専用マスタ（v11 / ET・ML・MA・AR・OPBサプリ優先＋ルルブDXラクシア世界収録）
+ * - sw25_master.db : assets同梱の読み取り専用マスタ（v13 / ET・ML・MA・AR・OPB・グランゼール・ヴァイスシティサプリ優先＋ルルブDXラクシア世界収録）
  * - sw25_runtime.db : PC・プリセット6枠・設定KV・戦闘セッション・地域サプリ/MODパック（priority優先上書き・拡張）永続保存（v4）
  */
 class Sw25Database private constructor(private val appContext: Context) {
 
     companion object {
         private const val MASTER_DB_NAME = "sw25_master.db"
-        private const val MASTER_ASSET_VERSION = 12
+        private const val MASTER_ASSET_VERSION = 13
         private const val PREF_META = "sw25_db_meta"
         private const val PREF_KEY_VER = "master_asset_version"
 
