@@ -322,20 +322,39 @@
                 android:textSize="11sp" />
 
             <Button
+                android:id="@+id/btn_auto_difficulty_enemy"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginHorizontal="2dp"
+                android:layout_weight="1.08"
+                android:backgroundTint="#0369A1"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="3dp"
+                android:singleLine="true"
+                android:text="🎲難易度配置"
+                android:textColor="#FFFFFF"
+                android:textSize="10.4sp"
+                android:textStyle="bold" />
+
+            <Button
                 android:id="@+id/btn_add_enemy"
                 android:layout_width="0dp"
                 android:layout_height="40dp"
-                android:layout_marginHorizontal="3dp"
-                android:layout_weight="1.05"
+                android:layout_marginHorizontal="2dp"
+                android:layout_weight="0.98"
                 android:backgroundTint="@color/surface_input"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
-                android:paddingHorizontal="4dp"
-                android:text="＋敵魔物(DB)"
+                android:paddingHorizontal="3dp"
+                android:singleLine="true"
+                android:text="＋敵選択"
                 android:textColor="@color/text_primary"
-                android:textSize="11sp" />
+                android:textSize="10.6sp" />
 
             <Button
                 android:id="@+id/btn_et_treasure_setup"

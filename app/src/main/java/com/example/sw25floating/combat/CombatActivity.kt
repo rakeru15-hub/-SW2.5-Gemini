@@ -1,5 +1,6 @@
 package com.example.sw25floating.combat
 
+import com.example.sw25floating.ui.ModernLogAndDailyLifeUiHelper
 import com.example.sw25floating.ui.StyledChoiceDialog
 import android.os.Bundle
 import android.graphics.Color
@@ -144,6 +145,11 @@ class CombatActivity : AppCompatActivity() {
         setupListeners()
         initDefaultRoster()
         refreshUi()
+        if (savedInstanceState == null && activeWorldPayload == null && activeScenarioJson == null && engine.enemies().isEmpty()) {
+            svBasicField.post {
+                showFreeBattleDifficultyOrCustomSheet()
+            }
+        }
     }
 
     private fun bindViews() {
@@ -295,6 +301,9 @@ class CombatActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.btn_add_ally).setOnClickListener { showAddAllyDialog() }
+        findViewById<Button>(R.id.btn_auto_difficulty_enemy).setOnClickListener {
+            showFreeBattleDifficultyOrCustomSheet()
+        }
         findViewById<Button>(R.id.btn_add_enemy).setOnClickListener { showAddEnemyDialog() }
         findViewById<Button>(R.id.btn_clear_roster).setOnClickListener {
             battleRewardAwarded = false
@@ -303,6 +312,9 @@ class CombatActivity : AppCompatActivity() {
             engine.phase = CombatPhase.SETUP
             initDefaultRoster()
             refreshUi()
+            if (activeWorldPayload == null && activeScenarioJson == null) {
+                showFreeBattleDifficultyOrCustomSheet()
+            }
         }
         findViewById<Button>(R.id.btn_start_battle).setOnClickListener {
             if (engine.allies().isEmpty() || engine.enemies().isEmpty()) {
@@ -444,67 +456,50 @@ class CombatActivity : AppCompatActivity() {
         return if (top.isEmpty()) "" else "[${top.joinToString("/")}]"
     }
 
-    private fun showAddEnemyDialog() {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(40, 20, 40, 10)
-        }
-        val etSearch = EditText(this).apply { hint = "魔物名・分類で検索（空欄でLv1〜6一覧）" }
-        val etCount = EditText(this).apply { hint = "出現数（例: 2）"; setText("1"); inputType = InputType.TYPE_CLASS_NUMBER }
-        val etShards = EditText(this).apply { hint = "剣のかけら個数（例: 0）"; setText("0"); inputType = InputType.TYPE_CLASS_NUMBER }
-        box.addView(etSearch); box.addView(etCount); box.addView(etShards)
-
-        AlertDialog.Builder(this)
-            .setTitle("敵魔物を検索・追加")
-            .setView(box)
-            .setPositiveButton("検索") { _, _ ->
-                val q = etSearch.text.toString().trim()
-                val cnt = etCount.text.toString().toIntOrNull()?.coerceIn(1, 10) ?: 1
-                val shards = etShards.text.toString().toIntOrNull()?.coerceIn(0, 30) ?: 0
-                val monsters = try {
-                    if (q.isBlank()) db.searchMonsters(minLv = 1, maxLv = 6, includeDetails = true)
-                    else db.searchMonsters(query = q, includeDetails = true)
-                } catch (_: Exception) {
-                    fallbackMonsters()
+    private fun showFreeBattleDifficultyOrCustomSheet() {
+        FreeBattleEncounterGenerator.showFreeBattleSetupBottomSheet(
+            activity = this,
+            db = db,
+            engine = engine,
+            onApplied = {
+                if (engine.isExpertCombatMode) {
+                    ExpertCombatRules.deployInitial2dFormation(
+                        engine.units,
+                        engine.expertEncounterDistanceM,
+                        engine.terrainMap,
+                        engine.deployFormationStyle
+                    )
+                    srpgBoardView.fitAllUnits()
                 }
-                if (monsters.isEmpty()) {
-                    Toast.makeText(this, "該当する魔物が見つかりません", Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
-                }
-                val shown = monsters.take(50)
-                val labels = shown.map {
-                    "Lv.${it.level} ${it.name} [${it.category}/知能:${it.intelligence}] (${it.parts.size}部位/能力${it.abilities.size})"
-                }.toTypedArray()
-                StyledChoiceDialog.Builder(this)
-                    .setTitle("追加する魔物を選択（${cnt}体 / かけら${shards}個）")
-                    .setItems(labels) { _, which ->
-                        val chosen = shown[which]
-                        if (chosen.category == "動物") {
-                            val maxStacks = ((chosen.level + 4) / 5).coerceAtLeast(1)
-                            val skyOpts = (0..maxStacks).map { st ->
-                                if (st == 0) "通常個体として追加"
-                                else "🪽 【適空種 ×$st 段階】（サイレックオード規則：命中+${st}・打撃+${st}・最大HP-${st * 5}）"
-                            }.toTypedArray()
-                            StyledChoiceDialog.show(
-                                ctx = this,
-                                icon = "🪽",
-                                title = "${chosen.name} の適空種テンプレート適用",
-                                subtitle = "『星座の町サイレックオード』ルール：分類「動物」の魔物に ceil(Lv/5) 回まで累積適用できます。",
-                                items = skyOpts
-                            ) { skySt ->
-                                engine.addEnemyFromMonster(chosen, cnt, shards, skyAdaptedStacks = skySt)
-                                engine.log("敵追加: ${chosen.name} ×${cnt}体" + (if (skySt > 0) "［適空種×$skySt］" else "") + if (shards > 0) "（剣のかけら${shards}個）" else "")
-                                refreshUi()
-                            }
-                        } else {
-                            engine.addEnemyFromMonster(chosen, cnt, shards)
-                            engine.log("敵追加: ${chosen.name}[知能:${chosen.intelligence}] ×${cnt}体" + if (shards > 0) "（剣のかけら${shards}個）" else "")
-                            refreshUi()
-                        }
-                    }.show()
+                refreshUi()
+            },
+            onOpenCustomEnemyPicker = {
+                showAddEnemyDialog()
             }
-            .setNegativeButton("キャンセル", null)
-            .show()
+        )
+    }
+
+    private fun showAddEnemyDialog() {
+        FreeBattleEncounterGenerator.showModernAddEnemyBottomSheet(
+            activity = this,
+            db = db,
+            engine = engine,
+            onRosterChanged = {
+                if (engine.isExpertCombatMode) {
+                    ExpertCombatRules.deployInitial2dFormation(
+                        engine.units,
+                        engine.expertEncounterDistanceM,
+                        engine.terrainMap,
+                        engine.deployFormationStyle
+                    )
+                    srpgBoardView.fitAllUnits()
+                }
+                refreshUi()
+            },
+            onSwitchToDifficultyAuto = if (activeWorldPayload == null && activeScenarioJson == null) {
+                { showFreeBattleDifficultyOrCustomSheet() }
+            } else null
+        )
     }
 
     // =========================================================================
@@ -2333,20 +2328,11 @@ class CombatActivity : AppCompatActivity() {
                 refreshUi()
             },
             onToggleRawLog = {
-                isRawLogExpanded = !isRawLogExpanded
-                svCombatLog.visibility = if (isRawLogExpanded) View.VISIBLE else View.GONE
-                if (isRawLogExpanded) {
-                    svCombatLog.post { svCombatLog.fullScroll(View.FOCUS_DOWN) }
-                }
-                refreshUi()
+                ModernLogAndDailyLifeUiHelper.showModernCombatLogBottomSheet(this, engine)
             }
         )
 
-        svCombatLog.visibility = if (isRawLogExpanded) View.VISIBLE else View.GONE
-        tvCombatLog.text = engine.logs.joinToString("\n")
-        if (isRawLogExpanded) {
-            svCombatLog.post { svCombatLog.fullScroll(View.FOCUS_DOWN) }
-        }
+        svCombatLog.visibility = View.GONE
         btnToggleFixed.text = if (engine.useMonsterFixedValue) "敵:固定値" else "敵:2d6"
 
         panelSetup.visibility = View.GONE

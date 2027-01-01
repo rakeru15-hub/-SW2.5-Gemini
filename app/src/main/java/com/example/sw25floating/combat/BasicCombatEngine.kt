@@ -231,6 +231,9 @@ class CombatUnit(
     var expertY: Double = 0.0
     var moveSpeedMeters: Int = 15
     var skirmishAreaId: String? = null
+    var prefersBackline: Boolean = false
+    var manualAreaLocked: Boolean = false
+    var tacticalRoleLabel: String = ""
     var actualMovedMetersThisTurn: Int = 0
     var hasMeasuringWandItem: Boolean = false
     var hasNoEscapeGlassesItem: Boolean = false
@@ -1372,7 +1375,7 @@ class BasicCombatEngine(
     // =========================================================================
     // 敵魔物生成（知能・特殊能力・攻撃障害・飛翔・属性耐性・毒等を完全解析）
     // =========================================================================
-    fun addEnemyFromMonster(monster: MasterMonster, count: Int = 1, swordShards: Int = 0, skyAdaptedStacks: Int = 0) {
+    fun addEnemyFromMonster(monster: MasterMonster, count: Int = 1, swordShards: Int = 0, skyAdaptedStacks: Int = 0, overrideArea: BasicArea? = null) {
         val shardBonusRes = when {
             swordShards <= 0 -> 0
             swordShards <= 5 -> 1
@@ -1422,7 +1425,8 @@ class BasicCombatEngine(
                 }
             }.toMutableList()
 
-            val isRangedOrBackCaster = MonsterAiEngine.prefersBacklineDeployment(monster)
+            val tacticalRole = MonsterAiEngine.classifyTacticalRole(monster)
+            val resolvedArea = overrideArea ?: if (tacticalRole.prefersBackline) BasicArea.ENEMY_BACK else BasicArea.FRONTLINE
             val vitB = (monster.vitResBase ?: 0) + shardBonusRes
             val mndB = (monster.mndResBase ?: 0) + shardBonusRes
             val unit = CombatUnit(
@@ -1430,7 +1434,7 @@ class BasicCombatEngine(
                 isAlly = false,
                 name = (if (skyAdaptedStacks > 0 && monster.category == "動物") "【適空種×${skyAdaptedStacks.coerceAtMost(((monster.level + 4) / 5).coerceAtLeast(1))}】" else "") + "${monster.name}$suffix",
                 level = monster.level,
-                area = if (isRangedOrBackCaster) BasicArea.ENEMY_BACK else BasicArea.FRONTLINE,
+                area = resolvedArea,
                 initiativeBase = monster.initiative ?: 10,
                 knowledgeBase = 0,
                 vitResBase = vitB,
@@ -1470,8 +1474,36 @@ class BasicCombatEngine(
                 _u.immuneMindWeakOnly = parsedTraits.immuneMindWeakOnly
                 _u.immunePoisonDisease = parsedTraits.immunePoisonDisease
                 _u.fateFlipAvailable = parsedTraits.hasFateFlip
+                _u.prefersBackline = if (overrideArea != null) (overrideArea == BasicArea.ENEMY_BACK) else tacticalRole.prefersBackline
+                _u.manualAreaLocked = (overrideArea != null)
+                _u.tacticalRoleLabel = tacticalRole.label
             }
             units.add(unit)
+        }
+        if (overrideArea == null) {
+            rebalanceEnemyZonesForSetup()
+        }
+    }
+
+    /**
+     * 敵のタイプ（近接前衛 vs 射撃/魔法後衛）に基づき、編成段階から敵前線・敵軍後方を自然に分担配置する。
+     * 手動で配置指定された個体（manualAreaLocked）はそのまま尊重し、全員が後衛タイプで複数いる場合は最もタフな1体を前衛壁に立てる。
+     */
+    fun rebalanceEnemyZonesForSetup() {
+        val es = enemies()
+        if (es.isEmpty()) return
+        for (e in es) {
+            if (!e.manualAreaLocked) {
+                e.area = if (e.prefersBackline) BasicArea.ENEMY_BACK else BasicArea.FRONTLINE
+            }
+        }
+        val anyFront = es.any { it.area == BasicArea.FRONTLINE }
+        if (!anyFront) {
+            val unlocked = es.filter { !it.manualAreaLocked }
+            // 単体の後衛魔物（単独の魔法使い/狙撃手など）または全員後方固定時は後方配置も許容し、2体以上の自動編成なら1体を前線へ出す
+            if (unlocked.size >= 2) {
+                unlocked.maxByOrNull { it.primaryPart().maxHp }?.area = BasicArea.FRONTLINE
+            }
         }
     }
 
@@ -1738,16 +1770,23 @@ class BasicCombatEngine(
         val es = enemies()
         val req = if (isFirstSide) 0 else max(1, ceil(opponentFrontCount / 2.0).toInt()).coerceAtMost(es.size)
         for (e in es) {
-            val prefersBack = e.attackKind != "melee" || (e.magicPower > 0 && e.intelligence in setOf("人間並み", "高い", "命令を聞く"))
-            e.area = if (prefersBack && es.size > 1) BasicArea.ENEMY_BACK else BasicArea.FRONTLINE
+            if (!e.manualAreaLocked) {
+                val wantBack = e.prefersBackline || e.attackKind != "melee" ||
+                    (e.magicPower > 0 && e.intelligence in setOf("人間並み", "高い", "命令を聞く"))
+                e.area = if (wantBack) BasicArea.ENEMY_BACK else BasicArea.FRONTLINE
+            }
         }
         var frontCnt = es.count { it.area == BasicArea.FRONTLINE }
-        if (frontCnt == 0 && es.isNotEmpty() && !(isFirstSide && es.all { it.attackKind != "melee" })) {
-            es.first().area = BasicArea.FRONTLINE
-            frontCnt = 1
+        if (frontCnt == 0 && es.isNotEmpty() && !(isFirstSide && es.all { it.prefersBackline || it.attackKind != "melee" })) {
+            val candidate = es.filter { !it.manualAreaLocked }.maxByOrNull { it.primaryPart().maxHp }
+                ?: es.maxByOrNull { it.primaryPart().maxHp }
+            candidate?.area = BasicArea.FRONTLINE
+            frontCnt = es.count { it.area == BasicArea.FRONTLINE }
         }
         if (frontCnt < req) {
-            for (e in es.filter { it.area != BasicArea.FRONTLINE }.sortedByDescending { it.primaryPart().maxHp }) {
+            val candidates = es.filter { it.area != BasicArea.FRONTLINE }
+                .sortedWith(compareBy<CombatUnit> { it.manualAreaLocked }.thenBy { it.prefersBackline }.thenByDescending { it.primaryPart().maxHp })
+            for (e in candidates) {
                 e.area = BasicArea.FRONTLINE
                 frontCnt++
                 if (frontCnt >= req) break

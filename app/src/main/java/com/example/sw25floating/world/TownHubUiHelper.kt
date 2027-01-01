@@ -36,6 +36,7 @@ import com.example.sw25floating.scenario.ScenarioSaveRepository
 import com.example.sw25floating.scenario.ViceCityCampaignEngine
 import com.example.sw25floating.shop.ShopActivity
 import com.example.sw25floating.ui.PixelArtIconRenderer
+import com.example.sw25floating.ui.ModernLogAndDailyLifeUiHelper
 import com.example.sw25floating.ui.StyledChoiceDialog
 import org.json.JSONObject
 import java.text.NumberFormat
@@ -1181,7 +1182,7 @@ object TownHubUiHelper {
                 "shop" -> {
                     val buyPct = (fac.priceRate * 100).roundToInt()
                     val sellPct = (fac.sellRate * 100).roundToInt()
-                    listOf("🛒", if (isHere) "買い物・売却をする" else "店頭の品揃えを見る", "販売${buyPct}%/買取${sellPct}%", "#059669")
+                    listOf("🛒", if (isHere) "買い物・売却をする" else "買い物・売却（要現地移動）", "販売${buyPct}%/買取${sellPct}%", "#059669")
                 }
                 "inn" -> listOf("🛏", "宿泊・食事・休憩をとる", "HP/MP回復", "#2563EB")
                 "guild" -> listOf("⚔", "依頼ボード・かけら奉納・昇格", "ギルド業務", "#D97706")
@@ -1663,16 +1664,6 @@ object TownHubUiHelper {
         onRefresh: () -> Unit,
         onSwitchToTravel: () -> Unit
     ) {
-        if (fac.facilityType == "shop") {
-            val partyFirst = party.firstOrNull()?.id ?: CharacterRepository.loadAll(ctx).firstOrNull()?.id.orEmpty()
-            ctx.startActivity(
-                Intent(ctx, ShopActivity::class.java)
-                    .putExtra(ShopActivity.EXTRA_CHAR_ID, partyFirst)
-                    .putExtra(ShopActivity.EXTRA_REGION_ID, region.id)
-                    .putExtra(ShopActivity.EXTRA_FACILITY_ID, fac.id)
-            )
-            return
-        }
         if (!isHere) {
             AlertDialog.Builder(ctx)
                 .setTitle("現在地から離れています")
@@ -1703,6 +1694,16 @@ object TownHubUiHelper {
         onRefresh: () -> Unit
     ) {
         when (fac.facilityType) {
+            "shop" -> {
+                val partyFirst = CharacterRepository.loadPartyMembers(ctx).firstOrNull()?.id
+                    ?: CharacterRepository.loadAll(ctx).firstOrNull()?.id.orEmpty()
+                ctx.startActivity(
+                    Intent(ctx, ShopActivity::class.java)
+                        .putExtra(ShopActivity.EXTRA_CHAR_ID, partyFirst)
+                        .putExtra(ShopActivity.EXTRA_REGION_ID, region.id)
+                        .putExtra(ShopActivity.EXTRA_FACILITY_ID, fac.id)
+                )
+            }
             "inn" -> WorldFacilityDialogs.showInnDialog(ctx, region, fac) { onRefresh() }
             "guild" -> WorldFacilityDialogs.showGuildDialog(ctx, region, fac) { onRefresh() }
             "temple" -> WorldFacilityDialogs.showTempleDialog(ctx, region, fac) { onRefresh() }
@@ -2079,18 +2080,22 @@ object TownHubUiHelper {
                 }
             })
             if (state.isTravelLogExpanded) {
-                container.addView(TextView(ctx).apply {
-                    text = logs.joinToString("\n")
-                    textSize = 10.5f
-                    setLineSpacing(dpF(ctx, 2f), 1f)
-                    setTextColor(Color.parseColor("#CBD5E1"))
-                    setBackgroundResource(R.drawable.bg_result_panel)
-                    setPadding(dp(ctx, 11), dp(ctx, 9), dp(ctx, 11), dp(ctx, 9))
+                val modernLogBox = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = dp(ctx, 4) }
-                })
+                    ).apply { topMargin = dp(ctx, 6) }
+                }
+                ModernLogAndDailyLifeUiHelper.renderCompactLogPreviewInto(
+                    ctx = ctx,
+                    container = modernLogBox,
+                    maxItems = 6,
+                    onOpenFullLog = {
+                        ModernLogAndDailyLifeUiHelper.showModernAdventureLogBottomSheet(ctx) { onRefresh() }
+                    }
+                )
+                container.addView(modernLogBox)
             }
         }
     }

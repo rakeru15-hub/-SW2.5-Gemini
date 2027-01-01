@@ -84,12 +84,38 @@ object CombatResolutionUiHelper {
         }
 
         // 直近24件の有意なアクションブロックをカード化
+        return parseAllActionCardsFromLogs(logs, units).takeLast(24)
+    }
+
+    fun parseAllActionCardsFromLogs(logs: List<String>, units: List<CombatUnit>): List<CombatActionSummaryCard> {
+        if (logs.isEmpty()) return emptyList()
+        val actionBlocks = mutableListOf<MutableList<String>>()
+        val headerStarters = listOf("⚔ ", "✨ ", "🎵 ", "☯ ", "🚩 ", "🃏 ", "🧪 ", "🌿 ", "🐔 ", "💎 [ET", "--- 【", "--- 🥷", "🎲 ")
+        for (raw in logs) {
+            val trimmed = raw.trimEnd()
+            if (trimmed.isBlank()) continue
+            val isIndented = raw.startsWith("  ") && !trimmed.trimStart().startsWith("👣 ") &&
+                !trimmed.trimStart().startsWith("[敵") && !trimmed.trimStart().startsWith("🎲 ")
+            val clean = trimmed.trim()
+            val startsNewCard = !isIndented && (
+                headerStarters.any { clean.startsWith(it) } ||
+                    clean.startsWith("▶ ")
+                ) || clean.startsWith("👣 ") ||
+                clean.startsWith("[敵特殊]") || clean.startsWith("[敵魔法]") ||
+                clean.startsWith("[敵練技]") || clean.startsWith("[敵補助]") ||
+                clean.startsWith("🎲 ") || clean.startsWith("🤝 ")
+            if (clean.startsWith("▶ ") && clean.contains("の手番")) continue
+            if (startsNewCard || actionBlocks.isEmpty()) {
+                actionBlocks.add(mutableListOf(clean))
+            } else {
+                actionBlocks.last().add(clean)
+            }
+        }
         return actionBlocks
             .filter { blk ->
                 val joined = blk.joinToString(" ")
                 !joined.startsWith("編成フェイズ") && !joined.startsWith("パーティ編成から")
             }
-            .takeLast(24)
             .map { blk -> buildCardFromBlock(blk, units) }
     }
 
@@ -533,17 +559,17 @@ object CombatResolutionUiHelper {
         onToggle: () -> Unit
     ): View {
         return TextView(context).apply {
-            text = if (expanded) "📜ログ閉じる▲" else "📜ログ($totalLines)▼"
-            textSize = 9.8f
+            text = "📜 ログ履歴($totalLines)"
+            textSize = 10f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor(if (expanded) "#FDE047" else "#94A3B8"))
+            setTextColor(Color.parseColor("#BAE6FD"))
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dpF(context, 6f)
-                setColor(Color.parseColor("#1E293B"))
-                setStroke(dp(context, 1), Color.parseColor(if (expanded) "#FACC15" else "#334155"))
+                cornerRadius = dpF(context, 99f)
+                setColor(Color.parseColor("#132A46"))
+                setStroke(dp(context, 1), Color.parseColor("#38BDF8"))
             }
-            setPadding(dp(context, 7), dp(context, 4), dp(context, 7), dp(context, 4))
+            setPadding(dp(context, 9), dp(context, 4), dp(context, 9), dp(context, 4))
             setOnClickListener { onToggle() }
         }
     }
@@ -583,7 +609,10 @@ object CombatResolutionUiHelper {
     }
 
     /**
-     * 基本戦闘（3エリア制）用の現代的3エリア・ビジュアル戦場パネルを描画
+     * 基本戦闘（3エリア制）用の現代的ビジュアル戦場パネルを描画：
+     * - 表示すべき陣営がいない空エリアは省略表示（縦領域を無駄に消費しない）
+     * - 各エリア内は「上段：敵陣営」「下段：味方陣営」に明確に区分し、存在しない陣営は省略表示
+     * - 各陣営は横スクロール不要の「2列グリッド」で描画し、4体（敵4体＋味方4体）までスクロールなしで一望可能
      */
     fun renderModernBasicBattlefieldInto(
         context: Context,
@@ -597,11 +626,22 @@ object CombatResolutionUiHelper {
         val zones = listOf(
             Triple(BasicArea.ENEMY_BACK, "🏰 敵軍後方エリア", "#3B131D"),
             Triple(BasicArea.FRONTLINE, "⚔ 前線エリア（乱戦・接敵）", "#2C2010"),
-            Triple(BasicArea.ALLY_BACK, "🛡 自軍後方エリア", "#10233A")
+            Triple(BasicArea.ALLY_BACK, "🛡 味方後方エリア", "#10233A")
         )
+
+        var renderedAnyZone = false
 
         for ((area, areaTitle, headerBg) in zones) {
             val unitsHere = engine.units.filter { it.area == area }
+            val enemiesHere = unitsHere.filter { !it.isAlly }
+            val alliesHere = unitsHere.filter { it.isAlly }
+
+            // 表示すべき陣営のないエリアは省略し、戦闘中のユニット視認性を最大化
+            if (enemiesHere.isEmpty() && alliesHere.isEmpty()) {
+                continue
+            }
+            renderedAnyZone = true
+
             val zoneBox = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 background = GradientDrawable().apply {
@@ -610,57 +650,365 @@ object CombatResolutionUiHelper {
                     setColor(Color.parseColor("#0F172A"))
                     setStroke(dp(context, 1), Color.parseColor("#26354D"))
                 }
-                setPadding(dp(context, 8), dp(context, 6), dp(context, 8), dp(context, 7))
+                setPadding(dp(context, 7), dp(context, 5), dp(context, 7), dp(context, 6))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(context, 6) }
+                ).apply { bottomMargin = dp(context, 5) }
             }
 
+            // エリア見出しバー（そのエリアに存在する陣営数のみスッキリ表示）
+            val countParts = mutableListOf<String>()
+            if (enemiesHere.isNotEmpty()) countParts.add("敵${enemiesHere.count { !it.isDefeated() }}")
+            if (alliesHere.isNotEmpty()) countParts.add("味方${alliesHere.count { !it.isDefeated() }}")
             zoneBox.addView(TextView(context).apply {
-                text = "$areaTitle（味方${unitsHere.count { it.isAlly && !it.isDefeated() }} / 敵${unitsHere.count { !it.isAlly && !it.isDefeated() }}）"
-                textSize = 11.2f
+                text = "$areaTitle（${countParts.joinToString(" / ")}）"
+                textSize = 10.8f
                 setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.parseColor("#E2E8F0"))
+                setTextColor(Color.parseColor("#F1F5F9"))
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
                     cornerRadius = dpF(context, 6f)
                     setColor(Color.parseColor(headerBg))
                 }
-                setPadding(dp(context, 8), dp(context, 3), dp(context, 8), dp(context, 3))
+                setPadding(dp(context, 8), dp(context, 2), dp(context, 8), dp(context, 2))
             })
 
-            if (unitsHere.isEmpty()) {
-                zoneBox.addView(TextView(context).apply {
-                    text = "（配置ユニットなし）"
-                    textSize = 10.2f
-                    setTextColor(Color.parseColor("#64748B"))
-                    setPadding(dp(context, 6), dp(context, 4), 0, dp(context, 2))
-                })
-            } else {
-                val hsv = HorizontalScrollView(context).apply {
-                    isHorizontalScrollBarEnabled = false
-                    setPadding(0, dp(context, 5), 0, 0)
-                }
-                val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
-                for (u in unitsHere) {
-                    row.addView(
-                        buildSingleUnitCard(
-                            context = context,
-                            unit = u,
-                            engine = engine,
-                            isCurrentTurn = u.id == activeId,
-                            isSelected = u.id == selectedUnitId,
-                            compactWidthDp = 172,
-                            onClick = { onUnitCardTapped(u) }
-                        )
+            // 上段：敵陣営（敵がいる場合のみ表示、味方のみのエリアでは省略）
+            if (enemiesHere.isNotEmpty()) {
+                zoneBox.addView(buildCampSubHeader(context, isAlly = false, units = enemiesHere))
+                zoneBox.addView(
+                    buildTwoColumnUnitGrid(
+                        context = context,
+                        units = enemiesHere,
+                        engine = engine,
+                        activeId = activeId,
+                        selectedUnitId = selectedUnitId,
+                        onUnitCardTapped = onUnitCardTapped
                     )
-                }
-                hsv.addView(row)
-                zoneBox.addView(hsv)
+                )
             }
+
+            // 両陣営が同一エリアにいる場合のみ、上段（敵）と下段（味方）の間に接敵セパレータを描画
+            if (enemiesHere.isNotEmpty() && alliesHere.isNotEmpty()) {
+                val clashRow = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(context, 4), dp(context, 3), dp(context, 4), dp(context, 1))
+                }
+                clashRow.addView(View(context).apply {
+                    setBackgroundColor(Color.parseColor("#334155"))
+                    layoutParams = LinearLayout.LayoutParams(0, dp(context, 1), 1f)
+                })
+                clashRow.addView(TextView(context).apply {
+                    text = if (area == BasicArea.FRONTLINE) " ⚔ 接敵・交戦ライン " else " ⚡ 同一エリア交戦 "
+                    textSize = 9.0f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#FBBF24"))
+                })
+                clashRow.addView(View(context).apply {
+                    setBackgroundColor(Color.parseColor("#334155"))
+                    layoutParams = LinearLayout.LayoutParams(0, dp(context, 1), 1f)
+                })
+                zoneBox.addView(clashRow)
+            }
+
+            // 下段：味方陣営（味方がいる場合のみ表示、敵のみのエリアでは省略）
+            if (alliesHere.isNotEmpty()) {
+                zoneBox.addView(buildCampSubHeader(context, isAlly = true, units = alliesHere))
+                zoneBox.addView(
+                    buildTwoColumnUnitGrid(
+                        context = context,
+                        units = alliesHere,
+                        engine = engine,
+                        activeId = activeId,
+                        selectedUnitId = selectedUnitId,
+                        onUnitCardTapped = onUnitCardTapped
+                    )
+                )
+            }
+
             container.addView(zoneBox)
         }
+
+        if (!renderedAnyZone) {
+            container.addView(TextView(context).apply {
+                text = "戦場にユニットが配置されていません。下のボタンから味方や敵魔物を追加してください。"
+                textSize = 11f
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding(dp(context, 10), dp(context, 14), dp(context, 10), dp(context, 14))
+            })
+        }
+    }
+
+    private fun buildCampSubHeader(context: Context, isAlly: Boolean, units: List<CombatUnit>): View {
+        val liveCount = units.count { !it.isDefeated() }
+        return TextView(context).apply {
+            text = if (isAlly) "🛡 味方陣営（${liveCount}名）" else "👾 敵陣営（${liveCount}体）"
+            textSize = 9.8f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor(if (isAlly) "#93C5FD" else "#FDA4AF"))
+            setPadding(dp(context, 2), dp(context, 4), dp(context, 2), dp(context, 2))
+        }
+    }
+
+    private fun buildTwoColumnUnitGrid(
+        context: Context,
+        units: List<CombatUnit>,
+        engine: BasicCombatEngine,
+        activeId: String?,
+        selectedUnitId: String?,
+        onUnitCardTapped: (CombatUnit) -> Unit
+    ): View {
+        val gridCol = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        var i = 0
+        while (i < units.size) {
+            val pairRow = LinearLayout(context).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    if (i + 2 < units.size) bottomMargin = dp(context, 4)
+                }
+            }
+            val uLeft = units[i]
+            val uRight = units.getOrNull(i + 1)
+
+            pairRow.addView(
+                buildCompactGridUnitCard(
+                    context = context,
+                    unit = uLeft,
+                    engine = engine,
+                    isCurrentTurn = uLeft.id == activeId,
+                    isSelected = uLeft.id == selectedUnitId,
+                    onClick = { onUnitCardTapped(uLeft) }
+                ).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginEnd = dp(context, if (uRight != null) 4 else 0)
+                    }
+                }
+            )
+
+            if (uRight != null) {
+                pairRow.addView(
+                    buildCompactGridUnitCard(
+                        context = context,
+                        unit = uRight,
+                        engine = engine,
+                        isCurrentTurn = uRight.id == activeId,
+                        isSelected = uRight.id == selectedUnitId,
+                        onClick = { onUnitCardTapped(uRight) }
+                    ).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    }
+                )
+            } else {
+                // 奇数体（1体・3体）の時も2列グリッドのカード幅を揃えて視認性を統一
+                pairRow.addView(View(context).apply {
+                    layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+                })
+            }
+            gridCol.addView(pairRow)
+            i += 2
+        }
+        return gridCol
+    }
+
+    /**
+     * 2列グリッド専用の高視認・省高さユニットカード（4体＝2×2段でもスクロール不要なコンパクト設計）
+     */
+    private fun buildCompactGridUnitCard(
+        context: Context,
+        unit: CombatUnit,
+        engine: BasicCombatEngine,
+        isCurrentTurn: Boolean,
+        isSelected: Boolean,
+        onClick: () -> Unit
+    ): View {
+        val defeated = unit.isDefeated()
+        val isFellow = unit.companionType == "fellow"
+        val core = unit.primaryPart()
+
+        val bgHex = when {
+            defeated -> "#111827"
+            isCurrentTurn -> if (unit.isAlly) "#162C4E" else "#3F1522"
+            unit.isAlly -> "#132034"
+            else -> "#28131B"
+        }
+        val borderHex = when {
+            defeated -> "#334155"
+            isCurrentTurn -> "#FACC15"
+            isSelected -> "#38BDF8"
+            unit.isAlly -> "#2563EB"
+            else -> "#E11D48"
+        }
+
+        val card = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            isClickable = true
+            isFocusable = true
+            alpha = if (defeated) 0.52f else 1.0f
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dpF(context, 8f)
+                setColor(Color.parseColor(bgHex))
+                setStroke(dp(context, if (isCurrentTurn || isSelected) 2 else 1), Color.parseColor(borderHex))
+            }
+            setPadding(dp(context, 6), dp(context, 5), dp(context, 6), dp(context, 5))
+            setOnClickListener { onClick() }
+        }
+
+        // 1段目：22dpアイコン ＋ 名前 ＋ Lvバッジ
+        val headRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        headRow.addView(
+            PixelArtIconRenderer.createAvatarImageView(
+                context = context,
+                spriteId = PixelArtIconRenderer.resolveForCombatUnit(unit),
+                sizeDp = 23,
+                bgHex = "#090F1A",
+                borderHex = borderHex
+            ).apply {
+                (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(context, 5)
+            }
+        )
+        val turnPrefix = if (isCurrentTurn) "▶" else ""
+        headRow.addView(TextView(context).apply {
+            text = "$turnPrefix${unit.name}"
+            textSize = 10.6f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor(if (isCurrentTurn) "#FDE047" else "#F8FAFC"))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        headRow.addView(TextView(context).apply {
+            text = if (defeated) "☠" else "Lv${unit.level}"
+            textSize = 9.2f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor(if (defeated) "#FCA5A5" else "#94A3B8"))
+            setPadding(dp(context, 3), 0, 0, 0)
+        })
+        card.addView(headRow)
+
+        if (isFellow) {
+            card.addView(TextView(context).apply {
+                text = "🤝 フェロー（手番1d6行動）"
+                textSize = 9.2f
+                setTextColor(Color.parseColor("#A7F3D0"))
+                setPadding(0, dp(context, 3), 0, 0)
+            })
+            return card
+        }
+
+        // 2段目：スリムHPバー＆MPバー
+        val hpCur = core.currentHp.coerceAtLeast(0)
+        val hpMax = core.maxHp.coerceAtLeast(1)
+        val hpPct = ((hpCur * 100f) / hpMax).toInt().coerceIn(0, 100)
+        val hpColor = when {
+            hpPct > 50 -> "#22C55E"
+            hpPct > 25 -> "#F59E0B"
+            else -> "#EF4444"
+        }
+        card.addView(buildSlimBarRow(context, "HP", "$hpCur/$hpMax", hpPct, hpColor))
+
+        val mpCur = core.currentMp.coerceAtLeast(0)
+        val mpMax = core.maxMp
+        val mpPct = if (mpMax > 0) ((mpCur * 100f) / mpMax).toInt().coerceIn(0, 100) else 0
+        card.addView(buildSlimBarRow(context, "MP", if (mpMax > 0) "$mpCur/$mpMax" else "-", mpPct, "#3B82F6"))
+
+        // 3段目：防護・回避・命中/魔力・部位/バフ1行要約
+        val defBuff = unit.totalDefMod()
+        val effDef = (core.defPoint + defBuff).coerceAtLeast(0)
+        val evaBuff = unit.totalEvaMod(true, core)
+        val effEva = if (!unit.isAlly && engine.useMonsterFixedValue) core.evaFixed + evaBuff else core.evaBase + evaBuff
+        val evaStr = if (!unit.isAlly && engine.useMonsterFixedValue) "回($effEva)" else "回${if (effEva >= 0) "+$effEva" else "$effEva"}"
+        val offStr = if (unit.magicPower > 0 && unit.magicPower >= core.hitBase) {
+            "魔${unit.magicPower}"
+        } else if (unit.isAlly) {
+            val hb = unit.currentWeapon().hitBase + unit.totalHitMod(unit.currentWeapon().attackKind == "melee")
+            "命+$hb"
+        } else {
+            val hf = if (engine.useMonsterFixedValue) "(${core.hitFixed})" else "+${core.hitBase}"
+            "命$hf"
+        }
+        val livePartsCnt = unit.parts.count { !it.isDefeated }
+        val partNote = if (unit.parts.size > 1) " · ${livePartsCnt}/${unit.parts.size}部位" else ""
+        val roleNote = if (!unit.isAlly && unit.tacticalRoleLabel.isNotBlank() && unit.parts.size <= 1) {
+            " · ${unit.tacticalRoleLabel.take(3)}"
+        } else ""
+
+        card.addView(TextView(context).apply {
+            text = "🛡防$effDef · 💨$evaStr · ⚔$offStr$partNote$roleNote"
+            textSize = 8.9f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setPadding(0, dp(context, 2), 0, 0)
+        })
+
+        return card
+    }
+
+    private fun buildSlimBarRow(
+        context: Context,
+        label: String,
+        valueText: String,
+        percent: Int,
+        fillHex: String
+    ): View {
+        val row = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(context, 2), 0, 0)
+        }
+        row.addView(TextView(context).apply {
+            text = label
+            textSize = 8.6f
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            setTextColor(Color.parseColor("#94A3B8"))
+            layoutParams = LinearLayout.LayoutParams(dp(context, 16), ViewGroup.LayoutParams.WRAP_CONTENT)
+        })
+
+        val bgShape = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dpF(context, 3f)
+            setColor(Color.parseColor("#1E293B"))
+        }
+        val fgShape = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = dpF(context, 3f)
+            setColor(Color.parseColor(fillHex))
+        }
+        val clip = ClipDrawable(fgShape, Gravity.START, ClipDrawable.HORIZONTAL)
+        val layer = LayerDrawable(arrayOf(bgShape, clip)).apply {
+            setId(0, android.R.id.background)
+            setId(1, android.R.id.progress)
+        }
+        row.addView(ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = percent
+            progressDrawable = layer
+            layoutParams = LinearLayout.LayoutParams(0, dp(context, 5), 1f).apply {
+                marginEnd = dp(context, 4)
+            }
+        })
+        row.addView(TextView(context).apply {
+            text = valueText
+            textSize = 8.8f
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            setTextColor(Color.parseColor("#F1F5F9"))
+        })
+        return row
     }
 
     fun buildSingleUnitCard(

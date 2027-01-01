@@ -57,6 +57,7 @@ import com.example.sw25floating.scenario.GmScenarioActivity
 import com.example.sw25floating.scenario.ScenarioSaveRepository
 import com.example.sw25floating.shop.ShopActivity
 import com.example.sw25floating.ui.PixelArtIconRenderer
+import com.example.sw25floating.ui.ModernLogAndDailyLifeUiHelper
 import com.example.sw25floating.ui.StyledChoiceDialog
 import com.example.sw25floating.world.RaxiaWorldRepository
 import com.example.sw25floating.world.TownHubUiHelper
@@ -430,35 +431,74 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.tile_home_free_battle).setOnClickListener {
             startActivity(Intent(this, CombatActivity::class.java))
         }
-        findViewById<View>(R.id.tile_home_arena).setOnClickListener {
-            launchAlframeArenaMode()
+        findViewById<View>(R.id.tile_home_daily_life).setOnClickListener {
+            ModernLogAndDailyLifeUiHelper.showDailyLifePartyBottomSheet(
+                activity = this,
+                db = db,
+                onSwitchToRecruit = { switchBottomTab(TAB_RECRUIT) }
+            ) {
+                reloadCharactersAndPresets()
+            }
         }
         findViewById<View>(R.id.tile_home_shop).setOnClickListener {
             launchRegionalShop()
+        }
+        findViewById<Button>(R.id.btn_home_quick_rest).setOnClickListener {
+            openCurrentLocationRestOrInn()
+        }
+        findViewById<Button>(R.id.btn_home_open_logs).setOnClickListener {
+            ModernLogAndDailyLifeUiHelper.showModernAdventureLogBottomSheet(this) {
+                renderHomeLobbySection()
+            }
         }
 
         findViewById<Button>(R.id.btn_quest_open_world_map).setOnClickListener {
             startActivity(Intent(this, WorldMapActivity::class.java))
         }
         findViewById<Button>(R.id.btn_quest_open_arena).setOnClickListener {
-            launchAlframeArenaMode()
+            townHubState.subTabIndex = TownHubUiHelper.SUBTAB_ABYSS
+            switchBottomTab(TAB_TOWN)
         }
         findViewById<Button>(R.id.btn_quest_open_combat).setOnClickListener {
             startActivity(Intent(this, CombatActivity::class.java))
         }
     }
 
-    private fun launchAlframeArenaMode() {
-        startActivity(
-            Intent(this, GmScenarioActivity::class.java)
-                .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, BattleMasteryArenaEngine.SCENARIO_ID)
-        )
+    private fun openCurrentLocationRestOrInn() {
+        val curRegId = RaxiaWorldRepository.getCurrentPartyRegionId(this)
+        val curReg = db.loadWorldRegions().firstOrNull { it.id == curRegId } ?: return
+        val localInn = db.loadWorldFacilities(curReg.id).firstOrNull { it.facilityType == "inn" }
+        if (localInn != null) {
+            WorldFacilityDialogs.showInnDialog(this, curReg, localInn) {
+                reloadCharactersAndPresets()
+            }
+        } else {
+            val calAfter = RaxiaWorldRepository.advanceWorldHours(this, 6)
+            RaxiaWorldRepository.appendTravelLog(
+                this,
+                "【休息】「${curReg.name.substringBefore("（")}」で野営・小休止をとり態勢を整えた（+6時間経過）。"
+            )
+            updateTopHudBar()
+            renderHomeLobbySection()
+            Toast.makeText(this, "⛺ 野営で6時間休息しました（${calAfter.formatDisplay()}）", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun launchRegionalShop() {
+        val curRegId = RaxiaWorldRepository.getCurrentPartyRegionId(this)
+        val localShops = db.loadWorldFacilities(curRegId).filter { it.facilityType == "shop" }
         val partyFirst = savedCharacters.firstOrNull { it.inParty }
         val linkedId = partyFirst?.id ?: currentLinkedSheet()?.id ?: ""
-        startActivity(Intent(this, ShopActivity::class.java).putExtra(ShopActivity.EXTRA_CHAR_ID, linkedId))
+        if (localShops.isEmpty()) {
+            val curRegName = db.loadWorldRegions().firstOrNull { it.id == curRegId }?.name?.substringBefore("（") ?: "現在地"
+            Toast.makeText(this, "現在地「$curRegName」には店舗がありません（所持品の確認のみ開きます）", Toast.LENGTH_LONG).show()
+        }
+        startActivity(
+            Intent(this, ShopActivity::class.java)
+                .putExtra(ShopActivity.EXTRA_CHAR_ID, linkedId)
+                .putExtra(ShopActivity.EXTRA_REGION_ID, curRegId)
+                .putExtra(ShopActivity.EXTRA_FACILITY_ID, localShops.firstOrNull()?.id.orEmpty())
+        )
     }
 
     private fun setupPartyAndRecruitActions() {
@@ -861,6 +901,36 @@ class MainActivity : AppCompatActivity() {
             btnHomeQuestGo.setOnClickListener {
                 switchBottomTab(TAB_TOWN)
             }
+        }
+
+        // --- 3. 現在地の店舗サブタイトル ＆ 休息ボタンラベルを現在地に合わせて更新 ---
+        val localFacilities = db.loadWorldFacilities(curRegId)
+        val localShops = localFacilities.filter { it.facilityType == "shop" }
+        val localInn = localFacilities.firstOrNull { it.facilityType == "inn" }
+        findViewById<TextView>(R.id.tv_home_shop_sub)?.text = when {
+            localShops.isEmpty() -> "この場所に店舗なし(所持品のみ)"
+            localShops.size == 1 -> localShops.first().name
+            else -> "${localShops.first().name} ほか全${localShops.size}店"
+        }
+        findViewById<Button>(R.id.btn_home_quick_rest)?.text = if (localInn != null) {
+            "🛏 宿屋・酒場で休む"
+        } else {
+            "⛺ 現在地で野営休息"
+        }
+
+        // --- 4. 最近の冒険・日常タイムラインログ（現代的カードデザイン） ---
+        val recentLogsBox = findViewById<LinearLayout>(R.id.container_home_recent_logs)
+        if (recentLogsBox != null) {
+            ModernLogAndDailyLifeUiHelper.renderCompactLogPreviewInto(
+                ctx = this,
+                container = recentLogsBox,
+                maxItems = 3,
+                onOpenFullLog = {
+                    ModernLogAndDailyLifeUiHelper.showModernAdventureLogBottomSheet(this) {
+                        renderHomeLobbySection()
+                    }
+                }
+            )
         }
     }
 

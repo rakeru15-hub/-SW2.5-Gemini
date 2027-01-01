@@ -924,17 +924,6 @@ class WorldMapActivity : AppCompatActivity() {
     }
 
     private fun handleFacilityAction(region: WorldRegion, fac: WorldFacility, isHere: Boolean) {
-        if (fac.facilityType == "shop") {
-            val partyFirst = activeParty().firstOrNull()?.id ?: ""
-            startActivity(
-                Intent(this, ShopActivity::class.java)
-                    .putExtra(ShopActivity.EXTRA_CHAR_ID, partyFirst)
-                    .putExtra(ShopActivity.EXTRA_REGION_ID, region.id)
-                    .putExtra(ShopActivity.EXTRA_FACILITY_ID, fac.id)
-            )
-            return
-        }
-
         if (!isHere) {
             AlertDialog.Builder(this)
                 .setTitle("現在地から離れています")
@@ -949,7 +938,7 @@ class WorldMapActivity : AppCompatActivity() {
                             currentPartyRegionId = region.id
                             reloadWorldData()
                             refreshAllUi()
-                            openLocalFacilityDialog(region, fac)
+                            if (fac.facilityType == "shop") startActivity(Intent(this, ShopActivity::class.java).putExtra(ShopActivity.EXTRA_REGION_ID, region.id).putExtra(ShopActivity.EXTRA_FACILITY_ID, fac.id)) else openLocalFacilityDialog(region, fac)
                         }
                     ) {
                         return@setNeutralButton
@@ -958,13 +947,13 @@ class WorldMapActivity : AppCompatActivity() {
                     currentPartyRegionId = region.id
                     reloadWorldData()
                     refreshAllUi()
-                    openLocalFacilityDialog(region, fac)
+                    if (fac.facilityType == "shop") startActivity(Intent(this, ShopActivity::class.java).putExtra(ShopActivity.EXTRA_REGION_ID, region.id).putExtra(ShopActivity.EXTRA_FACILITY_ID, fac.id)) else openLocalFacilityDialog(region, fac)
                 }
                 .setNegativeButton("キャンセル", null)
                 .show()
             return
         }
-        openLocalFacilityDialog(region, fac)
+        if (fac.facilityType == "shop") startActivity(Intent(this, ShopActivity::class.java).putExtra(ShopActivity.EXTRA_REGION_ID, region.id).putExtra(ShopActivity.EXTRA_FACILITY_ID, fac.id)) else openLocalFacilityDialog(region, fac)
     }
 
     private fun openLocalFacilityDialog(region: WorldRegion, fac: WorldFacility) {

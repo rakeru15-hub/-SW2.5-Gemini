@@ -250,7 +250,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="3dp"
-                            android:text="基本戦闘＆熟練ヘクスSRPG"
+                            android:text="難易度自動配置＆自由編成"
                             android:textColor="@color/text_secondary"
                             android:textSize="10.5sp" />
                     </LinearLayout>
@@ -263,7 +263,7 @@
                     android:orientation="horizontal">
 
                     <LinearLayout
-                        android:id="@+id/tile_home_arena"
+                        android:id="@+id/tile_home_daily_life"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_marginEnd="5dp"
@@ -275,7 +275,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="🏟 闘技場興行"
+                            android:text="☀️ 日常を過ごす"
                             android:textColor="@color/accent_amber"
                             android:textSize="13.5sp"
                             android:textStyle="bold" />
@@ -284,7 +284,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="3dp"
-                            android:text="栄光点・D66街角・全7ランク"
+                            android:text="全員個別判定・日常と仕事"
                             android:textColor="@color/text_secondary"
                             android:textSize="10.5sp" />
                     </LinearLayout>
@@ -302,20 +302,78 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="🛒 地域ショップ"
+                            android:text="🛒 現在地の店"
                             android:textColor="@color/accent_green"
                             android:textSize="13.5sp"
                             android:textStyle="bold" />
 
                         <TextView
+                            android:id="@+id/tv_home_shop_sub"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="3dp"
-                            android:text="武具購入・消耗品補充"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:text="滞在中の街の店舗のみ利用可"
                             android:textColor="@color/text_secondary"
                             android:textSize="10.5sp" />
                     </LinearLayout>
                 </LinearLayout>
+
+                <!-- 4. 滞在拠点アクション（宿で休息 ＆ 冒険・日常・収支タイムラインログ） -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btn_home_quick_rest"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="5dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="#1E3A8A"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:singleLine="true"
+                        android:text="🛏 現在地で休息・宿泊"
+                        android:textColor="#BAE6FD"
+                        android:textSize="11.2sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btn_home_open_logs"
+                        android:layout_width="0dp"
+                        android:layout_height="40dp"
+                        android:layout_marginStart="5dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="@color/surface_input"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:singleLine="true"
+                        android:text="📜 冒険・日常ログ全件"
+                        android:textColor="#7DD3FC"
+                        android:textSize="11.2sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:layout_marginBottom="6dp"
+                    android:text="📜 最近の冒険・日常タイムライン"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:id="@+id/container_home_recent_logs"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
             </LinearLayout>
 
             <!-- ========================================================== -->
@@ -780,11 +838,11 @@
                         android:layout_height="46dp"
                         android:layout_marginEnd="5dp"
                         android:layout_weight="1"
-                        android:backgroundTint="#D97706"
+                        android:backgroundTint="#6D28D9"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
                         android:singleLine="true"
-                        android:text="🏟 アルフレイム闘技場"
+                        android:text="🕳 現在地の奈落の魔域"
                         android:textColor="#FFFFFF"
                         android:textSize="12sp"
                         android:textStyle="bold" />
@@ -859,7 +917,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="🛒 地域ショップ"
+                            android:text="🛒 現在地の店"
                             android:textColor="@color/accent_green"
                             android:textSize="13.5sp"
                             android:textStyle="bold" />

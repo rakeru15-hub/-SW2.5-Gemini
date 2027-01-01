@@ -269,24 +269,33 @@ class ShopActivity : AppCompatActivity() {
         cachedWeapons = db.searchWeapons(limit = 600)
         cachedArmors = db.searchArmors(limit = 300)
         cachedAccessories = db.loadAccessories()
-        regions = db.loadWorldRegions().filter { it.unlocked }
-        if (regions.isEmpty()) return
+        val allUnlocked = db.loadWorldRegions().filter { it.unlocked }
+        if (allUnlocked.isEmpty()) return
 
-        val sheet = activeSheet()
+        // 現在地の街にある店舗にのみアクセスできるよう厳密制限（遠隔地の店舗へのワープ購入を禁止）
+        val partyRegId = RaxiaWorldRepository.getCurrentPartyRegionId(this)
+        val requestedRegId = intent.getStringExtra(EXTRA_REGION_ID)?.takeIf { it.isNotBlank() }
+            ?.let { db.resolveCanonicalRegionId(it) }
+        if (requestedRegId != null && requestedRegId != partyRegId) {
+            Toast.makeText(this, "現在滞在している場所の店舗にのみアクセスできます", Toast.LENGTH_SHORT).show()
+        }
+        val currentOnlyRegion = allUnlocked.firstOrNull { it.id == partyRegId } ?: allUnlocked.first()
+        regions = listOf(currentOnlyRegion)
+
         isBindingSpinners = true
         try {
             spRegion.adapter = ArrayAdapter(
                 this,
                 android.R.layout.simple_spinner_dropdown_item,
-                regions.map { "${it.name} (推奨Lv.${it.recommendedLv})" }
+                listOf("📍 ${currentOnlyRegion.name.substringBefore("（")}")
             )
-            val requestedRegId = intent.getStringExtra(EXTRA_REGION_ID)?.takeIf { it.isNotBlank() }
-                ?.let { db.resolveCanonicalRegionId(it) }
-            val partyRegId = RaxiaWorldRepository.getCurrentPartyRegionId(this)
-            val targetRegId = requestedRegId ?: db.resolveCanonicalRegionId(sheet.currentRegionId.ifBlank { partyRegId })
-            val rIdx = regions.indexOfFirst { it.id == targetRegId }.takeIf { it >= 0 } ?: 0
-            spRegion.setSelection(rIdx)
-            reloadShopsForRegion(regions[rIdx].id, intent.getStringExtra(EXTRA_FACILITY_ID).orEmpty())
+            spRegion.setSelection(0)
+            spRegion.isEnabled = false
+            spRegion.isClickable = false
+            val prefFac = if (requestedRegId == null || requestedRegId == partyRegId) {
+                intent.getStringExtra(EXTRA_FACILITY_ID).orEmpty()
+            } else ""
+            reloadShopsForRegion(currentOnlyRegion.id, prefFac)
         } finally {
             isBindingSpinners = false
         }
@@ -322,7 +331,7 @@ class ShopActivity : AppCompatActivity() {
         }
         btnBargainAbyss.visibility = if (shop?.supportsBargainAbyss == true) View.VISIBLE else View.GONE
         if (shop == null) {
-            tvFacilityInfo.text = (region?.description ?: "") + upcomingNote
+            tvFacilityInfo.text = "⚠️ 現在地「${region?.name ?: "この場所"}」には営業中の店舗がありません。売買を行うには『現在地・移動』から商店のある街へ移動してください（所持品の確認・消費のみ可能）。" + upcomingNote
         } else {
             val buyPct = (shop.priceRate * 100).roundToInt()
             val sellPct = (shop.sellRate * 100).roundToInt()
@@ -478,13 +487,27 @@ class ShopActivity : AppCompatActivity() {
 
         if (isSellMode) {
             displayedOwnedItems = sheet.ownedInventory.filter { it.quantity > 0 }
-            val sellPct = ((shop?.sellRate ?: 0.5) * 100).roundToInt()
-            tvListHeader.text = "「${sheet.characterName}」の所持インベントリ ${displayedOwnedItems.size} 種（タップで売却［${sellPct}%］または消費）"
+            tvListHeader.text = if (shop == null) {
+                "「${sheet.characterName}」の所持品 ${displayedOwnedItems.size}種（現在地に店舗がないため売却不可・消費のみ可）"
+            } else {
+                val sellPct = (shop.sellRate * 100).roundToInt()
+                "「${sheet.characterName}」の所持インベントリ ${displayedOwnedItems.size} 種（タップで売却［${sellPct}%］または消費）"
+            }
             listAdapter.notifyDataSetChanged()
             return
         }
 
-        val maxRankOrd = Sw25EquipSort.rankOrder(shop?.maxRank ?: "SS")
+        if (shop == null) {
+            displayedBuyItems = emptyList()
+            pinnedRecommendedCount = 0
+            pinnedSpecialtyCount = 0
+            activeRecommendationMap = emptyMap()
+            tvListHeader.text = "現在地に店舗がないため購入できる商品はありません（街へ移動してください）"
+            listAdapter.notifyDataSetChanged()
+            return
+        }
+
+        val maxRankOrd = Sw25EquipSort.rankOrder(shop.maxRank)
         val allowedKinds = shop?.allowedKinds ?: emptyList()
         val specialIds = shop?.specialItemIds ?: emptySet()
         val excludeMag = shop?.excludeMagical ?: false
@@ -1059,9 +1082,10 @@ class ShopActivity : AppCompatActivity() {
         root.addView(tvInfo)
         updateSellText()
 
-        val isCoarseUnsellable = entry.name.startsWith("粗製のマテリアルカード") || entry.subCategory.contains("売却不可")
+        val hasLocalShop = currentShopFacility() != null
+        val isCoarseUnsellable = !hasLocalShop || entry.name.startsWith("粗製のマテリアルカード") || entry.subCategory.contains("売却不可")
         val builder = AlertDialog.Builder(this)
-            .setTitle("所持品: ${entry.name}${if (isCoarseUnsellable) "［売却不可］" else ""}")
+            .setTitle("所持品: ${entry.name}${if (!hasLocalShop) "［現在地に店舗なし］" else if (isCoarseUnsellable) "［売却不可］" else ""}")
             .setView(root)
             .setNegativeButton("キャンセル", null)
         if (!isCoarseUnsellable) {
@@ -1173,6 +1197,10 @@ class ShopActivity : AppCompatActivity() {
     private fun showRecommendationDiagnosisDialog() {
         val sheet = activeSheet()
         val shop = currentShopFacility()
+        if (shop == null) {
+            Toast.makeText(this, "現在地に店舗がないため店頭おすすめ診断は利用できません", Toast.LENGTH_SHORT).show()
+            return
+        }
         // 現在の店舗の全取扱商品を対象にフル診断を実行
         val maxRankOrd = Sw25EquipSort.rankOrder(shop?.maxRank ?: "SS")
         val allowedKinds = shop?.allowedKinds ?: emptyList()

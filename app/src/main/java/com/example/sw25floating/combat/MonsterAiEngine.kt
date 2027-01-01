@@ -88,19 +88,95 @@ object MonsterAiEngine {
         val requiresNormalMove: Boolean
     )
 
-    fun prefersBacklineDeployment(monster: MasterMonster): Boolean {
-        val rangedPart = monster.parts.any {
-            it.attack.contains("弓") || it.attack.contains("銃") || it.attack.contains("砲") || it.attack.contains("射撃")
-        }
-        if (rangedPart) return true
-        val intel = IntelProfile.fromText(monster.intelligence)
-        if (intel in setOf(IntelProfile.HUMAN, IntelProfile.HIGH, IntelProfile.OBEDIENT)) {
-            val hasMagic = monster.abilities.any { it.name.contains("魔法") && it.name.contains("魔力") }
-            val lowHp = (monster.parts.firstOrNull()?.hp ?: 30) <= monster.level * 6 + 14
-            if (hasMagic && lowHp && monster.parts.size == 1) return true
-        }
-        return false
+    enum class MonsterTacticalRole(
+        val label: String,
+        val badgeHex: String,
+        val prefersBackline: Boolean
+    ) {
+        FRONTLINE_MELEE("⚔前線・近接", "#BE123C", false),
+        FRONTLINE_TANK("🛡前線・重装", "#B45309", false),
+        FRONTLINE_MAGIC_WARRIOR("⚡前線・魔戦", "#6D28D9", false),
+        BACKLINE_SHOOTER("🏹後方・射撃", "#0369A1", true),
+        BACKLINE_CASTER("✨後方・魔法", "#7E22CE", true)
     }
+
+    /**
+     * 魔物の部位構成・攻撃方法・特殊能力・名前・知能から「前線タイプ／後方タイプ」を精密判定する
+     */
+    fun classifyTacticalRole(monster: MasterMonster): MonsterTacticalRole {
+        val totalParts = monster.parts.sumOf { it.partCount.coerceAtLeast(1) }.coerceAtLeast(1)
+        val abText = monster.abilities.joinToString(" ") { "${it.name} ${it.description}" }
+        val nameText = monster.name
+
+        // 1. 部位の武器が射撃専用、または射撃兵科名を持つ魔物
+        val hasRangedPart = monster.parts.any { pt ->
+            val atk = pt.attack
+            atk.contains("弓") || atk.contains("銃") || atk.contains("砲") ||
+                atk.contains("射撃") || atk.contains("クロスボウ") || atk.contains("投石") || atk.contains("吹矢")
+        }
+        val isShooterName = listOf("アーチャー", "スナイパー", "ガンナー", "シューター", "ボウマン", "弩兵", "弓兵", "銃兵")
+            .any { nameText.contains(it) }
+        if ((hasRangedPart || isShooterName) && totalParts == 1) {
+            return MonsterTacticalRole.BACKLINE_SHOOTER
+        }
+
+        // 2. 多部位・攻撃障害・かばう持ちは原則として前線を支える重装/大型前衛（全箇所が砲塔の場合のみ後方射撃）
+        val hasTankAbility = abText.contains("攻撃障害") || abText.contains("かばう")
+        if (totalParts >= 2 || hasTankAbility) {
+            val allTurrets = monster.parts.isNotEmpty() && monster.parts.all {
+                it.attack.contains("銃") || it.attack.contains("砲") || it.attack.contains("射撃")
+            }
+            return if (allTurrets) MonsterTacticalRole.BACKLINE_SHOOTER else MonsterTacticalRole.FRONTLINE_TANK
+        }
+
+        // 3. 魔法・魔動機術・呪歌・賦術などの後衛術者 vs 魔法戦士ハイブリッド判定
+        val magicSystems = listOf("真語魔法", "操霊魔法", "深智魔法", "神聖魔法", "妖精魔法", "魔動機術", "森羅魔法", "召異魔法")
+        val maxMagicPwr = monster.abilities.flatMap { extractMagicSpecs(it) }.maxOfOrNull { it.power } ?: 0
+        val hasAnyMagicOrSupport = maxMagicPwr > 0 ||
+            magicSystems.any { abText.contains(it) } ||
+            abText.contains("呪歌") ||
+            (abText.contains("賦術") && !abText.contains("全力攻撃"))
+
+        val isCasterName = listOf(
+            "シャーマン", "メイジ", "ソーサラー", "ウィザード", "プリースト", "ビショップ",
+            "魔術師", "妖術師", "神官", "司祭", "祈祷師", "フェアリー", "ピクシー", "ドライアド", "リッチ"
+        ).any { nameText.contains(it) }
+
+        val hasVanguardMeleeFeats = abText.contains("マルチアクション") ||
+            abText.contains("全力攻撃") || abText.contains("薙ぎ払い") ||
+            abText.contains("連続攻撃") || abText.contains("痛恨撃")
+        val isMagicWarriorName = listOf("魔法戦士", "剣士", "騎士", "パラディン", "ジェネラル", "ロード", "チャンピオン")
+            .any { nameText.contains(it) }
+
+        if (hasAnyMagicOrSupport || isCasterName) {
+            val coreHit = monster.parts.firstOrNull()?.hitBase ?: 0
+            val coreHp = monster.parts.firstOrNull()?.hp ?: 25
+            val tankyWarriorBody = coreHp >= monster.level * 7 + 22 && coreHit >= maxMagicPwr + 2
+            return if (hasVanguardMeleeFeats || isMagicWarriorName || tankyWarriorBody) {
+                MonsterTacticalRole.FRONTLINE_MAGIC_WARRIOR
+            } else {
+                MonsterTacticalRole.BACKLINE_CASTER
+            }
+        }
+
+        // 4. 遠隔特殊能力（射撃・投擲・光線・射程2エリア）主体で近接打撃が控えめな魔物
+        val hasRangedAbility = monster.abilities.any { ab ->
+            val t = "${ab.name} ${ab.description}"
+            t.contains("射撃") || t.contains("投擲") || t.contains("光線") ||
+                t.contains("射程：2") || t.contains("射程:2") || t.contains("射程2エリア")
+        }
+        if (hasRangedAbility) {
+            val coreHp = monster.parts.firstOrNull()?.hp ?: 25
+            if (coreHp <= monster.level * 5 + 16) {
+                return MonsterTacticalRole.BACKLINE_SHOOTER
+            }
+        }
+
+        return MonsterTacticalRole.FRONTLINE_MELEE
+    }
+
+    fun prefersBacklineDeployment(monster: MasterMonster): Boolean =
+        classifyTacticalRole(monster).prefersBackline
 
     fun parsePassiveTraits(monster: MasterMonster): ParsedPassiveTraits {
         var flight = 0
