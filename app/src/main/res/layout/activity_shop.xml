@@ -5,7 +5,7 @@
     android:background="@color/bg_dark"
     android:orientation="vertical">
 
-    <!-- 1. 固定トップヘッダー（戻る・キャラ切替・リアルタイム所持金・MODボタン） -->
+    <!-- 1. モダンRPGトップヘッダー（戻る・店舗名＆現在地・掘り出し物・MOD） -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -14,7 +14,7 @@
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="10dp"
-        android:paddingVertical="8dp">
+        android:paddingVertical="7dp">
 
         <Button
             android:id="@+id/btn_shop_back"
@@ -27,35 +27,63 @@
             android:minHeight="0dp"
             android:paddingHorizontal="10dp"
             android:text="← 戻る"
+            android:textAllCaps="false"
             android:textColor="@color/text_primary"
-            android:textSize="11.5sp" />
-
-        <Spinner
-            android:id="@+id/sp_shop_character"
-            android:layout_width="0dp"
-            android:layout_height="34dp"
-            android:layout_marginHorizontal="6dp"
-            android:layout_weight="1"
-            android:background="@drawable/bg_input_box"
-            android:paddingHorizontal="6dp" />
-
-        <TextView
-            android:id="@+id/tv_shop_money"
-            android:layout_width="wrap_content"
-            android:layout_height="34dp"
-            android:layout_marginEnd="6dp"
-            android:background="@drawable/bg_rpg_resource_pill"
-            android:gravity="center"
-            android:paddingHorizontal="10dp"
-            android:text="1,200 G"
-            android:textColor="@color/accent_amber"
-            android:textSize="13sp"
+            android:textSize="11.5sp"
             android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginHorizontal="8dp"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tv_shop_title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:singleLine="true"
+                android:text="ハーヴェス青空市場"
+                android:textColor="#FFFFFF"
+                android:textSize="13.8sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tv_shop_region_sub"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:singleLine="true"
+                android:text="📍 ハーヴェス王国"
+                android:textColor="#7DD3FC"
+                android:textSize="10.2sp" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btn_shop_bargain_abyss"
+            android:layout_width="wrap_content"
+            android:layout_height="32dp"
+            android:layout_marginEnd="5dp"
+            android:backgroundTint="#581C87"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingHorizontal="9dp"
+            android:singleLine="true"
+            android:text="🕳 半額掘出"
+            android:textAllCaps="false"
+            android:textColor="#F3E8FF"
+            android:textSize="10.5sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
 
         <Button
             android:id="@+id/btn_shop_mod"
             android:layout_width="wrap_content"
-            android:layout_height="34dp"
+            android:layout_height="32dp"
             android:backgroundTint="@color/surface_input"
             android:insetTop="0dp"
             android:insetBottom="0dp"
@@ -63,210 +91,181 @@
             android:minHeight="0dp"
             android:paddingHorizontal="8dp"
             android:text="MOD"
+            android:textAllCaps="false"
             android:textColor="@color/accent_blue"
-            android:textSize="11sp"
+            android:textSize="10.5sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- 2. 地域・店舗選択バー（ラクシア世界地図・地域特産・アビス掘り出し物連動） -->
+    <!-- 2. シンプル店舗案内バー（複数店舗がある街の1タップ店舗切替ピル ＋ 1行シンプル概要＆レートバッジ） -->
     <LinearLayout
+        android:id="@+id/card_shop_banner"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="10dp"
-        android:layout_marginTop="6dp"
-        android:background="@drawable/bg_result_panel"
+        android:layout_marginTop="5dp"
+        android:background="@drawable/bg_rpg_tile_card"
         android:orientation="vertical"
-        android:padding="8dp">
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="6dp">
 
+        <!-- 同一街に2店舗以上ある場合のみ表示される1タップ店舗切替バー -->
+        <HorizontalScrollView
+            android:id="@+id/hsv_shop_facilities"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="5dp"
+            android:scrollbars="none"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/container_shop_facility_pills"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+
+        <!-- レート・上限・特産ピル行 -->
         <LinearLayout
+            android:id="@+id/container_shop_rate_pills"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:orientation="horizontal" />
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="4dp"
-                android:text="地域:"
-                android:textColor="@color/text_secondary"
-                android:textSize="11sp" />
-
-            <Spinner
-                android:id="@+id/sp_shop_region"
-                android:layout_width="0dp"
-                android:layout_height="32dp"
-                android:layout_marginEnd="6dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_input_box"
-                android:paddingHorizontal="4dp" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="4dp"
-                android:text="店舗:"
-                android:textColor="@color/text_secondary"
-                android:textSize="11sp" />
-
-            <Spinner
-                android:id="@+id/sp_shop_facility"
-                android:layout_width="0dp"
-                android:layout_height="32dp"
-                android:layout_weight="1.15"
-                android:background="@drawable/bg_input_box"
-                android:paddingHorizontal="4dp" />
-        </LinearLayout>
-
+        <!-- シンプル1行ショップ説明 -->
         <TextView
             android:id="@+id/tv_shop_facility_info"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="ハーヴェス青空市場（販売100% / 買取50% / 上限Sランク）"
-            android:textColor="@color/text_secondary"
-            android:textSize="10.5sp" />
-
-        <!-- ワールドマップ遷移 ＆ 地域特産フィルタ ＆ 掘り出し物アビス武具バー -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="5dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <Button
-                android:id="@+id/btn_shop_open_worldmap"
-                android:layout_width="wrap_content"
-                android:layout_height="28dp"
-                android:layout_marginEnd="5dp"
-                android:backgroundTint="@color/surface_input"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:paddingHorizontal="8dp"
-                android:singleLine="true"
-                android:text="🗺 世界地図・施設"
-                android:textColor="@color/accent_blue"
-                android:textSize="10sp"
-                android:textStyle="bold" />
-
-            <CheckBox
-                android:id="@+id/cb_shop_specialty_only"
-                android:layout_width="wrap_content"
-                android:layout_height="28dp"
-                android:layout_marginEnd="5dp"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:text="🌟 地域特産のみ"
-                android:textColor="@color/accent_green"
-                android:textSize="10sp"
-                android:textStyle="bold" />
-
-            <View
-                android:layout_width="0dp"
-                android:layout_height="1dp"
-                android:layout_weight="1" />
-
-            <Button
-                android:id="@+id/btn_shop_bargain_abyss"
-                android:layout_width="wrap_content"
-                android:layout_height="28dp"
-                android:backgroundTint="#581C87"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:paddingHorizontal="8dp"
-                android:singleLine="true"
-                android:text="🕳 アビス掘り出し物(半額)"
-                android:textColor="#F3E8FF"
-                android:textSize="10sp"
-                android:textStyle="bold"
-                android:visibility="gone" />
-        </LinearLayout>
+            android:layout_marginTop="3dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:singleLine="true"
+            android:text="武器・防具・装飾品・冒険道具一式を扱う市場"
+            android:textColor="#94A3B8"
+            android:textSize="10.8sp" />
     </LinearLayout>
 
-    <!-- 3. 購入 ／ 売却・所持品 モード切替タブ -->
+    <!-- 3. 1タップ・キャラクター選択ストリップ（アバター＋名前＋所持金が見えて即切替可能） -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="10dp"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="5dp"
+        android:gravity="center_vertical"
         android:orientation="horizontal">
+
+        <HorizontalScrollView
+            android:id="@+id/hsv_shop_characters"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:id="@+id/container_shop_char_strip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
+
+        <TextView
+            android:id="@+id/btn_shop_char_all"
+            android:layout_width="wrap_content"
+            android:layout_height="46dp"
+            android:layout_marginStart="5dp"
+            android:background="@drawable/bg_rpg_resource_pill"
+            android:gravity="center"
+            android:paddingHorizontal="9dp"
+            android:text="👥一覧"
+            android:textColor="#BAE6FD"
+            android:textSize="10.5sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- 4. 購入 ／ 売却・所持品 モダンセグメントタブ -->
+    <LinearLayout
+        android:id="@+id/layout_shop_mode_tabs"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginHorizontal="10dp"
+        android:layout_marginTop="5dp"
+        android:background="@drawable/bg_result_panel"
+        android:orientation="horizontal"
+        android:padding="3dp">
 
         <TextView
             android:id="@+id/tab_shop_buy"
             android:layout_width="0dp"
-            android:layout_height="36dp"
-            android:layout_marginEnd="4dp"
+            android:layout_height="34dp"
+            android:layout_marginEnd="3dp"
             android:layout_weight="1"
             android:background="@drawable/bg_tab_active"
             android:gravity="center"
-            android:text="購入（店頭ラインナップ）"
+            android:text="🛒 購入（店頭）"
             android:textColor="#FFFFFF"
-            android:textSize="12.5sp"
+            android:textSize="12sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/tab_shop_sell"
             android:layout_width="0dp"
-            android:layout_height="36dp"
-            android:layout_marginStart="4dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="3dp"
             android:layout_weight="1"
             android:background="@drawable/bg_tab_inactive"
             android:gravity="center"
-            android:text="売却・所持品 (0)"
+            android:text="💰 売却・所持品 (0)"
             android:textColor="@color/text_secondary"
-            android:textSize="12.5sp"
+            android:textSize="12sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- 4. 絞り込み・ソートバー（購入モード時表示） -->
+    <!-- 5. モダンチップ型フィルタ＆検索バー -->
     <LinearLayout
         android:id="@+id/layout_shop_filters"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="10dp"
-        android:layout_marginTop="6dp"
-        android:background="@drawable/bg_result_panel"
-        android:orientation="vertical"
-        android:padding="8dp">
+        android:layout_marginTop="5dp"
+        android:orientation="vertical">
 
-        <LinearLayout
+        <!-- カテゴリ1タップ横スクロールチップ -->
+        <HorizontalScrollView
+            android:id="@+id/hsv_shop_categories"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:scrollbars="none">
 
-            <Spinner
-                android:id="@+id/sp_shop_kind"
-                android:layout_width="0dp"
-                android:layout_height="32dp"
-                android:layout_marginEnd="4dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_input_box"
-                android:paddingHorizontal="4dp" />
+            <LinearLayout
+                android:id="@+id/container_shop_category_chips"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
 
-            <Spinner
-                android:id="@+id/sp_shop_subcat"
-                android:layout_width="0dp"
-                android:layout_height="32dp"
-                android:layout_marginEnd="4dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_input_box"
-                android:paddingHorizontal="4dp" />
+        <!-- 小分類チップ（該当カテゴリ選択時のみ自動展開） -->
+        <HorizontalScrollView
+            android:id="@+id/hsv_shop_subcats"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:scrollbars="none"
+            android:visibility="gone">
 
-            <Spinner
-                android:id="@+id/sp_shop_sort"
-                android:layout_width="0dp"
-                android:layout_height="32dp"
-                android:layout_weight="0.88"
-                android:background="@drawable/bg_input_box"
-                android:paddingHorizontal="4dp" />
-        </LinearLayout>
+            <LinearLayout
+                android:id="@+id/container_shop_subcat_chips"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal" />
+        </HorizontalScrollView>
 
+        <!-- 検索ボックス ＋ 買える品トグルピル ＋ 並び順ピル ＋ おすすめ診断ピル -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -274,67 +273,128 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <EditText
-                android:id="@+id/et_shop_search"
+            <LinearLayout
+                android:id="@+id/box_shop_search"
                 android:layout_width="0dp"
-                android:layout_height="32dp"
-                android:layout_marginEnd="6dp"
+                android:layout_height="33dp"
+                android:layout_marginEnd="5dp"
                 android:layout_weight="1"
                 android:background="@drawable/bg_input_box"
-                android:hint="商品名・効果・性能で検索"
-                android:paddingHorizontal="8dp"
-                android:singleLine="true"
-                android:textColor="@color/text_primary"
-                android:textColorHint="@color/text_secondary"
-                android:textSize="12sp" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="8dp">
 
-            <CheckBox
-                android:id="@+id/cb_shop_affordable"
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="4dp"
+                    android:text="🔍"
+                    android:textSize="11sp" />
+
+                <EditText
+                    android:id="@+id/et_shop_search"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@android:color/transparent"
+                    android:hint="商品名・効果で検索"
+                    android:imeOptions="actionDone"
+                    android:singleLine="true"
+                    android:textColor="@color/text_primary"
+                    android:textColorHint="@color/text_secondary"
+                    android:textSize="11.5sp" />
+
+                <TextView
+                    android:id="@+id/btn_shop_search_clear"
+                    android:layout_width="wrap_content"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:paddingHorizontal="4dp"
+                    android:text="✕"
+                    android:textColor="#94A3B8"
+                    android:textSize="11sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/chip_shop_affordable"
                 android:layout_width="wrap_content"
-                android:layout_height="32dp"
+                android:layout_height="33dp"
                 android:layout_marginEnd="4dp"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:text="買える品"
-                android:textColor="@color/text_primary"
-                android:textSize="10.5sp" />
+                android:gravity="center"
+                android:paddingHorizontal="8dp"
+                android:text="💰買える品"
+                android:textColor="#CBD5E1"
+                android:textSize="10.5sp"
+                android:textStyle="bold" />
 
-            <Button
+            <TextView
+                android:id="@+id/chip_shop_sort"
+                android:layout_width="wrap_content"
+                android:layout_height="33dp"
+                android:layout_marginEnd="4dp"
+                android:gravity="center"
+                android:paddingHorizontal="8dp"
+                android:text="⇅安い順▾"
+                android:textColor="#BAE6FD"
+                android:textSize="10.5sp"
+                android:textStyle="bold" />
+
+            <TextView
                 android:id="@+id/btn_shop_recommend_info"
                 android:layout_width="wrap_content"
-                android:layout_height="32dp"
-                android:backgroundTint="@color/surface_input"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
+                android:layout_height="33dp"
+                android:gravity="center"
                 android:paddingHorizontal="8dp"
-                android:text="★おすすめ診断"
-                android:textColor="@color/accent_amber"
+                android:text="★診断"
+                android:textColor="#FDE68A"
                 android:textSize="10.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/tv_shop_list_header"
+    <!-- 件数＆現在キャラ所持金サマリー行 -->
+    <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginHorizontal="12dp"
         android:layout_marginTop="4dp"
-        android:text="商品一覧"
-        android:textColor="@color/text_secondary"
-        android:textSize="11sp" />
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
 
-    <!-- 5. 商品／所持品リスト -->
+        <TextView
+            android:id="@+id/tv_shop_list_header"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:singleLine="true"
+            android:text="商品一覧"
+            android:textColor="@color/text_secondary"
+            android:textSize="10.5sp" />
+
+        <TextView
+            android:id="@+id/tv_shop_money"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="💰 1,200 G"
+            android:textColor="@color/accent_amber"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+    </LinearLayout>
+
+    <!-- 6. モダン商品／所持品カードリスト -->
     <ListView
         android:id="@+id/lv_shop_items"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_marginHorizontal="10dp"
-        android:layout_marginTop="4dp"
-        android:layout_marginBottom="8dp"
+        android:layout_marginTop="3dp"
+        android:layout_marginBottom="6dp"
         android:layout_weight="1"
+        android:clipToPadding="false"
         android:divider="@android:color/transparent"
-        android:dividerHeight="5dp" />
+        android:dividerHeight="6dp"
+        android:listSelector="@android:color/transparent" />
 </LinearLayout>

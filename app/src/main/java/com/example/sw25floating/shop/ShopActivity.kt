@@ -1,25 +1,25 @@
 package com.example.sw25floating.shop
 
-import com.example.sw25floating.ui.StyledChoiceDialog
-import android.content.Intent
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
+import android.text.TextUtils
 import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
 import android.widget.BaseAdapter
 import android.widget.Button
-import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ListView
-import android.widget.Spinner
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,6 +29,7 @@ import androidx.core.content.ContextCompat
 import com.example.sw25floating.R
 import com.example.sw25floating.calc.PresetRepository
 import com.example.sw25floating.character.AccessoryEntry
+import com.example.sw25floating.character.ArcaneRelicRaceCatalog
 import com.example.sw25floating.character.ArmorEntry
 import com.example.sw25floating.character.CharacterRepository
 import com.example.sw25floating.character.CharacterSheet
@@ -43,10 +44,12 @@ import com.example.sw25floating.data.MasterWeapon
 import com.example.sw25floating.data.Sw25Database
 import com.example.sw25floating.data.Sw25EquipSort
 import com.example.sw25floating.data.WorldFacility
-import com.example.sw25floating.character.ArcaneRelicRaceCatalog
 import com.example.sw25floating.data.WorldRegion
+import com.example.sw25floating.ui.PixelArtIconRenderer
+import com.example.sw25floating.ui.StyledChoiceDialog
 import com.example.sw25floating.world.RaxiaWorldRepository
-import com.example.sw25floating.world.WorldMapActivity
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import java.text.NumberFormat
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -58,24 +61,40 @@ class ShopActivity : AppCompatActivity() {
         const val EXTRA_INITIAL_KIND = "extra_initial_kind"
         const val EXTRA_REGION_ID = "extra_region_id"
         const val EXTRA_FACILITY_ID = "extra_facility_id"
+
+        private const val FILTER_ALL = ""
+        private const val FILTER_RECOMMENDED = "__rec__"
+        private const val FILTER_SPECIALTY = "__spec__"
+
+        private const val SELL_FILTER_ALL = "all"
+        private const val SELL_FILTER_EQUIPPED = "equipped"
+        private const val SELL_FILTER_GEAR_EQUIP = "equip_kind"
+        private const val SELL_FILTER_CONSUMABLE = "consumable"
     }
 
     private lateinit var db: Sw25Database
 
-    private lateinit var spCharacter: Spinner
-    private lateinit var tvMoney: TextView
-    private lateinit var spRegion: Spinner
-    private lateinit var spFacility: Spinner
+    private lateinit var tvShopTitle: TextView
+    private lateinit var tvShopRegionSub: TextView
+    private lateinit var hsvFacilities: HorizontalScrollView
+    private lateinit var containerFacilityPills: LinearLayout
+    private lateinit var containerRatePills: LinearLayout
     private lateinit var tvFacilityInfo: TextView
+    private lateinit var hsvCharacters: HorizontalScrollView
+    private lateinit var containerCharStrip: LinearLayout
+    private lateinit var btnCharAll: TextView
+    private lateinit var tvMoney: TextView
     private lateinit var tabBuy: TextView
     private lateinit var tabSell: TextView
     private lateinit var layoutFilters: LinearLayout
-    private lateinit var spKind: Spinner
-    private lateinit var spSubCat: Spinner
-    private lateinit var spSort: Spinner
+    private lateinit var containerCategoryChips: LinearLayout
+    private lateinit var hsvSubCats: HorizontalScrollView
+    private lateinit var containerSubCatChips: LinearLayout
     private lateinit var etSearch: EditText
-    private lateinit var cbAffordable: CheckBox
-    private lateinit var cbSpecialtyOnly: CheckBox
+    private lateinit var btnSearchClear: TextView
+    private lateinit var chipAffordable: TextView
+    private lateinit var chipSort: TextView
+    private lateinit var btnRecommendInfo: TextView
     private lateinit var btnBargainAbyss: Button
     private lateinit var tvListHeader: TextView
     private lateinit var lvItems: ListView
@@ -83,16 +102,21 @@ class ShopActivity : AppCompatActivity() {
     private var characters: List<CharacterSheet> = emptyList()
     private var activeCharId: String = ""
 
-    private var regions: List<WorldRegion> = emptyList()
+    private var currentRegion: WorldRegion? = null
     private var regionShops: List<WorldFacility> = emptyList()
-    private var allRegionFacilities: List<WorldFacility> = emptyList()
+    private var selectedShopIndex: Int = 0
+
     private var allCatalogItems: List<MasterShopItem> = emptyList()
     private var cachedWeapons: List<MasterWeapon> = emptyList()
     private var cachedArmors: List<MasterArmor> = emptyList()
     private var cachedAccessories: List<MasterAccessory> = emptyList()
 
     private var isSellMode: Boolean = false
-    private var isBindingSpinners: Boolean = false
+    private var selectedBuyCategory: String = FILTER_ALL
+    private var selectedSubCategory: String = "すべて"
+    private var selectedSellFilter: String = SELL_FILTER_ALL
+    private var onlyAffordable: Boolean = false
+    private var selectedSortIndex: Int = 0
 
     private var displayedBuyItems: List<MasterShopItem> = emptyList()
     private var displayedOwnedItems: List<OwnedItemEntry> = emptyList()
@@ -102,23 +126,34 @@ class ShopActivity : AppCompatActivity() {
     private var latestDiagnosis: ShopRecommendationEngine.CharacterDiagnosis? = null
     private lateinit var listAdapter: ShopListAdapter
 
-    private val kindOptions = listOf(
-        "" to "すべて（全カテゴリ）",
-        "weapon" to "武器",
-        "armor" to "鎧（非金属・金属）",
-        "shield" to "盾",
-        "accessory" to "装飾品",
-        "potion" to "薬草・ポーション",
-        "ammo" to "矢弾",
-        "skill_item" to "技能・魔晶石",
-        "gear" to "冒険道具・一般"
+    private data class CategoryChipDef(val key: String, val icon: String, val label: String)
+
+    private val buyCategoryDefs = listOf(
+        CategoryChipDef(FILTER_ALL, "🏪", "すべて"),
+        CategoryChipDef(FILTER_RECOMMENDED, "★", "おすすめ"),
+        CategoryChipDef(FILTER_SPECIALTY, "🌟", "地域特産"),
+        CategoryChipDef("weapon", "⚔", "武器"),
+        CategoryChipDef("armor", "🛡", "鎧"),
+        CategoryChipDef("shield", "🔰", "盾"),
+        CategoryChipDef("accessory", "💍", "装飾品"),
+        CategoryChipDef("potion", "🧪", "薬草・ポーション"),
+        CategoryChipDef("ammo", "🏹", "矢弾"),
+        CategoryChipDef("skill_item", "💎", "魔晶石・技能"),
+        CategoryChipDef("gear", "🎒", "冒険道具")
+    )
+
+    private val sellFilterDefs = listOf(
+        CategoryChipDef(SELL_FILTER_ALL, "🎒", "すべて"),
+        CategoryChipDef(SELL_FILTER_EQUIPPED, "★", "装備中"),
+        CategoryChipDef(SELL_FILTER_GEAR_EQUIP, "⚔", "武具・装飾"),
+        CategoryChipDef(SELL_FILTER_CONSUMABLE, "🧪", "消耗品・道具")
     )
 
     private val sortOptions = listOf(
-        "cat_price_asc" to "値段順(安→高)",
-        "cat_price_desc" to "値段順(高→安)",
-        "flat_price_asc" to "値段順(全横断)",
-        "cat_rank_name" to "ランク・名前順"
+        Triple("cat_price_asc", "安い順", "カテゴリ別・値段の安い順"),
+        Triple("cat_price_desc", "高い順", "カテゴリ別・値段の高い順"),
+        Triple("flat_price_asc", "全横断安順", "全カテゴリ横断・値段の安い順"),
+        Triple("cat_rank_name", "ランク順", "カテゴリ別・ランク＆五十音順")
     )
 
     private val importModLauncher =
@@ -157,51 +192,117 @@ class ShopActivity : AppCompatActivity() {
         db = Sw25Database.getInstance(this)
         bindViews()
 
+        val initialKind = intent.getStringExtra(EXTRA_INITIAL_KIND).orEmpty()
+        if (buyCategoryDefs.any { it.key == initialKind }) {
+            selectedBuyCategory = initialKind
+        }
+
         listAdapter = ShopListAdapter()
         lvItems.adapter = listAdapter
 
-        setupCharacters(intent.getStringExtra(EXTRA_CHAR_ID) ?: "")
-        setupFilterSpinners(intent.getStringExtra(EXTRA_INITIAL_KIND) ?: "")
+        setupCharacters(intent.getStringExtra(EXTRA_CHAR_ID).orEmpty())
         reloadCatalogAndRegions()
         setupListeners()
+        refreshFilterBarUi()
+        refreshList()
     }
 
     private fun dp(v: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics).toInt()
 
+    private fun dpF(v: Float): Float =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics)
+
     private fun fmtNum(v: Int): String = NumberFormat.getNumberInstance(Locale.JAPAN).format(v)
 
+    private fun makeRoundedDrawable(
+        fillHex: String,
+        strokeHex: String? = null,
+        cornerDp: Float = 10f,
+        strokeDp: Int = 1
+    ): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dpF(cornerDp)
+        setColor(Color.parseColor(fillHex))
+        if (strokeHex != null) {
+            setStroke(dp(strokeDp).coerceAtLeast(1), Color.parseColor(strokeHex))
+        }
+    }
+
+    private fun makeTopSheetDrawable(): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        val r = dpF(20f)
+        cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+        setColor(Color.parseColor("#0B1324"))
+        setStroke(dp(1), Color.parseColor("#274060"))
+    }
+
     private fun bindViews() {
-        spCharacter = findViewById(R.id.sp_shop_character)
-        tvMoney = findViewById(R.id.tv_shop_money)
-        spRegion = findViewById(R.id.sp_shop_region)
-        spFacility = findViewById(R.id.sp_shop_facility)
+        tvShopTitle = findViewById(R.id.tv_shop_title)
+        tvShopRegionSub = findViewById(R.id.tv_shop_region_sub)
+        hsvFacilities = findViewById(R.id.hsv_shop_facilities)
+        containerFacilityPills = findViewById(R.id.container_shop_facility_pills)
+        containerRatePills = findViewById(R.id.container_shop_rate_pills)
         tvFacilityInfo = findViewById(R.id.tv_shop_facility_info)
+        hsvCharacters = findViewById(R.id.hsv_shop_characters)
+        containerCharStrip = findViewById(R.id.container_shop_char_strip)
+        btnCharAll = findViewById(R.id.btn_shop_char_all)
+        tvMoney = findViewById(R.id.tv_shop_money)
         tabBuy = findViewById(R.id.tab_shop_buy)
         tabSell = findViewById(R.id.tab_shop_sell)
         layoutFilters = findViewById(R.id.layout_shop_filters)
-        spKind = findViewById(R.id.sp_shop_kind)
-        spSubCat = findViewById(R.id.sp_shop_subcat)
-        spSort = findViewById(R.id.sp_shop_sort)
+        containerCategoryChips = findViewById(R.id.container_shop_category_chips)
+        hsvSubCats = findViewById(R.id.hsv_shop_subcats)
+        containerSubCatChips = findViewById(R.id.container_shop_subcat_chips)
         etSearch = findViewById(R.id.et_shop_search)
-        cbAffordable = findViewById(R.id.cb_shop_affordable)
-        cbSpecialtyOnly = findViewById(R.id.cb_shop_specialty_only)
+        btnSearchClear = findViewById(R.id.btn_shop_search_clear)
+        chipAffordable = findViewById(R.id.chip_shop_affordable)
+        chipSort = findViewById(R.id.chip_shop_sort)
+        btnRecommendInfo = findViewById(R.id.btn_shop_recommend_info)
         btnBargainAbyss = findViewById(R.id.btn_shop_bargain_abyss)
         tvListHeader = findViewById(R.id.tv_shop_list_header)
         lvItems = findViewById(R.id.lv_shop_items)
+    }
+
+    private fun orderedCharactersForDisplay(all: List<CharacterSheet>): List<CharacterSheet> =
+        all.sortedWith(compareByDescending<CharacterSheet> { it.inParty })
+
+    private fun compactCharacterName(raw: String): String {
+        val trimmed = raw.trim()
+        val beforeFullParen = trimmed.substringBefore("（").trim()
+        val base = if (beforeFullParen.length >= 3) beforeFullParen else trimmed.substringBefore("(").trim()
+        return base.ifBlank { trimmed }.let {
+            if (it.length > 11) it.take(10) + "…" else it
+        }
+    }
+
+    private fun cleanShopDisplayName(raw: String): String =
+        raw.substringBefore("（").trim().ifBlank { raw.trim() }
+
+    /**
+     * 冗長な店舗説明や他施設列挙を廃し、その店の特徴がひと目で分かるシンプルな1文に要約する
+     */
+    private fun simplifyShopDescription(shop: WorldFacility): String {
+        val firstSentence = shop.description
+            .lineSequence()
+            .firstOrNull()
+            .orEmpty()
+            .substringBefore("。")
+            .trim()
+        return if (firstSentence.isNotBlank()) firstSentence else "武器・防具・装飾品・冒険道具を取り扱う店舗"
     }
 
     private fun activeSheet(): CharacterSheet {
         val found = characters.firstOrNull { it.id == activeCharId } ?: characters.firstOrNull()
         if (found != null) return found
         val created = CharacterSheet(characterName = "新規冒険者", money = 1200, inventoryInitialized = true)
-        characters = CharacterRepository.upsert(this, created)
+        characters = orderedCharactersForDisplay(CharacterRepository.upsert(this, created))
         activeCharId = created.id
         return characters.first()
     }
 
     private fun saveUpdatedSheet(updated: CharacterSheet) {
-        characters = CharacterRepository.upsert(this, updated)
+        characters = orderedCharactersForDisplay(CharacterRepository.upsert(this, updated))
         activeCharId = updated.id
         PresetRepository.onCharacterSaved(this, updated)
         refreshTopCharacterUi()
@@ -209,59 +310,268 @@ class ShopActivity : AppCompatActivity() {
     }
 
     private fun setupCharacters(preferredCharId: String) {
-        characters = CharacterRepository.loadAll(this)
-        if (characters.isEmpty()) {
+        var loaded = CharacterRepository.loadAll(this)
+        if (loaded.isEmpty()) {
             val starter = CharacterSheet(characterName = "新規冒険者", money = 1200, inventoryInitialized = true)
-            characters = CharacterRepository.upsert(this, starter)
+            loaded = CharacterRepository.upsert(this, starter)
             PresetRepository.onCharacterSaved(this, starter)
         }
+        characters = orderedCharactersForDisplay(loaded)
         val linkedId = PresetRepository.getLinkedCharacterId(this)
+        val firstPartyId = characters.firstOrNull { it.inParty }?.id.orEmpty()
         activeCharId = when {
             preferredCharId.isNotBlank() && characters.any { it.id == preferredCharId } -> preferredCharId
+            firstPartyId.isNotBlank() -> firstPartyId
             linkedId.isNotBlank() && characters.any { it.id == linkedId } -> linkedId
             else -> characters.first().id
         }
         refreshTopCharacterUi()
     }
 
+    private fun switchActiveCharacter(targetId: String) {
+        if (targetId == activeCharId || characters.none { it.id == targetId }) return
+        activeCharId = targetId
+        PresetRepository.switchLinkedCharacter(this, targetId)
+        refreshTopCharacterUi()
+        refreshFilterBarUi()
+        refreshList()
+    }
+
     private fun refreshTopCharacterUi() {
-        isBindingSpinners = true
-        try {
-            val labels = characters.map { "${it.characterName} (Lv.${it.adventurerLevel()})" }
-            spCharacter.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
-            val idx = characters.indexOfFirst { it.id == activeCharId }.coerceAtLeast(0)
-            spCharacter.setSelection(idx)
-        } finally {
-            isBindingSpinners = false
-        }
         val sheet = activeSheet()
-        tvMoney.text = "${fmtNum(sheet.money)} G"
+        val partyTotalGold = characters.filter { it.inParty }.ifEmpty { listOf(sheet) }.sumOf { it.money }
+        tvMoney.text = "👤 ${compactCharacterName(sheet.characterName)}: ${fmtNum(sheet.money)} G（総計 ${fmtNum(partyTotalGold)} G）"
+
         val totalOwnedKinds = sheet.ownedInventory.count { it.quantity > 0 }
-        tabSell.text = "売却・所持品 ($totalOwnedKinds)"
+        tabSell.text = "💰 売却・所持品 ($totalOwnedKinds)"
+        btnCharAll.text = "👥切替(${characters.size})"
+
+        renderCharacterStrip()
     }
 
-    private fun setupFilterSpinners(initialKind: String) {
-        isBindingSpinners = true
-        try {
-            spKind.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, kindOptions.map { it.second })
-            val kIdx = kindOptions.indexOfFirst { it.first == initialKind }
-            if (kIdx >= 0) spKind.setSelection(kIdx)
+    private fun renderCharacterStrip() {
+        containerCharStrip.removeAllViews()
+        // パーティメンバーを優先し、最大10名まで横スクロールで1タップ即切替
+        val stripTargets = characters.take(10)
+        for (pc in stripTargets) {
+            val selected = pc.id == activeCharId
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                isFocusable = true
+                background = makeRoundedDrawable(
+                    fillHex = if (selected) "#163052" else "#0F1829",
+                    strokeHex = if (selected) "#FBBF24" else if (pc.inParty) "#2B4468" else "#1E293B",
+                    cornerDp = 11f,
+                    strokeDp = if (selected) 2 else 1
+                )
+                setPadding(dp(8), dp(5), dp(10), dp(5))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    dp(46)
+                ).apply { marginEnd = dp(6) }
+                setOnClickListener {
+                    switchActiveCharacter(pc.id)
+                }
+            }
 
-            spSort.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, sortOptions.map { it.second })
-            rebuildSubCategorySpinner()
-        } finally {
-            isBindingSpinners = false
+            val spriteId = PixelArtIconRenderer.resolveForCharacterSheet(pc)
+            val avatar = PixelArtIconRenderer.createAvatarImageView(
+                context = this,
+                spriteId = spriteId,
+                sizeDp = 32,
+                bgHex = "#090F1D",
+                borderHex = if (selected) "#FBBF24" else "#38BDF8"
+            )
+            card.addView(avatar)
+
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(7), 0, 0, 0)
+            }
+
+            val nameRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            nameRow.addView(TextView(this).apply {
+                text = compactCharacterName(pc.characterName)
+                textSize = 11.2f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(if (selected) "#FFFFFF" else "#CBD5E1"))
+                maxLines = 1
+                isSingleLine = true
+            })
+            nameRow.addView(TextView(this).apply {
+                val standbyMark = if (pc.inParty) "" else "・待"
+                text = " Lv.${pc.adventurerLevel()}$standbyMark"
+                textSize = 9.8f
+                setTextColor(Color.parseColor(if (selected) "#7DD3FC" else "#64748B"))
+            })
+            col.addView(nameRow)
+
+            col.addView(TextView(this).apply {
+                text = "💰 ${fmtNum(pc.money)} G"
+                textSize = 10.6f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(if (selected) "#FBBF24" else "#94A3B8"))
+            })
+
+            card.addView(col)
+            containerCharStrip.addView(card)
         }
     }
 
-    private fun currentSelectedKind(): String =
-        kindOptions.getOrNull(spKind.selectedItemPosition)?.first ?: ""
+    private fun showCharacterPickerBottomSheet() {
+        val dialog = BottomSheetDialog(this)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeTopSheetDrawable()
+            setPadding(dp(14), dp(10), dp(14), dp(16))
+        }
 
-    private fun rebuildSubCategorySpinner() {
-        val kind = currentSelectedKind()
-        val subList = Sw25EquipSort.shopSubCategoriesForKind(kind)
-        val subs = if (subList.size >= 2) listOf("すべて") + subList else listOf("すべて")
-        spSubCat.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, subs)
+        // ハンドル
+        root.addView(View(this).apply {
+            background = makeRoundedDrawable("#475569", null, 99f)
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(8)
+            }
+        })
+
+        val headRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        }
+        headRow.addView(TextView(this).apply {
+            text = "👥 買い物をするキャラクターを選択（全${characters.size}名）"
+            textSize = 14.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        headRow.addView(TextView(this).apply {
+            text = "✕ 閉じる"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#BAE6FD"))
+            background = makeRoundedDrawable("#1E293B", "#334155", 99f)
+            setPadding(dp(11), dp(5), dp(11), dp(5))
+            setOnClickListener { dialog.dismiss() }
+        })
+        root.addView(headRow)
+
+        val sv = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val listCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        for (pc in characters) {
+            val selected = pc.id == activeCharId
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                isFocusable = true
+                background = makeRoundedDrawable(
+                    fillHex = if (selected) "#173154" else "#111C2E",
+                    strokeHex = if (selected) "#FBBF24" else "#243650",
+                    cornerDp = 12f,
+                    strokeDp = if (selected) 2 else 1
+                )
+                setPadding(dp(10), dp(8), dp(12), dp(8))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(6) }
+                setOnClickListener {
+                    dialog.dismiss()
+                    switchActiveCharacter(pc.id)
+                }
+            }
+
+            row.addView(
+                PixelArtIconRenderer.createAvatarImageView(
+                    context = this,
+                    spriteId = PixelArtIconRenderer.resolveForCharacterSheet(pc),
+                    sizeDp = 40,
+                    bgHex = "#090F1D",
+                    borderHex = if (selected) "#FBBF24" else "#38BDF8"
+                )
+            )
+
+            val infoCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = dp(10)
+                    marginEnd = dp(8)
+                }
+            }
+
+            val topLine = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            topLine.addView(makeSmallPill(
+                text = if (pc.inParty) "出撃中" else "待機",
+                bgHex = if (pc.inParty) "#065F46" else "#1E293B",
+                fgHex = if (pc.inParty) "#A7F3D0" else "#94A3B8"
+            ))
+            topLine.addView(TextView(this).apply {
+                text = pc.characterName
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(dp(5), 0, 0, 0)
+            })
+            infoCol.addView(topLine)
+
+            val skSummary = pc.learnedSkillsCompactSummary().ifBlank { "技能未習得" }
+            val invCnt = pc.ownedInventory.count { it.quantity > 0 }
+            infoCol.addView(TextView(this).apply {
+                text = "Lv.${pc.adventurerLevel()} ${pc.race} ｜ $skSummary ｜ 所持${invCnt}種"
+                textSize = 10.6f
+                setTextColor(Color.parseColor("#94A3B8"))
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, dp(2), 0, 0)
+            })
+            row.addView(infoCol)
+
+            val goldCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.END
+            }
+            goldCol.addView(TextView(this).apply {
+                text = "${fmtNum(pc.money)} G"
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#FBBF24"))
+            })
+            goldCol.addView(TextView(this).apply {
+                text = if (selected) "● 選択中" else "切替 ›"
+                textSize = 10.2f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(if (selected) "#FDE68A" else "#38BDF8"))
+            })
+            row.addView(goldCol)
+
+            listCol.addView(row)
+        }
+
+        sv.addView(listCol)
+        root.addView(sv)
+        showExpandedBottomSheet(dialog, root)
     }
 
     private fun reloadCatalogAndRegions() {
@@ -269,178 +579,302 @@ class ShopActivity : AppCompatActivity() {
         cachedWeapons = db.searchWeapons(limit = 600)
         cachedArmors = db.searchArmors(limit = 300)
         cachedAccessories = db.loadAccessories()
+
         val allUnlocked = db.loadWorldRegions().filter { it.unlocked }
         if (allUnlocked.isEmpty()) return
 
-        // 現在地の街にある店舗にのみアクセスできるよう厳密制限（遠隔地の店舗へのワープ購入を禁止）
+        // 現在パーティが滞在している地域の店舗にのみ厳密アクセス制限
         val partyRegId = RaxiaWorldRepository.getCurrentPartyRegionId(this)
         val requestedRegId = intent.getStringExtra(EXTRA_REGION_ID)?.takeIf { it.isNotBlank() }
             ?.let { db.resolveCanonicalRegionId(it) }
         if (requestedRegId != null && requestedRegId != partyRegId) {
             Toast.makeText(this, "現在滞在している場所の店舗にのみアクセスできます", Toast.LENGTH_SHORT).show()
         }
-        val currentOnlyRegion = allUnlocked.firstOrNull { it.id == partyRegId } ?: allUnlocked.first()
-        regions = listOf(currentOnlyRegion)
+        currentRegion = allUnlocked.firstOrNull { it.id == partyRegId } ?: allUnlocked.first()
 
-        isBindingSpinners = true
-        try {
-            spRegion.adapter = ArrayAdapter(
-                this,
-                android.R.layout.simple_spinner_dropdown_item,
-                listOf("📍 ${currentOnlyRegion.name.substringBefore("（")}")
-            )
-            spRegion.setSelection(0)
-            spRegion.isEnabled = false
-            spRegion.isClickable = false
-            val prefFac = if (requestedRegId == null || requestedRegId == partyRegId) {
-                intent.getStringExtra(EXTRA_FACILITY_ID).orEmpty()
-            } else ""
-            reloadShopsForRegion(currentOnlyRegion.id, prefFac)
-        } finally {
-            isBindingSpinners = false
-        }
-        refreshList()
-    }
+        val prefFac = if (requestedRegId == null || requestedRegId == partyRegId) {
+            intent.getStringExtra(EXTRA_FACILITY_ID).orEmpty()
+        } else ""
 
-    private fun reloadShopsForRegion(regionId: String, preferredFacilityId: String = "") {
-        allRegionFacilities = db.loadWorldFacilities(regionId = regionId)
-        regionShops = allRegionFacilities.filter { it.facilityType == "shop" }
-        spFacility.adapter = ArrayAdapter(
-            this,
-            android.R.layout.simple_spinner_dropdown_item,
-            regionShops.map { it.name }.ifEmpty { listOf("店舗なし") }
-        )
-        if (preferredFacilityId.isNotBlank()) {
-            val fIdx = regionShops.indexOfFirst { it.id == preferredFacilityId }
-            if (fIdx >= 0) spFacility.setSelection(fIdx)
-        }
+        regionShops = db.loadWorldFacilities(regionId = currentRegion!!.id).filter { it.facilityType == "shop" }
+        val foundIdx = if (prefFac.isNotBlank()) regionShops.indexOfFirst { it.id == prefFac } else -1
+        selectedShopIndex = if (foundIdx >= 0) foundIdx else 0
+
         updateFacilityBanner()
     }
 
     private fun currentShopFacility(): WorldFacility? =
-        regionShops.getOrNull(spFacility.selectedItemPosition) ?: regionShops.firstOrNull()
+        regionShops.getOrNull(selectedShopIndex) ?: regionShops.firstOrNull()
+
+    private fun makeSmallPill(text: String, bgHex: String, fgHex: String, marginEndDp: Int = 5): TextView =
+        TextView(this).apply {
+            this.text = text
+            textSize = 9.8f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor(fgHex))
+            background = makeRoundedDrawable(bgHex, null, 99f)
+            setPadding(dp(7), dp(2), dp(7), dp(2))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                if (marginEndDp > 0) marginEnd = dp(marginEndDp)
+            }
+        }
 
     private fun updateFacilityBanner() {
-        val region = regions.getOrNull(spRegion.selectedItemPosition)
+        val reg = currentRegion
+        val regShort = reg?.name?.substringBefore("（") ?: "現在地"
         val shop = currentShopFacility()
-        val otherFacilities = allRegionFacilities.filter { it.facilityType != "shop" }
-        val upcomingNote = if (otherFacilities.isNotEmpty()) {
-            "\n地域内施設（🗺世界地図で利用可）: " + otherFacilities.joinToString(" ／ ") { it.name }
+
+        tvShopRegionSub.text = if (regionShops.size >= 2) {
+            "📍 $regShort ｜ 街の店舗 (${selectedShopIndex + 1}/${regionShops.size})"
         } else {
-            ""
+            "📍 $regShort"
         }
-        btnBargainAbyss.visibility = if (shop?.supportsBargainAbyss == true) View.VISIBLE else View.GONE
-        if (shop == null) {
-            tvFacilityInfo.text = "⚠️ 現在地「${region?.name ?: "この場所"}」には営業中の店舗がありません。売買を行うには『現在地・移動』から商店のある街へ移動してください（所持品の確認・消費のみ可能）。" + upcomingNote
+
+        // 同一拠点に複数店舗がある場合は1タップで切り替えられる店舗ピルを表示
+        containerFacilityPills.removeAllViews()
+        if (regionShops.size >= 2) {
+            hsvFacilities.visibility = View.VISIBLE
+            regionShops.forEachIndexed { idx, fac ->
+                val sel = idx == selectedShopIndex
+                containerFacilityPills.addView(TextView(this).apply {
+                    text = "🏪 ${cleanShopDisplayName(fac.name)}"
+                    textSize = 10.8f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor(if (sel) "#0F172A" else "#CBD5E1"))
+                    background = makeRoundedDrawable(
+                        fillHex = if (sel) "#38BDF8" else "#152238",
+                        strokeHex = if (sel) "#BAE6FD" else "#2A3F5F",
+                        cornerDp = 99f
+                    )
+                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = dp(6) }
+                    setOnClickListener {
+                        if (selectedShopIndex != idx) {
+                            selectedShopIndex = idx
+                            updateFacilityBanner()
+                            refreshFilterBarUi()
+                            refreshList()
+                        }
+                    }
+                })
+            }
         } else {
+            hsvFacilities.visibility = View.GONE
+        }
+
+        containerRatePills.removeAllViews()
+        btnBargainAbyss.visibility = if (shop?.supportsBargainAbyss == true) View.VISIBLE else View.GONE
+
+        if (shop == null) {
+            tvShopTitle.text = "🏪 営業中の店舗なし"
+            containerRatePills.addView(makeSmallPill("売買不可（所持品確認・消費のみ）", "#451A03", "#FDBA74"))
+            tvFacilityInfo.text = "現在地には商店がありません。街へ移動すると買い物できます。"
+        } else {
+            tvShopTitle.text = "🏪 ${cleanShopDisplayName(shop.name)}"
             val buyPct = (shop.priceRate * 100).roundToInt()
             val sellPct = (shop.sellRate * 100).roundToInt()
-            val specCnt = shop.specialItemIds.size
-            val specNote = if (specCnt > 0) " ／ 🌟地域特産・限定${specCnt}種" else ""
-            tvFacilityInfo.text = "${shop.description}［販売:${buyPct}% ／ 買取:${sellPct}% ／ 上限:${shop.maxRank}ランク$specNote］$upcomingNote"
+            val buyBg = if (buyPct < 100) "#064E3B" else if (buyPct > 100) "#451A03" else "#1E293B"
+            val buyFg = if (buyPct < 100) "#6EE7B7" else if (buyPct > 100) "#FDBA74" else "#E2E8F0"
+
+            containerRatePills.addView(makeSmallPill("販売 ${buyPct}%", buyBg, buyFg))
+            containerRatePills.addView(makeSmallPill("買取 ${sellPct}%", "#1E293B", "#BAE6FD"))
+            containerRatePills.addView(makeSmallPill("上限 ${shop.maxRank}", "#1E293B", "#FDE68A"))
+            if (shop.specialItemIds.isNotEmpty()) {
+                containerRatePills.addView(makeSmallPill("🌟特産${shop.specialItemIds.size}種", "#422006", "#FDE047"))
+            }
+            if (shop.excludeMagical) {
+                containerRatePills.addView(makeSmallPill("非魔法品のみ", "#3B0764", "#E9D5FF", marginEndDp = 0))
+            }
+            tvFacilityInfo.text = simplifyShopDescription(shop)
         }
+    }
+
+    private fun refreshFilterBarUi() {
+        // 1. カテゴリチップ（購入モード or 売却モード）
+        containerCategoryChips.removeAllViews()
+        if (isSellMode) {
+            for (def in sellFilterDefs) {
+                val sel = selectedSellFilter == def.key
+                containerCategoryChips.addView(buildFilterChipView(
+                    label = "${def.icon} ${def.label}",
+                    selected = sel,
+                    accentFill = "#D97706",
+                    accentText = "#FFFFFF"
+                ) {
+                    selectedSellFilter = def.key
+                    refreshFilterBarUi()
+                    refreshList()
+                })
+            }
+            hsvSubCats.visibility = View.GONE
+            chipAffordable.visibility = View.GONE
+            chipSort.visibility = View.GONE
+            btnRecommendInfo.visibility = View.GONE
+        } else {
+            val shop = currentShopFacility()
+            for (def in buyCategoryDefs) {
+                if (def.key == FILTER_SPECIALTY && (shop == null || shop.specialItemIds.isEmpty())) {
+                    // 特産品のない店舗でも一般地域特産があれば表示可能だが、見やすさのためそのまま選択可
+                }
+                val sel = selectedBuyCategory == def.key
+                val fill = when (def.key) {
+                    FILTER_RECOMMENDED -> "#F59E0B"
+                    FILTER_SPECIALTY -> "#10B981"
+                    else -> "#0284C7"
+                }
+                val fg = if (def.key == FILTER_RECOMMENDED && sel) "#0F172A" else "#FFFFFF"
+                containerCategoryChips.addView(buildFilterChipView(
+                    label = "${def.icon} ${def.label}",
+                    selected = sel,
+                    accentFill = fill,
+                    accentText = fg
+                ) {
+                    if (selectedBuyCategory != def.key) {
+                        selectedBuyCategory = def.key
+                        selectedSubCategory = "すべて"
+                        refreshFilterBarUi()
+                        refreshList()
+                    }
+                })
+            }
+
+            // 2. 小分類チップ（実カテゴリのときのみ表示）
+            val realKind = selectedBuyCategory.takeIf { it.isNotEmpty() && !it.startsWith("__") }.orEmpty()
+            val subList = if (realKind.isNotEmpty()) Sw25EquipSort.shopSubCategoriesForKind(realKind) else emptyList()
+            containerSubCatChips.removeAllViews()
+            if (subList.size >= 2) {
+                hsvSubCats.visibility = View.VISIBLE
+                val allSubs = listOf("すべて") + subList
+                if (selectedSubCategory !in allSubs) selectedSubCategory = "すべて"
+                for (sub in allSubs) {
+                    val sel = selectedSubCategory == sub
+                    containerSubCatChips.addView(buildSubCatChipView(sub, sel) {
+                        selectedSubCategory = sub
+                        refreshFilterBarUi()
+                        refreshList()
+                    })
+                }
+            } else {
+                selectedSubCategory = "すべて"
+                hsvSubCats.visibility = View.GONE
+            }
+
+            // 3. 買える品トグル・ソート・診断ピル
+            chipAffordable.visibility = View.VISIBLE
+            chipAffordable.background = makeRoundedDrawable(
+                fillHex = if (onlyAffordable) "#065F46" else "#152238",
+                strokeHex = if (onlyAffordable) "#34D399" else "#2A3F5F",
+                cornerDp = 8f
+            )
+            chipAffordable.setTextColor(Color.parseColor(if (onlyAffordable) "#A7F3D0" else "#CBD5E1"))
+
+            chipSort.visibility = View.VISIBLE
+            val sortShort = sortOptions.getOrNull(selectedSortIndex)?.second ?: "安い順"
+            chipSort.text = "⇅${sortShort}▾"
+            chipSort.background = makeRoundedDrawable("#152238", "#2A3F5F", 8f)
+
+            btnRecommendInfo.visibility = View.VISIBLE
+            btnRecommendInfo.background = makeRoundedDrawable("#3B2506", "#F59E0B", 8f)
+        }
+    }
+
+    private fun buildFilterChipView(
+        label: String,
+        selected: Boolean,
+        accentFill: String,
+        accentText: String,
+        onClick: () -> Unit
+    ): TextView = TextView(this).apply {
+        text = label
+        textSize = 11.2f
+        setTypeface(null, Typeface.BOLD)
+        gravity = Gravity.CENTER
+        setTextColor(Color.parseColor(if (selected) accentText else "#CBD5E1"))
+        background = makeRoundedDrawable(
+            fillHex = if (selected) accentFill else "#131F33",
+            strokeHex = if (selected) "#BAE6FD" else "#263A57",
+            cornerDp = 99f
+        )
+        setPadding(dp(11), dp(5), dp(11), dp(5))
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            dp(31)
+        ).apply { marginEnd = dp(5) }
+        setOnClickListener { onClick() }
+    }
+
+    private fun buildSubCatChipView(
+        label: String,
+        selected: Boolean,
+        onClick: () -> Unit
+    ): TextView = TextView(this).apply {
+        text = label
+        textSize = 10.4f
+        setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+        gravity = Gravity.CENTER
+        setTextColor(Color.parseColor(if (selected) "#0F172A" else "#94A3B8"))
+        background = makeRoundedDrawable(
+            fillHex = if (selected) "#7DD3FC" else "#0F1829",
+            strokeHex = if (selected) "#BAE6FD" else "#1E293B",
+            cornerDp = 8f
+        )
+        setPadding(dp(9), dp(3), dp(9), dp(3))
+        layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            dp(26)
+        ).apply { marginEnd = dp(5) }
+        setOnClickListener { onClick() }
     }
 
     private fun setupListeners() {
         findViewById<Button>(R.id.btn_shop_back).setOnClickListener { finish() }
         findViewById<Button>(R.id.btn_shop_mod).setOnClickListener { showModPackManagerDialog() }
-        findViewById<Button>(R.id.btn_shop_recommend_info).setOnClickListener { showRecommendationDiagnosisDialog() }
-        findViewById<Button>(R.id.btn_shop_open_worldmap).setOnClickListener {
-            val regId = regions.getOrNull(spRegion.selectedItemPosition)?.id ?: ""
-            startActivity(
-                Intent(this, WorldMapActivity::class.java)
-                    .putExtra(WorldMapActivity.EXTRA_FOCUS_REGION_ID, regId)
-            )
-        }
+        btnCharAll.setOnClickListener { showCharacterPickerBottomSheet() }
+        btnRecommendInfo.setOnClickListener { showRecommendationDiagnosisDialog() }
         btnBargainAbyss.setOnClickListener { showBargainAbyssWeaponDialog() }
 
         tabBuy.setOnClickListener { switchMode(sell = false) }
         tabSell.setOnClickListener { switchMode(sell = true) }
 
-        spCharacter.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                if (isBindingSpinners) return
-                val picked = characters.getOrNull(pos) ?: return
-                if (picked.id != activeCharId) {
-                    activeCharId = picked.id
-                    PresetRepository.switchLinkedCharacter(this@ShopActivity, picked.id)
-                    val rIdx = regions.indexOfFirst { it.id == picked.currentRegionId }
-                    if (rIdx >= 0 && spRegion.selectedItemPosition != rIdx) {
-                        spRegion.setSelection(rIdx)
-                    }
-                    refreshTopCharacterUi()
-                    refreshList()
-                }
-            }
-
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        chipAffordable.setOnClickListener {
+            onlyAffordable = !onlyAffordable
+            refreshFilterBarUi()
+            refreshList()
         }
 
-        spRegion.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                if (isBindingSpinners) return
-                val reg = regions.getOrNull(pos) ?: return
-                val cur = activeSheet()
-                if (cur.currentRegionId != reg.id) {
-                    characters = CharacterRepository.upsert(this@ShopActivity, cur.copy(currentRegionId = reg.id))
+        chipSort.setOnClickListener {
+            StyledChoiceDialog.show(
+                context = this,
+                title = "⇅ 商品の並び順を選択",
+                options = sortOptions.mapIndexed { idx, (_, shortLbl, detail) ->
+                    val mark = if (idx == selectedSortIndex) "● " else "○ "
+                    "$mark$shortLbl — $detail"
                 }
-                isBindingSpinners = true
-                try {
-                    reloadShopsForRegion(reg.id)
-                } finally {
-                    isBindingSpinners = false
-                }
+            ) { pickedIdx ->
+                selectedSortIndex = pickedIdx
+                refreshFilterBarUi()
                 refreshList()
             }
-
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
 
-        spFacility.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                if (isBindingSpinners) return
-                updateFacilityBanner()
-                refreshList()
-            }
-
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        btnSearchClear.setOnClickListener {
+            etSearch.setText("")
         }
-
-        spKind.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                if (isBindingSpinners) return
-                isBindingSpinners = true
-                try {
-                    rebuildSubCategorySpinner()
-                } finally {
-                    isBindingSpinners = false
-                }
-                refreshList()
-            }
-
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
-        }
-
-        val simpleRefreshListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                if (!isBindingSpinners) refreshList()
-            }
-
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
-        }
-        spSubCat.onItemSelectedListener = simpleRefreshListener
-        spSort.onItemSelectedListener = simpleRefreshListener
 
         etSearch.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
             override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
             override fun afterTextChanged(s: Editable?) {
+                btnSearchClear.visibility = if (s.isNullOrEmpty()) View.GONE else View.VISIBLE
                 refreshList()
             }
         })
-
-        cbAffordable.setOnCheckedChangeListener { _, _ -> refreshList() }
-        cbSpecialtyOnly.setOnCheckedChangeListener { _, _ -> refreshList() }
 
         lvItems.setOnItemClickListener { _, _, position, _ ->
             if (isSellMode) {
@@ -457,17 +891,16 @@ class ShopActivity : AppCompatActivity() {
         isSellMode = sell
         if (sell) {
             tabSell.setBackgroundResource(R.drawable.bg_tab_active)
-            tabSell.setTextColor(0xFFFFFFFF.toInt())
+            tabSell.setTextColor(Color.WHITE)
             tabBuy.setBackgroundResource(R.drawable.bg_tab_inactive)
             tabBuy.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
-            layoutFilters.visibility = View.GONE
         } else {
             tabBuy.setBackgroundResource(R.drawable.bg_tab_active)
-            tabBuy.setTextColor(0xFFFFFFFF.toInt())
+            tabBuy.setTextColor(Color.WHITE)
             tabSell.setBackgroundResource(R.drawable.bg_tab_inactive)
             tabSell.setTextColor(ContextCompat.getColor(this, R.color.text_secondary))
-            layoutFilters.visibility = View.VISIBLE
         }
+        refreshFilterBarUi()
         refreshList()
     }
 
@@ -484,14 +917,27 @@ class ShopActivity : AppCompatActivity() {
     private fun refreshList() {
         val sheet = activeSheet()
         val shop = currentShopFacility()
+        val query = etSearch.text.toString().trim().lowercase()
 
         if (isSellMode) {
-            displayedOwnedItems = sheet.ownedInventory.filter { it.quantity > 0 }
+            val rawOwned = sheet.ownedInventory.filter { it.quantity > 0 }
+            displayedOwnedItems = rawOwned.filter { entry ->
+                val passCat = when (selectedSellFilter) {
+                    SELL_FILTER_EQUIPPED -> countCurrentlyEquipped(sheet, entry) > 0
+                    SELL_FILTER_GEAR_EQUIP -> entry.kind in setOf("weapon", "armor", "shield", "accessory")
+                    SELL_FILTER_CONSUMABLE -> entry.kind !in setOf("weapon", "armor", "shield", "accessory")
+                    else -> true
+                }
+                val passQuery = query.isEmpty() ||
+                    entry.name.lowercase().contains(query) ||
+                    entry.subCategory.lowercase().contains(query)
+                passCat && passQuery
+            }
             tvListHeader.text = if (shop == null) {
-                "「${sheet.characterName}」の所持品 ${displayedOwnedItems.size}種（現在地に店舗がないため売却不可・消費のみ可）"
+                "所持品 ${displayedOwnedItems.size}種（現在地に店舗なし・消費のみ可）"
             } else {
                 val sellPct = (shop.sellRate * 100).roundToInt()
-                "「${sheet.characterName}」の所持インベントリ ${displayedOwnedItems.size} 種（タップで売却［${sellPct}%］または消費）"
+                "所持品 ${displayedOwnedItems.size}種（買取 ${sellPct}% ｜ タップで売却・消費）"
             }
             listAdapter.notifyDataSetChanged()
             return
@@ -502,28 +948,26 @@ class ShopActivity : AppCompatActivity() {
             pinnedRecommendedCount = 0
             pinnedSpecialtyCount = 0
             activeRecommendationMap = emptyMap()
-            tvListHeader.text = "現在地に店舗がないため購入できる商品はありません（街へ移動してください）"
+            tvListHeader.text = "現在地に営業中の店舗がありません（所持品タブで確認・消費は可能）"
             listAdapter.notifyDataSetChanged()
             return
         }
 
         val maxRankOrd = Sw25EquipSort.rankOrder(shop.maxRank)
-        val allowedKinds = shop?.allowedKinds ?: emptyList()
-        val specialIds = shop?.specialItemIds ?: emptySet()
-        val excludeMag = shop?.excludeMagical ?: false
+        val allowedKinds = shop.allowedKinds
+        val specialIds = shop.specialItemIds
+        val excludeMag = shop.excludeMagical
 
-        val selectedKind = currentSelectedKind()
-        val selectedSub = spSubCat.selectedItem?.toString() ?: "すべて"
-        val query = etSearch.text.toString().trim().lowercase()
-        val onlyAffordable = cbAffordable.isChecked
-        val onlySpecialty = cbSpecialtyOnly.isChecked
+        val onlyRecChip = selectedBuyCategory == FILTER_RECOMMENDED
+        val onlySpecialtyChip = selectedBuyCategory == FILTER_SPECIALTY
+        val selectedRealKind = selectedBuyCategory.takeIf { it.isNotEmpty() && !it.startsWith("__") }.orEmpty()
 
-        var list = allCatalogItems.filter { item ->
+        val shelfBase = allCatalogItems.filter { item ->
             val isSpecialHere = item.id in specialIds
             if (item.name.startsWith("粗製のマテリアルカード")) return@filter false
             val onShelf = item.isForSale || isSpecialHere
             if (!onShelf) return@filter false
-            if (onlySpecialty && !isSpecialHere && !item.isRegionalSpecialty) return@filter false
+            if (onlySpecialtyChip && !isSpecialHere && !item.isRegionalSpecialty) return@filter false
 
             if (!isSpecialHere) {
                 if (allowedKinds.isNotEmpty() && item.kind !in allowedKinds) return@filter false
@@ -533,9 +977,8 @@ class ShopActivity : AppCompatActivity() {
                 if (excludeMag && item.isMagical) return@filter false
             }
 
-            if (selectedKind.isNotEmpty() && item.kind != selectedKind) return@filter false
-            if (selectedSub != "すべて" && item.subCategoryJa != selectedSub) return@filter false
-
+            if (selectedRealKind.isNotEmpty() && item.kind != selectedRealKind) return@filter false
+            if (selectedSubCategory != "すべて" && item.subCategoryJa != selectedSubCategory) return@filter false
             if (onlyAffordable && calcBuyPrice(item, shop) > sheet.money) return@filter false
 
             if (query.isNotEmpty()) {
@@ -548,22 +991,21 @@ class ShopActivity : AppCompatActivity() {
             true
         }
 
-        val sortMode = sortOptions.getOrNull(spSort.selectedItemPosition)?.first ?: "cat_price_asc"
+        val sortMode = sortOptions.getOrNull(selectedSortIndex)?.first ?: "cat_price_asc"
         val priceFn: (MasterShopItem) -> Int = { calcBuyPrice(it, shop) }
         val sortedRegular = when (sortMode) {
-            "cat_price_desc" -> list.sortedWith(
+            "cat_price_desc" -> shelfBase.sortedWith(
                 Sw25EquipSort.buildShopPriceComparator(priceFn, groupByCategoryAndSub = true, priceDescending = true)
             )
-            "flat_price_asc" -> list.sortedWith(
+            "flat_price_asc" -> shelfBase.sortedWith(
                 Sw25EquipSort.buildShopPriceComparator(priceFn, groupByCategoryAndSub = false, priceDescending = false)
             )
-            "cat_rank_name" -> list.sortedWith(Sw25EquipSort.buildShopCategoryRankComparator())
-            else -> list.sortedWith(
+            "cat_rank_name" -> shelfBase.sortedWith(Sw25EquipSort.buildShopCategoryRankComparator())
+            else -> shelfBase.sortedWith(
                 Sw25EquipSort.buildShopPriceComparator(priceFn, groupByCategoryAndSub = true, priceDescending = false)
             )
         }
 
-        // キャラクターデータに基づくおすすめ自動判断＆最上段配置（検索キーワード未入力時または一致商品の範囲内で抽出）
         val diagnosis = ShopRecommendationEngine.diagnoseAndRecommend(
             sheet = sheet,
             shelfItems = sortedRegular,
@@ -571,16 +1013,33 @@ class ShopActivity : AppCompatActivity() {
             allWeapons = cachedWeapons,
             allArmors = cachedArmors,
             allAccessories = cachedAccessories,
-            isFilteredCategory = selectedKind.isNotEmpty()
+            isFilteredCategory = selectedRealKind.isNotEmpty()
         )
         latestDiagnosis = diagnosis
         val recs = diagnosis.recommendations
         val recIds = recs.map { it.item.id }.toSet()
         activeRecommendationMap = recs.associateBy { it.item.id }
 
-        // 最上段におすすめ品を配置し、続いてこの街の地域特産・限定入荷品、その下にカテゴリ順→小分類順→値段順の全商品ラインナップを並べる
+        if (onlyRecChip) {
+            pinnedRecommendedCount = recs.size
+            pinnedSpecialtyCount = 0
+            displayedBuyItems = recs.map { it.item }
+            tvListHeader.text = "★ ${compactCharacterName(sheet.characterName)}へのおすすめ ${recs.size}件"
+            listAdapter.notifyDataSetChanged()
+            return
+        }
+
+        if (onlySpecialtyChip) {
+            pinnedRecommendedCount = 0
+            pinnedSpecialtyCount = sortedRegular.size
+            displayedBuyItems = sortedRegular.sortedBy { priceFn(it) }
+            tvListHeader.text = "🌟 この街の地域特産・限定品 ${displayedBuyItems.size}件"
+            listAdapter.notifyDataSetChanged()
+            return
+        }
+
         val pinnedTop = recs.map { it.item }
-        val specialtyPinned = if (!onlySpecialty && query.isEmpty() && selectedKind.isEmpty() && specialIds.isNotEmpty()) {
+        val specialtyPinned = if (query.isEmpty() && selectedRealKind.isEmpty() && specialIds.isNotEmpty()) {
             sortedRegular
                 .filter { (it.id in specialIds || it.isRegionalSpecialty) && it.id !in recIds }
                 .sortedBy { priceFn(it) }
@@ -588,7 +1047,7 @@ class ShopActivity : AppCompatActivity() {
             emptyList()
         }
         val bodyItems = if (query.isEmpty()) {
-            sortedRegular
+            sortedRegular.filter { it.id !in recIds && it !in specialtyPinned }
         } else {
             sortedRegular.filter { it.id !in recIds }
         }
@@ -596,10 +1055,11 @@ class ShopActivity : AppCompatActivity() {
         pinnedSpecialtyCount = specialtyPinned.size
         displayedBuyItems = pinnedTop + specialtyPinned + bodyItems
 
-        val recSummary = if (pinnedRecommendedCount > 0) "★おすすめ ${pinnedRecommendedCount}件 ＋ " else ""
-        val specSummary = if (pinnedSpecialtyCount > 0) "🌟地域特産 ${pinnedSpecialtyCount}件 ＋ " else ""
-        val orderHint = if (selectedKind.isEmpty() || selectedSub == "すべて") "カテゴリ・小分類・値段順" else "値段順"
-        tvListHeader.text = "${recSummary}${specSummary}商品 ${sortedRegular.size} 件［$orderHint］"
+        val parts = mutableListOf<String>()
+        if (pinnedRecommendedCount > 0) parts.add("★おすすめ${pinnedRecommendedCount}")
+        if (pinnedSpecialtyCount > 0) parts.add("🌟特産${pinnedSpecialtyCount}")
+        parts.add("店頭${sortedRegular.size}点")
+        tvListHeader.text = parts.joinToString(" ｜ ")
         listAdapter.notifyDataSetChanged()
     }
 
@@ -634,7 +1094,7 @@ class ShopActivity : AppCompatActivity() {
                 if (ok != null) {
                     val skName = if (modes.first().displayCategory == "ガン") "シューター+マギテック"
                     else (CharacterSheet.SKILL_DEF_MAP[ok.recommendedSkillKey]?.name ?: "")
-                    ShopEquipEvaluation(true, true, badgeNote = if (skName.isNotEmpty()) "装備可($skName)" else null)
+                    ShopEquipEvaluation(true, true, badgeNote = if (skName.isNotEmpty()) "✓装備可($skName)" else "✓装備可")
                 } else {
                     ShopEquipEvaluation(true, false, badgeNote = "⛔ ${evals.first().reason}", isHardBlock = true)
                 }
@@ -648,7 +1108,7 @@ class ShopActivity : AppCompatActivity() {
                 } else {
                     val tmp = ArmorEntry(name = ma.name, category = ma.displayCategory, reqStr = ma.reqStr, evaMod = ma.eva, defPoint = ma.def)
                     val magWarn = Sw25EquipRules.calcArmorMagicPenaltyNote(sheet, listOf(tmp))
-                    ShopEquipEvaluation(true, true, badgeNote = magWarn?.let { "⚠ $it" }, isHardBlock = false)
+                    ShopEquipEvaluation(true, true, badgeNote = magWarn?.let { "⚠ $it" } ?: "✓装備可", isHardBlock = false)
                 }
             }
             else -> {
@@ -668,67 +1128,180 @@ class ShopActivity : AppCompatActivity() {
                     } else null
                     ShopEquipEvaluation(true, true, badgeNote = extraNote)
                 } else {
-                    ShopEquipEvaluation(true, false, badgeNote = "⛔ ${firstErr ?: "装備条件を満たしていません"}", isHardBlock = true)
+                    ShopEquipEvaluation(true, false, badgeNote = "⛔ ${firstErr ?: "装備条件未達"}", isHardBlock = true)
                 }
             }
         }
     }
 
-    // ==================== 購入ダイアログ（個数ステッパー＆即装備対応） ====================
+    private fun resolveCategoryVisual(kind: String): Triple<String, String, String> = when (kind) {
+        "weapon" -> Triple("⚔", "#2A1219", "#FB7185")
+        "armor" -> Triple("🛡", "#171C3A", "#818CF8")
+        "shield" -> Triple("🔰", "#0F292E", "#2DD4BF")
+        "accessory" -> Triple("💍", "#281442", "#C084FC")
+        "potion" -> Triple("🧪", "#092E22", "#34D399")
+        "ammo" -> Triple("🏹", "#331D0B", "#FBBF24")
+        "skill_item" -> Triple("💎", "#0B293C", "#38BDF8")
+        else -> Triple("🎒", "#182336", "#94A3B8")
+    }
+
+    private fun showExpandedBottomSheet(dialog: BottomSheetDialog, content: View) {
+        dialog.setContentView(content)
+        dialog.setOnShowListener {
+            val sheet = dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+            sheet?.setBackgroundColor(Color.TRANSPARENT)
+            if (sheet != null) {
+                val behavior = BottomSheetBehavior.from(sheet)
+                behavior.peekHeight = (resources.displayMetrics.heightPixels * 0.84f).toInt()
+                behavior.skipCollapsed = true
+                behavior.state = BottomSheetBehavior.STATE_EXPANDED
+            }
+        }
+        dialog.show()
+    }
+
+    // ==================== モダン購入ボトムシート（個数ステッパー＆即装備対応） ====================
     private fun showPurchaseDialog(item: MasterShopItem) {
         val sheet = activeSheet()
         val shop = currentShopFacility()
         val unitBuyPrice = calcBuyPrice(item, shop)
+        val ownedNow = countOwnedOfItem(sheet, item)
         var qty = 1
 
+        val dialog = BottomSheetDialog(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(10), dp(16), dp(6))
+            background = makeTopSheetDrawable()
+            setPadding(dp(16), dp(10), dp(16), dp(18))
         }
+
+        root.addView(View(this).apply {
+            background = makeRoundedDrawable("#475569", null, 99f)
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(10)
+            }
+        })
+
+        // アイテムヘッダー
+        val (catIcon, catBg, catAccent) = resolveCategoryVisual(item.kind)
+        val headRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        headRow.addView(TextView(this).apply {
+            text = catIcon
+            textSize = 19f
+            gravity = Gravity.CENTER
+            background = makeRoundedDrawable(catBg, catAccent, 12f)
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(10) }
+        })
+
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val pillRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        pillRow.addView(makeSmallPill(
+            "${Sw25EquipSort.shopKindLabel(item.kind)}/${item.subCategoryJa}".trimEnd('/'),
+            catBg,
+            catAccent
+        ))
+        if (item.rank.isNotBlank() && item.rank != "-") {
+            pillRow.addView(makeSmallPill("ランク ${item.rank}", "#1E293B", "#FDE68A"))
+        }
+        if (item.isMagical) {
+            pillRow.addView(makeSmallPill("◆魔法の品", "#311042", "#E9D5FF"))
+        }
+        if (ownedNow > 0) {
+            pillRow.addView(makeSmallPill("現在所持 ×$ownedNow", "#064E3B", "#6EE7B7", marginEndDp = 0))
+        }
+        titleCol.addView(pillRow)
+
+        titleCol.addView(TextView(this).apply {
+            text = item.name
+            textSize = 15.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setPadding(0, dp(2), 0, 0)
+        })
+        headRow.addView(titleCol)
+
+        headRow.addView(TextView(this).apply {
+            text = "✕"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#94A3B8"))
+            background = makeRoundedDrawable("#1E293B", "#334155", 99f)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            setOnClickListener { dialog.dismiss() }
+        })
+        root.addView(headRow)
 
         val equipStatus = evaluateShopItemEquipStatus(sheet, item)
         val recInfo = activeRecommendationMap[item.id]
 
         if (recInfo != null) {
             root.addView(TextView(this).apply {
-                text = "★おすすめ［${recInfo.badge}］\n${recInfo.reason}"
-                textSize = 12f
+                text = "★ おすすめ［${recInfo.badge}］\n${recInfo.reason}"
+                textSize = 11.5f
                 setTypeface(null, Typeface.BOLD)
-                setBackgroundResource(R.drawable.bg_stat_cell)
-                setPadding(dp(10), dp(7), dp(10), dp(7))
-                setTextColor(ContextCompat.getColor(this@ShopActivity, R.color.accent_amber))
+                setTextColor(Color.parseColor("#FDE68A"))
+                background = makeRoundedDrawable("#362207", "#F59E0B", 10f)
+                setPadding(dp(11), dp(8), dp(11), dp(8))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(8) }
+                ).apply { topMargin = dp(10) }
             })
         }
 
-        root.addView(TextView(this).apply {
-            text = item.statsSummary + if (item.description.isNotBlank()) "\n\n${item.description}" else ""
-            textSize = 12f
-            setTextColor(ContextCompat.getColor(this@ShopActivity, R.color.text_secondary))
-        })
-
+        // 性能＆解説ボックス
+        val specBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedDrawable("#111C2E", "#22344F", 10f)
+            setPadding(dp(11), dp(9), dp(11), dp(9))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+        if (item.statsSummary.isNotBlank()) {
+            specBox.addView(TextView(this).apply {
+                text = item.statsSummary
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#93C5FD"))
+            })
+        }
+        if (item.description.isNotBlank()) {
+            specBox.addView(TextView(this).apply {
+                text = item.description
+                textSize = 11.5f
+                setLineSpacing(dpF(2f), 1f)
+                setTextColor(Color.parseColor("#CBD5E1"))
+                setPadding(0, if (item.statsSummary.isNotBlank()) dp(5) else 0, 0, 0)
+            })
+        }
         equipStatus.badgeNote?.let { note ->
-            root.addView(TextView(this).apply {
+            specBox.addView(TextView(this).apply {
                 text = if (equipStatus.isHardBlock) {
-                    "$note\n※購入して所持品に保管することは可能です（条件を満たした時点で装備可能になります）"
+                    "$note（購入して所持品に保管することは可能です）"
                 } else {
                     note
                 }
-                textSize = 11.5f
+                textSize = 11.2f
                 setTypeface(null, Typeface.BOLD)
-                setPadding(0, dp(8), 0, 0)
-                setTextColor(
-                    ContextCompat.getColor(
-                        this@ShopActivity,
-                        if (equipStatus.isHardBlock) R.color.accent_red else R.color.accent_amber
-                    )
-                )
+                setTextColor(Color.parseColor(if (equipStatus.isHardBlock) "#FB7185" else "#6EE7B7"))
+                setPadding(0, dp(6), 0, 0)
             })
         }
+        root.addView(specBox)
 
+        // 個数ステッパー
         val stepRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -740,74 +1313,136 @@ class ShopActivity : AppCompatActivity() {
 
         val tvQty = TextView(this).apply {
             text = "1 個"
-            textSize = 16f
+            textSize = 15.5f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
-            setTextColor(ContextCompat.getColor(this@ShopActivity, R.color.text_primary))
-            layoutParams = LinearLayout.LayoutParams(dp(72), dp(36))
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(dp(68), dp(38))
         }
 
         val tvCalcInfo = TextView(this).apply {
-            textSize = 12.5f
+            textSize = 12f
             setTypeface(null, Typeface.BOLD)
-            setPadding(0, dp(10), 0, dp(4))
+            background = makeRoundedDrawable("#111C2E", "#22344F", 10f)
+            setPadding(dp(11), dp(8), dp(11), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
         }
 
-        fun updateCalcText() {
+        val btnBuyOnly = Button(this).apply {
+            minHeight = dp(48)
+            minimumHeight = dp(48)
+            isAllCaps = false
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+        }
+        val btnBuyAndEquip = Button(this).apply {
+            minHeight = dp(48)
+            minimumHeight = dp(48)
+            isAllCaps = false
+            text = "⚔ 購入して即装備"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#0F172A"))
+            backgroundTintList = ColorStateList.valueOf(Color.parseColor("#F59E0B"))
+        }
+
+        fun updateCalcState() {
             tvQty.text = "$qty 個"
             val total = unitBuyPrice * qty
             val remain = sheet.money - total
-            if (remain >= 0) {
-                tvCalcInfo.text = "単価: ${fmtNum(unitBuyPrice)} G × $qty = 合計 ${fmtNum(total)} G\n購入後所持金: ${fmtNum(sheet.money)} G → ${fmtNum(remain)} G"
-                tvCalcInfo.setTextColor(ContextCompat.getColor(this, R.color.accent_green))
+            val ok = remain >= 0
+            if (ok) {
+                tvCalcInfo.text = "👤 ${compactCharacterName(sheet.characterName)} ｜ 単価 ${fmtNum(unitBuyPrice)} G × $qty = 計 ${fmtNum(total)} G\n💰 購入後所持金: ${fmtNum(sheet.money)} G ➔ ${fmtNum(remain)} G"
+                tvCalcInfo.setTextColor(Color.parseColor("#6EE7B7"))
+                btnBuyOnly.text = "🛒 購入する（${fmtNum(total)} G）"
+                btnBuyOnly.isEnabled = true
+                btnBuyOnly.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0284C7"))
+                btnBuyAndEquip.isEnabled = true
+                btnBuyAndEquip.alpha = 1.0f
             } else {
-                tvCalcInfo.text = "合計 ${fmtNum(total)} G （所持金が ${fmtNum(-remain)} G 不足しています）"
-                tvCalcInfo.setTextColor(ContextCompat.getColor(this, R.color.accent_red))
+                tvCalcInfo.text = "👤 ${compactCharacterName(sheet.characterName)} ｜ 計 ${fmtNum(total)} G（あと ${fmtNum(-remain)} G 不足）"
+                tvCalcInfo.setTextColor(Color.parseColor("#FCA5A5"))
+                btnBuyOnly.text = "所持金不足（あと ${fmtNum(-remain)} G）"
+                btnBuyOnly.isEnabled = false
+                btnBuyOnly.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#334155"))
+                btnBuyAndEquip.isEnabled = false
+                btnBuyAndEquip.alpha = 0.45f
             }
         }
 
-        fun makeQtyBtn(lbl: String, delta: Int): TextView = TextView(this).apply {
+        fun makeStepPill(lbl: String, onTap: () -> Unit): TextView = TextView(this).apply {
             text = lbl
-            textSize = 13f
+            textSize = 12.5f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
-            setTextColor(ContextCompat.getColor(this@ShopActivity, R.color.text_primary))
-            setBackgroundResource(R.drawable.bg_stepper_btn)
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(36)).apply { marginEnd = dp(4) }
-            setOnClickListener {
-                qty = (qty + delta).coerceIn(1, 99)
-                updateCalcText()
-            }
+            setTextColor(Color.WHITE)
+            background = makeRoundedDrawable("#1E293B", "#38BDF8", 8f)
+            layoutParams = LinearLayout.LayoutParams(dp(44), dp(38)).apply { marginEnd = dp(4) }
+            setOnClickListener { onTap() }
         }
 
         stepRow.addView(TextView(this).apply {
-            text = "購入数:"
+            text = "数量:"
             textSize = 12f
-            setTextColor(ContextCompat.getColor(this@ShopActivity, R.color.text_secondary))
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#CBD5E1"))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-        stepRow.addView(makeQtyBtn("－", -1))
+        stepRow.addView(makeStepPill("－") {
+            qty = (qty - 1).coerceIn(1, 99)
+            updateCalcState()
+        })
         stepRow.addView(tvQty)
-        stepRow.addView(makeQtyBtn("＋", 1))
-        stepRow.addView(makeQtyBtn("+5", 5))
+        stepRow.addView(makeStepPill("＋") {
+            qty = (qty + 1).coerceIn(1, 99)
+            updateCalcState()
+        })
+        stepRow.addView(makeStepPill("+5") {
+            qty = (qty + 5).coerceIn(1, 99)
+            updateCalcState()
+        })
+        if (unitBuyPrice > 0 && sheet.money >= unitBuyPrice * 2) {
+            stepRow.addView(makeStepPill("最大") {
+                qty = (sheet.money / unitBuyPrice).coerceIn(1, 99)
+                updateCalcState()
+            })
+        }
         root.addView(stepRow)
         root.addView(tvCalcInfo)
-        updateCalcText()
 
-        val builder = AlertDialog.Builder(this)
-            .setTitle("購入: ${item.name}")
-            .setView(root)
-            .setPositiveButton("購入する") { _, _ ->
-                executePurchase(item, unitBuyPrice, qty, autoEquip = false)
-            }
-            .setNegativeButton("キャンセル", null)
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        }
+        val showAutoEquip = equipStatus.isEquippableKind && equipStatus.canEquipNow
+        btnBuyOnly.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            if (showAutoEquip) marginEnd = dp(6)
+        }
+        btnBuyOnly.setOnClickListener {
+            dialog.dismiss()
+            executePurchase(item, unitBuyPrice, qty, autoEquip = false)
+        }
+        actionRow.addView(btnBuyOnly)
 
-        if (equipStatus.isEquippableKind && equipStatus.canEquipNow) {
-            builder.setNeutralButton("購入してすぐ装備") { _, _ ->
+        if (showAutoEquip) {
+            btnBuyAndEquip.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            btnBuyAndEquip.setOnClickListener {
+                dialog.dismiss()
                 executePurchase(item, unitBuyPrice, qty, autoEquip = true)
             }
+            actionRow.addView(btnBuyAndEquip)
         }
-        builder.show()
+        root.addView(actionRow)
+
+        updateCalcState()
+        showExpandedBottomSheet(dialog, root)
     }
 
     private fun executePurchase(item: MasterShopItem, unitBuyPrice: Int, qty: Int, autoEquip: Boolean) {
@@ -836,7 +1471,7 @@ class ShopActivity : AppCompatActivity() {
             )
         }
 
-        val shopLabelBuy = currentShopFacility()?.name ?: "ショップ"
+        val shopLabelBuy = currentShopFacility()?.let { cleanShopDisplayName(it.name) } ?: "ショップ"
         var updated = sheet.withAppendedAssetLog(
             timestamp = CharacterRepository.nowTimestamp(),
             source = "自動/ショップ購入",
@@ -1007,7 +1642,7 @@ class ShopActivity : AppCompatActivity() {
         else -> ""
     }
 
-    // ==================== 売却・消費ダイアログ（装備解除連動） ====================
+    // ==================== モダン売却・消費ボトムシート（装備解除連動） ====================
     private fun showSellOrUseDialog(entry: OwnedItemEntry) {
         val sheet = activeSheet()
         val shop = currentShopFacility()
@@ -1015,91 +1650,199 @@ class ShopActivity : AppCompatActivity() {
         val equippedCount = countCurrentlyEquipped(sheet, entry)
         var qty = 1
 
+        val dialog = BottomSheetDialog(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(10), dp(16), dp(6))
+            background = makeTopSheetDrawable()
+            setPadding(dp(16), dp(10), dp(16), dp(18))
         }
 
+        root.addView(View(this).apply {
+            background = makeRoundedDrawable("#475569", null, 99f)
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(10)
+            }
+        })
+
+        val (catIcon, catBg, catAccent) = resolveCategoryVisual(entry.kind)
+        val headRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        headRow.addView(TextView(this).apply {
+            text = catIcon
+            textSize = 19f
+            gravity = Gravity.CENTER
+            background = makeRoundedDrawable(catBg, catAccent, 12f)
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(10) }
+        })
+
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val pills = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        pills.addView(makeSmallPill(entry.subCategory.ifBlank { entry.kind }, catBg, catAccent))
+        pills.addView(makeSmallPill("所持 ×${entry.quantity}", "#1E293B", "#E2E8F0"))
+        if (equippedCount > 0) {
+            pills.addView(makeSmallPill("★装備中 ×$equippedCount", "#064E3B", "#6EE7B7", marginEndDp = 0))
+        }
+        titleCol.addView(pills)
+
+        titleCol.addView(TextView(this).apply {
+            text = entry.name
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setPadding(0, dp(2), 0, 0)
+        })
+        headRow.addView(titleCol)
+
+        headRow.addView(TextView(this).apply {
+            text = "✕"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#94A3B8"))
+            background = makeRoundedDrawable("#1E293B", "#334155", 99f)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            setOnClickListener { dialog.dismiss() }
+        })
+        root.addView(headRow)
+
         val tvQty = TextView(this).apply {
-            text = "1 個"
-            textSize = 16f
+            text = "1 / ${entry.quantity}"
+            textSize = 15f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
-            setTextColor(ContextCompat.getColor(this@ShopActivity, R.color.text_primary))
-            layoutParams = LinearLayout.LayoutParams(dp(72), dp(36))
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(dp(84), dp(38))
         }
 
         val tvInfo = TextView(this).apply {
-            textSize = 12f
-            setPadding(0, dp(8), 0, dp(4))
+            textSize = 11.8f
+            setTypeface(null, Typeface.BOLD)
+            background = makeRoundedDrawable("#111C2E", "#22344F", 10f)
+            setPadding(dp(11), dp(8), dp(11), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(10) }
+        }
+
+        val hasLocalShop = shop != null
+        val isCoarseUnsellable = !hasLocalShop || entry.name.startsWith("粗製のマテリアルカード") || entry.subCategory.contains("売却不可")
+        val btnSell = Button(this).apply {
+            minHeight = dp(48)
+            minimumHeight = dp(48)
+            isAllCaps = false
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#0F172A"))
+            backgroundTintList = ColorStateList.valueOf(Color.parseColor("#F59E0B"))
         }
 
         fun updateSellText() {
-            tvQty.text = "$qty / ${entry.quantity} 個"
+            tvQty.text = "$qty / ${entry.quantity}"
             val totalGain = unitSell * qty
             val remainQty = entry.quantity - qty
             val unequipWarn = if (equippedCount > 0 && remainQty < equippedCount) {
-                "\n⚠ 現在装備中（${equippedCount}個）のため、売却すると超過分の装備が自動的に外れます。"
+                "\n⚠ 装備中（${equippedCount}個）のため超過分の装備が自動で外れます"
+            } else ""
+            tvInfo.text = if (isCoarseUnsellable) {
+                "この品は現在売却できません（消費・破棄のみ可能）$unequipWarn"
             } else {
-                ""
+                "買取単価 ${fmtNum(unitSell)} G × $qty = +${fmtNum(totalGain)} G\n💰 売却後所持金: ${fmtNum(sheet.money)} G ➔ ${fmtNum(sheet.money + totalGain)} G$unequipWarn"
             }
-            tvInfo.text = "買取単価: ${fmtNum(unitSell)} G × $qty = +${fmtNum(totalGain)} G\n売却後所持金: ${fmtNum(sheet.money + totalGain)} G$unequipWarn"
-            tvInfo.setTextColor(
-                ContextCompat.getColor(
-                    this,
-                    if (unequipWarn.isNotEmpty()) R.color.accent_amber else R.color.accent_green
-                )
-            )
+            tvInfo.setTextColor(Color.parseColor(if (unequipWarn.isNotEmpty()) "#FDE68A" else "#6EE7B7"))
+            btnSell.text = "💰 売却する（+${fmtNum(totalGain)} G）"
         }
 
         val stepRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
         }
-        fun makeStep(lbl: String, delta: Int): TextView = TextView(this).apply {
+        fun makeStep(lbl: String, onTap: () -> Unit): TextView = TextView(this).apply {
             text = lbl
-            textSize = 13f
+            textSize = 12.5f
             setTypeface(null, Typeface.BOLD)
             gravity = Gravity.CENTER
-            setTextColor(ContextCompat.getColor(this@ShopActivity, R.color.text_primary))
-            setBackgroundResource(R.drawable.bg_stepper_btn)
-            layoutParams = LinearLayout.LayoutParams(dp(44), dp(36)).apply { marginEnd = dp(4) }
-            setOnClickListener {
-                qty = (qty + delta).coerceIn(1, entry.quantity)
-                updateSellText()
-            }
+            setTextColor(Color.WHITE)
+            background = makeRoundedDrawable("#1E293B", "#38BDF8", 8f)
+            layoutParams = LinearLayout.LayoutParams(dp(46), dp(38)).apply { marginEnd = dp(4) }
+            setOnClickListener { onTap() }
         }
+
         stepRow.addView(TextView(this).apply {
             text = "数量:"
             textSize = 12f
-            setTextColor(ContextCompat.getColor(this@ShopActivity, R.color.text_secondary))
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#CBD5E1"))
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
-        stepRow.addView(makeStep("－", -1))
+        stepRow.addView(makeStep("－") {
+            qty = (qty - 1).coerceIn(1, entry.quantity)
+            updateSellText()
+        })
         stepRow.addView(tvQty)
-        stepRow.addView(makeStep("＋", 1))
+        stepRow.addView(makeStep("＋") {
+            qty = (qty + 1).coerceIn(1, entry.quantity)
+            updateSellText()
+        })
+        if (entry.quantity >= 2) {
+            stepRow.addView(makeStep("全部") {
+                qty = entry.quantity
+                updateSellText()
+            })
+        }
         root.addView(stepRow)
         root.addView(tvInfo)
-        updateSellText()
 
-        val hasLocalShop = currentShopFacility() != null
-        val isCoarseUnsellable = !hasLocalShop || entry.name.startsWith("粗製のマテリアルカード") || entry.subCategory.contains("売却不可")
-        val builder = AlertDialog.Builder(this)
-            .setTitle("所持品: ${entry.name}${if (!hasLocalShop) "［現在地に店舗なし］" else if (isCoarseUnsellable) "［売却不可］" else ""}")
-            .setView(root)
-            .setNegativeButton("キャンセル", null)
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(12) }
+        }
+        val canConsume = isCoarseUnsellable || entry.kind in setOf("potion", "ammo", "gear", "skill_item", "consumable")
+
         if (!isCoarseUnsellable) {
-            builder.setPositiveButton("売却する") { _, _ ->
+            btnSell.layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                if (canConsume) marginEnd = dp(6)
+            }
+            btnSell.setOnClickListener {
+                dialog.dismiss()
                 removeOwnedItemAndSyncEquip(entry, qty, gainGold = unitSell * qty, actionLabel = "売却")
             }
+            actionRow.addView(btnSell)
         }
 
-        if (isCoarseUnsellable || entry.kind in setOf("potion", "ammo", "gear", "skill_item", "consumable")) {
-            builder.setNeutralButton("消費・破棄(0G)") { _, _ ->
-                removeOwnedItemAndSyncEquip(entry, qty, gainGold = 0, actionLabel = "消費")
-            }
+        if (canConsume) {
+            actionRow.addView(Button(this).apply {
+                minHeight = dp(48)
+                minimumHeight = dp(48)
+                isAllCaps = false
+                text = "🧪 消費・破棄 (0G)"
+                textSize = 12.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#334155"))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    dialog.dismiss()
+                    removeOwnedItemAndSyncEquip(entry, qty, gainGold = 0, actionLabel = "消費")
+                }
+            })
         }
-        builder.show()
+        root.addView(actionRow)
+
+        updateSellText()
+        showExpandedBottomSheet(dialog, root)
     }
 
     private fun removeOwnedItemAndSyncEquip(entry: OwnedItemEntry, removeQty: Int, gainGold: Int, actionLabel: String) {
@@ -1115,7 +1858,6 @@ class ShopActivity : AppCompatActivity() {
             inv[idx] = inv[idx].copy(quantity = remainQty)
         }
 
-        // 残り所持数を超えて装備していた場合は自動的に装備解除
         var weapons = sheet.weapons.toMutableList()
         var armors = sheet.armors.toMutableList()
         var accs = sheet.accessories.toMutableList()
@@ -1127,7 +1869,6 @@ class ShopActivity : AppCompatActivity() {
                     weapons.add(WeaponEntry(name = "パンチ", usage = "1H拳", reqStr = 0, k = 0, critical = 12, category = "格闘", skillKey = "lvGra"))
                 }
             } else {
-                // 同一用法で残り本数を超えているカードを外す
                 val usageCounts = mutableMapOf<String, Int>()
                 weapons = weapons.filter { w ->
                     if (w.name != entry.name) {
@@ -1169,7 +1910,7 @@ class ShopActivity : AppCompatActivity() {
             }
         }.toMutableList()
 
-        val shopLabelSell = currentShopFacility()?.name ?: "ショップ"
+        val shopLabelSell = currentShopFacility()?.let { cleanShopDisplayName(it.name) } ?: "ショップ"
         val baseUpdated = if (gainGold != 0) {
             sheet.withAppendedAssetLog(
                 timestamp = CharacterRepository.nowTimestamp(),
@@ -1193,7 +1934,7 @@ class ShopActivity : AppCompatActivity() {
         Toast.makeText(this, "「${entry.name}」×$removeQty を${actionLabel}しました$goldNote", Toast.LENGTH_SHORT).show()
     }
 
-    // ==================== キャラ別おすすめ判断レポートダイアログ ====================
+    // ==================== モダン・キャラ別おすすめ診断ボトムシート ====================
     private fun showRecommendationDiagnosisDialog() {
         val sheet = activeSheet()
         val shop = currentShopFacility()
@@ -1201,11 +1942,10 @@ class ShopActivity : AppCompatActivity() {
             Toast.makeText(this, "現在地に店舗がないため店頭おすすめ診断は利用できません", Toast.LENGTH_SHORT).show()
             return
         }
-        // 現在の店舗の全取扱商品を対象にフル診断を実行
-        val maxRankOrd = Sw25EquipSort.rankOrder(shop?.maxRank ?: "SS")
-        val allowedKinds = shop?.allowedKinds ?: emptyList()
-        val specialIds = shop?.specialItemIds ?: emptySet()
-        val excludeMag = shop?.excludeMagical ?: false
+        val maxRankOrd = Sw25EquipSort.rankOrder(shop.maxRank)
+        val allowedKinds = shop.allowedKinds
+        val specialIds = shop.specialItemIds
+        val excludeMag = shop.excludeMagical
         val fullShopShelf = allCatalogItems.filter { item ->
             val isSpecialHere = item.id in specialIds
             if (!item.isForSale && !isSpecialHere) return@filter false
@@ -1227,71 +1967,153 @@ class ShopActivity : AppCompatActivity() {
             isFilteredCategory = false
         )
 
+        val dialog = BottomSheetDialog(this)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(10), dp(16), dp(6))
+            background = makeTopSheetDrawable()
+            setPadding(dp(15), dp(10), dp(15), dp(16))
         }
 
-        val headerText = buildString {
-            append("■ 対象: ${sheet.characterName} （所持金: ${fmtNum(sheet.money)} G）\n")
-            append("■ ビルド判定: ${fullDiag.roleHeadline}\n\n")
-            append("【キャラデータからの不足・強化ポイント分析】\n")
-            append(fullDiag.detectedNeeds.joinToString("\n"))
-        }
-
-        root.addView(TextView(this).apply {
-            text = headerText
-            textSize = 11.5f
-            setTextColor(ContextCompat.getColor(this@ShopActivity, R.color.text_primary))
-            setBackgroundResource(R.drawable.bg_stat_cell)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+        root.addView(View(this).apply {
+            background = makeRoundedDrawable("#475569", null, 99f)
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(8)
+            }
         })
+
+        val headRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        }
+        headRow.addView(
+            PixelArtIconRenderer.createAvatarImageView(
+                context = this,
+                spriteId = PixelArtIconRenderer.resolveForCharacterSheet(sheet),
+                sizeDp = 38,
+                bgHex = "#090F1D",
+                borderHex = "#FBBF24"
+            )
+        )
+        val hCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(9)
+            }
+        }
+        hCol.addView(TextView(this).apply {
+            text = "★ ${compactCharacterName(sheet.characterName)} の装備・補給診断"
+            textSize = 14.2f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+        })
+        hCol.addView(TextView(this).apply {
+            text = "${fullDiag.roleHeadline} ｜ 所持金 ${fmtNum(sheet.money)} G"
+            textSize = 10.8f
+            setTextColor(Color.parseColor("#FDE68A"))
+        })
+        headRow.addView(hCol)
+
+        headRow.addView(TextView(this).apply {
+            text = "✕"
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#BAE6FD"))
+            background = makeRoundedDrawable("#1E293B", "#334155", 99f)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            setOnClickListener { dialog.dismiss() }
+        })
+        root.addView(headRow)
+
+        val sv = ScrollView(this)
+        val bodyCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        if (fullDiag.detectedNeeds.isNotEmpty()) {
+            bodyCol.addView(TextView(this).apply {
+                text = fullDiag.detectedNeeds.joinToString("\n")
+                textSize = 11.2f
+                setLineSpacing(dpF(2f), 1f)
+                setTextColor(Color.parseColor("#CBD5E1"))
+                background = makeRoundedDrawable("#111C2E", "#22344F", 10f)
+                setPadding(dp(11), dp(8), dp(11), dp(8))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(8) }
+            })
+        }
 
         val recs = fullDiag.recommendations
         if (recs.isEmpty()) {
-            root.addView(TextView(this).apply {
-                text = "\nこの店舗で現在追加購入が必要な特におすすめの品はありません。"
+            bodyCol.addView(TextView(this).apply {
+                text = "✅ 現在この店舗で緊急に追加購入が必要な品はありません。"
                 textSize = 12f
-                setTextColor(ContextCompat.getColor(this@ShopActivity, R.color.accent_green))
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#6EE7B7"))
+                setPadding(dp(4), dp(8), dp(4), dp(8))
             })
         } else {
-            root.addView(TextView(this).apply {
-                text = "▼ おすすめ候補（タップでそのまま購入画面へ）"
-                textSize = 11.5f
-                setTypeface(null, Typeface.BOLD)
-                setPadding(0, dp(10), 0, dp(4))
-                setTextColor(ContextCompat.getColor(this@ShopActivity, R.color.accent_amber))
-            })
-            val lv = ListView(this).apply {
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(250))
-            }
-            val labels = recs.map { r ->
-                val catLbl = "${Sw25EquipSort.shopKindLabel(r.item.kind)}/${r.item.subCategoryJa}"
-                "★[${r.badge}] ${r.item.name} — ${fmtNum(r.buyPrice)} G ($catLbl)\n  ${r.reason}"
-            }
-            lv.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, labels)
-            root.addView(lv)
+            for (r in recs) {
+                val (icon, bg, acc) = resolveCategoryVisual(r.item.kind)
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    isClickable = true
+                    isFocusable = true
+                    background = makeRoundedDrawable("#132036", if (r.affordable) "#F59E0B" else "#334155", 11f)
+                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(6) }
+                    setOnClickListener {
+                        dialog.dismiss()
+                        showPurchaseDialog(r.item)
+                    }
+                }
+                card.addView(TextView(this).apply {
+                    text = icon
+                    textSize = 16f
+                    gravity = Gravity.CENTER
+                    background = makeRoundedDrawable(bg, acc, 10f)
+                    layoutParams = LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(9) }
+                })
+                val cCol = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginEnd = dp(8)
+                    }
+                }
+                cCol.addView(TextView(this).apply {
+                    text = "★[${r.badge}] ${r.item.name}"
+                    textSize = 12.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.WHITE)
+                })
+                cCol.addView(TextView(this).apply {
+                    text = r.reason
+                    textSize = 10.8f
+                    setTextColor(Color.parseColor(if (r.affordable) "#6EE7B7" else "#FDE68A"))
+                })
+                card.addView(cCol)
 
-            val dlg = AlertDialog.Builder(this)
-                .setTitle("★ おすすめ装備・アイテム診断")
-                .setView(root)
-                .setPositiveButton("閉じる", null)
-                .create()
-
-            lv.setOnItemClickListener { _, _, pos, _ ->
-                val picked = recs.getOrNull(pos)?.item ?: return@setOnItemClickListener
-                dlg.dismiss()
-                showPurchaseDialog(picked)
+                card.addView(TextView(this).apply {
+                    text = "${fmtNum(r.buyPrice)} G ›"
+                    textSize = 12.2f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor(if (r.affordable) "#FBBF24" else "#FCA5A5"))
+                })
+                bodyCol.addView(card)
             }
-            dlg.show()
-            return
         }
 
-        AlertDialog.Builder(this)
-            .setTitle("★ おすすめ装備・アイテム診断")
-            .setView(root)
-            .setPositiveButton("閉じる", null)
-            .show()
+        sv.addView(bodyCol)
+        root.addView(sv)
+        showExpandedBottomSheet(dialog, root)
     }
 
     // ==================== 流通する掘り出し物のアビス武具（DX p.156: 定価50%＋カース1つ付与） ====================
@@ -1301,7 +2123,7 @@ class ShopActivity : AppCompatActivity() {
         val cal = RaxiaWorldRepository.loadCalendar(this)
         val boughtKey = "${RaxiaWorldRepository.KV_BARGAIN_BOUGHT_PREFIX}${shop.id}_${cal.dayStampKey()}"
         if (db.getKv(boughtKey, "") == "1") {
-            Toast.makeText(this, "本日の「${shop.name}」の掘り出し物アビス武具は既に購入済みです（宿屋で翌日に進むと再入荷します）", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "本日の掘り出し物アビス武具は購入済みです（翌日に再入荷します）", Toast.LENGTH_LONG).show()
             return
         }
 
@@ -1321,75 +2143,76 @@ class ShopActivity : AppCompatActivity() {
         }
 
         val labels = picks.map { (item, curse, halfPrice) ->
-            "🕳 [${item.rank}] ${item.name}（カース付特価: ${fmtNum(halfPrice)} G / 通常半額）\n  付与カース: ${curse.code}${curse.title}(${curse.timing}) — ${curse.effect}"
-        }.toTypedArray()
+            "🕳 [${item.rank}] ${item.name}（半額特価: ${fmtNum(halfPrice)} G）\n  カース: ${curse.code}${curse.title}(${curse.timing}) — ${curse.effect}"
+        }
 
-        StyledChoiceDialog.Builder(this)
-            .setTitle("🕳 本日の掘り出し物アビス武具（1日1点限定・半額）")
-            .setItems(labels) { _, idx ->
-                val (pickedItem, curse, halfPrice) = picks[idx]
-                if (sheet.money < halfPrice) {
-                    Toast.makeText(this, "所持金が不足しています（必要:${fmtNum(halfPrice)}G）", Toast.LENGTH_SHORT).show()
-                    return@setItems
-                }
-                val cursedName = "${pickedItem.name}［${curse.title.replace("「", "").replace("」", "")}］"
-                val inv = sheet.ownedInventory.toMutableList()
-                inv.add(
-                    OwnedItemEntry(
-                        itemId = "${pickedItem.id}_cursed_${curse.code}",
-                        name = cursedName,
-                        kind = pickedItem.kind,
-                        subCategory = pickedItem.subCategoryJa,
-                        unitPrice = halfPrice,
-                        quantity = 1
-                    )
-                )
-                var updated = sheet.withAppendedAssetLog(
-                    timestamp = CharacterRepository.nowTimestamp(),
-                    source = "自動/掘り出し物購入",
-                    moneyDelta = -halfPrice,
-                    reason = "掘り出し物アビス武具「$cursedName」購入（${shop.name}）",
-                    newMoney = sheet.money - halfPrice
-                ).copy(ownedInventory = inv)
-
-                if (pickedItem.kind == "weapon") {
-                    val mw = cachedWeapons.firstOrNull { it.id == pickedItem.id }
-                    if (mw != null) {
-                        val wEntry = WeaponEntry(
-                            name = cursedName,
-                            usage = mw.usage,
-                            reqStr = mw.reqStr + (if (curse.code == "2-1") 2 else 0),
-                            hitMod = mw.hit + 1,
-                            k = mw.k,
-                            critical = mw.c,
-                            extraDb = mw.db,
-                            category = mw.displayCategory,
-                            note = "[アビス強化:命中+1] ${curse.formattedTraitTag()}"
-                        )
-                        updated = updated.copy(weapons = updated.weapons + wEntry)
-                    }
-                } else {
-                    val ma = cachedArmors.firstOrNull { it.id == pickedItem.id }
-                    if (ma != null) {
-                        val aEntry = ArmorEntry(
-                            name = cursedName,
-                            category = ma.displayCategory,
-                            reqStr = ma.reqStr + (if (curse.code == "2-1") 2 else 0),
-                            evaMod = ma.eva,
-                            defPoint = ma.def + 1,
-                            note = "[アビス強化:防護+1] ${curse.formattedTraitTag()}",
-                            equipped = false
-                        )
-                        updated = updated.copy(armors = updated.armors + aEntry)
-                    }
-                }
-
-                db.setKv(boughtKey, "1")
-                saveUpdatedSheet(updated)
-                Toast.makeText(this, "🕳 掘り出し物「$cursedName」を ${fmtNum(halfPrice)} G で入手しました！", Toast.LENGTH_LONG).show()
+        StyledChoiceDialog.show(
+            context = this,
+            title = "🕳 本日の掘り出し物アビス武具（1日1点限定・半額）",
+            subtitle = "対象: ${compactCharacterName(sheet.characterName)}（所持金 ${fmtNum(sheet.money)} G）",
+            options = labels
+        ) { idx ->
+            val (pickedItem, curse, halfPrice) = picks[idx]
+            if (sheet.money < halfPrice) {
+                Toast.makeText(this, "所持金が不足しています（必要:${fmtNum(halfPrice)}G）", Toast.LENGTH_SHORT).show()
+                return@show
             }
-            .setNegativeButton("閉じる", null)
-            .show()
+            val cursedName = "${pickedItem.name}［${curse.title.replace("「", "").replace("」", "")}］"
+            val inv = sheet.ownedInventory.toMutableList()
+            inv.add(
+                OwnedItemEntry(
+                    itemId = "${pickedItem.id}_cursed_${curse.code}",
+                    name = cursedName,
+                    kind = pickedItem.kind,
+                    subCategory = pickedItem.subCategoryJa,
+                    unitPrice = halfPrice,
+                    quantity = 1
+                )
+            )
+            var updated = sheet.withAppendedAssetLog(
+                timestamp = CharacterRepository.nowTimestamp(),
+                source = "自動/掘り出し物購入",
+                moneyDelta = -halfPrice,
+                reason = "掘り出し物アビス武具「$cursedName」購入（${cleanShopDisplayName(shop.name)}）",
+                newMoney = sheet.money - halfPrice
+            ).copy(ownedInventory = inv)
+
+            if (pickedItem.kind == "weapon") {
+                val mw = cachedWeapons.firstOrNull { it.id == pickedItem.id }
+                if (mw != null) {
+                    val wEntry = WeaponEntry(
+                        name = cursedName,
+                        usage = mw.usage,
+                        reqStr = mw.reqStr + (if (curse.code == "2-1") 2 else 0),
+                        hitMod = mw.hit + 1,
+                        k = mw.k,
+                        critical = mw.c,
+                        extraDb = mw.db,
+                        category = mw.displayCategory,
+                        note = "[アビス強化:命中+1] ${curse.formattedTraitTag()}"
+                    )
+                    updated = updated.copy(weapons = updated.weapons + wEntry)
+                }
+            } else {
+                val ma = cachedArmors.firstOrNull { it.id == pickedItem.id }
+                if (ma != null) {
+                    val aEntry = ArmorEntry(
+                        name = cursedName,
+                        category = ma.displayCategory,
+                        reqStr = ma.reqStr + (if (curse.code == "2-1") 2 else 0),
+                        evaMod = ma.eva,
+                        defPoint = ma.def + 1,
+                        note = "[アビス強化:防護+1] ${curse.formattedTraitTag()}",
+                        equipped = false
+                    )
+                    updated = updated.copy(armors = updated.armors + aEntry)
+                }
+            }
+
+            db.setKv(boughtKey, "1")
+            saveUpdatedSheet(updated)
+            Toast.makeText(this, "🕳 掘り出し物「$cursedName」を ${fmtNum(halfPrice)} G で入手しました！", Toast.LENGTH_LONG).show()
+        }
     }
 
     // ==================== MODパック管理ダイアログ ====================
@@ -1400,7 +2223,7 @@ class ShopActivity : AppCompatActivity() {
             "$tag ${it.name} v${it.version} (${it.packId})"
         }
         val msg = lines.joinToString("\n") +
-            "\n\n※JSON形式のMODパックを読み込むことで、オリジナル武器・防具・装飾品・消耗品・新しい街や地域限定ショップを自由に追加できます。"
+            "\n\n※JSON形式のMODパックを読み込むことで、オリジナル武器・防具・装飾品・消耗品・地域限定ショップを追加できます。"
 
         AlertDialog.Builder(this)
             .setTitle("MOD・拡張データパック管理 (${packs.size}件)")
@@ -1419,6 +2242,8 @@ class ShopActivity : AppCompatActivity() {
                         .setItems(custom.map { "${it.name} (${it.packId})" }.toTypedArray()) { _, idx ->
                             DataPackImporter.deletePack(db, custom[idx].packId)
                             reloadCatalogAndRegions()
+                            refreshFilterBarUi()
+                            refreshList()
                             Toast.makeText(this, "MOD「${custom[idx].name}」を削除しました", Toast.LENGTH_SHORT).show()
                         }
                         .setNegativeButton("キャンセル", null)
@@ -1432,33 +2257,34 @@ class ShopActivity : AppCompatActivity() {
         if (position < pinnedRecommendedCount) return "RECOMMENDED"
         if (position < pinnedRecommendedCount + pinnedSpecialtyCount) return "REGIONAL_SPECIALTY"
         val item = displayedBuyItems.getOrNull(position) ?: return ""
-        val sortMode = sortOptions.getOrNull(spSort.selectedItemPosition)?.first ?: "cat_price_asc"
+        val sortMode = sortOptions.getOrNull(selectedSortIndex)?.first ?: "cat_price_asc"
         if (sortMode == "flat_price_asc") return "FLAT_ALL"
         return "${item.kind}::${item.subCategoryJa}"
     }
 
     private fun sectionTitleForBuyPosition(position: Int, sheetName: String): String {
         if (position < pinnedRecommendedCount) {
-            return "★ 「$sheetName」へのおすすめ品（キャラデータ自動判定・${pinnedRecommendedCount}件）"
+            return "★ ${compactCharacterName(sheetName)}へのおすすめ（${pinnedRecommendedCount}件）"
         }
         if (position < pinnedRecommendedCount + pinnedSpecialtyCount) {
-            val regName = regions.getOrNull(spRegion.selectedItemPosition)?.name?.substringBefore("（") ?: "この地域"
-            return "🌟 ${regName}の地域特産・限定入荷ラインナップ（値段順・${pinnedSpecialtyCount}件）"
+            val regName = currentRegion?.name?.substringBefore("（") ?: "この街"
+            return "🌟 ${regName}の地域特産・限定品（${pinnedSpecialtyCount}件）"
         }
         val item = displayedBuyItems.getOrNull(position) ?: return ""
-        val sortMode = sortOptions.getOrNull(spSort.selectedItemPosition)?.first ?: "cat_price_asc"
+        val sortMode = sortOptions.getOrNull(selectedSortIndex)?.first ?: "cat_price_asc"
         if (sortMode == "flat_price_asc") {
-            return "■ 商品一覧（全カテゴリ横断・値段順）"
+            return "🏪 商品一覧（全カテゴリ横断・値段順）"
         }
+        val (icon, _, _) = resolveCategoryVisual(item.kind)
         val kindLbl = Sw25EquipSort.shopKindLabel(item.kind)
         return if (item.subCategoryJa.isBlank() || item.subCategoryJa == kindLbl) {
-            "■ $kindLbl"
+            "$icon $kindLbl"
         } else {
-            "■ $kindLbl ／ ${item.subCategoryJa}"
+            "$icon $kindLbl ／ ${item.subCategoryJa}"
         }
     }
 
-    // ==================== 商品・所持品リスト描画 Adapter ====================
+    // ==================== モダン商品・所持品カードリスト Adapter ====================
     private inner class ShopListAdapter : BaseAdapter() {
         override fun getCount(): Int =
             if (isSellMode) displayedOwnedItems.size else displayedBuyItems.size
@@ -1476,25 +2302,34 @@ class ShopActivity : AppCompatActivity() {
                     orientation = LinearLayout.VERTICAL
                 }
                 val tvSectionHeader = TextView(this@ShopActivity).apply {
-                    textSize = 11.5f
+                    textSize = 11f
                     setTypeface(null, Typeface.BOLD)
-                    setBackgroundResource(R.drawable.bg_result_panel)
-                    setPadding(dp(10), dp(5), dp(10), dp(5))
+                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
                     ).apply {
-                        topMargin = dp(4)
-                        bottomMargin = dp(3)
+                        topMargin = dp(3)
+                        bottomMargin = dp(4)
                     }
                 }
 
                 val cardRow = LinearLayout(this@ShopActivity).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setBackgroundResource(R.drawable.bg_stat_cell)
-                    setPadding(dp(10), dp(8), dp(10), dp(8))
+                    setPadding(dp(10), dp(9), dp(10), dp(9))
                 }
+
+                val tvIconBadge = TextView(this@ShopActivity).apply {
+                    textSize = 17f
+                    gravity = Gravity.CENTER
+                    layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
+                        marginEnd = dp(10)
+                    }
+                }
+
                 val leftCol = LinearLayout(this@ShopActivity).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
@@ -1502,24 +2337,43 @@ class ShopActivity : AppCompatActivity() {
                     }
                 }
                 val tvTitle = TextView(this@ShopActivity).apply {
-                    textSize = 13f
+                    textSize = 13.2f
                     setTypeface(null, Typeface.BOLD)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                }
+                val tvMetaPills = TextView(this@ShopActivity).apply {
+                    textSize = 10.2f
+                    setTypeface(null, Typeface.BOLD)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(0, dp(1), 0, 0)
                 }
                 val tvRecReason = TextView(this@ShopActivity).apply {
-                    textSize = 11f
+                    textSize = 10.6f
                     setTypeface(null, Typeface.BOLD)
-                    setPadding(0, dp(2), 0, 0)
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(dp(7), dp(3), dp(7), dp(3))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { topMargin = dp(3) }
                 }
                 val tvSub = TextView(this@ShopActivity).apply {
-                    textSize = 11f
+                    textSize = 10.8f
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
                     setPadding(0, dp(2), 0, 0)
                 }
                 val tvDesc = TextView(this@ShopActivity).apply {
-                    textSize = 10.5f
-                    maxLines = 2
+                    textSize = 10.2f
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
                     setPadding(0, dp(2), 0, 0)
                 }
                 leftCol.addView(tvTitle)
+                leftCol.addView(tvMetaPills)
                 leftCol.addView(tvRecReason)
                 leftCol.addView(tvSub)
                 leftCol.addView(tvDesc)
@@ -1529,42 +2383,47 @@ class ShopActivity : AppCompatActivity() {
                     gravity = Gravity.END
                 }
                 val tvPrice = TextView(this@ShopActivity).apply {
-                    textSize = 13f
+                    textSize = 13.2f
                     setTypeface(null, Typeface.BOLD)
                 }
                 val tvStock = TextView(this@ShopActivity).apply {
-                    textSize = 10.5f
-                    setPadding(0, dp(2), 0, dp(3))
+                    textSize = 9.8f
+                    setPadding(0, dp(1), 0, dp(4))
                 }
                 val tvActionBadge = TextView(this@ShopActivity).apply {
-                    textSize = 11f
+                    textSize = 10.8f
                     setTypeface(null, Typeface.BOLD)
                     gravity = Gravity.CENTER
-                    setBackgroundResource(R.drawable.bg_stepper_btn)
-                    setPadding(dp(10), dp(4), dp(10), dp(4))
+                    setPadding(dp(11), dp(4), dp(11), dp(4))
                 }
                 rightCol.addView(tvPrice)
                 rightCol.addView(tvStock)
                 rightCol.addView(tvActionBadge)
 
+                cardRow.addView(tvIconBadge)
                 cardRow.addView(leftCol)
                 cardRow.addView(rightCol)
 
                 outerView.addView(tvSectionHeader)
                 outerView.addView(cardRow)
-                holder = RowHolder(tvSectionHeader, tvTitle, tvRecReason, tvSub, tvDesc, tvPrice, tvStock, tvActionBadge)
+                holder = RowHolder(
+                    tvSectionHeader = tvSectionHeader,
+                    cardRow = cardRow,
+                    tvIconBadge = tvIconBadge,
+                    tvTitle = tvTitle,
+                    tvMetaPills = tvMetaPills,
+                    tvRecReason = tvRecReason,
+                    tvSub = tvSub,
+                    tvDesc = tvDesc,
+                    tvPrice = tvPrice,
+                    tvStock = tvStock,
+                    tvActionBadge = tvActionBadge
+                )
                 outerView.tag = holder
             } else {
                 outerView = convertView as LinearLayout
                 holder = outerView.tag as RowHolder
             }
-
-            val colorPrimary = ContextCompat.getColor(this@ShopActivity, R.color.text_primary)
-            val colorSecondary = ContextCompat.getColor(this@ShopActivity, R.color.text_secondary)
-            val colorAmber = ContextCompat.getColor(this@ShopActivity, R.color.accent_amber)
-            val colorGreen = ContextCompat.getColor(this@ShopActivity, R.color.accent_green)
-            val colorBlue = ContextCompat.getColor(this@ShopActivity, R.color.accent_blue)
-            val colorRed = ContextCompat.getColor(this@ShopActivity, R.color.accent_red)
 
             val sheet = activeSheet()
             val shop = currentShopFacility()
@@ -1576,32 +2435,70 @@ class ShopActivity : AppCompatActivity() {
                 val owned = displayedOwnedItems[position]
                 val eqCount = countCurrentlyEquipped(sheet, owned)
                 val unitSell = calcSellPrice(owned.unitPrice, shop)
+                val (icon, catBg, catAcc) = resolveCategoryVisual(owned.kind)
 
-                holder.tvTitle.text = "${owned.name}  ×${owned.quantity}"
-                holder.tvTitle.setTextColor(colorPrimary)
-                holder.tvSub.text = "区分: ${owned.subCategory.ifBlank { owned.kind }}  |  購入基準単価: ${fmtNum(owned.unitPrice)} G"
-                holder.tvSub.setTextColor(colorSecondary)
-                if (eqCount > 0) {
-                    holder.tvDesc.visibility = View.VISIBLE
-                    holder.tvDesc.text = "★現在装備中 (${eqCount}個)"
-                    holder.tvDesc.setTextColor(colorGreen)
+                holder.cardRow.background = makeRoundedDrawable(
+                    fillHex = "#111C2E",
+                    strokeHex = if (eqCount > 0) "#10B981" else "#22324D",
+                    cornerDp = 12f
+                )
+                holder.tvIconBadge.text = icon
+                holder.tvIconBadge.background = makeRoundedDrawable(catBg, catAcc, 11f)
+
+                holder.tvTitle.text = owned.name
+                holder.tvTitle.setTextColor(Color.WHITE)
+
+                val metaTokens = mutableListOf<String>()
+                metaTokens.add("所持 ×${owned.quantity}")
+                if (eqCount > 0) metaTokens.add("★装備中 ×$eqCount")
+                metaTokens.add(owned.subCategory.ifBlank { owned.kind })
+                holder.tvMetaPills.text = metaTokens.joinToString("  ｜  ")
+                holder.tvMetaPills.setTextColor(Color.parseColor(if (eqCount > 0) "#6EE7B7" else "#7DD3FC"))
+
+                holder.tvSub.text = "基準単価 ${fmtNum(owned.unitPrice)} G"
+                holder.tvSub.setTextColor(Color.parseColor("#94A3B8"))
+                holder.tvDesc.visibility = View.GONE
+
+                if (shop == null || owned.name.startsWith("粗製のマテリアルカード") || owned.subCategory.contains("売却不可")) {
+                    holder.tvPrice.text = "売却不可"
+                    holder.tvPrice.setTextColor(Color.parseColor("#94A3B8"))
+                    holder.tvStock.text = "消費のみ"
+                    holder.tvStock.setTextColor(Color.parseColor("#64748B"))
+                    holder.tvActionBadge.text = "使う"
+                    holder.tvActionBadge.setTextColor(Color.WHITE)
+                    holder.tvActionBadge.background = makeRoundedDrawable("#334155", "#475569", 99f)
                 } else {
-                    holder.tvDesc.visibility = View.GONE
+                    holder.tvPrice.text = "+${fmtNum(unitSell)} G"
+                    holder.tvPrice.setTextColor(Color.parseColor("#FBBF24"))
+                    holder.tvStock.text = "買取単価"
+                    holder.tvStock.setTextColor(Color.parseColor("#94A3B8"))
+                    holder.tvActionBadge.text = "売却・使う"
+                    holder.tvActionBadge.setTextColor(Color.parseColor("#0F172A"))
+                    holder.tvActionBadge.background = makeRoundedDrawable("#F59E0B", null, 99f)
                 }
-                holder.tvPrice.text = "買取 ${fmtNum(unitSell)} G"
-                holder.tvPrice.setTextColor(colorAmber)
-                holder.tvStock.text = "所持数: ${owned.quantity}"
-                holder.tvStock.setTextColor(colorSecondary)
-                holder.tvActionBadge.text = "売却/使用"
-                holder.tvActionBadge.setTextColor(colorAmber)
             } else {
                 val curSecKey = sectionKeyForBuyPosition(position)
                 val prevSecKey = if (position > 0) sectionKeyForBuyPosition(position - 1) else ""
                 val isRecRow = position < pinnedRecommendedCount
+                val isSpecRow = !isRecRow && position < pinnedRecommendedCount + pinnedSpecialtyCount
+
                 if (position == 0 || curSecKey != prevSecKey) {
                     holder.tvSectionHeader.visibility = View.VISIBLE
                     holder.tvSectionHeader.text = sectionTitleForBuyPosition(position, sheet.characterName)
-                    holder.tvSectionHeader.setTextColor(if (isRecRow) colorAmber else colorBlue)
+                    when {
+                        isRecRow -> {
+                            holder.tvSectionHeader.setTextColor(Color.parseColor("#FDE68A"))
+                            holder.tvSectionHeader.background = makeRoundedDrawable("#332007", "#B45309", 8f)
+                        }
+                        isSpecRow -> {
+                            holder.tvSectionHeader.setTextColor(Color.parseColor("#A7F3D0"))
+                            holder.tvSectionHeader.background = makeRoundedDrawable("#063729", "#059669", 8f)
+                        }
+                        else -> {
+                            holder.tvSectionHeader.setTextColor(Color.parseColor("#BAE6FD"))
+                            holder.tvSectionHeader.background = makeRoundedDrawable("#0F2138", "#1E3A5F", 8f)
+                        }
+                    }
                 } else {
                     holder.tvSectionHeader.visibility = View.GONE
                 }
@@ -1610,70 +2507,115 @@ class ShopActivity : AppCompatActivity() {
                 val buyPrice = calcBuyPrice(item, shop)
                 val ownedQty = countOwnedOfItem(sheet, item)
                 val canAfford = sheet.money >= buyPrice
-                val rec = if (isRecRow) activeRecommendationMap[item.id] else null
+                val rec = if (isRecRow || selectedBuyCategory == FILTER_RECOMMENDED) activeRecommendationMap[item.id] else null
+                val isSpecialItem = item.isRegionalSpecialty || (shop != null && item.id in shop.specialItemIds)
+                val (icon, catBg, catAcc) = resolveCategoryVisual(item.kind)
 
-                val recPrefix = if (rec != null) "★[${rec.badge}] " else ""
-                val rankBadge = if (item.rank.isNotBlank() && item.rank != "-") "[${item.rank}] " else ""
-                val magBadge = if (item.isMagical) " ◆魔" else ""
-                val specBadge = if (item.isRegionalSpecialty || (shop != null && item.id in shop.specialItemIds)) " 🌟[特産]" else ""
-                val modBadge = if (item.isModItem) " [MOD]" else ""
-                holder.tvTitle.text = "$recPrefix$rankBadge${item.name}$magBadge$specBadge$modBadge"
-                holder.tvTitle.setTextColor(
-                    when {
-                        rec != null && canAfford -> colorAmber
-                        canAfford -> colorPrimary
-                        else -> colorSecondary
-                    }
+                holder.cardRow.background = makeRoundedDrawable(
+                    fillHex = if (rec != null) "#142238" else "#111C2E",
+                    strokeHex = when {
+                        rec != null && canAfford -> "#F59E0B"
+                        rec != null -> "#78350F"
+                        isSpecialItem -> "#059669"
+                        else -> "#22324D"
+                    },
+                    cornerDp = 12f
+                )
+
+                holder.tvIconBadge.text = icon
+                holder.tvIconBadge.background = makeRoundedDrawable(catBg, catAcc, 11f)
+
+                holder.tvTitle.text = item.name
+                holder.tvTitle.setTextColor(Color.parseColor(if (canAfford) "#FFFFFF" else "#CBD5E1"))
+
+                val eqEval = evaluateShopItemEquipStatus(sheet, item)
+                val tags = mutableListOf<String>()
+                if (item.rank.isNotBlank() && item.rank != "-") tags.add("ランク${item.rank}")
+                if (item.isMagical) tags.add("◆魔法")
+                if (isSpecialItem) tags.add("🌟特産")
+                if (item.isModItem) tags.add("MOD")
+                tags.add(item.subCategoryJa.ifBlank { Sw25EquipSort.shopKindLabel(item.kind) })
+                eqEval.badgeNote?.let { tags.add(it) }
+                holder.tvMetaPills.text = tags.joinToString(" ｜ ")
+                holder.tvMetaPills.setTextColor(
+                    Color.parseColor(
+                        when {
+                            eqEval.isHardBlock -> "#FB7185"
+                            eqEval.badgeNote?.startsWith("⚠") == true -> "#FBBF24"
+                            isSpecialItem -> "#6EE7B7"
+                            else -> "#7DD3FC"
+                        }
+                    )
                 )
 
                 if (rec != null) {
                     holder.tvRecReason.visibility = View.VISIBLE
-                    holder.tvRecReason.text = "↳ ${rec.reason}"
-                    holder.tvRecReason.setTextColor(if (rec.affordable) colorGreen else colorAmber)
+                    holder.tvRecReason.text = "★ ${rec.badge}：${rec.reason}"
+                    holder.tvRecReason.setTextColor(Color.parseColor(if (rec.affordable) "#A7F3D0" else "#FDE68A"))
+                    holder.tvRecReason.background = makeRoundedDrawable(
+                        fillHex = if (rec.affordable) "#073628" else "#332007",
+                        strokeHex = null,
+                        cornerDp = 7f
+                    )
                 } else {
                     holder.tvRecReason.visibility = View.GONE
                 }
 
-                val eqEval = evaluateShopItemEquipStatus(sheet, item)
-                val catPrefix = if (isRecRow) "[${Sw25EquipSort.shopKindLabel(item.kind)}/${item.subCategoryJa}] " else ""
-                val statusSuffix = when {
-                    eqEval.badgeNote != null -> "\n${eqEval.badgeNote}"
-                    else -> ""
+                if (item.statsSummary.isNotBlank()) {
+                    holder.tvSub.visibility = View.VISIBLE
+                    holder.tvSub.text = item.statsSummary
+                    holder.tvSub.setTextColor(Color.parseColor("#CBD5E1"))
+                } else {
+                    holder.tvSub.visibility = View.GONE
                 }
-                holder.tvSub.text = catPrefix + item.statsSummary + statusSuffix
-                holder.tvSub.setTextColor(
-                    when {
-                        eqEval.isHardBlock -> colorRed
-                        eqEval.badgeNote?.startsWith("⚠") == true -> colorAmber
-                        else -> colorBlue
-                    }
-                )
 
                 if (item.description.isNotBlank()) {
                     holder.tvDesc.visibility = View.VISIBLE
                     holder.tvDesc.text = item.description
-                    holder.tvDesc.setTextColor(colorSecondary)
+                    holder.tvDesc.setTextColor(Color.parseColor("#94A3B8"))
                 } else {
                     holder.tvDesc.visibility = View.GONE
                 }
 
                 holder.tvPrice.text = "${fmtNum(buyPrice)} G"
-                holder.tvPrice.setTextColor(if (canAfford) colorAmber else colorRed)
+                holder.tvPrice.setTextColor(Color.parseColor(if (canAfford) "#FBBF24" else "#FCA5A5"))
 
-                if (ownedQty > 0) {
-                    holder.tvStock.text = "所持済: $ownedQty"
-                    holder.tvStock.setTextColor(colorGreen)
-                } else {
-                    holder.tvStock.text = "未所持"
-                    holder.tvStock.setTextColor(colorSecondary)
+                when {
+                    ownedQty > 0 && !canAfford -> {
+                        holder.tvStock.text = "所持×$ownedQty / あと${fmtNum(buyPrice - sheet.money)}G"
+                        holder.tvStock.setTextColor(Color.parseColor("#FCA5A5"))
+                    }
+                    ownedQty > 0 -> {
+                        holder.tvStock.text = "所持済 ×$ownedQty"
+                        holder.tvStock.setTextColor(Color.parseColor("#6EE7B7"))
+                    }
+                    !canAfford -> {
+                        holder.tvStock.text = "あと ${fmtNum(buyPrice - sheet.money)} G"
+                        holder.tvStock.setTextColor(Color.parseColor("#FCA5A5"))
+                    }
+                    else -> {
+                        holder.tvStock.text = "未所持"
+                        holder.tvStock.setTextColor(Color.parseColor("#64748B"))
+                    }
                 }
 
-                holder.tvActionBadge.text = when {
-                    rec != null && canAfford -> "★購入"
-                    canAfford -> "購入"
-                    else -> "資金不足"
+                when {
+                    rec != null && canAfford -> {
+                        holder.tvActionBadge.text = "★ 購入"
+                        holder.tvActionBadge.setTextColor(Color.parseColor("#0F172A"))
+                        holder.tvActionBadge.background = makeRoundedDrawable("#F59E0B", null, 99f)
+                    }
+                    canAfford -> {
+                        holder.tvActionBadge.text = "購入"
+                        holder.tvActionBadge.setTextColor(Color.WHITE)
+                        holder.tvActionBadge.background = makeRoundedDrawable("#0284C7", "#38BDF8", 99f)
+                    }
+                    else -> {
+                        holder.tvActionBadge.text = "詳細"
+                        holder.tvActionBadge.setTextColor(Color.parseColor("#94A3B8"))
+                        holder.tvActionBadge.background = makeRoundedDrawable("#1E293B", "#334155", 99f)
+                    }
                 }
-                holder.tvActionBadge.setTextColor(if (canAfford) colorGreen else colorSecondary)
             }
 
             return outerView
@@ -1682,7 +2624,10 @@ class ShopActivity : AppCompatActivity() {
 
     private data class RowHolder(
         val tvSectionHeader: TextView,
+        val cardRow: LinearLayout,
+        val tvIconBadge: TextView,
         val tvTitle: TextView,
+        val tvMetaPills: TextView,
         val tvRecReason: TextView,
         val tvSub: TextView,
         val tvDesc: TextView,
