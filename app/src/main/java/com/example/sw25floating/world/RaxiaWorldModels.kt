@@ -58,9 +58,11 @@ data class RaxiaCalendarState(
     /**
      * SW2.5 ラクシア暦の1日の境界（午前6:00：DX p.308）を何回またいだかを算出する
      */
+    fun morningDayIndex(): Long = Math.floorDiv(this.absoluteHours() - 6L, 24L)
+
     fun countMorning6AmBoundariesCrossedTo(after: RaxiaCalendarState): Int {
-        val beforeDayIdx = Math.floorDiv(this.absoluteHours() - 6L, 24L)
-        val afterDayIdx = Math.floorDiv(after.absoluteHours() - 6L, 24L)
+        val beforeDayIdx = this.morningDayIndex()
+        val afterDayIdx = after.morningDayIndex()
         return (afterDayIdx - beforeDayIdx).coerceAtLeast(0L).toInt()
     }
 
@@ -313,5 +315,85 @@ data class WorldCombatPayload(
                 null
             }
         }
+    }
+}
+
+/**
+ * 鍛冶・アビス・呪刻・ボトルドール作成などの日数経過後受領キュー（現地滞在時・再訪時に自動受領）
+ */
+data class PendingCraftOrder(
+    val orderId: String,
+    val characterId: String,
+    val characterName: String,
+    val regionId: String,
+    val regionName: String,
+    val facilityName: String,
+    val targetKind: String,          // "weapon" | "armor" | "bottle_doll"
+    val preferredSlotIndex: Int = 0,
+    val originalItemName: String,
+    val completedItemName: String,
+    val modLabel: String,
+    val requiredDays: Int,
+    val orderedMorningIndex: Long,
+    val readyMorningIndex: Long,
+    val readyDateLabel: String,
+    val completedWeaponJson: String = "",
+    val completedArmorJson: String = "",
+    val completedBottleDollJson: String = "",
+    val extraDetailNote: String = "",
+    val notifiedReadyWhileAway: Boolean = false
+) {
+    fun remainingDays(cal: RaxiaCalendarState): Int =
+        (readyMorningIndex - cal.morningDayIndex()).coerceAtLeast(0L).toInt()
+
+    fun isReady(cal: RaxiaCalendarState): Boolean =
+        cal.morningDayIndex() >= readyMorningIndex
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("orderId", orderId)
+        put("characterId", characterId)
+        put("characterName", characterName)
+        put("regionId", regionId)
+        put("regionName", regionName)
+        put("facilityName", facilityName)
+        put("targetKind", targetKind)
+        put("preferredSlotIndex", preferredSlotIndex)
+        put("originalItemName", originalItemName)
+        put("completedItemName", completedItemName)
+        put("modLabel", modLabel)
+        put("requiredDays", requiredDays)
+        put("orderedMorningIndex", orderedMorningIndex)
+        put("readyMorningIndex", readyMorningIndex)
+        put("readyDateLabel", readyDateLabel)
+        put("completedWeaponJson", completedWeaponJson)
+        put("completedArmorJson", completedArmorJson)
+        put("completedBottleDollJson", completedBottleDollJson)
+        put("extraDetailNote", extraDetailNote)
+        put("notifiedReadyWhileAway", notifiedReadyWhileAway)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): PendingCraftOrder = PendingCraftOrder(
+            orderId = o.optString("orderId", ""),
+            characterId = o.optString("characterId", ""),
+            characterName = o.optString("characterName", "冒険者"),
+            regionId = o.optString("regionId", "bullight_harves"),
+            regionName = o.optString("regionName", "街"),
+            facilityName = o.optString("facilityName", "鍛冶工房"),
+            targetKind = o.optString("targetKind", "weapon"),
+            preferredSlotIndex = o.optInt("preferredSlotIndex", 0),
+            originalItemName = o.optString("originalItemName", ""),
+            completedItemName = o.optString("completedItemName", ""),
+            modLabel = o.optString("modLabel", "武具加工"),
+            requiredDays = o.optInt("requiredDays", 1).coerceAtLeast(1),
+            orderedMorningIndex = o.optLong("orderedMorningIndex", 0L),
+            readyMorningIndex = o.optLong("readyMorningIndex", 0L),
+            readyDateLabel = o.optString("readyDateLabel", ""),
+            completedWeaponJson = o.optString("completedWeaponJson", ""),
+            completedArmorJson = o.optString("completedArmorJson", ""),
+            completedBottleDollJson = o.optString("completedBottleDollJson", ""),
+            extraDetailNote = o.optString("extraDetailNote", ""),
+            notifiedReadyWhileAway = o.optBoolean("notifiedReadyWhileAway", false)
+        )
     }
 }

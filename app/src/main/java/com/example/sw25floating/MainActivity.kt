@@ -239,6 +239,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        RaxiaWorldRepository.tryAutoDeliverReadyCraftOrders(this, showToast = true)
         val victory = RaxiaWorldRepository.consumePendingCombatVictory(this)
         if (victory != null) {
             when (victory.sourceKind) {
@@ -751,12 +752,17 @@ class MainActivity : AppCompatActivity() {
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.parseColor("#7DD3FC"))
             })
-            if (canGrowLeader) {
+            val leaderAvailGrow = com.example.sw25floating.character.CharacterGrowthEngine.availableAbilityGrowthCount(this, leader)
+            if (canGrowLeader || leaderAvailGrow > 0) {
                 badgeRow.addView(TextView(this).apply {
-                    text = " ▲LvUP可"
+                    text = when {
+                        canGrowLeader && leaderAvailGrow > 0 -> " 🌟能力成長${leaderAvailGrow}回・▲LvUP可"
+                        leaderAvailGrow > 0 -> " 🌟能力成長${leaderAvailGrow}回"
+                        else -> " ▲LvUP可"
+                    }
                     textSize = 10f
                     setTypeface(null, Typeface.BOLD)
-                    setTextColor(colorGreen)
+                    setTextColor(if (leaderAvailGrow > 0) colorAmber else colorGreen)
                 })
             }
             infoCol.addView(badgeRow)
@@ -831,6 +837,25 @@ class MainActivity : AppCompatActivity() {
                     renderHomeLobbySection()
                 }
             })
+
+            RaxiaWorldRepository.formatPendingCraftBannerText(this)?.let { craftText ->
+                containerHomeHeroStage.addView(TextView(this).apply {
+                    text = craftText
+                    textSize = 10.8f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#FDE68A"))
+                    setBackgroundResource(R.drawable.bg_rpg_resource_pill)
+                    setPadding(dp(10), dp(6), dp(10), dp(6))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(8)
+                    }
+                    setOnClickListener {
+                        RaxiaWorldRepository.showPendingCraftOrdersDialog(this@MainActivity) {
+                            reloadCharactersAndPresets()
+                        }
+                    }
+                })
+            }
 
             // 下段：コンパクト編成ミニアイコンバー（ホームを圧迫せず編成状況だけ一目で伝達）
             val stripRow = LinearLayout(this).apply {
@@ -1194,6 +1219,9 @@ class MainActivity : AppCompatActivity() {
         if (pc.swordGraceEnabled) {
             opbBadges.add(if (pc.swordGraceAvailable) "✨剣の恩寵:可" else "剣の恩寵:済")
         }
+        val availAbilGrow = com.example.sw25floating.character.CharacterGrowthEngine.availableAbilityGrowthCount(this, pc)
+        if (availAbilGrow > 0) opbBadges.add("🌟能力成長:${availAbilGrow}回")
+        if (canLevelAnySkill) opbBadges.add("⬆️技能LvUP可")
         val learnedSecrets = MartialSchoolCatalog.learnedSecretNames(pc).size
         if (learnedSecrets > 0) opbBadges.add("🥋秘伝:$learnedSecrets")
         val opbLine = if (opbBadges.isNotEmpty()) "\n" + opbBadges.joinToString(" ｜ ") else ""
@@ -1222,8 +1250,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        val hasPendingGrowth = com.example.sw25floating.character.CharacterGrowthEngine.availableAbilityGrowthCount(this, pc) > 0 || canLevelAnySkill
         actionRow.addView(
-            makeActionBtn("✏️ 詳細・成長", Color.WHITE, colorBlue, 1.15f) {
+            makeActionBtn(
+                if (hasPendingGrowth) "🌟 詳細・成長!" else "✏️ 詳細・成長",
+                Color.WHITE,
+                if (hasPendingGrowth) Color.parseColor("#D97706") else colorBlue,
+                1.15f
+            ) {
                 startActivity(Intent(this, CharacterActivity::class.java).putExtra(CharacterActivity.EXTRA_CHAR_ID, pc.id))
             }
         )

@@ -210,7 +210,26 @@ object TownHubUiHelper {
                 }
             })
         }
+        RaxiaWorldRepository.tryAutoDeliverReadyCraftOrders(ctx, showToast = true)
         container.addView(tabBar)
+
+        RaxiaWorldRepository.formatPendingCraftBannerText(ctx)?.let { craftText ->
+            container.addView(TextView(ctx).apply {
+                text = craftText
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#FDE68A"))
+                setBackgroundResource(R.drawable.bg_stat_cell)
+                setPadding(dp(ctx, 10), dp(ctx, 7), dp(ctx, 10), dp(ctx, 7))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(ctx, 6) }
+                setOnClickListener {
+                    RaxiaWorldRepository.showPendingCraftOrdersDialog(ctx, onStateChanged)
+                }
+            })
+        }
 
         // 3. アクティブサブタブの内容を描画
         val bodyBox = LinearLayout(ctx).apply {

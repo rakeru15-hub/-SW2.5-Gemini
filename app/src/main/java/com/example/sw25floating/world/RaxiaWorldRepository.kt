@@ -328,6 +328,10 @@ object RaxiaWorldRepository {
         } else {
             lastLivingExpenseSettlement = null
         }
+        // 移動中（TRAVELING）は出発元の街を離れている最中のため道中受領せず、到着時の setPartyRegion で到着先を判定する
+        if (expenseMode != LivingExpenseMode.TRAVELING) {
+            tryAutoDeliverReadyCraftOrders(context, showToast = true)
+        }
         return updated
     }
 
@@ -343,6 +347,10 @@ object RaxiaWorldRepository {
             settleElapsedDaysLivingExpense(context, crossedDays, expenseMode)
         } else {
             lastLivingExpenseSettlement = null
+        }
+        // 移動中（TRAVELING）は出発元の街を離れている最中のため道中受領せず、到着時の setPartyRegion で到着先を判定する
+        if (expenseMode != LivingExpenseMode.TRAVELING) {
+            tryAutoDeliverReadyCraftOrders(context, showToast = true)
         }
         return updated
     }
@@ -376,6 +384,8 @@ object RaxiaWorldRepository {
                 CharacterRepository.upsert(context, pc.copy(currentRegionId = canonical))
             }
         }
+        // 加工を依頼した町を離れていた場合、その町を再訪した時点で完成済みの品物を自動受領する
+        tryAutoDeliverReadyCraftOrders(context, showToast = true)
     }
 
     fun loadTravelLogs(context: Context): List<String> {
@@ -1567,5 +1577,488 @@ object RaxiaWorldRepository {
         val updated = sheet.copy(honorItems = newHonors)
         CharacterRepository.upsert(context, updated)
         return true to "🤝 「${sheet.characterName}」が ${npc.fullDisplayName} と【$tierLabel】（名誉点${requiredHonor}点）のコネクションを結びました！"
+    }
+
+    // =========================================================================
+    // 武具加工・製作の日数経過後受領システム（現地滞在または再訪時に手間なく自動受領）
+    // =========================================================================
+    private const val KV_PENDING_CRAFT_ORDERS = "pending_craft_orders_v1"
+
+    var lastDeliveredCraftOrders: List<PendingCraftOrder> = emptyList()
+        private set
+
+    fun loadPendingCraftOrders(context: Context): List<PendingCraftOrder> {
+        val raw = Sw25Database.getInstance(context).getKv(KV_PENDING_CRAFT_ORDERS, "[]")
+        return try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { idx ->
+                arr.optJSONObject(idx)?.let { PendingCraftOrder.fromJson(it) }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun savePendingCraftOrders(context: Context, list: List<PendingCraftOrder>) {
+        val arr = JSONArray().apply { list.forEach { put(it.toJson()) } }
+        Sw25Database.getInstance(context).setKv(KV_PENDING_CRAFT_ORDERS, arr.toString())
+    }
+
+    private fun computeReadyDateDisplay(cal: RaxiaCalendarState, requiredDays: Int): String {
+        val targetMorningHour = (cal.morningDayIndex() + requiredDays.coerceAtLeast(1)) * 24L + 6L
+        val deltaH = (targetMorningHour - cal.absoluteHours()).coerceAtLeast(1L).toInt()
+        val readyCal = cal.advanceHours(deltaH)
+        return "第${readyCal.year}年目 ${readyCal.month}月${readyCal.day}日 06:00以降"
+    }
+
+    private fun currentRegionDisplayName(context: Context, regionId: String): String {
+        val db = Sw25Database.getInstance(context)
+        val clean = db.resolveCanonicalRegionId(regionId)
+        return db.loadWorldRegions().firstOrNull { it.id == clean }?.name?.substringBefore("（") ?: clean
+    }
+
+    fun enqueueWeaponCraftOrder(
+        context: Context,
+        pc: CharacterSheet,
+        weaponIdx: Int,
+        cost: Int,
+        requiredDays: Int,
+        modLabel: String,
+        facilityName: String = "鍛冶工房",
+        sourceTag: String = "自動/鍛冶工房",
+        extraHonorEntry: HonorItemEntry? = null,
+        extraDetailNote: String = "",
+        completedWeapon: com.example.sw25floating.character.WeaponEntry
+    ): PendingCraftOrder? {
+        val freshPc = CharacterRepository.loadAll(context).firstOrNull { it.id == pc.id } ?: pc
+        if (weaponIdx !in freshPc.weapons.indices) return null
+        if (freshPc.money < cost) {
+            android.widget.Toast.makeText(
+                context,
+                "${freshPc.characterName} の所持金が不足しています（必要:${cost}G / 所持:${freshPc.money}G）",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+            return null
+        }
+
+        val oldWeapon = freshPc.weapons[weaponIdx]
+        val wList = freshPc.weapons.toMutableList()
+        wList.removeAt(weaponIdx)
+        if (wList.isEmpty()) {
+            val punchSkill = listOf("lvGra", "lvBat", "lvFig", "lvFen")
+                .filter { freshPc.skillLevel(it) > 0 }
+                .maxByOrNull { freshPc.skillLevel(it) } ?: "lvFig"
+            wList.add(
+                com.example.sw25floating.character.WeaponEntry(
+                    name = "パンチ", usage = "1H拳", reqStr = 0, hitMod = 0, k = 0, critical = 12, category = "格闘", skillKey = punchSkill
+                )
+            )
+        }
+
+        val db = Sw25Database.getInstance(context)
+        val curRegId = db.resolveCanonicalRegionId(getCurrentPartyRegionId(context))
+        val curRegName = currentRegionDisplayName(context, curRegId)
+        val cal = loadCalendar(context)
+        val days = requiredDays.coerceAtLeast(1)
+        val readyLabel = computeReadyDateDisplay(cal, days)
+
+        val nextHonors = if (extraHonorEntry != null) freshPc.honorItems + extraHonorEntry else freshPc.honorItems
+        val updatedPc = freshPc.withAppendedAssetLog(
+            timestamp = CharacterRepository.nowTimestamp(),
+            source = sourceTag,
+            moneyDelta = -cost,
+            reason = "「${oldWeapon.name}」$modLabel 依頼（『$curRegName』預かり・所要${days}日）",
+            newMoney = freshPc.money - cost
+        ).copy(weapons = wList, honorItems = nextHonors)
+
+        CharacterRepository.upsert(context, updatedPc)
+        PresetRepository.onCharacterSaved(context, updatedPc)
+
+        val order = PendingCraftOrder(
+            orderId = java.util.UUID.randomUUID().toString(),
+            characterId = updatedPc.id,
+            characterName = updatedPc.characterName,
+            regionId = curRegId,
+            regionName = curRegName,
+            facilityName = facilityName,
+            targetKind = "weapon",
+            preferredSlotIndex = weaponIdx,
+            originalItemName = oldWeapon.name,
+            completedItemName = completedWeapon.name,
+            modLabel = modLabel,
+            requiredDays = days,
+            orderedMorningIndex = cal.morningDayIndex(),
+            readyMorningIndex = cal.morningDayIndex() + days,
+            readyDateLabel = readyLabel,
+            completedWeaponJson = completedWeapon.toJson().toString(),
+            extraDetailNote = extraDetailNote
+        )
+        savePendingCraftOrders(context, loadPendingCraftOrders(context) + order)
+        appendTravelLog(
+            context,
+            "【加工預かり】『$curRegName』の${facilityName}に「${oldWeapon.name}」の${modLabel}を依頼（所要${days}日・$readyLabel 受領可 / -${cost}G）。"
+        )
+        return order
+    }
+
+    fun enqueueArmorCraftOrder(
+        context: Context,
+        pc: CharacterSheet,
+        armorIdx: Int,
+        cost: Int,
+        requiredDays: Int,
+        modLabel: String,
+        facilityName: String = "鍛冶工房",
+        sourceTag: String = "自動/鍛冶工房",
+        extraHonorEntry: HonorItemEntry? = null,
+        extraDetailNote: String = "",
+        completedArmor: com.example.sw25floating.character.ArmorEntry
+    ): PendingCraftOrder? {
+        val freshPc = CharacterRepository.loadAll(context).firstOrNull { it.id == pc.id } ?: pc
+        if (armorIdx !in freshPc.armors.indices) return null
+        if (freshPc.money < cost) {
+            android.widget.Toast.makeText(
+                context,
+                "${freshPc.characterName} の所持金が不足しています（必要:${cost}G / 所持:${freshPc.money}G）",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+            return null
+        }
+
+        val oldArmor = freshPc.armors[armorIdx]
+        val aList = freshPc.armors.toMutableList()
+        // armorCombos のインデックス位置を崩さないよう空枠として保持し、受領時に元のスロットへ自動復帰させる
+        aList[armorIdx] = com.example.sw25floating.character.ArmorEntry(
+            name = "",
+            category = oldArmor.category,
+            reqStr = 0,
+            evaMod = 0,
+            defPoint = 0,
+            equipped = oldArmor.equipped
+        )
+
+        val db = Sw25Database.getInstance(context)
+        val curRegId = db.resolveCanonicalRegionId(getCurrentPartyRegionId(context))
+        val curRegName = currentRegionDisplayName(context, curRegId)
+        val cal = loadCalendar(context)
+        val days = requiredDays.coerceAtLeast(1)
+        val readyLabel = computeReadyDateDisplay(cal, days)
+
+        val nextHonors = if (extraHonorEntry != null) freshPc.honorItems + extraHonorEntry else freshPc.honorItems
+        val updatedPc = freshPc.withAppendedAssetLog(
+            timestamp = CharacterRepository.nowTimestamp(),
+            source = sourceTag,
+            moneyDelta = -cost,
+            reason = "「${oldArmor.name}」$modLabel 依頼（『$curRegName』預かり・所要${days}日）",
+            newMoney = freshPc.money - cost
+        ).copy(armors = aList, honorItems = nextHonors)
+
+        CharacterRepository.upsert(context, updatedPc)
+        PresetRepository.onCharacterSaved(context, updatedPc)
+
+        val order = PendingCraftOrder(
+            orderId = java.util.UUID.randomUUID().toString(),
+            characterId = updatedPc.id,
+            characterName = updatedPc.characterName,
+            regionId = curRegId,
+            regionName = curRegName,
+            facilityName = facilityName,
+            targetKind = "armor",
+            preferredSlotIndex = armorIdx,
+            originalItemName = oldArmor.name,
+            completedItemName = completedArmor.name,
+            modLabel = modLabel,
+            requiredDays = days,
+            orderedMorningIndex = cal.morningDayIndex(),
+            readyMorningIndex = cal.morningDayIndex() + days,
+            readyDateLabel = readyLabel,
+            completedArmorJson = completedArmor.toJson().toString(),
+            extraDetailNote = extraDetailNote
+        )
+        savePendingCraftOrders(context, loadPendingCraftOrders(context) + order)
+        appendTravelLog(
+            context,
+            "【加工預かり】『$curRegName』の${facilityName}に「${oldArmor.name}」の${modLabel}を依頼（所要${days}日・$readyLabel 受領可 / -${cost}G）。"
+        )
+        return order
+    }
+
+    fun enqueueBottleDollCraftOrder(
+        context: Context,
+        pc: CharacterSheet,
+        cost: Int,
+        requiredDays: Int,
+        facilityName: String = "操霊魔術工房",
+        completedDoll: MartialSchoolCatalog.CharacterBottleDollConfig
+    ): PendingCraftOrder? {
+        val freshPc = CharacterRepository.loadAll(context).firstOrNull { it.id == pc.id } ?: pc
+        if (freshPc.money < cost) return null
+
+        val db = Sw25Database.getInstance(context)
+        val curRegId = db.resolveCanonicalRegionId(getCurrentPartyRegionId(context))
+        val curRegName = currentRegionDisplayName(context, curRegId)
+        val cal = loadCalendar(context)
+        val days = requiredDays.coerceAtLeast(1)
+        val readyLabel = computeReadyDateDisplay(cal, days)
+
+        val updatedPc = freshPc.withAppendedAssetLog(
+            timestamp = CharacterRepository.nowTimestamp(),
+            source = "自動/魔術製作",
+            moneyDelta = -cost,
+            reason = "〈ボトルドール〉「${completedDoll.name}」(Lv.${completedDoll.level}) 自作開始（『$curRegName』所要${days}日）",
+            newMoney = freshPc.money - cost
+        )
+        CharacterRepository.upsert(context, updatedPc)
+        PresetRepository.onCharacterSaved(context, updatedPc)
+
+        val order = PendingCraftOrder(
+            orderId = java.util.UUID.randomUUID().toString(),
+            characterId = updatedPc.id,
+            characterName = updatedPc.characterName,
+            regionId = curRegId,
+            regionName = curRegName,
+            facilityName = facilityName,
+            targetKind = "bottle_doll",
+            preferredSlotIndex = 0,
+            originalItemName = "素体素材(Lv.${completedDoll.level})",
+            completedItemName = "〈ボトルドール〉${completedDoll.name}(Lv.${completedDoll.level})",
+            modLabel = "ボトルドール自作(Lv.${completedDoll.level})",
+            requiredDays = days,
+            orderedMorningIndex = cal.morningDayIndex(),
+            readyMorningIndex = cal.morningDayIndex() + days,
+            readyDateLabel = readyLabel,
+            completedBottleDollJson = completedDoll.toJson().toString()
+        )
+        savePendingCraftOrders(context, loadPendingCraftOrders(context) + order)
+        appendTravelLog(
+            context,
+            "【製作開始】『$curRegName』で〈ボトルドール〉「${completedDoll.name}」(Lv.${completedDoll.level})の製作を開始（所要${days}日・$readyLabel 完成）。"
+        )
+        return order
+    }
+
+    /**
+     * 完成日数を満たしており、かつパーティが現在その町に滞在（または再訪）している加工品を自動的にキャラクターへ引き渡す。
+     * 別の町に移動中の場合は現地保管状態を維持し、再訪時に自動受領する。
+     */
+    fun tryAutoDeliverReadyCraftOrders(context: Context, showToast: Boolean = true): List<PendingCraftOrder> {
+        val currentOrders = loadPendingCraftOrders(context)
+        if (currentOrders.isEmpty()) {
+            lastDeliveredCraftOrders = emptyList()
+            return emptyList()
+        }
+        val db = Sw25Database.getInstance(context)
+        val cal = loadCalendar(context)
+        val curRegId = db.resolveCanonicalRegionId(getCurrentPartyRegionId(context))
+
+        val delivered = mutableListOf<PendingCraftOrder>()
+        val remaining = mutableListOf<PendingCraftOrder>()
+        var mutatedPendingState = false
+
+        for (order in currentOrders) {
+            if (!order.isReady(cal)) {
+                remaining.add(order)
+                continue
+            }
+            val orderReg = db.resolveCanonicalRegionId(order.regionId)
+            if (orderReg != curRegId) {
+                if (!order.notifiedReadyWhileAway) {
+                    remaining.add(order.copy(notifiedReadyWhileAway = true))
+                    mutatedPendingState = true
+                    appendTravelLog(
+                        context,
+                        "【加工完成・現地保管中】『${order.regionName}』の${order.facilityName}で「${order.completedItemName}」が完成しました（『${order.regionName}』を再訪すると自動受領します）。"
+                    )
+                } else {
+                    remaining.add(order)
+                }
+                continue
+            }
+
+            // 現在その町にいるため手間なく自動受領！
+            val allChars = CharacterRepository.loadAll(context)
+            val targetPc = allChars.firstOrNull { it.id == order.characterId }
+                ?: allChars.firstOrNull { it.inParty }
+                ?: allChars.firstOrNull()
+
+            if (targetPc != null) {
+                var nextPc = targetPc
+                when (order.targetKind) {
+                    "weapon" -> {
+                        val completedW = try {
+                            com.example.sw25floating.character.WeaponEntry.fromJson(JSONObject(order.completedWeaponJson))
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (completedW != null) {
+                            val wList = nextPc.weapons.toMutableList()
+                            if (wList.size == 1 && wList[0].name == "パンチ" && nextPc.skillLevel("lvGra") == 0) {
+                                wList.clear()
+                            }
+                            val insIdx = order.preferredSlotIndex.coerceIn(0, wList.size)
+                            wList.add(insIdx, completedW)
+                            val inv = nextPc.ownedInventory.toMutableList()
+                            if (order.originalItemName != completedW.name) {
+                                val invIdx = inv.indexOfFirst { it.name == order.originalItemName && it.kind == "weapon" }
+                                if (invIdx >= 0) {
+                                    val entry = inv[invIdx]
+                                    if (entry.quantity <= 1) {
+                                        inv[invIdx] = entry.copy(name = completedW.name)
+                                    } else {
+                                        inv[invIdx] = entry.copy(quantity = entry.quantity - 1)
+                                        inv.add(entry.copy(name = completedW.name, quantity = 1))
+                                    }
+                                }
+                            }
+                            nextPc = nextPc.copy(weapons = wList, ownedInventory = inv)
+                        }
+                    }
+                    "armor" -> {
+                        val completedA = try {
+                            com.example.sw25floating.character.ArmorEntry.fromJson(JSONObject(order.completedArmorJson))
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (completedA != null) {
+                            val aList = nextPc.armors.toMutableList()
+                            val pIdx = order.preferredSlotIndex
+                            if (pIdx in aList.indices && aList[pIdx].name.isBlank()) {
+                                aList[pIdx] = completedA
+                            } else {
+                                aList.add(completedA)
+                            }
+                            val inv = nextPc.ownedInventory.toMutableList()
+                            if (order.originalItemName != completedA.name) {
+                                val isShield = completedA.category == "盾"
+                                val expectedKind = if (isShield) "shield" else "armor"
+                                val invIdx = inv.indexOfFirst { it.name == order.originalItemName && it.kind == expectedKind }
+                                if (invIdx >= 0) {
+                                    val entry = inv[invIdx]
+                                    if (entry.quantity <= 1) {
+                                        inv[invIdx] = entry.copy(name = completedA.name)
+                                    } else {
+                                        inv[invIdx] = entry.copy(quantity = entry.quantity - 1)
+                                        inv.add(entry.copy(name = completedA.name, quantity = 1))
+                                    }
+                                }
+                            }
+                            nextPc = nextPc.copy(armors = aList, ownedInventory = inv)
+                        }
+                    }
+                    "bottle_doll" -> {
+                        val completedDoll = try {
+                            MartialSchoolCatalog.CharacterBottleDollConfig.fromJson(JSONObject(order.completedBottleDollJson))
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (completedDoll != null) {
+                            nextPc = nextPc.copy(bottleDollConfig = completedDoll)
+                        }
+                    }
+                }
+                CharacterRepository.upsert(context, nextPc)
+                PresetRepository.onCharacterSaved(context, nextPc)
+                delivered.add(order)
+                mutatedPendingState = true
+                appendTravelLog(
+                    context,
+                    "【加工受領】『${order.regionName}』の${order.facilityName}から完成した「${order.completedItemName}」（${order.characterName}／${order.modLabel}）を自動受領しました！"
+                )
+            }
+        }
+
+        if (mutatedPendingState) {
+            savePendingCraftOrders(context, remaining)
+        }
+        lastDeliveredCraftOrders = delivered
+
+        if (delivered.isNotEmpty() && showToast) {
+            val itemText = delivered.joinToString("・") { "「${it.completedItemName}」(${it.characterName})" }
+            val regText = delivered.first().regionName
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                android.widget.Toast.makeText(
+                    context.applicationContext,
+                    "✨ 『$regText』の工房から完成品 $itemText を自動受領しました！",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+        return delivered
+    }
+
+    fun formatPendingCraftBannerText(context: Context): String? {
+        val list = loadPendingCraftOrders(context)
+        if (list.isEmpty()) return null
+        val db = Sw25Database.getInstance(context)
+        val cal = loadCalendar(context)
+        val curReg = db.resolveCanonicalRegionId(getCurrentPartyRegionId(context))
+        val readyElsewhere = list.filter { it.isReady(cal) && db.resolveCanonicalRegionId(it.regionId) != curReg }
+        val inProgress = list.filter { !it.isReady(cal) }
+
+        val parts = mutableListOf<String>()
+        if (readyElsewhere.isNotEmpty()) {
+            val first = readyElsewhere.first()
+            val more = if (readyElsewhere.size > 1) " 他${readyElsewhere.size - 1}件" else ""
+            parts.add("✅『${first.regionName}』で「${first.completedItemName}」完成保管中$more（再訪で自動受領）")
+        }
+        if (inProgress.isNotEmpty()) {
+            val first = inProgress.minBy { it.remainingDays(cal) }
+            val rem = first.remainingDays(cal)
+            val more = if (inProgress.size > 1) " 他${inProgress.size - 1}件" else ""
+            parts.add("🔨 加工中:「${first.completedItemName}」＠${first.regionName}（あと${rem}日）$more")
+        }
+        return parts.joinToString(" ／ ").ifBlank { null }
+    }
+
+    fun showPendingCraftOrdersDialog(context: Context, onStateChanged: (() -> Unit)? = null) {
+        tryAutoDeliverReadyCraftOrders(context, showToast = true)
+        val orders = loadPendingCraftOrders(context)
+        if (orders.isEmpty()) {
+            android.widget.Toast.makeText(context, "現在預けている加工品はありません（すべて受領済みです）", android.widget.Toast.LENGTH_SHORT).show()
+            onStateChanged?.invoke()
+            return
+        }
+        val db = Sw25Database.getInstance(context)
+        val cal = loadCalendar(context)
+        val curReg = db.resolveCanonicalRegionId(getCurrentPartyRegionId(context))
+        val localInProgress = orders.filter { !it.isReady(cal) && db.resolveCanonicalRegionId(it.regionId) == curReg }
+
+        val lines = orders.mapIndexed { idx, o ->
+            val rem = o.remainingDays(cal)
+            val stateStr = when {
+                o.isReady(cal) && db.resolveCanonicalRegionId(o.regionId) != curReg ->
+                    "✅ 完成・現地保管中（『${o.regionName}』を再訪すると自動受領）"
+                o.isReady(cal) -> "✅ 受領可能"
+                else -> "⏳ 加工中（あと ${rem} 日 ／ ${o.readyDateLabel}）"
+            }
+            "${idx + 1}. 【${o.characterName}】「${o.originalItemName} → ${o.completedItemName}」\n" +
+                "   内容: ${o.modLabel} ＠『${o.regionName}』（${o.facilityName}）\n" +
+                "   状態: $stateStr" +
+                (if (o.extraDetailNote.isNotBlank()) "\n   備考: ${o.extraDetailNote}" else "")
+        }.joinToString("\n\n")
+
+        val builder = androidx.appcompat.app.AlertDialog.Builder(context)
+            .setTitle("🔨 工房預かり中の武具・製作一覧（${orders.size}件）")
+            .setMessage(
+                "$lines\n\n※完成予定日以降にその街に滞在していれば自動で手元に受領されます。別の街へ移動していた場合は、再度その街を訪れた瞬間に自動受領されます。"
+            )
+            .setNegativeButton("閉じる", null)
+
+        if (localInProgress.isNotEmpty()) {
+            val minDays = localInProgress.minOf { it.remainingDays(cal) }.coerceAtLeast(1)
+            val maxDays = localInProgress.maxOf { it.remainingDays(cal) }.coerceAtLeast(1)
+            val waitDays = minDays
+            builder.setPositiveButton("⏩ この街で${waitDays}日間滞在して受領") { _, _ ->
+                advanceWorldHours(context, waitDays * 24, LivingExpenseMode.TOWN_STAY)
+                onStateChanged?.invoke()
+            }
+            if (maxDays > minDays) {
+                builder.setNeutralButton("⏩ 全品完成まで滞在(${maxDays}日)") { _, _ ->
+                    advanceWorldHours(context, maxDays * 24, LivingExpenseMode.TOWN_STAY)
+                    onStateChanged?.invoke()
+                }
+            }
+        }
+        builder.show()
     }
 }

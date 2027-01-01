@@ -307,6 +307,21 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical">
 
+                <!-- 登録済みキャラクター向け：現代的ステータス＆成長ビュー -->
+                <LinearLayout
+                    android:id="@+id/container_basic_registered_mode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:visibility="gone" />
+
+                <!-- キャラクター新規作成向け：種族・生まれ・能力値ダイス/ET割振フォーム -->
+                <LinearLayout
+                    android:id="@+id/container_basic_creation_mode"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
                 <!-- 1. 基本プロフィール＆種族連動 -->
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -1156,6 +1171,19 @@
                             <TextView android:id="@+id/tv_adv_level_big" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="0" android:textColor="@color/accent_blue" android:textSize="22sp" android:textStyle="bold" />
                         </LinearLayout>
                     </LinearLayout>
+                </LinearLayout>
+
+                <Button
+                    android:id="@+id/btn_finish_creation_register"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="10dp"
+                    android:backgroundTint="#16A34A"
+                    android:text="✨ この内容でキャラクター登録を完了する"
+                    android:textColor="#FFFFFF"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
                 </LinearLayout>
             </LinearLayout>
 
@@ -2030,18 +2058,7 @@
                             android:textSize="10.5sp" />
                     </LinearLayout>
 
-                    <Button
-                        android:id="@+id/btn_roll_et_daily_event"
-                        android:layout_width="match_parent"
-                        android:layout_height="36dp"
-                        android:layout_marginTop="6dp"
-                        android:backgroundTint="#1E3A8A"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
-                        android:text="☀ 冒険の合間に：日常のイベント表（汎用ET／KF・1日経過）＆KF経歴表"
-                        android:textColor="#F8FAFC"
-                        android:textSize="11.2sp"
-                        android:textStyle="bold" />
+                    <!-- 日常のイベント表はホーム画面『☀️ 日常を過ごす』へ統合済みのため削除 -->
 
                     <!-- 📂 アコーディオン：所持金・経験点の増減ログ（普段は隠しておく：visibility=gone） -->
                     <TextView

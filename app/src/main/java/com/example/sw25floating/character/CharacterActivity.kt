@@ -73,6 +73,7 @@ class CharacterActivity : AppCompatActivity() {
     private var isSyncingFaith: Boolean = false
     private var isDirty: Boolean = false
     private var hideUnlearnedSkills: Boolean = false
+    private var isCreationMode: Boolean = false
 
     // ==================== 動的状態モデル ====================
     private val skillLevels = mutableMapOf<String, Int>()
@@ -219,6 +220,9 @@ class CharacterActivity : AppCompatActivity() {
     private lateinit var tabPanels: List<LinearLayout>
 
     // Tab 0
+    private lateinit var containerBasicRegisteredMode: LinearLayout
+    private lateinit var containerBasicCreationMode: LinearLayout
+    private lateinit var btnFinishCreationRegister: Button
     private lateinit var etName: EditText
     private lateinit var spRacePicker: Spinner
     private lateinit var btnOpenArRacePicker: Button
@@ -478,6 +482,7 @@ class CharacterActivity : AppCompatActivity() {
                         val sheet = YutoSheetConverter.fromJsonString(raw)
                         characters = CharacterRepository.upsert(this, sheet)
                         PresetRepository.onCharacterSaved(this, sheet)
+                        isCreationMode = false
                         applySheetToUi(sheet, markDirty = false)
                         refreshSavedCountUi()
                         Toast.makeText(this, "「${sheet.characterName}」を読み込み保存しました", Toast.LENGTH_SHORT).show()
@@ -514,20 +519,30 @@ class CharacterActivity : AppCompatActivity() {
         val reqCharId = intent.getStringExtra(EXTRA_CHAR_ID).orEmpty()
         val reqOpenRace = intent.getBooleanExtra(EXTRA_OPEN_RACE_PICKER, false)
 
+        RaxiaWorldRepository.tryAutoDeliverReadyCraftOrders(this, showToast = true)
+        characters = CharacterRepository.loadAll(this)
         when {
             reqCreateNew -> {
+                isCreationMode = true
                 applySheetToUi(CharacterSheet(characterName = "新規冒険者", inParty = true), markDirty = true)
             }
             reqCharId.isNotBlank() -> {
                 val target = characters.firstOrNull { it.id == reqCharId } ?: characters.firstOrNull()
-                if (target != null) applySheetToUi(target, markDirty = false)
-                else applySheetToUi(CharacterSheet(characterName = "新規冒険者", inParty = true), markDirty = false)
+                if (target != null) {
+                    isCreationMode = false
+                    applySheetToUi(target, markDirty = false)
+                } else {
+                    isCreationMode = true
+                    applySheetToUi(CharacterSheet(characterName = "新規冒険者", inParty = true), markDirty = false)
+                }
             }
             characters.isNotEmpty() -> {
+                isCreationMode = false
                 val partyFirst = characters.firstOrNull { it.inParty } ?: characters.first()
                 applySheetToUi(partyFirst, markDirty = false)
             }
             else -> {
+                isCreationMode = true
                 applySheetToUi(CharacterSheet(characterName = "新規冒険者", inParty = true), markDirty = false)
             }
         }
@@ -546,6 +561,7 @@ class CharacterActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        RaxiaWorldRepository.tryAutoDeliverReadyCraftOrders(this, showToast = true)
         allMasterWeapons = db.searchWeapons(limit = 600)
         allMasterArmors = db.searchArmors(limit = 300)
         allMasterAccessories = db.loadAccessories()
@@ -679,6 +695,9 @@ class CharacterActivity : AppCompatActivity() {
         cachedMasterMounts = db.loadMounts()
         cachedMasterGolems = db.searchMonsters(category = "ゴーレム", minLv = 0, maxLv = 25, includeDetails = true)
 
+        containerBasicRegisteredMode = findViewById(R.id.container_basic_registered_mode)
+        containerBasicCreationMode = findViewById(R.id.container_basic_creation_mode)
+        btnFinishCreationRegister = findViewById(R.id.btn_finish_creation_register)
         etName = findViewById(R.id.et_char_name)
         spRacePicker = findViewById(R.id.sp_race_picker)
         btnOpenArRacePicker = findViewById(R.id.btn_open_ar_race_picker)
@@ -1799,6 +1818,37 @@ class CharacterActivity : AppCompatActivity() {
         val colorGreen = ContextCompat.getColor(this, R.color.accent_green)
         val colorAmber = ContextCompat.getColor(this, R.color.accent_amber)
         val colorRed = ContextCompat.getColor(this, R.color.accent_red)
+
+        val myPendingOrders = RaxiaWorldRepository.loadPendingCraftOrders(this).filter { it.characterId == currentId }
+        if (myPendingOrders.isNotEmpty()) {
+            val calNow = RaxiaWorldRepository.loadCalendar(this)
+            val pendBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setBackgroundResource(R.drawable.bg_stat_cell)
+                setPadding(dp(10), dp(8), dp(10), dp(8))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(8)
+                }
+                setOnClickListener {
+                    RaxiaWorldRepository.showPendingCraftOrdersDialog(this@CharacterActivity) {
+                        characters = CharacterRepository.loadAll(this@CharacterActivity)
+                        characters.firstOrNull { it.id == currentId }?.let { applySheetToUi(it, markDirty = false) }
+                    }
+                }
+            }
+            val lines = myPendingOrders.joinToString("\n") { o ->
+                val rem = o.remainingDays(calNow)
+                val st = if (o.isReady(calNow)) "✅『${o.regionName}』で完成保管中（現地再訪で自動受領）" else "あと${rem}日（${o.readyDateLabel}）"
+                "🔨 預かり中:「${o.originalItemName} → ${o.completedItemName}」＠${o.regionName}｜$st"
+            }
+            pendBox.addView(TextView(this).apply {
+                text = "$lines\n（タップで預かり詳細・現地での滞在進行を確認）"
+                textSize = 11f
+                setTextColor(colorAmber)
+                setTypeface(null, Typeface.BOLD)
+            })
+            containerWeapons.addView(pendBox)
+        }
 
         if (weaponItems.isEmpty()) {
             val defaultPunchSkill = listOf("lvGra", "lvBat", "lvFig", "lvFen")
@@ -3274,7 +3324,14 @@ class CharacterActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.btn_char_save).setOnClickListener {
+            isCreationMode = false
             saveCurrentCharacter(silent = false)
+        }
+
+        btnFinishCreationRegister.setOnClickListener {
+            isCreationMode = false
+            saveCurrentCharacter(silent = false)
+            scrollCharBody.post { scrollCharBody.scrollTo(0, 0) }
         }
 
         btnCharSelect.setOnClickListener {
@@ -3283,6 +3340,7 @@ class CharacterActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btn_char_new).setOnClickListener {
             guardUnsavedBefore("新規キャラクター作成") {
+                isCreationMode = true
                 applySheetToUi(CharacterSheet(characterName = "新規キャラ"), markDirty = true)
                 switchTab(0)
                 Toast.makeText(this, "新規作成フォームを開きました", Toast.LENGTH_SHORT).show()
@@ -3300,8 +3358,10 @@ class CharacterActivity : AppCompatActivity() {
                     characters = CharacterRepository.delete(this, deletedId)
                     PresetRepository.onCharacterDeleted(this, deletedId)
                     if (characters.isNotEmpty()) {
+                        isCreationMode = false
                         applySheetToUi(characters.first(), markDirty = false)
                     } else {
+                        isCreationMode = true
                         applySheetToUi(CharacterSheet(), markDirty = false)
                     }
                     refreshSavedCountUi()
@@ -3693,71 +3753,7 @@ class CharacterActivity : AppCompatActivity() {
             }
         }
 
-        findViewById<Button>(R.id.btn_roll_et_daily_event).setOnClickListener {
-            val saved = buildSheetFromUi()
-            CharacterRepository.upsert(this, saved)
-            val curRegion = RaxiaWorldRepository.getCurrentPartyRegionId(this)
-            val curCal = RaxiaWorldRepository.loadCalendar(this)
-            val inKingsfall = curRegion == "dorden_kingsfall"
-            val menuItems = if (inKingsfall) {
-                listOf(
-                    "kf_daily" to "🚂 キングスフォールでの日常のイベント表（KF p.86〜87 ／ +1日［24時間］経過）",
-                    "et_daily" to "☀ 汎用・日常のイベント表（ET p.66〜67 ／ +1日［24時間］経過）",
-                    "kf_exp_a" to "📜 キングスフォール経歴表Aを振る（KF p.88 ／ キャラ設定追記・時間経過なし）",
-                    "kf_exp_b" to "📜 キングスフォール経歴表Bを振る（KF p.88 ／ キャラ設定追記・時間経過なし）"
-                )
-            } else {
-                listOf(
-                    "et_daily" to "☀ 汎用・日常のイベント表（ET p.66〜67 ／ +1日［24時間］経過）",
-                    "kf_daily" to "🚂 キングスフォールでの日常のイベント表（KF p.86〜87 ／ +1日［24時間］経過）",
-                    "kf_exp_a" to "📜 キングスフォール経歴表Aを振る（KF p.88 ／ キャラ設定追記・時間経過なし）",
-                    "kf_exp_b" to "📜 キングスフォール経歴表Bを振る（KF p.88 ／ キャラ設定追記・時間経過なし）",
-                    "cyk_exp_a" to "🌟 サイレックオード経歴表Aを振る（星座の町 p.108 ／ キャラ設定追記）",
-                    "cyk_exp_b" to "🌟 サイレックオード経歴表Bを振る（星座の町 p.108 ／ キャラ設定追記）"
-                )
-            }
-            StyledChoiceDialog.show(
-                context = this,
-                title = "☀ 日常のイベント表 ＆ 地域サプリ経歴表（現在: ${curCal.formatDisplay()}）",
-                options = menuItems.map { it.second }
-            ) { idx ->
-                val actionKey = menuItems[idx].first
-                val (dlgTitle, resultMsg) = when (actionKey) {
-                    "kf_daily" -> "🚂 キングスフォールでの日常のイベント表（1日経過）" to
-                        EpicTreasuryCatalog.executeDailyLifeEventForPc(
-                            this,
-                            saved,
-                            EpicTreasuryCatalog.DailyEventTableKind.KINGSFALL,
-                            advanceCalendarHours = 24
-                        )
-                    "kf_exp_a" -> "📜 キングスフォール経歴表A（KF p.88）" to
-                        EpicTreasuryCatalog.rollKingsfallExperienceForPc(this, saved, useTableB = false)
-                    "kf_exp_b" -> "📜 キングスフォール経歴表B（KF p.88）" to
-                        EpicTreasuryCatalog.rollKingsfallExperienceForPc(this, saved, useTableB = true)
-                    "cyk_exp_a" -> "🌟 サイレックオード経歴表A（p.108）" to
-                        EpicTreasuryCatalog.rollCyrekodeExperienceForPc(this, saved, useTableB = false)
-                    "cyk_exp_b" -> "🌟 サイレックオード経歴表B（p.108）" to
-                        EpicTreasuryCatalog.rollCyrekodeExperienceForPc(this, saved, useTableB = true)
-                    else -> "☀ 汎用・日常のイベント表（1日経過）" to
-                        EpicTreasuryCatalog.executeDailyLifeEventForPc(
-                            this,
-                            saved,
-                            EpicTreasuryCatalog.DailyEventTableKind.ET_GENERIC,
-                            advanceCalendarHours = 24
-                        )
-                }
-                characters = CharacterRepository.loadAll(this)
-                val reloaded = characters.firstOrNull { it.id == saved.id }
-                if (reloaded != null) {
-                    applySheetToUi(reloaded, markDirty = false)
-                }
-                AlertDialog.Builder(this)
-                    .setTitle(dlgTitle)
-                    .setMessage(resultMsg)
-                    .setPositiveButton("OK", null)
-                    .show()
-            }
-        }
+        // 資産・履歴タブの日常イベント表ボタンはホーム画面『☀️ 日常を過ごす』へ統合済みのため撤去
 
         findViewById<Button>(R.id.btn_add_language).setOnClickListener {
             customLanguages.add(MutableLang("", speak = true, read = false))
@@ -3908,6 +3904,7 @@ class CharacterActivity : AppCompatActivity() {
             defaultVariant = curVariant,
             defaultRandomRace = fromHomeQuickCreate
         ) { report ->
+            isCreationMode = false
             applySheetToUi(report.sheet, markDirty = true)
             val saved = saveCurrentCharacter(silent = true)
             Toast.makeText(
@@ -4317,6 +4314,7 @@ class CharacterActivity : AppCompatActivity() {
         StyledChoiceDialog.Builder(this)
             .setTitle("キャラクター選択")
             .setItems(names) { _, which ->
+                isCreationMode = false
                 applySheetToUi(characters[which], markDirty = false)
             }
             .show()
@@ -4806,8 +4804,57 @@ class CharacterActivity : AppCompatActivity() {
         val rawName = etName.text.toString().trim()
         PixelArtIconRenderer.updateAvatarImageView(this, ivCharPixelIcon, PixelArtIconRenderer.resolveForCharacterSheet(s))
         tvHeaderTitle.text = if (rawName.isEmpty()) "（名称未入力）" else rawName
-        tvHeaderSubtitle.text = "Lv.$advLv / ${s.race}  |  所持金 ${fmtNum(s.money)}G  |  残EXP ${fmtNum(remExp)}"
+        val availGrowHeader = if (!isCreationMode) CharacterGrowthEngine.availableAbilityGrowthCount(this, s) else 0
+        val growTagHeader = if (availGrowHeader > 0) "  |  🌟成長${availGrowHeader}回" else ""
+        tvHeaderSubtitle.text = "Lv.$advLv / ${s.race}  |  ${fmtNum(s.money)}G  |  残EXP ${fmtNum(remExp)}$growTagHeader"
         tvHeaderSubtitle.setTextColor(if (remExp < 0) colorRed else colorSecondary)
+
+        // 1.5 キャラクター作成モード vs 登録後モダンステータス＆成長ビューの切替
+        if (isCreationMode) {
+            containerBasicCreationMode.visibility = View.VISIBLE
+            containerBasicRegisteredMode.visibility = View.GONE
+        } else {
+            containerBasicCreationMode.visibility = View.GONE
+            containerBasicRegisteredMode.visibility = View.VISIBLE
+            CharacterGrowthEngine.renderRegisteredBasicView(
+                ctx = this,
+                container = containerBasicRegisteredMode,
+                sheet = s,
+                raceSummaryText = tvArRaceSummaryCard.text?.toString().orEmpty(),
+                opbSummaryText = tvOpbProfileSummaryCard.text?.toString().orEmpty(),
+                showRacialFormToggle = btnToggleRacialForm.visibility == View.VISIBLE,
+                racialFormLabel = btnToggleRacialForm.text?.toString().orEmpty(),
+                onToggleRacialForm = { btnToggleRacialForm.performClick() },
+                onRestoreSwordGrace = { btnRestoreSwordGrace.performClick() },
+                onPickAvatar = { ivCharPixelIcon.performClick() },
+                onEditProfileBasics = { newName, newAka, newAkaRuby, newAge, newGender, newFaith, newSin ->
+                    isBindingUi = true
+                    try {
+                        etName.setText(newName)
+                        etAka.setText(newAka)
+                        etAkaRuby.setText(newAkaRuby)
+                        etAge.setText(newAge)
+                        etGender.setText(newGender)
+                        etFaith.setText(newFaith, false)
+                        skillRowHolders["lvPri"]?.etPriestFaith?.setText(newFaith, false)
+                        etSin.setText(newSin.toString())
+                    } finally {
+                        isBindingUi = false
+                    }
+                    saveCurrentCharacter(silent = false)
+                },
+                onApplyUpdatedSheet = { updatedSheet ->
+                    characters = CharacterRepository.loadAll(this)
+                    applySheetToUi(updatedSheet, markDirty = false)
+                },
+                onOpenGainExp = { showGainExpDialog() },
+                onJumpToFeatsTab = { switchTab(2) },
+                onOpenManualCreationEditor = {
+                    isCreationMode = true
+                    recalculateAll()
+                }
+            )
+        }
 
         // 2. 能力値マトリクス ＆ @常時補正バナー更新
         val diceSpecs = matchedRace?.diceList() ?: listOf("2d", "2d", "2d", "2d", "2d", "2d")

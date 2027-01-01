@@ -1071,20 +1071,22 @@ object GriffonRoadCampaignEngine {
                                 val maxPts = basePts + (if (useKugane) 1 else 0)
                                 val newNote = formatWeaponNoteWithGoldEnchant(targetW.note, chosen.name, maxPts, maxPts, useKugane)
                                 val refreshedPc = CharacterRepository.loadAll(ctx).firstOrNull { it.id == pc.id } ?: pc
-                                val newWeapons = refreshedPc.weapons.toMutableList()
-                                newWeapons[origIdx] = targetW.copy(note = newNote)
-                                val updated = refreshedPc.withAppendedAssetLog(
-                                    timestamp = CharacterRepository.nowTimestamp(),
-                                    source = "黄金呪刻工房",
-                                    moneyDelta = -finalCost,
-                                    reason = "黄金呪刻術${chosen.name}(呪刻点$maxPts${if (useKugane) "・紅金強化" else ""})付与（${targetW.name}）"
-                                ).copy(weapons = newWeapons)
-                                CharacterRepository.upsert(ctx, updated)
                                 val craftDays = if (useKugane) 2 else 1
-                                val newCal = RaxiaWorldRepository.advanceWorldHours(ctx, craftDays * 24)
-                                val livingNote = RaxiaWorldRepository.lastLivingExpenseSettlement?.let { "\n${it.summaryLine}" }.orEmpty()
-                                RaxiaWorldRepository.appendTravelLog(ctx, "【鍛冶加工】「${targetW.name}」に黄金呪刻術${chosen.name}を施工（所要${craftDays}日 / -${finalCost}G）。")
-                                Toast.makeText(ctx, "✨ ${craftDays}日間かけて「${targetW.name}」に ${chosen.name}（呪刻点:$maxPts/$maxPts）を刻みました！（${newCal.formatDisplay()}）$livingNote", Toast.LENGTH_LONG).show()
+                                val completedW = targetW.copy(note = newNote)
+                                val order = RaxiaWorldRepository.enqueueWeaponCraftOrder(
+                                    context = ctx,
+                                    pc = refreshedPc,
+                                    weaponIdx = origIdx,
+                                    cost = finalCost,
+                                    requiredDays = craftDays,
+                                    modLabel = "黄金呪刻術${chosen.name}(呪刻点$maxPts${if (useKugane) "・紅金強化" else ""})",
+                                    facilityName = "ユシフの黄金呪刻工房",
+                                    sourceTag = "黄金呪刻工房",
+                                    completedWeapon = completedW
+                                )
+                                if (order != null) {
+                                    Toast.makeText(ctx, "✨ 「${targetW.name}」の黄金呪刻術${chosen.name}を『${order.regionName}』の工房に預けました！（${craftDays}日後［${order.readyDateLabel}］に自動受領）", Toast.LENGTH_LONG).show()
+                                }
                                 onApplied?.invoke()
                             }
                         }

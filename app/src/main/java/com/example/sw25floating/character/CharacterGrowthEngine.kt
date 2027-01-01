@@ -1,0 +1,2094 @@
+package com.example.sw25floating.character
+
+import android.app.AlertDialog
+import android.content.Context
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.text.InputType
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.AutoCompleteTextView
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.EditText
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import com.example.sw25floating.R
+import com.example.sw25floating.calc.PresetRepository
+import com.example.sw25floating.data.Sw25Database
+import com.example.sw25floating.ui.PixelArtIconRenderer
+import com.example.sw25floating.world.RaxiaWorldRepository
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import org.json.JSONObject
+import java.text.NumberFormat
+import java.util.Locale
+import kotlin.random.Random
+
+/**
+ * 登録済みキャラクター向けの現代的ステータス表示（基本・能力タブ再構築）＆
+ * SW2.5 キャラクター成長エンジン（能力値成長［6/12/18ボーナス到達・技能別優先度ナビ］＆技能成長UI）
+ */
+object CharacterGrowthEngine {
+
+    private const val KV_CHAR_GROWTH_LEDGER = "sw25_char_growth_ledger_v1"
+
+    enum class PriorityTier(val badgeText: String, val bgHex: String, val fgHex: String, val weight: Int) {
+        TOP("★★★ 最優先", "#451A03", "#FCD34D", 3),
+        HIGH("★★ 優先", "#0C4A6E", "#7DD3FC", 2),
+        SUB("★ 有効", "#064E3B", "#6EE7B7", 1),
+        NORMAL("補助・汎用", "#1E293B", "#94A3B8", 0)
+    }
+
+    data class GrowthLedgerEntry(
+        val baselinePreGrowTotal: Int,
+        val bonusTickets: Int = 0,
+        val rolledD1: Int = 0,
+        val rolledD2: Int = 0
+    ) {
+        fun toJson(): JSONObject = JSONObject().apply {
+            put("baseGrow", baselinePreGrowTotal)
+            put("bonusTickets", bonusTickets)
+            put("d1", rolledD1)
+            put("d2", rolledD2)
+        }
+
+        companion object {
+            fun fromJson(o: JSONObject?): GrowthLedgerEntry? {
+                if (o == null) return null
+                return GrowthLedgerEntry(
+                    baselinePreGrowTotal = o.optInt("baseGrow", 0),
+                    bonusTickets = o.optInt("bonusTickets", 0),
+                    rolledD1 = o.optInt("d1", 0),
+                    rolledD2 = o.optInt("d2", 0)
+                )
+            }
+        }
+    }
+
+    data class AbilityGrowthAdvice(
+        val index: Int,              // 0:器用, 1:敏捷, 2:筋力, 3:生命, 4:知力, 5:精神
+        val dieFace: Int,            // 1..6
+        val nameJa: String,          // "器用度" 等
+        val shortName: String,       // "器用" 等
+        val groupLabel: String,      // "技" | "体" | "心"
+        val groupAccentHex: String,
+        val rawInitial: Int,         // 技/体/心 + A..F
+        val growCount: Int,          // sttGrowA..F
+        val equipAndAtMod: Int,      // 指輪・腕輪・@補正等
+        val currentEffective: Int,
+        val currentBonus: Int,
+        val afterPlusOne: Int,
+        val afterBonus: Int,
+        val nextBreakpointScore: Int, // 次にボーナスが上がる6の倍数 (6, 12, 18, 24, 30...)
+        val pointsToNextBonus: Int,   // 1..6 (1なら「今回+1で即ボーナス上昇！」)
+        val reachesBonusUpNow: Boolean,
+        val reachesNextStepReach: Boolean,
+        val reachesWithBraceletPlus2: Boolean,
+        val priorityTier: PriorityTier,
+        val priorityScore: Int,
+        val recommendationScore: Int,
+        val skillReasons: List<String>,
+        val breakpointHeadline: String,
+        val immediateEffectNotes: List<String>
+    )
+
+    private fun dp(ctx: Context, v: Int): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), ctx.resources.displayMetrics).toInt()
+
+    private fun fmtNum(v: Int): String = NumberFormat.getNumberInstance(Locale.JAPAN).format(v)
+
+
+    private fun createSingleDieBadge(ctx: Context, face: Int, marginEndDp: Int): TextView {
+        val glyph = when (face) {
+            1 -> "⚀ 1"
+            2 -> "⚁ 2"
+            3 -> "⚂ 3"
+            4 -> "⚃ 4"
+            5 -> "⚄ 5"
+            else -> "⚅ 6"
+        }
+        return TextView(ctx).apply {
+            text = glyph
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#FEF3C7"))
+            background = makeRoundedBg("#78350F", "#F59E0B", 8, 1, ctx)
+            setPadding(dp(ctx, 9), dp(ctx, 4), dp(ctx, 9), dp(ctx, 4))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(ctx, marginEndDp)
+            }
+        }
+    }
+
+    private fun create2d6PairBadge(ctx: Context, d1: Int, d2: Int): LinearLayout {
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(createSingleDieBadge(ctx, d1, 4))
+            addView(createSingleDieBadge(ctx, d2, 4))
+        }
+    }
+
+    private fun makeRoundedBg(
+        fillHex: String,
+        strokeHex: String? = null,
+        radiusDp: Int = 12,
+        strokeDp: Int = 1,
+        ctx: Context
+    ): GradientDrawable = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(ctx, radiusDp).toFloat()
+        setColor(Color.parseColor(fillHex))
+        if (strokeHex != null) {
+            setStroke(dp(ctx, strokeDp).coerceAtLeast(1), Color.parseColor(strokeHex))
+        }
+    }
+
+    // =========================================================================
+    // 1. キャラクターごとの成長権利台帳（獲得EXP 1,000点ごとに自動+1回 ＋ 手動/報酬枠）
+    // =========================================================================
+    private fun loadAllLedgerMap(ctx: Context): MutableMap<String, GrowthLedgerEntry> {
+        val raw = Sw25Database.getInstance(ctx).getKv(KV_CHAR_GROWTH_LEDGER, "{}")
+        val map = LinkedHashMap<String, GrowthLedgerEntry>()
+        try {
+            val root = JSONObject(raw)
+            for (k in root.keys()) {
+                GrowthLedgerEntry.fromJson(root.optJSONObject(k))?.let { map[k] = it }
+            }
+        } catch (_: Exception) {
+        }
+        return map
+    }
+
+    private fun saveAllLedgerMap(ctx: Context, map: Map<String, GrowthLedgerEntry>) {
+        val root = JSONObject()
+        for ((k, v) in map) root.put(k, v.toJson())
+        Sw25Database.getInstance(ctx).setKv(KV_CHAR_GROWTH_LEDGER, root.toString())
+    }
+
+    fun getOrInitLedgerEntry(ctx: Context, sheet: CharacterSheet): GrowthLedgerEntry {
+        val map = loadAllLedgerMap(ctx)
+        val existing = map[sheet.id]
+        if (existing != null) return existing
+        // 初期状態：サンプル高Lvキャラなどの初期成長分（earnedExp==0時点のgrowthTotal）をベースラインとして保護
+        val earnedMilestones = (sheet.earnedExp + sheet.fumbleExp).coerceAtLeast(0) / 1000
+        val initBase = if (earnedMilestones == 0) {
+            sheet.growthTotal()
+        } else {
+            (sheet.growthTotal() - earnedMilestones).coerceAtLeast(0)
+        }
+        val created = GrowthLedgerEntry(baselinePreGrowTotal = initBase)
+        map[sheet.id] = created
+        saveAllLedgerMap(ctx, map)
+        return created
+    }
+
+    fun earnedAbilityGrowthMilestones(sheet: CharacterSheet): Int =
+        (sheet.earnedExp + sheet.fumbleExp).coerceAtLeast(0) / 1000
+
+    fun availableAbilityGrowthCount(ctx: Context, sheet: CharacterSheet): Int {
+        val entry = getOrInitLedgerEntry(ctx, sheet)
+        val totalGranted = earnedAbilityGrowthMilestones(sheet) + entry.bonusTickets
+        val consumedSinceInit = (sheet.growthTotal() - entry.baselinePreGrowTotal).coerceAtLeast(0)
+        return (totalGranted - consumedSinceInit).coerceAtLeast(0)
+    }
+
+    fun nextAutoGrowthExpRemaining(sheet: CharacterSheet): Int {
+        val prog = (sheet.earnedExp + sheet.fumbleExp).coerceAtLeast(0) % 1000
+        return 1000 - prog
+    }
+
+    fun adjustBonusGrowthTickets(ctx: Context, sheet: CharacterSheet, delta: Int) {
+        val map = loadAllLedgerMap(ctx)
+        val cur = getOrInitLedgerEntry(ctx, sheet)
+        val minAllowed = -(earnedAbilityGrowthMilestones(sheet) - (sheet.growthTotal() - cur.baselinePreGrowTotal).coerceAtLeast(0))
+        val updated = cur.copy(bonusTickets = (cur.bonusTickets + delta).coerceAtLeast(minAllowed))
+        map[sheet.id] = updated
+        saveAllLedgerMap(ctx, map)
+    }
+
+    private fun saveRolledDicePair(ctx: Context, sheet: CharacterSheet, d1: Int, d2: Int) {
+        val map = loadAllLedgerMap(ctx)
+        val cur = getOrInitLedgerEntry(ctx, sheet)
+        map[sheet.id] = cur.copy(rolledD1 = d1, rolledD2 = d2)
+        saveAllLedgerMap(ctx, map)
+    }
+
+    fun canLevelUpAnyLearnedSkill(sheet: CharacterSheet): Boolean {
+        val rem = sheet.remainingExp()
+        return CharacterSheet.SKILL_DEFS.any { def ->
+            val lv = sheet.skillLevel(def.key)
+            if (lv in 1..14) {
+                val need = Sw25Calc.nextLevelDiffExp(def.expTable, lv) ?: Int.MAX_VALUE
+                rem >= need
+            } else false
+        }
+    }
+
+    fun countLevelableLearnedSkills(sheet: CharacterSheet): Int {
+        val rem = sheet.remainingExp()
+        return CharacterSheet.SKILL_DEFS.count { def ->
+            val lv = sheet.skillLevel(def.key)
+            if (lv in 1..14) {
+                val need = Sw25Calc.nextLevelDiffExp(def.expTable, lv) ?: Int.MAX_VALUE
+                rem >= need
+            } else false
+        }
+    }
+
+    // =========================================================================
+    // 2. 6/12/18/24...ボーナス境界 ＆ 習得技能に基づく能力値優先度アナライザ
+    // =========================================================================
+    fun analyzeAbilitiesForSheet(sheet: CharacterSheet): List<AbilityGrowthAdvice> {
+        val fig = sheet.skillLevel("lvFig")
+        val gra = sheet.skillLevel("lvGra")
+        val bat = sheet.skillLevel("lvBat")
+        val vitSk = sheet.skillLevel("lvVit")
+        val fen = sheet.skillLevel("lvFen")
+        val sho = sheet.skillLevel("lvSho")
+
+        val sor = sheet.skillLevel("lvSor")
+        val con = sheet.skillLevel("lvCon")
+        val pri = sheet.skillLevel("lvPri")
+        val mag = sheet.skillLevel("lvMag")
+        val fai = sheet.skillLevel("lvFai")
+        val dru = sheet.skillLevel("lvDru")
+        val dem = sheet.skillLevel("lvDem")
+        val aby = sheet.skillLevel("lvAby")
+        val bib = sheet.skillLevel("lvBib")
+        val wit = sheet.skillLevel("lvWit")
+
+        val sco = sheet.skillLevel("lvSco")
+        val ran = sheet.skillLevel("lvRan")
+        val sag = sheet.skillLevel("lvSag")
+        val enh = sheet.skillLevel("lvEnh")
+        val bar = sheet.skillLevel("lvBar")
+        val rid = sheet.skillLevel("lvRid")
+        val alc = sheet.skillLevel("lvAlc")
+        val geo = sheet.skillLevel("lvGeo")
+        val war = sheet.skillLevel("lvWar")
+
+        val pureMagicSkills = listOf(
+            "ソーサラー" to sor, "コンジャラー" to con, "プリースト" to pri,
+            "フェアリーテイマー" to fai, "ドルイド" to dru, "デーモンルーラー" to dem,
+            "アビスゲイザー" to aby, "ビブリオマンサー" to bib, "ウィッチ" to wit
+        ).filter { it.second > 0 }
+        val maxPureMagicLv = pureMagicSkills.maxOfOrNull { it.second } ?: 0
+        val hasGunWeapon = sheet.weapons.any { it.category == "ガン" } || (sho > 0 && mag > 0)
+        val hasBowOrThrow = sheet.weapons.any { it.category in setOf("ボウ", "クロスボウ", "投擲") } || (sho > 0 && mag == 0)
+
+        data class RawStatMeta(
+            val idx: Int,
+            val nameJa: String,
+            val shortName: String,
+            val groupLabel: String,
+            val accentHex: String,
+            val rawInit: Int,
+            val grow: Int,
+            val eff: Int
+        )
+
+        val metas = listOf(
+            RawStatMeta(0, "器用度", "器用", "技", "#38BDF8", sheet.sttBaseTec + sheet.sttBaseA, sheet.sttGrowA, sheet.dex()),
+            RawStatMeta(1, "敏捷度", "敏捷", "技", "#38BDF8", sheet.sttBaseTec + sheet.sttBaseB, sheet.sttGrowB, sheet.agi()),
+            RawStatMeta(2, "筋力", "筋力", "体", "#F59E0B", sheet.sttBasePhy + sheet.sttBaseC, sheet.sttGrowC, sheet.str()),
+            RawStatMeta(3, "生命力", "生命", "体", "#34D399", sheet.sttBasePhy + sheet.sttBaseD, sheet.sttGrowD, sheet.vit()),
+            RawStatMeta(4, "知力", "知力", "心", "#A78BFA", sheet.sttBaseSpi + sheet.sttBaseE, sheet.sttGrowE, sheet.intel()),
+            RawStatMeta(5, "精神力", "精神", "心", "#F472B6", sheet.sttBaseSpi + sheet.sttBaseF, sheet.sttGrowF, sheet.mnd())
+        )
+
+        return metas.map { m ->
+            val curB = m.eff / 6
+            val after = m.eff + 1
+            val afterB = after / 6
+            val nextBreak = (curB + 1) * 6
+            val ptsToNext = (nextBreak - m.eff).coerceIn(1, 6)
+            val reachesNow = afterB > curB
+            val reachesReach = !reachesNow && ((after + 1) % 6 == 0)
+            val reachesBracelet = !reachesNow && !reachesReach && ((after + 2) % 6 == 0)
+
+            var pScore = 0
+            val reasons = mutableListOf<String>()
+            val immediateNotes = mutableListOf<String>()
+
+            when (m.idx) {
+                0 -> { // 器用度
+                    val meleeList = listOf("ファイター" to fig, "グラップラー" to gra, "バトルダンサー" to bat, "フェンサー" to fen, "ヴァイタルスミス" to vitSk).filter { it.second > 0 }
+                    if (meleeList.isNotEmpty()) {
+                        val top = meleeList.maxBy { it.second }
+                        pScore += 55 + top.second * 4
+                        reasons.add("${top.first}Lv${top.second}の近接命中力に直結")
+                    }
+                    if (sho > 0) {
+                        pScore += 58 + sho * 4
+                        reasons.add("シューターLv${sho}の射撃命中力に直結")
+                    }
+                    if (sco > 0) {
+                        pScore += 32 + sco * 2
+                        reasons.add("スカウト技巧（解除・隠密・スリ・罠設置）")
+                    }
+                    if (ran > 0) {
+                        pScore += 22 + ran * 2
+                        reasons.add("レンジャー技巧（応急手当・解除）")
+                    }
+                    if (reachesNow) {
+                        immediateNotes.add("🎯 命中力判定 +1 ／ 技巧パッケージ判定 +1")
+                    }
+                }
+                1 -> { // 敏捷度
+                    val lightMelee = listOf("フェンサー" to fen, "グラップラー" to gra, "バトルダンサー" to bat).filter { it.second > 0 }
+                    if (lightMelee.isNotEmpty()) {
+                        val top = lightMelee.maxBy { it.second }
+                        pScore += 52 + top.second * 4
+                        reasons.add("${top.first}Lv${top.second}の回避力に直結")
+                    } else if (fig > 0) {
+                        pScore += 24 + fig * 2
+                        reasons.add("前衛の移動距離＆回避力")
+                    }
+                    if (sco > 0) {
+                        pScore += 40 + sco * 3
+                        reasons.add("スカウトLv${sco}の先制判定・運動判定に直結")
+                    }
+                    if (war > 0) {
+                        pScore += 32 + war * 2
+                        reasons.add("ウォーリーダーの先制判定")
+                    }
+                    if (rid > 0) {
+                        pScore += 18
+                        reasons.add("ライダー騎乗判定")
+                    }
+                    immediateNotes.add("👟 通常移動力 ${m.eff}m → ${after}m（全力移動 ${after * 3}m）に即上昇")
+                    if (reachesNow) {
+                        immediateNotes.add("⚡ 回避力 +1 ／ 先制判定 +1 ／ 運動判定 +1")
+                    }
+                }
+                2 -> { // 筋力
+                    val heavyMelee = listOf("ファイター" to fig, "グラップラー" to gra, "バトルダンサー" to bat, "ヴァイタルスミス" to vitSk).filter { it.second > 0 }
+                    if (heavyMelee.isNotEmpty()) {
+                        val top = heavyMelee.maxBy { it.second }
+                        pScore += 56 + top.second * 4
+                        reasons.add("${top.first}Lv${top.second}の追加ダメージ＆武具必筋上限に直結")
+                    }
+                    if (fen > 0) {
+                        pScore += 45 + fen * 3
+                        reasons.add("フェンサー追加ダメージ＆必筋上限（筋力÷2切上）拡大")
+                    }
+                    if (sho > 0 && hasBowOrThrow) {
+                        pScore += 46 + sho * 3
+                        reasons.add("弓・投擲シューターの追加ダメージ＆大弓必筋に直結")
+                    }
+                    immediateNotes.add("⚔ 装備可能な必要筋力上限 ${m.eff} → $after に即上昇")
+                    if (fen > 0) {
+                        val curFenCap = (m.eff + 1) / 2
+                        val nextFenCap = (after + 1) / 2
+                        if (nextFenCap > curFenCap) {
+                            immediateNotes.add("🤺 フェンサー装備必筋上限も $curFenCap → $nextFenCap に+1上昇！")
+                        }
+                    }
+                    val newlyEquipable = (sheet.weapons.map { it.name to it.reqStr } + sheet.armors.map { it.name to it.reqStr })
+                        .firstOrNull { it.first.isNotBlank() && it.first != "パンチ" && it.second == after }
+                    if (newlyEquipable != null) {
+                        immediateNotes.add("🔓 「${newlyEquipable.first}」(必筋$after)の必筋条件を達成！")
+                    }
+                    if (reachesNow) {
+                        immediateNotes.add("💥 物理攻撃の追加ダメージ +1")
+                    }
+                }
+                3 -> { // 生命力
+                    val frontLv = maxOf(fig, gra, bat, fen, vitSk)
+                    if (frontLv > 0) {
+                        pScore += 38 + frontLv * 3
+                        reasons.add("前衛の最大HP＆生命抵抗力（毒・病気・呪い耐性）")
+                    } else {
+                        pScore += 20
+                        reasons.add("全冒険者の生存力（最大HP＆生命抵抗力）")
+                    }
+                    if (enh > 0) {
+                        pScore += 14
+                        reasons.add("エンハンサー前線維持")
+                    }
+                    immediateNotes.add("❤️ 最大HP ${sheet.maxHp()} → ${sheet.maxHp() + 1} (+1) が即上昇")
+                    if (reachesNow) {
+                        immediateNotes.add("🛡 生命抵抗力 ${sheet.vitResist()} → ${sheet.vitResist() + 1} (+1) も同時上昇！")
+                    }
+                }
+                4 -> { // 知力
+                    if (pureMagicSkills.isNotEmpty()) {
+                        val topNames = pureMagicSkills.sortedByDescending { it.second }.take(2).joinToString("・") { "${it.first}Lv${it.second}" }
+                        pScore += 62 + maxPureMagicLv * 5
+                        reasons.add("${topNames}の魔力（行使判定＆魔法威力/回復量）に直結")
+                    }
+                    if (mag > 0) {
+                        pScore += (if (hasGunWeapon) 58 else 52) + mag * 4
+                        reasons.add(if (hasGunWeapon) "マギテックLv${mag}の魔力（銃弾ダメージ＆魔動機術）に直結" else "マギテックLv${mag}の魔力に直結")
+                    }
+                    if (sag > 0) {
+                        pScore += 42 + sag * 3
+                        reasons.add("セージLv${sag}の魔物知識（弱点看破）・見識・文献判定")
+                    }
+                    if (alc > 0) {
+                        pScore += 42 + alc * 3
+                        reasons.add("アルケミストLv${alc}の賦術判定に直結")
+                    }
+                    if (ran > 0) {
+                        pScore += 32 + ran * 2
+                        reasons.add("レンジャー薬草・ポーション回復量（知力B加算）＆危険感知")
+                    }
+                    if (sco > 0) {
+                        pScore += 24 + sco * 2
+                        reasons.add("スカウト探索・危機感知・罠感知")
+                    }
+                    if (war > 0 && sheet.allFeatNamesCombined().contains("軍師の知略")) {
+                        pScore += 36
+                        reasons.add("《軍師の知略》先制判定に直結")
+                    }
+                    if (reachesNow) {
+                        immediateNotes.add("✦ 全習得魔法の魔力 +1 ／ 魔物知識・見識・探索・薬草回復 +1")
+                    }
+                }
+                5 -> { // 精神力
+                    if (bar > 0) {
+                        pScore += 58 + bar * 4
+                        reasons.add("バードLv${bar}の呪歌・終律（演奏判定）に直結")
+                    }
+                    val totalCasterLv = maxOf(maxPureMagicLv, mag)
+                    if (totalCasterLv > 0) {
+                        pScore += 44 + totalCasterLv * 3
+                        reasons.add("魔法使い系の最大MP確保＆精神抵抗力に直結")
+                    } else {
+                        pScore += 18
+                        reasons.add("魔法ダメージ軽減の精神抵抗力＆魔晶石以外の継戦MP")
+                    }
+                    if (geo > 0) {
+                        pScore += 20
+                        reasons.add("ジオマンサー精神抵抗・補助")
+                    }
+                    if (!sheet.hasNoMp()) {
+                        immediateNotes.add("💧 最大MP ${sheet.maxMp()} → ${sheet.maxMp() + 1} (+1) が即上昇")
+                    }
+                    if (reachesNow) {
+                        immediateNotes.add("🛡 精神抵抗力 ${sheet.mndResist()} → ${sheet.mndResist() + 1} (+1)" + (if (bar > 0) " ／ 演奏判定 +1" else ""))
+                    }
+                }
+            }
+
+            if (reasons.isEmpty()) {
+                reasons.add("基礎能力と判定底上げ")
+            }
+
+            val tier = when {
+                pScore >= 52 -> PriorityTier.TOP
+                pScore >= 34 -> PriorityTier.HIGH
+                pScore >= 22 -> PriorityTier.SUB
+                else -> PriorityTier.NORMAL
+            }
+
+            val breakHeadline = when {
+                reachesNow ->
+                    "🔥 今+1で【${after}】到達！ ${m.shortName}ボーナス +$curB → +$afterB にUP！"
+                reachesReach ->
+                    "⚡ 次のボーナス+${curB + 1}（能力値$nextBreak）へリーチ！（あと2 ／ 指輪+1併用なら即到達）"
+                reachesBracelet ->
+                    "💍 +1で【$after】（次のB+${curB + 1}［$nextBreak］まであと3 ／ 腕輪+2装備で到達圏）"
+                else ->
+                    "次のボーナス+${curB + 1}（能力値$nextBreak）まで あと${ptsToNext}（現在 ${m.eff} → $after）"
+            }
+
+            val recScore = pScore +
+                (if (reachesNow) 68 else 0) +
+                (if (reachesReach) 22 else 0) +
+                (if (reachesBracelet) 8 else 0)
+
+            AbilityGrowthAdvice(
+                index = m.idx,
+                dieFace = m.idx + 1,
+                nameJa = m.nameJa,
+                shortName = m.shortName,
+                groupLabel = m.groupLabel,
+                groupAccentHex = m.accentHex,
+                rawInitial = m.rawInit,
+                growCount = m.grow,
+                equipAndAtMod = m.eff - (m.rawInit + m.grow),
+                currentEffective = m.eff,
+                currentBonus = curB,
+                afterPlusOne = after,
+                afterBonus = afterB,
+                nextBreakpointScore = nextBreak,
+                pointsToNextBonus = ptsToNext,
+                reachesBonusUpNow = reachesNow,
+                reachesNextStepReach = reachesReach,
+                reachesWithBraceletPlus2 = reachesBracelet,
+                priorityTier = tier,
+                priorityScore = pScore,
+                recommendationScore = recScore,
+                skillReasons = reasons,
+                breakpointHeadline = breakHeadline,
+                immediateEffectNotes = immediateNotes
+            )
+        }
+    }
+
+    // =========================================================================
+    // 3. 登録済みキャラクター向け・現代的「基本・能力」ステータスビュー描画
+    // =========================================================================
+    fun renderRegisteredBasicView(
+        ctx: Context,
+        container: LinearLayout,
+        sheet: CharacterSheet,
+        raceSummaryText: String,
+        opbSummaryText: String,
+        showRacialFormToggle: Boolean,
+        racialFormLabel: String,
+        onToggleRacialForm: () -> Unit,
+        onRestoreSwordGrace: () -> Unit,
+        onPickAvatar: () -> Unit,
+        onEditProfileBasics: (newName: String, newAka: String, newAkaRuby: String, newAge: String, newGender: String, newFaith: String, newSin: Int) -> Unit,
+        onApplyUpdatedSheet: (CharacterSheet) -> Unit,
+        onOpenGainExp: () -> Unit,
+        onJumpToFeatsTab: () -> Unit,
+        onOpenManualCreationEditor: () -> Unit
+    ) {
+        container.removeAllViews()
+
+        val advices = analyzeAbilitiesForSheet(sheet)
+        val availGrow = availableAbilityGrowthCount(ctx, sheet)
+        val levelableCount = countLevelableLearnedSkills(sheet)
+        val advLv = sheet.adventurerLevel()
+        val remExp = sheet.remainingExp()
+        val (eva, def) = sheet.primaryDefensePair()
+
+        // ---------------------------------------------------------------------
+        // Card 1: ヒーロープロフィールカード（アバター・名前変更・種族＆生まれピル・種族特徴）
+        // ---------------------------------------------------------------------
+        val heroCard = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBg("#111827", "#334155", 14, 1, ctx)
+            setPadding(dp(ctx, 12), dp(ctx, 12), dp(ctx, 12), dp(ctx, 12))
+        }
+
+        val topRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val avatar = PixelArtIconRenderer.createAvatarImageView(
+            context = ctx,
+            spriteId = PixelArtIconRenderer.resolveForCharacterSheet(sheet),
+            sizeDp = 62,
+            bgHex = "#1E293B",
+            borderHex = "#38BDF8"
+        ).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(ctx, 62), dp(ctx, 62)).apply {
+                marginEnd = dp(ctx, 12)
+            }
+            setOnClickListener { onPickAvatar() }
+        }
+        topRow.addView(avatar)
+
+        val titleCol = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        if (sheet.aka.isNotBlank()) {
+            titleCol.addView(TextView(ctx).apply {
+                text = "“${sheet.aka}”"
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#FCD34D"))
+            })
+        }
+
+        val nameRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        nameRow.addView(TextView(ctx).apply {
+            text = sheet.characterName.ifBlank { "（名称未設定）" }
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#F8FAFC"))
+            maxLines = 1
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        nameRow.addView(TextView(ctx).apply {
+            text = "✏️ 名前変更"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#E0F2FE"))
+            background = makeRoundedBg("#0369A1", "#38BDF8", 999, 1, ctx)
+            setPadding(dp(ctx, 10), dp(ctx, 5), dp(ctx, 10), dp(ctx, 5))
+            setOnClickListener {
+                showEditRegisteredProfileDialog(ctx, sheet, onEditProfileBasics)
+            }
+        })
+        titleCol.addView(nameRow)
+
+        // 登録済み固定プロフィールバッジ群（種族・生まれ・Lv・信仰・穢れ）
+        val metaLine = buildList {
+            add("冒険者 Lv.$advLv")
+            add(sheet.race.ifBlank { "人間" })
+            if (sheet.birth.isNotBlank()) add("生まれ:${sheet.birth}")
+            val ag = listOf(sheet.age.takeIf { it.isNotBlank() }?.let { if (it.endsWith("歳")) it else "${it}歳" }, sheet.gender.takeIf { it.isNotBlank() }).filterNotNull().joinToString("・")
+            if (ag.isNotBlank()) add(ag)
+        }.joinToString("  ｜  ")
+
+        titleCol.addView(TextView(ctx).apply {
+            text = metaLine
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#93C5FD"))
+            setPadding(0, dp(ctx, 4), 0, 0)
+        })
+
+        val subMetaParts = mutableListOf<String>()
+        if (sheet.faith.isNotBlank()) subMetaParts.add("🙏 信仰:${sheet.faith}")
+        subMetaParts.add("🎖 名誉:${sheet.remainingHonorPoints()}/${sheet.honor}点")
+        if (sheet.sin > 0) subMetaParts.add("☠ 穢れ:${sheet.sin}")
+        if (sheet.adventurerRank.isNotBlank()) subMetaParts.add("階級:${sheet.adventurerRank}")
+        titleCol.addView(TextView(ctx).apply {
+            text = subMetaParts.joinToString("  ｜  ")
+            textSize = 10.5f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, dp(ctx, 2), 0, 0)
+        })
+
+        topRow.addView(titleCol)
+        heroCard.addView(topRow)
+
+        // 種族変身トグル／剣の恩寵回復などの実行時トグルがある場合のみコンパクト行を表示
+        if (showRacialFormToggle || sheet.swordGraceEnabled) {
+            val runtimeToggleRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(ctx, 8)
+                }
+            }
+            if (showRacialFormToggle) {
+                runtimeToggleRow.addView(TextView(ctx).apply {
+                    text = racialFormLabel
+                    textSize = 11f
+                    gravity = Gravity.CENTER
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#FDE68A"))
+                    background = makeRoundedBg("#1E293B", "#F59E0B", 8, 1, ctx)
+                    setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (sheet.swordGraceEnabled) marginEnd = dp(ctx, 6)
+                    }
+                    setOnClickListener { onToggleRacialForm() }
+                })
+            }
+            if (sheet.swordGraceEnabled) {
+                val graceLabel = if (sheet.swordGraceAvailable) "✨ 剣の恩寵: 使用可(+4/+2)" else "✨ 剣の恩寵を回復する"
+                runtimeToggleRow.addView(TextView(ctx).apply {
+                    text = graceLabel
+                    textSize = 11f
+                    gravity = Gravity.CENTER
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor(if (sheet.swordGraceAvailable) "#6EE7B7" else "#FDE68A"))
+                    background = makeRoundedBg("#064E3B", "#10B981", 8, 1, ctx)
+                    setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    setOnClickListener {
+                        if (!sheet.swordGraceAvailable) onRestoreSwordGrace()
+                    }
+                })
+            }
+            heroCard.addView(runtimeToggleRow)
+        }
+
+        // 種族特徴・OPBパーソナリティの読みやすいサマリーボックス（編集不可のクリーン表示）
+        val traitSummaryBox = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBg("#0F172A", "#1E293B", 10, 1, ctx)
+            setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(ctx, 9)
+            }
+        }
+        val cleanRaceTrait = sheet.raceAbility.ifBlank {
+            raceSummaryText.lines().firstOrNull { it.contains("特徴") }.orEmpty()
+        }
+        if (cleanRaceTrait.isNotBlank()) {
+            traitSummaryBox.addView(TextView(ctx).apply {
+                text = "🧬 種族特徴: $cleanRaceTrait"
+                textSize = 11.2f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#E2E8F0"))
+            })
+        }
+        val extraRaceLines = raceSummaryText.lines()
+            .filter { it.isNotBlank() && !it.startsWith("ダイス:") && !it.startsWith("特徴:") }
+            .joinToString("\n")
+        if (extraRaceLines.isNotBlank()) {
+            traitSummaryBox.addView(TextView(ctx).apply {
+                text = extraRaceLines
+                textSize = 10.5f
+                setLineSpacing(dp(ctx, 2).toFloat(), 1f)
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding(0, dp(ctx, 3), 0, 0)
+            })
+        }
+        if (sheet.hasOpbProfile() && opbSummaryText.isNotBlank() && !opbSummaryText.contains("未設定")) {
+            traitSummaryBox.addView(TextView(ctx).apply {
+                text = opbSummaryText
+                textSize = 10.5f
+                setLineSpacing(dp(ctx, 2).toFloat(), 1f)
+                setTextColor(Color.parseColor("#CBD5E1"))
+                setPadding(0, dp(ctx, 4), 0, 0)
+            })
+        }
+        heroCard.addView(traitSummaryBox)
+        container.addView(heroCard)
+
+        // ---------------------------------------------------------------------
+        // Card 2: 戦闘・冒険コアステータス ダッシュボード（HP / MP / 抵抗 / 防護・回避・先制・移動）
+        // ---------------------------------------------------------------------
+        val vitalsCard = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBg("#111827", "#334155", 14, 1, ctx)
+            setPadding(dp(ctx, 10), dp(ctx, 10), dp(ctx, 10), dp(ctx, 10))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(ctx, 8)
+            }
+        }
+
+        fun makeVitalTile(title: String, bigVal: String, subFormula: String, accentHex: String, marginEndDp: Int): LinearLayout {
+            return LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeRoundedBg("#1E293B", "#334155", 10, 1, ctx)
+                setPadding(dp(ctx, 10), dp(ctx, 7), dp(ctx, 10), dp(ctx, 7))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(ctx, marginEndDp)
+                }
+                addView(TextView(ctx).apply {
+                    text = title
+                    textSize = 10f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#94A3B8"))
+                })
+                addView(TextView(ctx).apply {
+                    text = bigVal
+                    textSize = 18.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor(accentHex))
+                    setPadding(0, dp(ctx, 1), 0, dp(ctx, 1))
+                })
+                addView(TextView(ctx).apply {
+                    text = subFormula
+                    textSize = 9.5f
+                    setTextColor(Color.parseColor("#CBD5E1"))
+                    maxLines = 1
+                })
+            }
+        }
+
+        val vitalRow1 = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        vitalRow1.addView(
+            makeVitalTile(
+                "❤️ 最大ＨＰ",
+                "${sheet.maxHp()}",
+                "Lv${advLv}×3 + 生命${sheet.vit()}" + (if (sheet.maxHp() - (advLv * 3 + sheet.vit()) != 0) " + 補正${sheet.maxHp() - (advLv * 3 + sheet.vit())}" else ""),
+                "#34D399",
+                6
+            )
+        )
+        vitalRow1.addView(
+            makeVitalTile(
+                "💧 最大ＭＰ",
+                if (sheet.hasNoMp()) "なし" else "${sheet.maxMp()}",
+                if (sheet.hasNoMp()) "マナ不干渉" else "魔Lv計${sheet.magicLvSum()}×3 + 精神${sheet.mnd()}" + (if (sheet.maxMp() - (sheet.magicLvSum() * 3 + sheet.mnd()) != 0) " + 補正${sheet.maxMp() - (sheet.magicLvSum() * 3 + sheet.mnd())}" else ""),
+                "#38BDF8",
+                0
+            )
+        )
+        vitalsCard.addView(vitalRow1)
+
+        val vitalRow2 = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(ctx, 6)
+            }
+        }
+        vitalRow2.addView(
+            makeVitalTile(
+                "🛡 生命抵抗 ／ 精神抵抗",
+                "${sheet.vitResist()}  ／  ${sheet.mndResist()}",
+                "生抵(Lv+生命B${sheet.vitB()})・精抵(Lv+精神B${sheet.mndB()})",
+                "#FCD34D",
+                6
+            )
+        )
+        vitalRow2.addView(
+            makeVitalTile(
+                "⚔ 回避・防護 ／ 移動・先制",
+                "回$eva・防$def ／ ${sheet.moveSpeed()}m",
+                "先制+${sheet.initiative()} ｜ 魔物知識+${sheet.monsterKnowledge()} ｜ 全力${sheet.dashMove()}m",
+                "#E2E8F0",
+                0
+            )
+        )
+        vitalsCard.addView(vitalRow2)
+
+        val at = sheet.globalAtMods()
+        if (!at.isEmpty() || sheet.dedicatedAccessoryHpBonus() > 0 || sheet.dedicatedAccessoryMpBonus() > 0 ||
+            sheet.brandVitBonus() > 0 || sheet.brandMndBonus() > 0
+        ) {
+            val parts = mutableListOf<String>()
+            if (sheet.dedicatedAccessoryHpBonus() > 0) parts.add("専用装飾HP+2")
+            if (sheet.dedicatedAccessoryMpBonus() > 0) parts.add("専用装飾MP+2")
+            if (sheet.brandVitBonus() > 0) parts.add("スマルティエ生命+${sheet.brandVitBonus()}")
+            if (sheet.brandMndBonus() > 0) parts.add("ラル＝ヴェイネ精神+${sheet.brandMndBonus()}")
+            if (!at.isEmpty()) parts.add(at.toSummaryText())
+            vitalsCard.addView(TextView(ctx).apply {
+                text = "✦ 装備・常時補正適用中: ${parts.joinToString(" ｜ ")}"
+                textSize = 10.5f
+                setTextColor(Color.parseColor("#6EE7B7"))
+                setPadding(dp(ctx, 4), dp(ctx, 6), dp(ctx, 4), 0)
+            })
+        }
+        container.addView(vitalsCard)
+
+        // ---------------------------------------------------------------------
+        // Card 3: 🌟 キャラクター成長センター（能力値成長 ＆ 技能Lvアップ）
+        // ---------------------------------------------------------------------
+        val hasAnyGrowthNow = availGrow > 0 || levelableCount > 0
+        val growthCard = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBg(
+                if (hasAnyGrowthNow) "#172554" else "#111827",
+                if (availGrow > 0) "#F59E0B" else if (levelableCount > 0) "#10B981" else "#334155",
+                14,
+                if (hasAnyGrowthNow) 2 else 1,
+                ctx
+            )
+            setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 11))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(ctx, 8)
+            }
+        }
+
+        val gHeaderRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        gHeaderRow.addView(TextView(ctx).apply {
+            text = "🌟 キャラクターの成長・レベルアップ"
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#F8FAFC"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        gHeaderRow.addView(TextView(ctx).apply {
+            text = "＋EXP獲得"
+            textSize = 10.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#BAE6FD"))
+            background = makeRoundedBg("#1E293B", "#38BDF8", 999, 1, ctx)
+            setPadding(dp(ctx, 9), dp(ctx, 3), dp(ctx, 9), dp(ctx, 3))
+            setOnClickListener { onOpenGainExp() }
+        })
+        growthCard.addView(gHeaderRow)
+
+        val reachStatNames = advices.filter { it.reachesBonusUpNow }.map { "${it.shortName}(${it.currentEffective}→${it.afterPlusOne}:B+${it.afterBonus})" }
+        val reachHint = if (reachStatNames.isNotEmpty()) {
+            "\n🔥 ボーナス上昇リーチ中: ${reachStatNames.joinToString("・")}"
+        } else ""
+        growthCard.addView(TextView(ctx).apply {
+            text = "・能力値成長: 残り ${availGrow} 回（累計 +${sheet.growthTotal()} ／ 次の自動枠まで獲得EXPあと${fmtNum(nextAutoGrowthExpRemaining(sheet))}点）\n" +
+                "・残経験点: ${fmtNum(remExp)} 点（総獲得 ${fmtNum(sheet.exp)} 点 ｜ LvUP可能な習得技能: ${levelableCount}種）$reachHint"
+            textSize = 11f
+            setLineSpacing(dp(ctx, 2).toFloat(), 1f)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setPadding(0, dp(ctx, 5), 0, dp(ctx, 8))
+        })
+
+        val gBtnRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        gBtnRow.addView(Button(ctx).apply {
+            text = if (availGrow > 0) "🎲 能力値を成長 (${availGrow}回)" else "🎲 能力値の成長・診断"
+            textSize = 11.5f
+            isAllCaps = false
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            backgroundTintList = ColorStateList.valueOf(Color.parseColor(if (availGrow > 0) "#D97706" else "#334155"))
+            minHeight = 0
+            setPadding(dp(ctx, 8), 0, dp(ctx, 8), 0)
+            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 40), 1f).apply { marginEnd = dp(ctx, 6) }
+            setOnClickListener {
+                showAbilityGrowthBottomSheet(ctx, sheet, onApplyUpdatedSheet, onOpenGainExp)
+            }
+        })
+        gBtnRow.addView(Button(ctx).apply {
+            text = if (levelableCount > 0) "⬆️ 技能Lvアップ (${levelableCount}種可)" else "⬆️ 技能の成長・習得"
+            textSize = 11.5f
+            isAllCaps = false
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            backgroundTintList = ColorStateList.valueOf(Color.parseColor(if (levelableCount > 0) "#059669" else "#0284C7"))
+            minHeight = 0
+            setPadding(dp(ctx, 8), 0, dp(ctx, 8), 0)
+            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 40), 1f)
+            setOnClickListener {
+                showSkillGrowthBottomSheet(ctx, sheet, onApplyUpdatedSheet, onOpenGainExp, onJumpToFeatsTab)
+            }
+        })
+        growthCard.addView(gBtnRow)
+        container.addView(growthCard)
+
+        // ---------------------------------------------------------------------
+        // Card 4: 視認性の高い現代的 6能力値ステータスグリッド（2列×3段・ボーナス境界＆優先度バッジ付き）
+        // ---------------------------------------------------------------------
+        val statsPanel = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBg("#111827", "#334155", 14, 1, ctx)
+            setPadding(dp(ctx, 10), dp(ctx, 10), dp(ctx, 10), dp(ctx, 10))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(ctx, 8)
+            }
+        }
+
+        val statsHeader = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        statsHeader.addView(TextView(ctx).apply {
+            text = "📊 能力値・ボーナス（6の倍数でボーナス+1上昇）"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#F8FAFC"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        statsHeader.addView(TextView(ctx).apply {
+            text = "技${sheet.sttBaseTec} / 体${sheet.sttBasePhy} / 心${sheet.sttBaseSpi}"
+            textSize = 10.5f
+            setTextColor(Color.parseColor("#94A3B8"))
+        })
+        statsPanel.addView(statsHeader)
+
+        for (rowIdx in 0 until 3) {
+            val leftAdv = advices[rowIdx * 2]
+            val rightAdv = advices[rowIdx * 2 + 1]
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(ctx, 7)
+                }
+            }
+            row.addView(buildModernAbilityTile(ctx, leftAdv, marginEndDp = 5) {
+                showAbilityGrowthBottomSheet(ctx, sheet, onApplyUpdatedSheet, onOpenGainExp)
+            })
+            row.addView(buildModernAbilityTile(ctx, rightAdv, marginEndDp = 0) {
+                showAbilityGrowthBottomSheet(ctx, sheet, onApplyUpdatedSheet, onOpenGainExp)
+            })
+            statsPanel.addView(row)
+        }
+        container.addView(statsPanel)
+
+        // ---------------------------------------------------------------------
+        // 控えめなGM用初期データ手動補正リンク（普段は誤編集しないよう格納）
+        // ---------------------------------------------------------------------
+        container.addView(TextView(ctx).apply {
+            text = "🔧 初期作成データ（種族・基礎能力値）の手動補正フォームを開く"
+            textSize = 10.5f
+            gravity = Gravity.CENTER
+            setTextColor(Color.parseColor("#64748B"))
+            setPadding(dp(ctx, 8), dp(ctx, 10), dp(ctx, 8), dp(ctx, 6))
+            setOnClickListener {
+                AlertDialog.Builder(ctx)
+                    .setTitle("初期作成データの手動補正")
+                    .setMessage("登録済みキャラクターの種族や初期能力値は通常変更しません。コンバートやルール裁定のために初期作成フォームを一時的に開きますか？")
+                    .setPositiveButton("作成フォームを開く") { _, _ -> onOpenManualCreationEditor() }
+                    .setNegativeButton("キャンセル", null)
+                    .show()
+            }
+        })
+    }
+
+    private fun buildModernAbilityTile(
+        ctx: Context,
+        adv: AbilityGrowthAdvice,
+        marginEndDp: Int,
+        onTap: () -> Unit
+    ): LinearLayout {
+        val borderHex = when {
+            adv.reachesBonusUpNow -> "#F59E0B"
+            adv.priorityTier == PriorityTier.TOP -> "#38BDF8"
+            else -> "#334155"
+        }
+        val tile = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBg("#1E293B", borderHex, 11, if (adv.reachesBonusUpNow) 2 else 1, ctx)
+            setPadding(dp(ctx, 9), dp(ctx, 8), dp(ctx, 9), dp(ctx, 8))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(ctx, marginEndDp)
+            }
+            setOnClickListener { onTap() }
+        }
+
+        // 1段目: [技/体/心] 能力名 ＋ 技能優先度バッジ
+        val top = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        top.addView(TextView(ctx).apply {
+            text = "${adv.groupLabel}｜${adv.nameJa}"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor(adv.groupAccentHex))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        if (adv.priorityTier != PriorityTier.NORMAL) {
+            top.addView(TextView(ctx).apply {
+                text = when (adv.priorityTier) {
+                    PriorityTier.TOP -> "★最優先"
+                    PriorityTier.HIGH -> "★優先"
+                    else -> "有効"
+                }
+                textSize = 9f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(adv.priorityTier.fgHex))
+                background = makeRoundedBg(adv.priorityTier.bgHex, null, 999, 0, ctx)
+                setPadding(dp(ctx, 6), dp(ctx, 2), dp(ctx, 6), dp(ctx, 2))
+            })
+        }
+        tile.addView(top)
+
+        // 2段目: 大文字の現在能力値 ＆ ボーナスバッジ (B +X)
+        val mid = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(ctx, 4), 0, dp(ctx, 4))
+        }
+        mid.addView(TextView(ctx).apply {
+            text = "${adv.currentEffective}"
+            textSize = 22f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#F8FAFC"))
+        })
+        if (adv.equipAndAtMod != 0) {
+            val sign = if (adv.equipAndAtMod > 0) "+" else ""
+            mid.addView(TextView(ctx).apply {
+                text = " (${sign}${adv.equipAndAtMod})"
+                textSize = 10.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#6EE7B7"))
+            })
+        }
+        mid.addView(View(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+        })
+        mid.addView(TextView(ctx).apply {
+            text = "B +${adv.currentBonus}"
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#E0F2FE"))
+            background = makeRoundedBg("#0369A1", "#38BDF8", 8, 1, ctx)
+            setPadding(dp(ctx, 8), dp(ctx, 3), dp(ctx, 8), dp(ctx, 3))
+        })
+        tile.addView(mid)
+
+        // 3段目: 次の6の倍数（6/12/18/24...）までの6セグメント進捗バー
+        val filledSegments = (adv.currentEffective % 6) // 0..5 (5ならあと1でボーナス上昇！)
+        val segRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 5)).apply {
+                bottomMargin = dp(ctx, 4)
+            }
+        }
+        for (sIdx in 0 until 6) {
+            val active = sIdx < filledSegments
+            val isFinalNext = sIdx == 5 && adv.reachesBonusUpNow
+            val segColor = when {
+                isFinalNext -> "#F59E0B"
+                active && adv.reachesBonusUpNow -> "#FBBF24"
+                active -> adv.groupAccentHex
+                else -> "#0F172A"
+            }
+            segRow.addView(View(ctx).apply {
+                background = makeRoundedBg(segColor, null, 3, 0, ctx)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply {
+                    if (sIdx < 5) marginEnd = dp(ctx, 2)
+                }
+            })
+        }
+        tile.addView(segRow)
+
+        // 4段目: 内訳 ＆ 次のボーナス到達案内
+        val breakText = if (adv.reachesBonusUpNow) {
+            "🔥 あと+1(${adv.nextBreakpointScore})で B+${adv.afterBonus} に上昇！"
+        } else {
+            "次B+${adv.currentBonus + 1}(${adv.nextBreakpointScore})まであと${adv.pointsToNextBonus}｜素${adv.rawInitial}+成${adv.growCount}"
+        }
+        tile.addView(TextView(ctx).apply {
+            text = breakText
+            textSize = 9.8f
+            setTypeface(null, if (adv.reachesBonusUpNow) Typeface.BOLD else Typeface.NORMAL)
+            setTextColor(Color.parseColor(if (adv.reachesBonusUpNow) "#FCD34D" else "#94A3B8"))
+            maxLines = 1
+        })
+
+        return tile
+    }
+
+    // =========================================================================
+    // 4. 登録済みキャラの名前・二つ名・信仰等の軽量プロフィール変更ダイアログ
+    // =========================================================================
+    private fun showEditRegisteredProfileDialog(
+        ctx: Context,
+        sheet: CharacterSheet,
+        onSave: (newName: String, newAka: String, newAkaRuby: String, newAge: String, newGender: String, newFaith: String, newSin: Int) -> Unit
+    ) {
+        val db = Sw25Database.getInstance(ctx)
+        val godNames = db.loadGodNames()
+        val root = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(ctx, 18), dp(ctx, 12), dp(ctx, 18), dp(ctx, 8))
+        }
+
+        fun addLabeledField(label: String, initial: String, numeric: Boolean = false): EditText {
+            root.addView(TextView(ctx).apply {
+                text = label
+                textSize = 11f
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding(0, dp(ctx, 6), 0, dp(ctx, 2))
+            })
+            return EditText(ctx).apply {
+                setText(initial)
+                inputType = if (numeric) InputType.TYPE_CLASS_NUMBER else InputType.TYPE_CLASS_TEXT
+                setSingleLine(true)
+                setTextColor(Color.parseColor("#F8FAFC"))
+                setBackgroundResource(R.drawable.bg_input_box)
+                setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6))
+            }.also { root.addView(it) }
+        }
+
+        val etN = addLabeledField("キャラクター名（いつでも変更可能）", sheet.characterName)
+        val etAka = addLabeledField("二つ名・称号（任意）", sheet.aka)
+        val etRuby = addLabeledField("二つ名フリガナ（任意）", sheet.akaRuby)
+
+        root.addView(TextView(ctx).apply {
+            text = "信仰（任意・神格名）"
+            textSize = 11f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, dp(ctx, 6), 0, dp(ctx, 2))
+        })
+        val etFaith = AutoCompleteTextView(ctx).apply {
+            setText(sheet.faith, false)
+            threshold = 1
+            setSingleLine(true)
+            setTextColor(Color.parseColor("#F8FAFC"))
+            setBackgroundResource(R.drawable.bg_input_box)
+            setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6))
+            setAdapter(ArrayAdapter(ctx, android.R.layout.simple_dropdown_item_1line, godNames))
+        }
+        root.addView(etFaith)
+
+        val rowSub = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(ctx, 6)
+            }
+        }
+        fun makeThirdBox(lbl: String, init: String, num: Boolean, endMargin: Int): EditText {
+            val col = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(ctx, endMargin)
+                }
+            }
+            col.addView(TextView(ctx).apply {
+                text = lbl
+                textSize = 10.5f
+                setTextColor(Color.parseColor("#94A3B8"))
+            })
+            val et = EditText(ctx).apply {
+                setText(init)
+                inputType = if (num) InputType.TYPE_CLASS_NUMBER else InputType.TYPE_CLASS_TEXT
+                setSingleLine(true)
+                setTextColor(Color.parseColor("#F8FAFC"))
+                setBackgroundResource(R.drawable.bg_input_box)
+                setPadding(dp(ctx, 8), dp(ctx, 5), dp(ctx, 8), dp(ctx, 5))
+            }
+            col.addView(et)
+            rowSub.addView(col)
+            return et
+        }
+        val etAge = makeThirdBox("年齢", sheet.age, false, 4)
+        val etGen = makeThirdBox("性別", sheet.gender, false, 4)
+        val etSin = makeThirdBox("穢れ(0〜5)", sheet.sin.toString(), true, 0)
+        root.addView(rowSub)
+
+        AlertDialog.Builder(ctx)
+            .setTitle("✏️ キャラクター名・プロフィールの変更")
+            .setView(ScrollView(ctx).apply { addView(root) })
+            .setPositiveButton("反映して保存") { _, _ ->
+                val cleanName = etN.text.toString().trim().ifEmpty { sheet.characterName }
+                val sinVal = (etSin.text.toString().trim().toIntOrNull() ?: sheet.sin).coerceIn(0, 5)
+                onSave(
+                    cleanName,
+                    etAka.text.toString().trim(),
+                    etRuby.text.toString().trim(),
+                    etAge.text.toString().trim(),
+                    etGen.text.toString().trim(),
+                    etFaith.text.toString().trim(),
+                    sinVal
+                )
+            }
+            .setNegativeButton("キャンセル", null)
+            .show()
+    }
+
+    // =========================================================================
+    // 5. 🎲 能力値の成長ボトムシート（公式2d6ロール選択 ＆ 任意6能力選択 ＋ 6/12/18境界・技能優先ナビ）
+    // =========================================================================
+    fun showAbilityGrowthBottomSheet(
+        ctx: Context,
+        initialSheet: CharacterSheet,
+        onSheetUpdated: (CharacterSheet) -> Unit,
+        onOpenGainExp: (() -> Unit)? = null
+    ) {
+        val dialog = BottomSheetDialog(ctx)
+        var workingSheet = initialSheet
+        var freePickMode = false
+
+        val scroll = ScrollView(ctx).apply {
+            isFillViewport = true
+            setBackgroundColor(Color.parseColor("#0F172A"))
+        }
+        val root = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(ctx, 14), dp(ctx, 12), dp(ctx, 14), dp(ctx, 20))
+        }
+        scroll.addView(root)
+
+        fun rebuildContent() {
+            root.removeAllViews()
+            val advices = analyzeAbilitiesForSheet(workingSheet)
+            val ledger = getOrInitLedgerEntry(ctx, workingSheet)
+            val avail = availableAbilityGrowthCount(ctx, workingSheet)
+
+            // ハンドルバー
+            root.addView(View(ctx).apply {
+                background = makeRoundedBg("#475569", null, 999, 0, ctx)
+                layoutParams = LinearLayout.LayoutParams(dp(ctx, 42), dp(ctx, 4)).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    bottomMargin = dp(ctx, 10)
+                }
+            })
+
+            val headRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            headRow.addView(TextView(ctx).apply {
+                text = "🎲 能力値の成長 — ${workingSheet.characterName}"
+                textSize = 16f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#F8FAFC"))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            headRow.addView(TextView(ctx).apply {
+                text = "閉じる"
+                textSize = 11.5f
+                setTextColor(Color.parseColor("#CBD5E1"))
+                background = makeRoundedBg("#1E293B", "#475569", 999, 1, ctx)
+                setPadding(dp(ctx, 10), dp(ctx, 4), dp(ctx, 10), dp(ctx, 4))
+                setOnClickListener { dialog.dismiss() }
+            })
+            root.addView(headRow)
+
+            // 成長チケット残数＆手動追加バー
+            val ticketBox = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeRoundedBg("#1E293B", if (avail > 0) "#F59E0B" else "#334155", 12, 1, ctx)
+                setPadding(dp(ctx, 11), dp(ctx, 9), dp(ctx, 11), dp(ctx, 9))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(ctx, 8)
+                }
+            }
+            val tTop = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            tTop.addView(TextView(ctx).apply {
+                text = if (avail > 0) "🌟 成長可能回数: 残り ${avail} 回（累計成長 +${workingSheet.growthTotal()}）"
+                else "現在の成長可能回数: 0 回（累計成長 +${workingSheet.growthTotal()}）"
+                textSize = 12.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(if (avail > 0) "#FCD34D" else "#CBD5E1"))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            tTop.addView(TextView(ctx).apply {
+                text = "＋成長1回追加"
+                textSize = 10.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#FEF3C7"))
+                background = makeRoundedBg("#78350F", "#F59E0B", 999, 1, ctx)
+                setPadding(dp(ctx, 9), dp(ctx, 4), dp(ctx, 9), dp(ctx, 4))
+                setOnClickListener {
+                    adjustBonusGrowthTickets(ctx, workingSheet, 1)
+                    Toast.makeText(ctx, "セッション報酬・手動成長枠を +1 回追加しました", Toast.LENGTH_SHORT).show()
+                    rebuildContent()
+                }
+            })
+            ticketBox.addView(tTop)
+            ticketBox.addView(TextView(ctx).apply {
+                text = "※獲得経験点 1,000点ごとに自動で成長1回が追加されます（次の自動枠まであと ${fmtNum(nextAutoGrowthExpRemaining(workingSheet))} EXP）。卓セッション等の成長配布は「＋成長1回追加」から追加できます。"
+                textSize = 10f
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding(0, dp(ctx, 4), 0, 0)
+            })
+            root.addView(ticketBox)
+
+            // モード切替タブ（🎲 公式2d6成長ロール ｜ 🎯 6能力から任意選択）
+            val modeBar = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(ctx, 10)
+                }
+            }
+            fun buildModeTab(label: String, selected: Boolean, endMargin: Int, onClick: () -> Unit): TextView {
+                return TextView(ctx).apply {
+                    text = label
+                    textSize = 11.5f
+                    gravity = Gravity.CENTER
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor(if (selected) "#FFFFFF" else "#94A3B8"))
+                    background = makeRoundedBg(if (selected) "#0284C7" else "#1E293B", if (selected) "#38BDF8" else "#334155", 10, 1, ctx)
+                    setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginEnd = dp(ctx, endMargin)
+                    }
+                    setOnClickListener { onClick() }
+                }
+            }
+            modeBar.addView(buildModeTab("🎲 公式2d6成長ロール", !freePickMode, 6) {
+                freePickMode = false
+                rebuildContent()
+            })
+            modeBar.addView(buildModeTab("🎯 6能力から選んで成長", freePickMode, 0) {
+                freePickMode = true
+                rebuildContent()
+            })
+            root.addView(modeBar)
+
+            fun applyAbilityPlusOne(targetAdv: AbilityGrowthAdvice, viaRollNote: String) {
+                val updated = when (targetAdv.index) {
+                    0 -> workingSheet.copy(sttGrowA = workingSheet.sttGrowA + 1)
+                    1 -> workingSheet.copy(sttGrowB = workingSheet.sttGrowB + 1)
+                    2 -> workingSheet.copy(sttGrowC = workingSheet.sttGrowC + 1)
+                    3 -> workingSheet.copy(sttGrowD = workingSheet.sttGrowD + 1)
+                    4 -> workingSheet.copy(sttGrowE = workingSheet.sttGrowE + 1)
+                    else -> workingSheet.copy(sttGrowF = workingSheet.sttGrowF + 1)
+                }
+                val bonusUpMsg = if (targetAdv.reachesBonusUpNow) {
+                    "（🔥${targetAdv.shortName}ボーナス +${targetAdv.currentBonus}→+${targetAdv.afterBonus} に上昇！）"
+                } else ""
+                val histLine = "[${CharacterRepository.nowTimestamp()}] 能力値成長($viaRollNote): ${targetAdv.nameJa} ${targetAdv.currentEffective}→${targetAdv.afterPlusOne}$bonusUpMsg"
+                val withHist = updated.copy(
+                    sessionHistoryText = listOf(histLine, updated.sessionHistoryText.trim()).filter { it.isNotBlank() }.joinToString("\n")
+                )
+                CharacterRepository.upsert(ctx, withHist)
+                PresetRepository.onCharacterSaved(ctx, withHist)
+                saveRolledDicePair(ctx, withHist, 0, 0)
+                RaxiaWorldRepository.appendTravelLog(ctx, "【能力成長】${withHist.characterName} の${targetAdv.nameJa}が ${targetAdv.currentEffective}→${targetAdv.afterPlusOne} に成長！$bonusUpMsg")
+                workingSheet = withHist
+                onSheetUpdated(withHist)
+                Toast.makeText(ctx, "✨ ${targetAdv.nameJa} が ${targetAdv.currentEffective} → ${targetAdv.afterPlusOne} に成長しました！$bonusUpMsg", Toast.LENGTH_LONG).show()
+                rebuildContent()
+            }
+
+            if (!freePickMode) {
+                // ---------------- 公式2d6成長ロールモード ----------------
+                val rollPanel = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = makeRoundedBg("#111827", "#334155", 12, 1, ctx)
+                    setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 12))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(ctx, 10)
+                    }
+                }
+                rollPanel.addView(TextView(ctx).apply {
+                    text = "出目対応: [1]器用度 ／ [2]敏捷度 ／ [3]筋力 ／ [4]生命力 ／ [5]知力 ／ [6]精神力（2個振って片方を選択）"
+                    textSize = 10.5f
+                    setTextColor(Color.parseColor("#94A3B8"))
+                })
+
+                val hasRolled = ledger.rolledD1 in 1..6 && ledger.rolledD2 in 1..6
+                if (!hasRolled) {
+                    rollPanel.addView(Button(ctx).apply {
+                        text = if (avail > 0) "🎲 成長ダイス（2d6）を振る！" else "🔒 成長可能回数がありません（EXP獲得または＋成長追加で実行可）"
+                        isEnabled = avail > 0
+                        isAllCaps = false
+                        textSize = 13f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.WHITE)
+                        backgroundTintList = ColorStateList.valueOf(Color.parseColor(if (avail > 0) "#D97706" else "#334155"))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 46)).apply {
+                            topMargin = dp(ctx, 8)
+                        }
+                        setOnClickListener {
+                            val d1 = Random.nextInt(1, 7)
+                            val d2 = Random.nextInt(1, 7)
+                            saveRolledDicePair(ctx, workingSheet, d1, d2)
+                            rebuildContent()
+                        }
+                    })
+                } else {
+                    val adv1 = advices[ledger.rolledD1 - 1]
+                    val adv2 = advices[ledger.rolledD2 - 1]
+                    val diceRow = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(0, dp(ctx, 8), 0, dp(ctx, 6))
+                    }
+                    diceRow.addView(create2d6PairBadge(ctx, ledger.rolledD1, ledger.rolledD2))
+                    diceRow.addView(TextView(ctx).apply {
+                        text = if (ledger.rolledD1 == ledger.rolledD2) {
+                            "  ゾロ目！【${adv1.nameJa}】が確定候補です"
+                        } else {
+                            "  【${adv1.nameJa}】 または 【${adv2.nameJa}】 から1つ選んで+1成長！"
+                        }
+                        textSize = 12.5f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.parseColor("#FDE68A"))
+                    })
+                    rollPanel.addView(diceRow)
+
+                    val pickedCandidates = if (ledger.rolledD1 == ledger.rolledD2) listOf(adv1) else listOf(adv1, adv2)
+                    val bestIdx = pickedCandidates.maxByOrNull { it.recommendationScore }?.index ?: adv1.index
+
+                    for (cand in pickedCandidates) {
+                        val isRecommended = pickedCandidates.size >= 2 && cand.index == bestIdx &&
+                            (pickedCandidates[0].recommendationScore != pickedCandidates[1].recommendationScore)
+                        rollPanel.addView(
+                            buildDetailedGrowthCandidateCard(
+                                ctx = ctx,
+                                adv = cand,
+                                isTopPick = isRecommended,
+                                canApply = avail > 0,
+                                buttonLabel = "✨ ${cand.nameJa} を +1 成長させる（${cand.currentEffective} → ${cand.afterPlusOne}）"
+                            ) {
+                                applyAbilityPlusOne(cand, "2d6=[${ledger.rolledD1},${ledger.rolledD2}]")
+                            }
+                        )
+                    }
+                }
+                root.addView(rollPanel)
+
+                // 参考用：全6能力のボーナス到達＆優先度サマリー一覧
+                root.addView(TextView(ctx).apply {
+                    text = "📋 全6能力の成長優先度・ボーナス到達一覧（確認用）"
+                    textSize = 12f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#CBD5E1"))
+                    setPadding(0, dp(ctx, 12), 0, dp(ctx, 4))
+                })
+                advices.sortedByDescending { it.recommendationScore }.forEach { adv ->
+                    root.addView(
+                        buildDetailedGrowthCandidateCard(
+                            ctx = ctx,
+                            adv = adv,
+                            isTopPick = false,
+                            canApply = false,
+                            buttonLabel = null,
+                            onSelect = null
+                        )
+                    )
+                }
+            } else {
+                // ---------------- 6能力から任意選択モード ----------------
+                val bestOverallIdx = advices.maxByOrNull { it.recommendationScore }?.index ?: 0
+                root.addView(TextView(ctx).apply {
+                    text = "💡 6/12/18/24等のボーナス上昇ラインや、習得技能の優先度が高い順に並べています。"
+                    textSize = 11f
+                    setTextColor(Color.parseColor("#93C5FD"))
+                    setPadding(0, dp(ctx, 8), 0, dp(ctx, 2))
+                })
+                advices.sortedByDescending { it.recommendationScore }.forEach { adv ->
+                    root.addView(
+                        buildDetailedGrowthCandidateCard(
+                            ctx = ctx,
+                            adv = adv,
+                            isTopPick = adv.index == bestOverallIdx,
+                            canApply = avail > 0,
+                            buttonLabel = if (avail > 0) "✨ ${adv.nameJa} を +1 成長させる（${adv.currentEffective} → ${adv.afterPlusOne}）" else "🔒 成長可能回数が0回です"
+                        ) {
+                            if (avail > 0) applyAbilityPlusOne(adv, "任意選択")
+                        }
+                    )
+                }
+            }
+
+            if (onOpenGainExp != null) {
+                root.addView(TextView(ctx).apply {
+                    text = "💰 経験点を獲得して成長枠・技能Lvを増やす場合はこちら →［＋経験点を獲得］"
+                    textSize = 11f
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.parseColor("#7DD3FC"))
+                    setPadding(0, dp(ctx, 12), 0, dp(ctx, 4))
+                    setOnClickListener {
+                        dialog.dismiss()
+                        onOpenGainExp.invoke()
+                    }
+                })
+            }
+        }
+
+        rebuildContent()
+        dialog.setContentView(scroll)
+        dialog.setOnShowListener {
+            val sheetView = dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+            if (sheetView != null) {
+                val beh = BottomSheetBehavior.from(sheetView)
+                beh.state = BottomSheetBehavior.STATE_EXPANDED
+                beh.skipCollapsed = true
+            }
+        }
+        dialog.show()
+    }
+
+    private fun buildDetailedGrowthCandidateCard(
+        ctx: Context,
+        adv: AbilityGrowthAdvice,
+        isTopPick: Boolean,
+        canApply: Boolean,
+        buttonLabel: String?,
+        onSelect: (() -> Unit)?
+    ): LinearLayout {
+        val strokeHex = when {
+            adv.reachesBonusUpNow -> "#F59E0B"
+            isTopPick -> "#10B981"
+            adv.priorityTier == PriorityTier.TOP -> "#38BDF8"
+            else -> "#334155"
+        }
+        val bgHex = when {
+            adv.reachesBonusUpNow -> "#1C1917"
+            isTopPick -> "#0F2922"
+            else -> "#1E293B"
+        }
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBg(bgHex, strokeHex, 12, if (adv.reachesBonusUpNow || isTopPick) 2 else 1, ctx)
+            setPadding(dp(ctx, 11), dp(ctx, 9), dp(ctx, 11), dp(ctx, 9))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(ctx, 7)
+            }
+        }
+
+        val topRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        topRow.addView(TextView(ctx).apply {
+            text = "[出目${adv.dieFace}] ${adv.nameJa}  ${adv.currentEffective} → ${adv.afterPlusOne}  （B +${adv.currentBonus} → +${adv.afterBonus}）"
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#F8FAFC"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        if (isTopPick) {
+            topRow.addView(TextView(ctx).apply {
+                text = "👑 おすすめ"
+                textSize = 10f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#ECFDF5"))
+                background = makeRoundedBg("#059669", null, 999, 0, ctx)
+                setPadding(dp(ctx, 7), dp(ctx, 2), dp(ctx, 7), dp(ctx, 2))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(ctx, 4)
+                }
+            })
+        }
+        topRow.addView(TextView(ctx).apply {
+            text = adv.priorityTier.badgeText
+            textSize = 9.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor(adv.priorityTier.fgHex))
+            background = makeRoundedBg(adv.priorityTier.bgHex, null, 999, 0, ctx)
+            setPadding(dp(ctx, 7), dp(ctx, 2), dp(ctx, 7), dp(ctx, 2))
+        })
+        card.addView(topRow)
+
+        // ボーナス境界（6, 12, 18, 24...）ヘッドライン
+        card.addView(TextView(ctx).apply {
+            text = adv.breakpointHeadline
+            textSize = 11.5f
+            setTypeface(null, if (adv.reachesBonusUpNow || adv.reachesNextStepReach) Typeface.BOLD else Typeface.NORMAL)
+            setTextColor(
+                Color.parseColor(
+                    when {
+                        adv.reachesBonusUpNow -> "#FCD34D"
+                        adv.reachesNextStepReach -> "#7DD3FC"
+                        else -> "#CBD5E1"
+                    }
+                )
+            )
+            setPadding(0, dp(ctx, 4), 0, 0)
+        })
+
+        // 技能的優先理由
+        card.addView(TextView(ctx).apply {
+            text = "📌 技能適性: ${adv.skillReasons.joinToString(" ／ ")}"
+            textSize = 10.8f
+            setTextColor(Color.parseColor("#93C5FD"))
+            setPadding(0, dp(ctx, 3), 0, 0)
+        })
+
+        // 即効メリット一覧
+        if (adv.immediateEffectNotes.isNotEmpty()) {
+            card.addView(TextView(ctx).apply {
+                text = adv.immediateEffectNotes.joinToString("\n")
+                textSize = 10.5f
+                setLineSpacing(dp(ctx, 2).toFloat(), 1f)
+                setTextColor(Color.parseColor("#6EE7B7"))
+                setPadding(0, dp(ctx, 3), 0, 0)
+            })
+        }
+
+        if (buttonLabel != null && onSelect != null) {
+            card.addView(Button(ctx).apply {
+                text = buttonLabel
+                isEnabled = canApply
+                isAllCaps = false
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(
+                    Color.parseColor(
+                        when {
+                            !canApply -> "#334155"
+                            adv.reachesBonusUpNow -> "#D97706"
+                            isTopPick -> "#059669"
+                            else -> "#0284C7"
+                        }
+                    )
+                )
+                minHeight = 0
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 38)).apply {
+                    topMargin = dp(ctx, 7)
+                }
+                setOnClickListener { onSelect() }
+            })
+        }
+        return card
+    }
+
+    // =========================================================================
+    // 6. ⬆️ 技能成長（経験点による冒険者技能Lvアップ＆特技/技芸解禁案内）ボトムシート
+    // =========================================================================
+    fun showSkillGrowthBottomSheet(
+        ctx: Context,
+        initialSheet: CharacterSheet,
+        onSheetUpdated: (CharacterSheet) -> Unit,
+        onOpenGainExp: (() -> Unit)? = null,
+        onJumpToFeatsTab: (() -> Unit)? = null
+    ) {
+        val db = Sw25Database.getInstance(ctx)
+        val races = db.loadRaces()
+        val dialog = BottomSheetDialog(ctx)
+        var workingSheet = initialSheet
+        var showNewSkillsExpanded = false
+        var unlockedFeatOrArtNotice: String? = null
+
+        val scroll = ScrollView(ctx).apply {
+            isFillViewport = true
+            setBackgroundColor(Color.parseColor("#0F172A"))
+        }
+        val root = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(ctx, 14), dp(ctx, 12), dp(ctx, 14), dp(ctx, 20))
+        }
+        scroll.addView(root)
+
+        fun resolveUnselectableSkills(s: CharacterSheet): Set<String> {
+            val variant = ArcaneRelicRaceCatalog.findVariant(s.race, s.raceAbility)
+            if (variant != null) return variant.unselectableSkillNames().toSet()
+            val mr = races.firstOrNull { it.name == s.race || s.race.contains(it.name) } ?: return emptySet()
+            return try {
+                val arr = org.json.JSONArray(mr.unselectableSkillsJson)
+                (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { v -> v.isNotBlank() } }.toSet()
+            } catch (_: Exception) {
+                emptySet()
+            }
+        }
+
+        fun describeSkillLevelUpEffect(s: CharacterSheet, def: SkillDef, curLv: Int, nextLv: Int): String {
+            val curAdv = s.adventurerLevel()
+            val nextAdv = maxOf(curAdv, nextLv)
+            val notes = mutableListOf<String>()
+            if (nextAdv > curAdv) {
+                notes.add("🎉 冒険者Lv.$curAdv→Lv.$nextAdv（HP+3・生命/精神抵抗+1）")
+                if (nextAdv in CharacterSheet.FEAT_SLOT_LEVELS) {
+                    notes.add("⚡ 新規《戦闘特技》習得枠（Lv.$nextAdv）解禁！")
+                }
+            }
+            if (def.key in CharacterSheet.MAGIC_SKILL_KEYS) {
+                val mpGain = if (s.hasNoMp()) 0 else 3
+                notes.add("✦ 魔力+1" + (if (mpGain > 0) "・最大MP+$mpGain" else ""))
+            }
+            when (def.key) {
+                "lvFig" -> {
+                    notes.add("⚔ 命中+1・追加D+1")
+                    if (nextLv == 7) notes.add("🎉 自動特技《タフネス》(HP+15)習得！")
+                    if (nextLv == 13) notes.add("🎉 自動特技《バトルマスター》習得！")
+                }
+                "lvGra" -> {
+                    notes.add("⚔ 命中+1・追加D+1・回避+1")
+                    if (nextLv == 1) notes.add("🎉 自動特技《追加攻撃》習得！")
+                    if (nextLv == 7) notes.add("🎉 自動特技《カウンター》習得！")
+                }
+                "lvBat" -> {
+                    notes.add("⚔ 命中+1・追加D+1・回避+1")
+                    if (nextLv == 1) notes.add("⚡ バトルダンサー専用《追加宣言特技》枠解禁！")
+                    if (nextLv == 7) notes.add("🎉 自動特技《舞い流し》習得！")
+                }
+                "lvFen" -> notes.add("🤺 命中+1・追加D+1・回避+1")
+                "lvSho" -> notes.add("🏹 射撃命中+1・追加D+1")
+                "lvSco" -> {
+                    notes.add("🗡 先制/技巧/運動/観察+1")
+                    if (nextLv == 5) notes.add("🎉 《トレジャーハント》習得！")
+                    if (nextLv == 7) notes.add("🎉 《ファストアクション》習得！")
+                    if (nextLv == 9) notes.add("🎉 《影走り》習得！")
+                }
+                "lvRan" -> {
+                    notes.add("🌿 薬草回復/技巧/運動/観察+1")
+                    if (nextLv == 5) notes.add("🎉 《サバイバビリティ》習得！")
+                    if (nextLv == 7) notes.add("🎉 《不屈》習得！")
+                    if (nextLv == 9) notes.add("🎉 《ポーションマスター》習得！")
+                }
+                "lvSag" -> {
+                    notes.add("📚 魔物知識/知識判定+1・習得言語枠追加")
+                    if (nextLv == 5) notes.add("🎉 《鋭い目》習得！")
+                    if (nextLv == 7) notes.add("🎉 《弱点看破》習得！")
+                    if (nextLv == 9) notes.add("🎉 《マナセーブ》習得！")
+                }
+                "lvEnh" -> notes.add("🔥 新規【練技】習得枠 +1 解禁！")
+                "lvBar" -> notes.add("🎵 演奏+1・新規【呪歌／終律】習得枠 +1 解禁！")
+                "lvRid" -> notes.add("🐎 騎獣Lv上限UP・新規【騎芸】習得枠 +1 解禁！")
+                "lvAlc" -> notes.add("🧪 賦術+1・新規【賦術】習得枠 +1 解禁！")
+                "lvGeo" -> notes.add("🧭 新規【相域】習得枠 +1 解禁！")
+                "lvWar" -> notes.add("🚩 新規【鼓咆／陣率】習得枠 +1 解禁！")
+            }
+            return notes.joinToString(" ／ ")
+        }
+
+        fun rebuildSkillContent() {
+            root.removeAllViews()
+            val remExp = workingSheet.remainingExp()
+            val advLv = workingSheet.adventurerLevel()
+            val unselectable = resolveUnselectableSkills(workingSheet)
+
+            root.addView(View(ctx).apply {
+                background = makeRoundedBg("#475569", null, 999, 0, ctx)
+                layoutParams = LinearLayout.LayoutParams(dp(ctx, 42), dp(ctx, 4)).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    bottomMargin = dp(ctx, 10)
+                }
+            })
+
+            val headRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            headRow.addView(TextView(ctx).apply {
+                text = "⬆️ 技能の成長 — ${workingSheet.characterName}"
+                textSize = 16f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#F8FAFC"))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            if (onOpenGainExp != null) {
+                headRow.addView(TextView(ctx).apply {
+                    text = "＋EXP獲得"
+                    textSize = 11f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#BAE6FD"))
+                    background = makeRoundedBg("#1E293B", "#38BDF8", 999, 1, ctx)
+                    setPadding(dp(ctx, 9), dp(ctx, 4), dp(ctx, 9), dp(ctx, 4))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(ctx, 6)
+                    }
+                    setOnClickListener {
+                        dialog.dismiss()
+                        onOpenGainExp.invoke()
+                    }
+                })
+            }
+            headRow.addView(TextView(ctx).apply {
+                text = "閉じる"
+                textSize = 11.5f
+                setTextColor(Color.parseColor("#CBD5E1"))
+                background = makeRoundedBg("#1E293B", "#475569", 999, 1, ctx)
+                setPadding(dp(ctx, 10), dp(ctx, 4), dp(ctx, 10), dp(ctx, 4))
+                setOnClickListener { dialog.dismiss() }
+            })
+            root.addView(headRow)
+
+            // 残EXPサマリーバー
+            root.addView(TextView(ctx).apply {
+                text = "冒険者 Lv.$advLv  ｜  残経験点: ${fmtNum(remExp)} 点（使用 ${fmtNum(workingSheet.usedExp())} / 総計 ${fmtNum(workingSheet.exp)} 点）"
+                textSize = 12.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#6EE7B7"))
+                background = makeRoundedBg("#1E293B", "#10B981", 10, 1, ctx)
+                setPadding(dp(ctx, 11), dp(ctx, 8), dp(ctx, 11), dp(ctx, 8))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(ctx, 8)
+                }
+            })
+
+            // 特技・技芸の新規解禁通知バナー
+            if (!unlockedFeatOrArtNotice.isNullOrBlank()) {
+                val noticeCard = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = makeRoundedBg("#064E3B", "#34D399", 10, 1, ctx)
+                    setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(ctx, 8)
+                    }
+                }
+                noticeCard.addView(TextView(ctx).apply {
+                    text = unlockedFeatOrArtNotice
+                    textSize = 11.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#ECFDF5"))
+                })
+                if (onJumpToFeatsTab != null) {
+                    noticeCard.addView(Button(ctx).apply {
+                        text = "⚡ 「特技・判定」タブを開いて新しい特技・技芸を選択する"
+                        isAllCaps = false
+                        textSize = 11.5f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.WHITE)
+                        backgroundTintList = ColorStateList.valueOf(Color.parseColor("#059669"))
+                        minHeight = 0
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 36)).apply {
+                            topMargin = dp(ctx, 6)
+                        }
+                        setOnClickListener {
+                            dialog.dismiss()
+                            onJumpToFeatsTab.invoke()
+                        }
+                    })
+                }
+                root.addView(noticeCard)
+            }
+
+            fun executeSkillStep(def: SkillDef, nextLv: Int, costExp: Int) {
+                val prevAdv = workingSheet.adventurerLevel()
+                val nextMap = workingSheet.skills.toMutableMap()
+                nextMap[def.key] = nextLv
+                val updated = workingSheet.copy(
+                    skills = nextMap,
+                    sessionHistoryText = listOf(
+                        "[${CharacterRepository.nowTimestamp()}] 技能成長: ${def.name} Lv.${nextLv - 1}→Lv.$nextLv（消費EXP ${fmtNum(costExp)}点）",
+                        workingSheet.sessionHistoryText.trim()
+                    ).filter { it.isNotBlank() }.joinToString("\n")
+                )
+                CharacterRepository.upsert(ctx, updated)
+                PresetRepository.onCharacterSaved(ctx, updated)
+                RaxiaWorldRepository.appendTravelLog(ctx, "【技能成長】${updated.characterName} が ${def.name} Lv.$nextLv に成長！（-${fmtNum(costExp)} EXP）")
+
+                val newAdv = updated.adventurerLevel()
+                val unlockedParts = mutableListOf<String>()
+                if (newAdv > prevAdv && newAdv in CharacterSheet.FEAT_SLOT_LEVELS) {
+                    unlockedParts.add("冒険者Lv.$newAdv 到達により《戦闘特技》枠が新しく解禁されました")
+                }
+                if (def.key == "lvBat" && nextLv == 1) {
+                    unlockedParts.add("バトルダンサーLv.1習得により専用《追加宣言特技》枠が解禁されました")
+                }
+                if (def.key in setOf("lvEnh", "lvBar", "lvRid", "lvAlc", "lvGeo", "lvWar")) {
+                    unlockedParts.add("${def.name} Lv.$nextLv により新しい技芸習得枠（練技/呪歌/騎芸/賦術/相域/鼓咆）が+1枠解禁されました")
+                }
+                if (unlockedParts.isNotEmpty()) {
+                    unlockedFeatOrArtNotice = "🎉 " + unlockedParts.joinToString(" ／ ")
+                }
+
+                workingSheet = updated
+                onSheetUpdated(updated)
+                Toast.makeText(ctx, "⬆️ ${def.name} が Lv.$nextLv に成長しました！", Toast.LENGTH_SHORT).show()
+                rebuildSkillContent()
+            }
+
+            // 習得済み技能リスト
+            root.addView(TextView(ctx).apply {
+                text = "■ 習得中の技能を伸ばす"
+                textSize = 12.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#E2E8F0"))
+                setPadding(0, dp(ctx, 10), 0, dp(ctx, 4))
+            })
+
+            val learnedDefs = CharacterSheet.SKILL_DEFS.filter { workingSheet.skillLevel(it.key) > 0 }
+                .sortedByDescending { workingSheet.skillLevel(it.key) }
+
+            if (learnedDefs.isEmpty()) {
+                root.addView(TextView(ctx).apply {
+                    text = "まだ習得している技能がありません。下の「＋新しい技能をLv1で習得する」から選択してください。"
+                    textSize = 11f
+                    setTextColor(Color.parseColor("#94A3B8"))
+                })
+            } else {
+                for (def in learnedDefs) {
+                    val curLv = workingSheet.skillLevel(def.key)
+                    val nextDiff = Sw25Calc.nextLevelDiffExp(def.expTable, curLv)
+                    val canUp = nextDiff != null && remExp >= nextDiff
+                    val sCard = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = makeRoundedBg("#1E293B", if (canUp) "#10B981" else "#334155", 10, 1, ctx)
+                        setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            topMargin = dp(ctx, 6)
+                        }
+                    }
+                    val r1 = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                    }
+                    r1.addView(TextView(ctx).apply {
+                        text = "${def.name}  Lv.$curLv" + (if (nextDiff != null) " → Lv.${curLv + 1}" else " (上限Lv15)")
+                        textSize = 13.5f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.parseColor("#F8FAFC"))
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    r1.addView(TextView(ctx).apply {
+                        text = "テーブル${def.expTable}"
+                        textSize = 10f
+                        setTextColor(Color.parseColor(if (def.expTable == "A") "#FCD34D" else "#6EE7B7"))
+                        background = makeRoundedBg("#0F172A", null, 6, 0, ctx)
+                        setPadding(dp(ctx, 6), dp(ctx, 2), dp(ctx, 6), dp(ctx, 2))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            marginEnd = dp(ctx, 6)
+                        }
+                    })
+                    if (nextDiff != null) {
+                        r1.addView(Button(ctx).apply {
+                            text = if (canUp) "Lv.${curLv + 1}へ (${fmtNum(nextDiff)}点)" else "あと${fmtNum(nextDiff - remExp)}点"
+                            isEnabled = canUp
+                            isAllCaps = false
+                            textSize = 11f
+                            setTypeface(null, Typeface.BOLD)
+                            setTextColor(Color.WHITE)
+                            backgroundTintList = ColorStateList.valueOf(Color.parseColor(if (canUp) "#059669" else "#334155"))
+                            minWidth = 0
+                            minHeight = 0
+                            setPadding(dp(ctx, 10), 0, dp(ctx, 10), 0)
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 34))
+                            setOnClickListener { executeSkillStep(def, curLv + 1, nextDiff) }
+                        })
+                    }
+                    sCard.addView(r1)
+                    if (nextDiff != null) {
+                        val effPreview = describeSkillLevelUpEffect(workingSheet, def, curLv, curLv + 1)
+                        if (effPreview.isNotBlank()) {
+                            sCard.addView(TextView(ctx).apply {
+                                text = effPreview
+                                textSize = 10.5f
+                                setTextColor(Color.parseColor("#93C5FD"))
+                                setPadding(0, dp(ctx, 4), 0, 0)
+                            })
+                        }
+                    }
+                    root.addView(sCard)
+                }
+            }
+
+            // 未習得技能のLv1新規習得アコーディオン
+            val unlearnedDefs = CharacterSheet.SKILL_DEFS.filter {
+                workingSheet.skillLevel(it.key) == 0 && it.name !in unselectable
+            }
+            if (unlearnedDefs.isNotEmpty()) {
+                root.addView(TextView(ctx).apply {
+                    text = if (showNewSkillsExpanded) "▼ 新しい技能を Lv.1 で習得する（タップで閉じる）"
+                    else "▶ ＋ 新しい技能を Lv.1 で習得する（A:1,000点 / B:500点・${unlearnedDefs.size}種）"
+                    textSize = 12f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#7DD3FC"))
+                    background = makeRoundedBg("#1E293B", "#334155", 10, 1, ctx)
+                    setPadding(dp(ctx, 11), dp(ctx, 9), dp(ctx, 11), dp(ctx, 9))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(ctx, 12)
+                    }
+                    setOnClickListener {
+                        showNewSkillsExpanded = !showNewSkillsExpanded
+                        rebuildSkillContent()
+                    }
+                })
+
+                if (showNewSkillsExpanded) {
+                    for (def in unlearnedDefs) {
+                        val lv1Cost = if (def.expTable == "A") 1000 else 500
+                        val canLearn = remExp >= lv1Cost
+                        val row = LinearLayout(ctx).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            background = makeRoundedBg("#111827", "#334155", 9, 1, ctx)
+                            setPadding(dp(ctx, 10), dp(ctx, 7), dp(ctx, 10), dp(ctx, 7))
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                topMargin = dp(ctx, 5)
+                            }
+                        }
+                        val col = LinearLayout(ctx).apply {
+                            orientation = LinearLayout.VERTICAL
+                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        }
+                        col.addView(TextView(ctx).apply {
+                            text = "${def.name}（${def.category} ／ テーブル${def.expTable}）"
+                            textSize = 12f
+                            setTypeface(null, Typeface.BOLD)
+                            setTextColor(Color.parseColor("#E2E8F0"))
+                        })
+                        val eff1 = describeSkillLevelUpEffect(workingSheet, def, 0, 1)
+                        if (eff1.isNotBlank()) {
+                            col.addView(TextView(ctx).apply {
+                                text = eff1
+                                textSize = 10f
+                                setTextColor(Color.parseColor("#94A3B8"))
+                            })
+                        }
+                        row.addView(col)
+                        row.addView(Button(ctx).apply {
+                            text = if (canLearn) "Lv.1習得 (${fmtNum(lv1Cost)}点)" else "不足"
+                            isEnabled = canLearn
+                            isAllCaps = false
+                            textSize = 10.5f
+                            setTypeface(null, Typeface.BOLD)
+                            setTextColor(Color.WHITE)
+                            backgroundTintList = ColorStateList.valueOf(Color.parseColor(if (canLearn) "#0284C7" else "#334155"))
+                            minWidth = 0
+                            minHeight = 0
+                            setPadding(dp(ctx, 9), 0, dp(ctx, 9), 0)
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 32))
+                            setOnClickListener { executeSkillStep(def, 1, lv1Cost) }
+                        })
+                        root.addView(row)
+                    }
+                }
+            }
+        }
+
+        rebuildSkillContent()
+        dialog.setContentView(scroll)
+        dialog.setOnShowListener {
+            val sheetView = dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+            if (sheetView != null) {
+                val beh = BottomSheetBehavior.from(sheetView)
+                beh.state = BottomSheetBehavior.STATE_EXPANDED
+                beh.skipCollapsed = true
+            }
+        }
+        dialog.show()
+    }
+}

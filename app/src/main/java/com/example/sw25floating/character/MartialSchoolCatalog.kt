@@ -1052,19 +1052,32 @@ object MartialSchoolCatalog {
                             bustCountInSession = 0,
                             experiencedBustForGrowth = false
                         )
-                        val updated = sheet.withAppendedAssetLog(
-                            timestamp = CharacterRepository.nowTimestamp(),
-                            source = "自動/ショップ購入",
-                            moneyDelta = -cost,
-                            reason = "〈ボトルドール〉Lv.$lv 入手（$modeLabel）"
-                        ).copy(bottleDollConfig = newCfg)
-                        CharacterRepository.upsert(ctx, updated)
                         if (isConjurer) {
-                            RaxiaWorldRepository.advanceWorldHours(ctx, lv * 24)
+                            val order = RaxiaWorldRepository.enqueueBottleDollCraftOrder(
+                                context = ctx,
+                                pc = sheet,
+                                cost = cost,
+                                requiredDays = lv,
+                                facilityName = "操霊魔術工房",
+                                completedDoll = newCfg
+                            )
+                            val reloadedAfter = CharacterRepository.loadAll(ctx).firstOrNull { it.id == sheet.id } ?: sheet
+                            onSheetUpdated(reloadedAfter)
+                            if (order != null) {
+                                Toast.makeText(ctx, "🧪 〈ボトルドール〉「${newCfg.name}」(Lv.$lv) の自作を開始しました！（${lv}日後［${order.readyDateLabel}］に『${order.regionName}』で自動完成・受領）", Toast.LENGTH_LONG).show()
+                            }
+                        } else {
+                            val updated = sheet.withAppendedAssetLog(
+                                timestamp = CharacterRepository.nowTimestamp(),
+                                source = "自動/ショップ購入",
+                                moneyDelta = -cost,
+                                reason = "〈ボトルドール〉Lv.$lv 入手（$modeLabel）"
+                            ).copy(bottleDollConfig = newCfg)
+                            CharacterRepository.upsert(ctx, updated)
+                            val reloadedAfter = CharacterRepository.loadAll(ctx).firstOrNull { it.id == updated.id } ?: updated
+                            onSheetUpdated(reloadedAfter)
+                            Toast.makeText(ctx, "🧪 〈ボトルドール〉「${newCfg.name}」(Lv.$lv / $app・$gen・$per) を購入し血の絆を結びました！", Toast.LENGTH_LONG).show()
                         }
-                        val reloadedAfter = CharacterRepository.loadAll(ctx).firstOrNull { it.id == updated.id } ?: updated
-                        onSheetUpdated(reloadedAfter)
-                        Toast.makeText(ctx, "🧪 〈ボトルドール〉「${newCfg.name}」(Lv.$lv / $app・$gen・$per) と血の絆を結びました！", Toast.LENGTH_LONG).show()
                     }
                 })
             }
@@ -1482,24 +1495,24 @@ object MartialSchoolCatalog {
                 } else if (sheet.money < 2000 || sheet.remainingHonorPoints() < 30) {
                     Toast.makeText(ctx, "資金（2,000G）または残名誉点（30点）が不足しています", Toast.LENGTH_LONG).show()
                 } else {
-                    val wList = sheet.weapons.toMutableList()
-                    val w = wList[spIdx]
-                    wList[spIdx] = w.copy(note = listOf(w.note.trim(), "[戦旗章:軍師徽章兼用]").filter { it.isNotBlank() }.joinToString(" "))
-                    val updated = sheet.withAppendedAssetLog(
-                        timestamp = CharacterRepository.nowTimestamp(),
-                        source = "自動/鍛冶工房",
-                        moneyDelta = -2000,
-                        reason = "〈戦旗章〉加工（${w.name}・+30名誉点・所要2日）"
-                    ).copy(
-                        weapons = wList,
-                        honorItems = sheet.honorItems + HonorItemEntry("軍師専用加工：〈戦旗章〉（${w.name}）", 30)
+                    val w = sheet.weapons[spIdx]
+                    val completedW = w.copy(note = listOf(w.note.trim(), "[戦旗章:軍師徽章兼用]").filter { it.isNotBlank() }.joinToString(" "))
+                    val order = RaxiaWorldRepository.enqueueWeaponCraftOrder(
+                        context = ctx,
+                        pc = sheet,
+                        weaponIdx = spIdx,
+                        cost = 2000,
+                        requiredDays = 2,
+                        modLabel = "〈戦旗章〉加工",
+                        facilityName = "軍師武具工房",
+                        extraHonorEntry = HonorItemEntry("軍師専用加工：〈戦旗章〉（${w.name}）", 30),
+                        completedWeapon = completedW
                     )
-                    CharacterRepository.upsert(ctx, updated)
-                    RaxiaWorldRepository.advanceWorldHours(ctx, 48)
-                    val livingNote = RaxiaWorldRepository.lastLivingExpenseSettlement?.let { "（${it.summaryLine}）" }.orEmpty()
-                    val reloaded = CharacterRepository.loadAll(ctx).firstOrNull { it.id == updated.id } ?: updated
+                    val reloaded = CharacterRepository.loadAll(ctx).firstOrNull { it.id == sheet.id } ?: sheet
                     onSheetUpdated(reloaded)
-                    Toast.makeText(ctx, "🚩 2日間かけて「${w.name}」に〈戦旗章〉を施しました！$livingNote", Toast.LENGTH_LONG).show()
+                    if (order != null) {
+                        Toast.makeText(ctx, "🚩 「${w.name}」の〈戦旗章〉加工を『${order.regionName}』の工房に預けました！（2日後［${order.readyDateLabel}］に自動受領）", Toast.LENGTH_LONG).show()
+                    }
                 }
             })
             actions.add("🛡 【MA軍師加工】盾に〈盾徽章〉を加工する（1,000G ＋ 20名誉点・所要2日 → 盾が軍師徽章を兼ねる）" to {
@@ -1509,24 +1522,24 @@ object MartialSchoolCatalog {
                 } else if (sheet.money < 1000 || sheet.remainingHonorPoints() < 20) {
                     Toast.makeText(ctx, "資金（1,000G）または残名誉点（20点）が不足しています", Toast.LENGTH_LONG).show()
                 } else {
-                    val aList = sheet.armors.toMutableList()
-                    val a = aList[shIdx]
-                    aList[shIdx] = a.copy(note = listOf(a.note.trim(), "[盾徽章:軍師徽章兼用]").filter { it.isNotBlank() }.joinToString(" "))
-                    val updated = sheet.withAppendedAssetLog(
-                        timestamp = CharacterRepository.nowTimestamp(),
-                        source = "自動/鍛冶工房",
-                        moneyDelta = -1000,
-                        reason = "〈盾徽章〉加工（${a.name}・+20名誉点・所要2日）"
-                    ).copy(
-                        armors = aList,
-                        honorItems = sheet.honorItems + HonorItemEntry("軍師専用加工：〈盾徽章〉（${a.name}）", 20)
+                    val a = sheet.armors[shIdx]
+                    val completedA = a.copy(note = listOf(a.note.trim(), "[盾徽章:軍師徽章兼用]").filter { it.isNotBlank() }.joinToString(" "))
+                    val order = RaxiaWorldRepository.enqueueArmorCraftOrder(
+                        context = ctx,
+                        pc = sheet,
+                        armorIdx = shIdx,
+                        cost = 1000,
+                        requiredDays = 2,
+                        modLabel = "〈盾徽章〉加工",
+                        facilityName = "軍師武具工房",
+                        extraHonorEntry = HonorItemEntry("軍師専用加工：〈盾徽章〉（${a.name}）", 20),
+                        completedArmor = completedA
                     )
-                    CharacterRepository.upsert(ctx, updated)
-                    RaxiaWorldRepository.advanceWorldHours(ctx, 48)
-                    val livingNote = RaxiaWorldRepository.lastLivingExpenseSettlement?.let { "（${it.summaryLine}）" }.orEmpty()
-                    val reloaded = CharacterRepository.loadAll(ctx).firstOrNull { it.id == updated.id } ?: updated
+                    val reloaded = CharacterRepository.loadAll(ctx).firstOrNull { it.id == sheet.id } ?: sheet
                     onSheetUpdated(reloaded)
-                    Toast.makeText(ctx, "🛡 2日間かけて「${a.name}」に〈盾徽章〉を施しました！$livingNote", Toast.LENGTH_LONG).show()
+                    if (order != null) {
+                        Toast.makeText(ctx, "🛡 「${a.name}」の〈盾徽章〉加工を『${order.regionName}』の工房に預けました！（2日後［${order.readyDateLabel}］に自動受領）", Toast.LENGTH_LONG).show()
+                    }
                 }
             })
         }
@@ -1762,27 +1775,26 @@ object MartialSchoolCatalog {
                 Toast.makeText(ctx, "所持金(${costG}G)または残名誉点(10点)が不足しています", Toast.LENGTH_LONG).show()
                 return@show
             }
-            val nextArmors = sheet.armors.toMutableList()
-            nextArmors[slotIdx] = sh.copy(
+            val completedA = sh.copy(
                 reqStr = sh.reqStr + 1,
                 note = listOf(sh.note.trim(), "[フレックスグリップ]").filter { it.isNotBlank() }.joinToString(" ")
             )
-            val updated = sheet.withAppendedAssetLog(
-                timestamp = CharacterRepository.nowTimestamp(),
-                source = "自動/鍛冶工房",
-                moneyDelta = -costG,
-                reason = "〈フレックスグリップ〉加工（${sh.name}・+10名誉点・所要2日）"
-            ).copy(
-                armors = nextArmors,
-                honorItems = sheet.honorItems + HonorItemEntry("流派盾加工：〈フレックスグリップ〉（${sh.name}）", 10)
+            val order = RaxiaWorldRepository.enqueueArmorCraftOrder(
+                context = ctx,
+                pc = sheet,
+                armorIdx = slotIdx,
+                cost = costG,
+                requiredDays = 2,
+                modLabel = "〈フレックスグリップ〉盾加工",
+                facilityName = "ナルザラント流派工房",
+                extraHonorEntry = HonorItemEntry("流派盾加工：〈フレックスグリップ〉（${sh.name}）", 10),
+                completedArmor = completedA
             )
-            CharacterRepository.upsert(ctx, updated)
-            RaxiaWorldRepository.advanceWorldHours(ctx, 48)
-            RaxiaWorldRepository.appendTravelLog(ctx, "【鍛冶加工】「${sh.name}」に〈フレックスグリップ〉加工を施工（所要2日 / -${costG}G）。")
-            val livingNote = RaxiaWorldRepository.lastLivingExpenseSettlement?.let { "（${it.summaryLine}）" }.orEmpty()
-            val reloaded = CharacterRepository.loadAll(ctx).firstOrNull { it.id == updated.id } ?: updated
+            val reloaded = CharacterRepository.loadAll(ctx).firstOrNull { it.id == sheet.id } ?: sheet
             onSheetUpdated(reloaded)
-            Toast.makeText(ctx, "🛡 2日間かけて「${sh.name}」に〈フレックスグリップ〉加工を施しました！$livingNote", Toast.LENGTH_LONG).show()
+            if (order != null) {
+                Toast.makeText(ctx, "🛡 「${sh.name}」の〈フレックスグリップ〉加工を『${order.regionName}』の工房に預けました！（2日後［${order.readyDateLabel}］に自動受領）", Toast.LENGTH_LONG).show()
+            }
         }
     }
 }
