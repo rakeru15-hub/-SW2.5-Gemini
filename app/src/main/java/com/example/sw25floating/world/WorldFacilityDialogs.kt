@@ -1285,6 +1285,13 @@ object WorldFacilityDialogs {
                     }.also { if (it) onStateChanged() }
                 })
             }
+            if (a.category == "盾" && !a.note.contains("フレックスグリップ") && !a.name.contains("フレックス")) {
+                options.add("🛡 〈フレックスグリップ〉加工（ナルザラント流派防具加工・必筋+1）— 1,200G" to {
+                    applyStandardArmorMod(ctx, pc, armorIdx, 1200, "〈フレックスグリップ〉加工") {
+                        it.copy(reqStr = it.reqStr + 1, note = (it.note + " [フレックスグリップ]").trim())
+                    }.also { if (it) onStateChanged() }
+                })
+            }
         }
 
         StyledChoiceDialog.Builder(ctx)
@@ -1425,7 +1432,26 @@ object WorldFacilityDialogs {
                 .show()
             return
         }
-        showStandardArenaTiers(ctx, region, facility)
+        AlertDialog.Builder(ctx)
+            .setTitle("🏟 ${facility.name}")
+            .setMessage(
+                "『バトルマスタリー』公式ルール準拠の『アルフレイムの闘技場』フル興行モードに挑戦できます！\n\n" +
+                    "・闘技場レベル［AL］・栄光点＆悪評点・全7ランク昇格\n" +
+                    "・街角イベント表 D66（全36種）＆ 交流NPC 4名の親交ボーナス\n" +
+                    "・ボス／ザコオーダー表 ＆ 戦場レギュレーション全5種 ＆ 魔物行動指針1d6\n" +
+                    "・栄光アイテム全24種 交換ショップ"
+            )
+            .setPositiveButton("🏟 『アルフレイムの闘技場』公式興行モードへ") { _, _ ->
+                ctx.startActivity(
+                    Intent(ctx, GmScenarioActivity::class.java)
+                        .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, com.example.sw25floating.scenario.BattleMasteryArenaEngine.SCENARIO_ID)
+                )
+            }
+            .setNeutralButton("⚔ 簡易模擬戦を行う") { _, _ ->
+                showStandardArenaTiers(ctx, region, facility)
+            }
+            .setNegativeButton("閉じる", null)
+            .show()
     }
 
     private fun showStandardArenaTiers(

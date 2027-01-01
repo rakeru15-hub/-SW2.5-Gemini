@@ -660,11 +660,14 @@ object CharacterPickers {
         onlyDeclaration: Boolean = false,
         slotLevel: Int = sheet.adventurerLevel(),
         alreadyPickedFeats: Set<String> = emptySet(),
+        isBattleDancerExtraSlot: Boolean = false,
         onSelected: (String) -> Unit
     ) {
+        val allowVag = sheet.allowVagrantFeats || sheet.isVagrant
         val allFeats = db.searchFeats("")
             .filter { it.featType != "auto" }
             .filter { !onlyDeclaration || it.featType == "declaration" }
+            .filter { !isBattleDancerExtraSlot || Sw25Calc.isEligibleForBattleDancerExtraSlot(it, allowVag) }
 
         data class Candidate(val feat: MasterFeat, val unmetReason: String?, val label: String)
 

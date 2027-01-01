@@ -44,6 +44,12 @@ object ScenarioPartyHelper {
     fun consumeItem(context: Context, itemId: String, itemName: String, qty: Int = 1): Boolean =
         RaxiaWorldRepository.consumePartyItem(context, itemId, itemName, qty)
 
+    fun consumeItemIfPresent(context: Context, itemId: String, itemName: String, qty: Int = 1): Boolean {
+        val party = loadActiveParty(context)
+        if (countItem(party, itemId, itemName) < qty) return false
+        return consumeItem(context, itemId, itemName, qty)
+    }
+
     fun grantItem(
         context: Context,
         itemId: String,

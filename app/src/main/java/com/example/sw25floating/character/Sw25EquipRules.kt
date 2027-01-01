@@ -32,7 +32,11 @@ object Sw25EquipRules {
         "ミラージュパッド",
         "ミラージュコート",
         "ミラージュドレス／スーツ",
-        "スケイルガード"
+        "スケイルガード",
+        "リトルウィング",
+        "ダンサーズクロス",
+        "ポイントガード＋1",
+        "アリーナ・シルクメイル"
     )
 
     val GRAPPLER_EXCLUSIVE_ARMOR_NAMES = setOf(
@@ -200,6 +204,7 @@ object Sw25EquipRules {
     fun isGrapplerExclusiveWeapon(categoryJa: String, name: String, description: String): Boolean {
         if (isThrowWeapon(name, description)) return true
         if (description.contains("グラップラー専用")) return true
+        if (name in setOf("エルエレナ・ケープ", "エルエレナ・ダンスケープ", "チャンピオン・セスタス")) return false
         if (categoryJa == "格闘" && name !in setOf("パンチ", "キック", "尻尾", "牙", "甲殻爪", "甲殻鋭爪", "甲殻烈爪", "甲殻剛爪", "甲殻烈爪（甲殻剛爪）") && name.isNotBlank()) {
             return true
         }
@@ -451,7 +456,8 @@ object Sw25EquipRules {
             }
         }
         if (mw.name in setOf("鉄砂拳", "鉄砂鋼拳", "鉄砂金剛拳") &&
-            !sheet.allFeatNamesCombined().contains("鉄拳鈍輝")
+            !sheet.allFeatNamesCombined().contains("鉄拳鈍輝") &&
+            !MartialSchoolCatalog.hasSecret(sheet, "鉄拳鈍輝")
         ) {
             return WeaponCheckResult(false, "lvGra", "流派秘伝《鉄拳鈍輝》の習得が必要です")
         }

@@ -309,7 +309,10 @@ data class ScenarioBattleSpec(
     val nonLethalMagiBattle: Boolean = false,
     val openingThunderPts: Int = 0,
     val enemyPreBuffed: Boolean = false,
-    val subdueBossAtHpLe: Int = 0
+    val subdueBossAtHpLe: Int = 0,
+    val griffonGimmickTag: String = "",
+    val bmArenaRegulation: String = "",
+    val bmArenaAiRoll: Int = 0
 ) {
     fun toJsonString(pcStatuses: Map<String, PcScenarioStatus>): String = JSONObject().apply {
         put("battleId", battleId)
@@ -323,6 +326,9 @@ data class ScenarioBattleSpec(
         put("openingThunderPts", openingThunderPts)
         put("enemyPreBuffed", enemyPreBuffed)
         put("subdueBossAtHpLe", subdueBossAtHpLe)
+        if (griffonGimmickTag.isNotEmpty()) put("griffonGimmickTag", griffonGimmickTag)
+        if (bmArenaRegulation.isNotEmpty()) put("bmArenaRegulation", bmArenaRegulation)
+        if (bmArenaAiRoll > 0) put("bmArenaAiRoll", bmArenaAiRoll)
         put("monsters", JSONArray().apply {
             monsters.forEach { (mid, cnt) ->
                 put(JSONObject().apply {
@@ -692,6 +698,7 @@ object ScenarioSaveRepository {
     const val YUSHIZ_S2_ID = "yushiz_s2_in_name_of_freedom"
     const val YUSHIZ_S3_ID = "yushiz_s3_academy_sources"
     const val GRIFFON_ROAD_SCENARIO_ID = "griffon_road_caravan_campaign"
+    const val BM_ALFRAME_ARENA_ID = BattleMasteryArenaEngine.SCENARIO_ID
 
     data class RegionalScenarioEntry(
         val scenarioId: String,
@@ -809,9 +816,20 @@ object ScenarioSaveRepository {
                     RegionalScenarioEntry(
                         scenarioId = GRIFFON_ROAD_SCENARIO_ID,
                         regionId = regionId,
-                        title = "グリフォンロード ―黄金のキャラバン―（第1話〜第7話）",
-                        recommendedLv = "2〜6",
-                        summary = "オーレルム大平原500kmを巡る移動部族カビと黄金のグリフォンの旅・プラトーン編成・黄金呪刻術・疲労点システム"
+                        title = "グリフォンロード ―黄金のキャラバン―（OP＋全12話＋マルチED）",
+                        recommendedLv = "1〜7",
+                        summary = "オーレルム全18拠点・オープニング〜第12話＆真黒幕3設問マルチED・プラトーン全20種＆装備36種・黄金呪刻術＆紅金強化・バトルギミック25種"
+                    )
+                )
+            }
+            "bullight_jiniasta", "bullight_makajahat" -> {
+                out.add(
+                    RegionalScenarioEntry(
+                        scenarioId = BM_ALFRAME_ARENA_ID,
+                        regionId = regionId,
+                        title = "アルフレイムの闘技場（バトルマスタリー公式フル興行モード）",
+                        recommendedLv = "2〜15",
+                        summary = "AL算出・栄光点＆悪評点・全7ランク・街角イベントD66・交流NPC4名・ボス/ザコオーダー・5種戦場レギュレーション・栄光アイテム全24種"
                     )
                 )
             }

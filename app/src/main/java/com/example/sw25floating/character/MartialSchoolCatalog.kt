@@ -669,21 +669,59 @@ object MartialSchoolCatalog {
         }
     }
 
+    fun effectiveSchoolEntryHonor(sheet: CharacterSheet, school: MartialSchoolSpec): Pair<Int, String> {
+        if ((school.id == "yushiz_seven_colored_mana" || school.name.contains("七色のマナ")) && sheet.isSentinelOrHigherRank()) {
+            return 0 to "0点［センチネル以上特例フリー！］"
+        }
+        if (school.id == "quelan_dark_archery" || school.name.contains("クウェラン闇弓術")) {
+            return if (sheet.race.contains("シャドウ") && !sheet.race.contains("ナイトメア")) {
+                40 to "40点［シャドウ種族優遇！］"
+            } else {
+                50 to "50点（シャドウは40点）"
+            }
+        }
+        if (school.id == "paladin_logan_iron_wall" || school.name.contains("聖戦士ローガン")) {
+            return if (sheet.faith.contains("ライフォス")) {
+                50 to "50点［始祖神ライフォス信徒］"
+            } else {
+                70 to "70点［ライフォス以外の信仰／無信仰］"
+            }
+        }
+        return school.entryHonor to "${school.entryHonor}点"
+    }
+
+    fun checkSchoolEntryPrerequisiteUnmet(sheet: CharacterSheet, school: MartialSchoolSpec): String? {
+        val feats = sheet.allFeatNamesCombined()
+        if ((school.id == "hiadem_mana_flow_blade" || school.name.contains("ヒアデム魔力流転操撃")) && !feats.contains("マルチアクション")) {
+            return "入門には戦闘特技《マルチアクション》の習得が必要です（BM p.54）"
+        }
+        if ((school.id == "feilasten_vind_dual_blade" || school.name.contains("ファイラステン古流")) && !Sw25EquipRules.hasAmbidexterity(sheet)) {
+            return "入門には戦闘特技《両手利き》の習得が必要です（BM p.65）"
+        }
+        if ((school.id == "kuhaiken_mighty_dragon_riding" || school.name.contains("クーハイケン強竜乗法")) && sheet.skillLevel("lvRid") < 1) {
+            return "入門にはライダー技能Lv1以上の習得が必要です（BM p.70）"
+        }
+        return null
+    }
+
     private fun showSingleSchoolDetailDialog(
         ctx: Context,
         sheet: CharacterSheet,
         school: MartialSchoolSpec,
         onSheetUpdated: (CharacterSheet) -> Unit
     ) {
+        val db = Sw25Database.getInstance(ctx)
         val enrolled = isEnrolledInSchool(sheet, school)
         val actions = mutableListOf<Pair<String, () -> Unit>>()
 
         if (!enrolled) {
-            val isYushizFree = (school.id == "yushiz_seven_colored_mana" || school.name.contains("七色のマナ")) && sheet.isSentinelOrHigherRank()
-            val effEntryHonor = if (isYushizFree) 0 else school.entryHonor
-            val costNote = if (isYushizFree) "0点［センチネル以上特例フリー！］" else "${school.entryHonor}点"
-            actions.add("📜 流派に入門する（必要名誉点: $costNote ／ 条件: ${school.entryRequirements}）" to {
-                if (sheet.remainingHonorPoints() < effEntryHonor) {
+            val (effEntryHonor, costNote) = effectiveSchoolEntryHonor(sheet, school)
+            val unmetEntry = checkSchoolEntryPrerequisiteUnmet(sheet, school)
+            val warnTag = if (unmetEntry != null) " ⛔[$unmetEntry]" else ""
+            actions.add("📜 流派に入門する（必要名誉点: $costNote ／ 条件: ${school.entryRequirements}）$warnTag" to {
+                if (unmetEntry != null) {
+                    Toast.makeText(ctx, unmetEntry, Toast.LENGTH_LONG).show()
+                } else if (sheet.remainingHonorPoints() < effEntryHonor) {
                     Toast.makeText(ctx, "残名誉点が不足しています（必要:${effEntryHonor}点 / 現在:${sheet.remainingHonorPoints()}点）", Toast.LENGTH_LONG).show()
                 } else {
                     val updated = sheet.copy(
@@ -701,24 +739,54 @@ object MartialSchoolCatalog {
             val prefix = if (already) "✅習得済" else "⚡秘伝習得"
             actions.add("$prefix ${sec.name}（${sec.requiredHonor}名誉点 ｜ ${sec.typeLabel} ｜ ${sec.summary}）" to {
                 if (!enrolled) {
-                    Toast.makeText(ctx, "先に【${school.name}】へ入門してください（${school.entryHonor}名誉点）", Toast.LENGTH_LONG).show()
+                    Toast.makeText(ctx, "先に【${school.name}】へ入門してください", Toast.LENGTH_LONG).show()
                 } else if (already) {
                     Toast.makeText(ctx, "${sec.name} は既に習得済みです", Toast.LENGTH_SHORT).show()
                 } else if (sheet.remainingHonorPoints() < sec.requiredHonor) {
                     Toast.makeText(ctx, "残名誉点が不足しています（必要:${sec.requiredHonor}点 / 現在:${sheet.remainingHonorPoints()}点）", Toast.LENGTH_LONG).show()
                 } else {
+                    var nextInv = sheet.ownedInventory.toMutableList()
+                    var nextWeapons = sheet.weapons
+                    var extraToast = ""
+                    if (sec.name.contains("鉄拳鈍輝")) {
+                        nextInv = RaxiaWorldRepository.addInventoryItem(nextInv, "bm_wpn_iron_sand_fist", "鉄砂拳", "weapon", "格闘", 0, 1).toMutableList()
+                        nextInv = RaxiaWorldRepository.addInventoryItem(nextInv, "bm_wpn_iron_sand_steel_fist", "鉄砂鋼拳", "weapon", "格闘", 0, 1).toMutableList()
+                        nextInv = RaxiaWorldRepository.addInventoryItem(nextInv, "bm_wpn_iron_sand_adamant_fist", "鉄砂金剛拳", "weapon", "格闘", 0, 1).toMutableList()
+                        val bestFist = when {
+                            Sw25EquipRules.hasWeaponMasteryS(sheet, "格闘") -> WeaponEntry("鉄砂金剛拳", "1H拳", 10, 0, 30, 10, 0, "格闘", "lvGra", "[カスロット豪砂拳・魔法の武器]")
+                            Sw25EquipRules.hasWeaponMasteryA(sheet, "格闘") -> WeaponEntry("鉄砂鋼拳", "1H拳", 5, 0, 20, 11, 0, "格闘", "lvGra", "[カスロット豪砂拳]")
+                            else -> WeaponEntry("鉄砂拳", "1H拳", 1, 0, 10, 11, 0, "格闘", "lvGra", "[カスロット豪砂拳]")
+                        }
+                        if (nextWeapons.none { it.name.startsWith("鉄砂") }) {
+                            nextWeapons = nextWeapons + bestFist
+                        }
+                        extraToast = " 〈${bestFist.name}〉を自動獲得しました！"
+                    }
                     val updated = sheet.copy(
+                        ownedInventory = nextInv,
+                        weapons = nextWeapons,
                         honorItems = sheet.honorItems + HonorItemEntry("秘伝：${sec.name}（${school.name}）", sec.requiredHonor)
                     )
                     CharacterRepository.upsert(ctx, updated)
                     onSheetUpdated(updated)
-                    Toast.makeText(ctx, "⚡ 秘伝 ${sec.name} を会得しました！戦闘中の宣言特技／魔法行使で使用できます。", Toast.LENGTH_LONG).show()
+                    Toast.makeText(ctx, "⚡ 秘伝 ${sec.name} を会得しました！$extraToast", Toast.LENGTH_LONG).show()
+                }
+            })
+        }
+
+        if (school.id == "narzalant_soft_shield" || school.name.contains("ナルザラント柔盾")) {
+            actions.add("🛡 【流派盾加工】所持している盾に〈フレックスグリップ〉を施す（B:250/A:500/S:1000/SS:1500G ＋ 10名誉点 → 必筋+1で柔盾秘伝対応）" to {
+                if (!enrolled) {
+                    Toast.makeText(ctx, "先に【${school.name}】へ入門してください", Toast.LENGTH_LONG).show()
+                } else {
+                    showFlexGripShieldForgeDialog(ctx, db, sheet, onSheetUpdated)
                 }
             })
         }
 
         for (gear in school.items) {
-            actions.add("🗡 流派装備購入：〈${gear.name}〉（${gear.priceGold}G ＋ ${gear.honorCost}名誉点 ｜ ${gear.categoryLabel}）" to {
+            if (gear.id == "bm_itm_flex_grip_kit") continue
+            actions.add("🗡 流派装備入手：〈${gear.name}〉（${gear.priceGold}G ＋ ${gear.honorCost}名誉点 ｜ ${gear.categoryLabel}）" to {
                 if (!enrolled) {
                     Toast.makeText(ctx, "先に【${school.name}】へ入門してください", Toast.LENGTH_LONG).show()
                 } else if (sheet.money < gear.priceGold) {
@@ -726,45 +794,52 @@ object MartialSchoolCatalog {
                 } else if (sheet.remainingHonorPoints() < gear.honorCost) {
                     Toast.makeText(ctx, "残名誉点が不足しています（必要:${gear.honorCost}点）", Toast.LENGTH_LONG).show()
                 } else {
-                    val isAccessory = gear.categoryLabel.contains("装飾品")
+                    val mw = db.searchWeapons(gear.name).firstOrNull { it.name == gear.name }
+                    val ma = db.searchArmors(gear.name).firstOrNull { it.name == gear.name }
+                    val isShield = ma?.displayCategory == "盾" || gear.categoryLabel.contains("盾")
+                    val isArmor = ma != null && !isShield
+                    val isWeapon = mw != null
+                    val invKind = when {
+                        isWeapon -> "weapon"
+                        isShield -> "shield"
+                        isArmor -> "armor"
+                        gear.categoryLabel.contains("装飾品") -> "accessory"
+                        else -> "skill_item"
+                    }
                     val newInv = RaxiaWorldRepository.addInventoryItem(
                         sheet.ownedInventory.toMutableList(),
                         gear.id,
                         gear.name,
-                        if (isAccessory) "accessory" else "weapon",
+                        invKind,
                         gear.categoryLabel,
                         gear.priceGold,
                         1
                     )
-                    val newAcc = if (gear.name.contains("白熊のマント") && sheet.accessories.any { it.slot.contains("背中") && it.name.isBlank() }) {
-                        sheet.accessories.map { a ->
-                            if (a.slot.contains("背中") && a.name.isBlank()) a.copy(name = gear.name, note = "精神効果抵抗+1 [イーヴァル狂闘術]") else a
-                        }
-                    } else sheet.accessories
-                    val newWpn = if (gear.name.contains("巨熊の牙")) {
-                        sheet.weapons + WeaponEntry(
-                            name = gear.name,
-                            usage = "2H",
-                            reqStr = 15,
-                            hitMod = 0,
-                            k = 25,
-                            critical = 10,
-                            category = "ソード",
-                            skillKey = "lvFig",
-                            note = "[流派:イーヴァル狂闘術]"
+                    var newWpn = sheet.weapons
+                    if (mw != null && newWpn.none { it.name == mw.name }) {
+                        val sk = Sw25EquipRules.evaluateWeaponEligibility(sheet, mw).recommendedSkillKey
+                        newWpn = newWpn + WeaponEntry(
+                            name = mw.name,
+                            usage = mw.usage,
+                            reqStr = mw.reqStr,
+                            hitMod = mw.hit,
+                            k = mw.k,
+                            critical = mw.c,
+                            extraDb = mw.db,
+                            category = mw.displayCategory,
+                            skillKey = sk,
+                            note = "[流派:${school.name}]"
                         )
-                    } else sheet.weapons
-
-                    var updated = sheet.withAppendedAssetLog(
+                    }
+                    val updated = sheet.withAppendedAssetLog(
                         timestamp = CharacterRepository.nowTimestamp(),
                         source = "自動/ショップ購入",
                         moneyDelta = -gear.priceGold,
                         reason = "流派装備〈${gear.name}〉購入（+${gear.honorCost}名誉点）"
                     ).copy(
                         ownedInventory = newInv,
-                        accessories = newAcc,
                         weapons = newWpn,
-                        honorItems = sheet.honorItems + HonorItemEntry("流派装備：〈${gear.name}〉", gear.honorCost)
+                        honorItems = if (gear.honorCost > 0) sheet.honorItems + HonorItemEntry("流派装備：〈${gear.name}〉", gear.honorCost) else sheet.honorItems
                     )
                     CharacterRepository.upsert(ctx, updated)
                     onSheetUpdated(updated)
@@ -1469,6 +1544,64 @@ object MartialSchoolCatalog {
                 onSheetUpdated(updated)
                 Toast.makeText(ctx, "🃏 〈$cardName〉×1 を所持品に追加しました！", Toast.LENGTH_LONG).show()
             }
+        }
+    }
+
+    /**
+     * バトルマスタリー p.83 〈フレックスグリップ〉盾専用加工ダイアログ（B:250G / A:500G / S:1,000G / SS:1,500G ＋ 10名誉点、必筋+1）
+     */
+    fun showFlexGripShieldForgeDialog(
+        ctx: Context,
+        db: Sw25Database,
+        sheet: CharacterSheet,
+        onSheetUpdated: (CharacterSheet) -> Unit
+    ) {
+        val shieldCandidates = sheet.armors.withIndex().filter { (_, a) ->
+            a.category == "盾" && a.name.isNotBlank() && !a.note.contains("フレックスグリップ") && a.name != "ナルザラント・グレートシールド"
+        }
+        if (shieldCandidates.isEmpty()) {
+            Toast.makeText(ctx, "装備欄に未加工の〈盾〉がありません（〈ナルザラント・グレートシールド〉は標準加工済です）", Toast.LENGTH_LONG).show()
+            return
+        }
+        val labels = shieldCandidates.map { (_, sh) ->
+            val ma = db.searchArmors(sh.name).firstOrNull { it.name == sh.name }
+            val rk = ma?.rank?.uppercase() ?: "B"
+            val costG = when (rk) { "A" -> 500; "S" -> 1000; "SS" -> 1500; else -> 250 }
+            "🛡 ${sh.name}（${rk}ランク盾：加工費 ${costG}G ＋ 10名誉点 → 必筋 ${sh.reqStr}→${sh.reqStr + 1}）"
+        }.toTypedArray()
+
+        StyledChoiceDialog.show(
+            ctx = ctx,
+            icon = "🛡",
+            title = "〈フレックスグリップ〉盾加工（BM p.83）",
+            subtitle = "盾の持ち手を柔軟に改造し、必要筋力+1と引き換えに【ナルザラント柔盾活用術】秘伝を使用可能にします。",
+            items = labels
+        ) { pickIdx ->
+            val (slotIdx, sh) = shieldCandidates.getOrNull(pickIdx) ?: return@show
+            val ma = db.searchArmors(sh.name).firstOrNull { it.name == sh.name }
+            val rk = ma?.rank?.uppercase() ?: "B"
+            val costG = when (rk) { "A" -> 500; "S" -> 1000; "SS" -> 1500; else -> 250 }
+            if (sheet.money < costG || sheet.remainingHonorPoints() < 10) {
+                Toast.makeText(ctx, "所持金(${costG}G)または残名誉点(10点)が不足しています", Toast.LENGTH_LONG).show()
+                return@show
+            }
+            val nextArmors = sheet.armors.toMutableList()
+            nextArmors[slotIdx] = sh.copy(
+                reqStr = sh.reqStr + 1,
+                note = listOf(sh.note.trim(), "[フレックスグリップ]").filter { it.isNotBlank() }.joinToString(" ")
+            )
+            val updated = sheet.withAppendedAssetLog(
+                timestamp = CharacterRepository.nowTimestamp(),
+                source = "自動/ショップ購入",
+                moneyDelta = -costG,
+                reason = "〈フレックスグリップ〉加工（${sh.name}・+10名誉点）"
+            ).copy(
+                armors = nextArmors,
+                honorItems = sheet.honorItems + HonorItemEntry("流派盾加工：〈フレックスグリップ〉（${sh.name}）", 10)
+            )
+            CharacterRepository.upsert(ctx, updated)
+            onSheetUpdated(updated)
+            Toast.makeText(ctx, "🛡 「${sh.name}」に〈フレックスグリップ〉加工を施しました！（必筋:${sh.reqStr + 1}）", Toast.LENGTH_LONG).show()
         }
     }
 }

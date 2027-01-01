@@ -478,8 +478,57 @@ object MonstrousLoreCatalog {
             r("2〜3", 2, 3, "ANY_1", "近接攻撃＆「猛毒の注入」(毒2d+12)", "melee", 28, ach2 = 30, flat = 22, eff = "deadly_venom_12"),
             r("4〜5", 4, 5, "ANY_2", "「2回攻撃＆双撃」", "melee", 30, flat = 18, cnt = 2),
             r("6", 6, 6, "ANY_1", "近接攻撃＆「猛毒の注入」(毒2d+12)", "melee", 30, ach2 = 32, flat = 22, eff = "deadly_venom_12")
+        )),
+        // --- 『バトルマスタリー』p.170-171 追加魔神行動表（新規8種＋既存ジャレーカ・ザング・リエラム計11種対応） ---
+        SummonableDemonSpec(5, "ダスキーグレイス", 10, 5, 15, "上質なワイン(30G)", 400, listOf(
+            r("1", 1, 1, "INDISC_1", "【ファイアボルト】", "magic_rating", 14, mk = 10, mc = 10, mFlat = 6, elem = "炎", res = "mnd_half"),
+            r("2〜3", 2, 3, "ANY_1", "近接攻撃", "melee", 14, flat = 5),
+            r("4〜5", 4, 5, "ANY_1", "【ファイアボルト】", "magic_rating", 15, mk = 10, mc = 10, mFlat = 6, elem = "炎", res = "mnd_half"),
+            r("6", 6, 6, "ANY_1", "「誘惑の微笑み」(1R全判定-2)", "debuff", 16, res = "mnd_neg", eff = "awe_gaze")
+        )),
+        SummonableDemonSpec(7, "ワフーシュ", 14, 7, 16, "猛禽の羽(100G)", 800, listOf(
+            r("1", 1, 1, "INDISC_1", "「疾風の爪撃」", "melee", 17, flat = 9, cnt = 2),
+            r("2〜3", 2, 3, "ANY_1", "近接攻撃", "melee", 17, flat = 10),
+            r("4〜5", 4, 5, "ANY_1", "【ウインド・カッター】", "magic_rating", 17, mk = 20, mc = 10, mFlat = 9, elem = "風", res = "mnd_half"),
+            r("6", 6, 6, "ANY_2", "「2回攻撃＆双撃」", "melee", 18, flat = 10, cnt = 2)
+        )),
+        SummonableDemonSpec(8, "キューゼルダス", 16, 8, 18, "螺旋の角(250G)", 1300, listOf(
+            r("1", 1, 1, "INDISC_1", "「迅雷角」(貫通雷撃)", "magic_2d", 18, flat = 10, elem = "雷", res = "mnd_half"),
+            r("2〜3", 2, 3, "ANY_1", "「2回攻撃＆双撃」", "melee", 18, flat = 10, cnt = 2),
+            r("4〜5", 4, 5, "ANY_2", "「2回攻撃＆双撃」", "melee", 19, flat = 10, cnt = 2),
+            r("6", 6, 6, "ANY_1", "「迅雷角」(貫通雷撃)", "magic_2d", 20, flat = 10, elem = "雷", res = "mnd_half")
+        )),
+        SummonableDemonSpec(9, "ティキラ", 18, 9, 19, "サソリの毒針(300G)", 1800, listOf(
+            r("1", 1, 1, "INDISC_2", "「焦熱毒針」", "magic_2d", 19, flat = 11, elem = "炎・毒", res = "vit_half"),
+            r("2〜3", 2, 3, "ANY_1", "「2回攻撃＆双撃」", "melee", 20, flat = 10, cnt = 2),
+            r("4〜5", 4, 5, "ANY_2", "「2回攻撃＆双撃」", "melee", 21, flat = 10, cnt = 2),
+            r("6", 6, 6, "ANY_2", "「焦熱毒針」", "magic_2d", 21, flat = 11, elem = "炎・毒", res = "vit_half")
+        )),
+        SummonableDemonSpec(10, "ブガラドレ", 20, 10, 20, "強酸の瓶(500G)", 3000, listOf(
+            r("1", 1, 1, "INDISC_ALL", "「強酸砲」(防護-2)", "magic_2d", 20, flat = 13, acid = true, elem = "毒", res = "vit_half"),
+            r("2〜3", 2, 3, "ANY_1", "「破城爪」(防護半減)", "melee", 21, flat = 15, halfDef = true),
+            r("4〜5", 4, 5, "ANY_1", "「破城爪」(防護半減)", "melee", 22, flat = 15, halfDef = true),
+            r("6", 6, 6, "ANY_ALL_CTRL", "「強酸砲」(敵全体・防護-2)", "magic_2d", 22, flat = 13, acid = true, elem = "毒", res = "vit_half")
+        )),
+        SummonableDemonSpec(11, "エルガクレオ", 22, 11, 22, "銀の槍穂(700G)", 4500, listOf(
+            r("1", 1, 1, "INDISC_1", "近接攻撃＆【ライトニング】", "multi_melee_rating", 22, ach2 = 21, flat = 15, mk = 20, mc = 10, mFlat = 14, elem = "雷", res = "mnd_half"),
+            r("2〜3", 2, 3, "ANY_1", "「奈落魔槍」2回攻撃", "melee", 22, flat = 15, cnt = 2),
+            r("4〜5", 4, 5, "ANY_2", "「奈落魔槍」2回攻撃", "melee", 23, flat = 15, cnt = 2),
+            r("6", 6, 6, "ANY_1", "近接攻撃＆【ブラスト】", "multi_melee_rating", 24, ach2 = 23, flat = 15, mk = 30, mc = 10, mFlat = 14, elem = "衝撃", res = "mnd_half")
+        )),
+        SummonableDemonSpec(12, "ジャーグラッド", 24, 12, 22, "獅子のたてがみ(800G)", 6000, listOf(
+            r("1", 1, 1, "INDISC_ALL", "「獄炎ブレス」", "magic_2d", 23, flat = 17, elem = "炎", res = "vit_half"),
+            r("2〜3", 2, 3, "ANY_1", "「劫火の大剣」", "melee", 24, flat = 19),
+            r("4〜5", 4, 5, "ANY_3", "「薙ぎ払いⅡ」", "melee", 25, flat = 19),
+            r("6", 6, 6, "ANY_ALL_CTRL", "「獄炎ブレス」(敵全体)", "magic_2d", 25, flat = 17, elem = "炎", res = "vit_half")
+        )),
+        SummonableDemonSpec(13, "ティキティキ", 26, 13, 25, "道化の仮面(1,000G)", 9000, listOf(
+            r("1", 1, 1, "INDISC_3", "「怪光線乱舞」", "magic_2d", 24, flat = 18, elem = "断空", res = "mnd_half"),
+            r("2〜3", 2, 3, "ANY_1", "【ディメンジョン・ソード】", "magic_rating", 25, mk = 40, mc = 10, mFlat = 17, elem = "断空", res = "mnd_half"),
+            r("4〜5", 4, 5, "ANY_3", "「怪光線乱舞」", "magic_2d", 26, flat = 18, elem = "断空", res = "mnd_half"),
+            r("6", 6, 6, "ANY_ALL_CTRL", "《魔法制御》【シャイニング・スポット】", "magic_rating", 27, mk = 40, mc = 10, mFlat = 17, elem = "純エネルギー", res = "mnd_half")
         ))
-    )
+    ).sortedWith(compareBy<SummonableDemonSpec> { it.level }.thenBy { it.name })
 
     fun summonableDemonsForLevel(maxDemonLevel: Int, allowLaguadlog16: Boolean = false): List<SummonableDemonSpec> =
         SUMMONABLE_DEMONS_37.filter { it.level <= maxDemonLevel || (allowLaguadlog16 && it.level == 16) }

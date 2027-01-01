@@ -580,6 +580,19 @@ object MonsterAiEngine {
     ): CombatUnit {
         if (candidates.size <= 1) return candidates.first()
 
+        // 0. 『アルフレイムの闘技場』魔物行動指針 1d6（BM p.183）が指定されている場合は公式指針に従って標的決定！
+        if (engine.bmArenaAiRoll in 1..6) {
+            val arenaPick = when (engine.bmArenaAiRoll) {
+                1 -> candidates.filter { it.area == BasicArea.FRONTLINE }.ifEmpty { candidates }.maxByOrNull { it.primaryPart().currentHp }
+                2 -> candidates.minByOrNull { it.primaryPart().currentHp }
+                3 -> candidates.maxByOrNull { (if (it.magicPower > 0) 100 + it.magicPower else 0) + (if (it.attackKind != "melee") 50 else 0) }
+                4 -> candidates[engine.random.nextInt(candidates.size)]
+                5 -> candidates.maxByOrNull { it.level * 10 + it.weaponK }
+                else -> candidates.minByOrNull { it.primaryPart().defPoint * 2 + it.primaryPart().evaBase }
+            }
+            if (arenaPick != null) return arenaPick
+        }
+
         // 1. 《挑発攻撃》による強制誘導チェック（知能:動物並み・低い・人間並み は挑発者を優先！）
         val provokerId = enemy.activeProvokerId()
         if (provokerId != null && profile in setOf(IntelProfile.ANIMAL, IntelProfile.LOW, IntelProfile.HUMAN)) {
@@ -937,6 +950,11 @@ object MonsterAiEngine {
 
         for (t in targets) {
             val tp = t.primaryPart()
+            if (targets.size == 1 && chosen.rangeAreas >= 1 && chosen.resistType in setOf("vit", "mnd") &&
+                engine.tryBattleDancerMaiNagashi(t, ach, false, chosen.displayName)
+            ) {
+                continue
+            }
             val resisted = when (chosen.resistType) {
                 "auto" -> false
                 "eva" -> {

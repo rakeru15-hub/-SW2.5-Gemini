@@ -273,6 +273,12 @@ class GmScenarioActivity : AppCompatActivity() {
                     RaxiaWorldRepository.setPartyRegion(this, "aurelm_zelgafort")
                 }
             }
+            BattleMasteryArenaEngine.SCENARIO_ID -> {
+                val cur = RaxiaWorldRepository.getCurrentPartyRegionId(this)
+                if (cur !in setOf("bullight_jiniasta", "bullight_makajahat", "bullight_granzale", "bullight_harves")) {
+                    RaxiaWorldRepository.setPartyRegion(this, "bullight_jiniasta")
+                }
+            }
             else -> {
                 val custom = ScenarioSaveRepository.loadCustomScenarios(db).firstOrNull { it.id == scenarioId }
                 if (custom != null && custom.regionId.isNotBlank()) {
@@ -299,6 +305,7 @@ class GmScenarioActivity : AppCompatActivity() {
             YushizAcademyEngine.LEGACY_YSZ1_ID,
             YushizAcademyEngine.LEGACY_YSZ2_ID -> YushizAcademyEngine.ensureInitialized(this, state)
             GriffonRoadCampaignEngine.SCENARIO_ID -> GriffonRoadCampaignEngine.ensureInitialized(this, state)
+            BattleMasteryArenaEngine.SCENARIO_ID -> BattleMasteryArenaEngine.ensureInitialized(this, state)
             else -> ensureCustomScenarioInitialized(scenarioId)
         }
 
@@ -568,6 +575,11 @@ class GmScenarioActivity : AppCompatActivity() {
                     tvHeaderSub.text = GriffonRoadCampaignEngine.buildStatusSummaryBanner(this, state)
                     currentChoices = GriffonRoadCampaignEngine.buildChoices(this, state)
                 }
+                BattleMasteryArenaEngine.SCENARIO_ID -> {
+                    tvHeaderTitle.text = "🏟 アルフレイムの闘技場（バトルマスタリー公式）"
+                    tvHeaderSub.text = BattleMasteryArenaEngine.buildStatusSummaryBanner(this, state)
+                    currentChoices = BattleMasteryArenaEngine.buildChoices(this, state)
+                }
                 else -> {
                     val custom = ScenarioSaveRepository.loadCustomScenarios(db).firstOrNull { it.id == activeScenarioId }
                     tvHeaderTitle.text = "🎭 ${custom?.title ?: "地域イベント"}"
@@ -710,8 +722,12 @@ class GmScenarioActivity : AppCompatActivity() {
                 YushizAcademyEngine.floorSpecFor(activeScenarioId)
             }
             GriffonRoadCampaignEngine.SCENARIO_ID -> {
-                tvMapLegend.text = "📍現在地 ｜ オーレルム地方・黄金のキャラバン全14拠点ルート"
+                tvMapLegend.text = "📍現在地 ｜ オーレルム地方・黄金のキャラバン全18拠点ルート（OP〜第12話〜最終話）"
                 GriffonRoadCampaignEngine.AURELM_CARAVAN_MAP_SPEC
+            }
+            BattleMasteryArenaEngine.SCENARIO_ID -> {
+                tvMapLegend.text = "📍現在地 ｜ ジニアスタ円形大闘技場＆外縁道場・栄光交換所マップ"
+                BattleMasteryArenaEngine.ARENA_MAP_SPEC
             }
             else -> null
         }
@@ -728,7 +744,8 @@ class GmScenarioActivity : AppCompatActivity() {
             ViceCityCampaignEngine.SCENARIO_ID,
             CyrekodeScenarioEngine.SCENARIO_CYK1_ID, CyrekodeScenarioEngine.SCENARIO_CYK2_ID, CyrekodeScenarioEngine.SCENARIO_CYK3_ID,
             YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.SCENARIO_YSZ2_ID, YushizAcademyEngine.SCENARIO_YSZ3_ID, YushizAcademyEngine.LEGACY_YSZ1_ID, YushizAcademyEngine.LEGACY_YSZ2_ID,
-            GriffonRoadCampaignEngine.SCENARIO_ID -> true
+            GriffonRoadCampaignEngine.SCENARIO_ID,
+            BattleMasteryArenaEngine.SCENARIO_ID -> true
             else -> false
         }
         dungeonMapView.invalidate()
@@ -1145,6 +1162,16 @@ class GmScenarioActivity : AppCompatActivity() {
                     onNavigateWorldMap = { navigateToWorldMapRegion(RaxiaWorldRepository.getCurrentPartyRegionId(this)) },
                     onUpdated = onUpdated
                 )
+            BattleMasteryArenaEngine.SCENARIO_ID ->
+                BattleMasteryArenaEngine.handleChoice(
+                    context = this,
+                    state = state,
+                    choice = choice,
+                    onRequestCheck = requestCheck,
+                    onRequestBattle = requestBattle,
+                    onNavigateWorldMap = { navigateToWorldMapRegion(RaxiaWorldRepository.getCurrentPartyRegionId(this)) },
+                    onUpdated = onUpdated
+                )
             else ->
                 handleCustomScenarioChoice(choice, requestCheck, requestBattle, onUpdated)
         }
@@ -1192,7 +1219,8 @@ class GmScenarioActivity : AppCompatActivity() {
             CyrekodeScenarioEngine.SCENARIO_CYK2_ID,
             CyrekodeScenarioEngine.SCENARIO_CYK3_ID -> "ursila_cyrekode"
             YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.SCENARIO_YSZ2_ID, YushizAcademyEngine.SCENARIO_YSZ3_ID, YushizAcademyEngine.LEGACY_YSZ1_ID, YushizAcademyEngine.LEGACY_YSZ2_ID -> "bullight_yushiz"
-            GriffonRoadCampaignEngine.SCENARIO_ID -> RaxiaWorldRepository.getCurrentPartyRegionId(this)
+            GriffonRoadCampaignEngine.SCENARIO_ID,
+            BattleMasteryArenaEngine.SCENARIO_ID -> RaxiaWorldRepository.getCurrentPartyRegionId(this)
             else -> ScenarioSaveRepository.loadCustomScenarios(db)
                 .firstOrNull { it.id == activeScenarioId }?.regionId ?: RaxiaWorldRepository.getCurrentPartyRegionId(this)
         }
@@ -1232,7 +1260,9 @@ class GmScenarioActivity : AppCompatActivity() {
             YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.SCENARIO_YSZ2_ID, YushizAcademyEngine.SCENARIO_YSZ3_ID, YushizAcademyEngine.LEGACY_YSZ1_ID, YushizAcademyEngine.LEGACY_YSZ2_ID ->
                 YushizAcademyEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum, bossCapturedAlive)
             GriffonRoadCampaignEngine.SCENARIO_ID ->
-                GriffonRoadCampaignEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum)
+                GriffonRoadCampaignEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum, bossCapturedAlive)
+            BattleMasteryArenaEngine.SCENARIO_ID ->
+                BattleMasteryArenaEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum)
             else ->
                 onCustomBattleFinished(battleId, victory, defeatedLvSum)
         }
@@ -1523,6 +1553,7 @@ class GmScenarioActivity : AppCompatActivity() {
             (activeScenarioId in setOf(CyrekodeScenarioEngine.SCENARIO_CYK2_ID, CyrekodeScenarioEngine.SCENARIO_CYK3_ID) && state.currentRoomId != "S_JOREN")
         val isSafeTownHub = !state.inDungeonMapMode ||
             (activeScenarioId == ViceCityCampaignEngine.SCENARIO_ID && state.currentRoomId == "FIXED_A") ||
+            activeScenarioId == BattleMasteryArenaEngine.SCENARIO_ID ||
             isCyrekodeTownHub
         if (isSafeTownHub) {
             actions.add("👤 キャラクター管理・経験点成長・装備変更を開く" to {

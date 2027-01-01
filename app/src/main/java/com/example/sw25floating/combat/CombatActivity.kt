@@ -111,6 +111,26 @@ class CombatActivity : AppCompatActivity() {
             onSwordGraceConsumed = { sheetId, _ ->
                 CharacterRepository.setSwordGraceAvailability(this@CombatActivity, sheetId, false)
             }
+            onGoldEnchantPtsChanged = { sheetId, weaponName, kind, newPts, maxPts, kugane ->
+                if (sheetId.isNotBlank()) {
+                    val pc = CharacterRepository.loadAll(this@CombatActivity).firstOrNull { it.id == sheetId }
+                    if (pc != null) {
+                        val wList = pc.weapons.toMutableList()
+                        val idx = wList.indexOfFirst { it.name == weaponName && it.note.contains("黄金呪刻:") }
+                        if (idx >= 0) {
+                            val oldW = wList[idx]
+                            val newNote = com.example.sw25floating.scenario.GriffonRoadCampaignEngine.formatWeaponNoteWithGoldEnchant(
+                                oldW.note, "【${kind}の呪刻】", newPts, maxPts, kugane
+                            )
+                            wList[idx] = oldW.copy(note = newNote)
+                            CharacterRepository.upsert(this@CombatActivity, pc.copy(weapons = wList))
+                        }
+                    }
+                }
+            }
+            onFieldEnchantGoldSpent = { costG, reason ->
+                com.example.sw25floating.scenario.ScenarioPartyHelper.payPartyGold(this@CombatActivity, costG, reason)
+            }
         }
 
         activeWorldPayload = intent.getStringExtra(EXTRA_WORLD_ENCOUNTER_JSON)
@@ -1907,6 +1927,27 @@ class CombatActivity : AppCompatActivity() {
             })
         }
 
+        // 8.7 『バトルマスタリー』全18流派の補助動作/△戦闘準備秘伝・専用主動作秘伝・闘技場ギミック
+        for ((bmLabel, bmAction) in engine.availableBattleMasteryTacticalActions(u, isPrep)) {
+            entries.add(bmLabel to {
+                val res = bmAction.invoke()
+                if (res != "OK") Toast.makeText(this, res, Toast.LENGTH_LONG).show()
+                else if (!isPrep && u.hasActed && engine.phase != CombatPhase.FINISHED) engine.finishCurrentUnitTurn()
+                refreshUi()
+            })
+        }
+
+        // 8.8 『グリフォンロード ―黄金のキャラバン―』黄金呪刻・歪みの仮面・プラトーン戦術指示・バトルギミック発動
+        if (!isPrep) {
+            for ((gLabel, gAction) in engine.availableGriffonTacticalActions(u)) {
+                entries.add(gLabel to {
+                    val res = gAction.invoke()
+                    if (res != "OK") Toast.makeText(this, res, Toast.LENGTH_LONG).show()
+                    refreshUi()
+                })
+            }
+        }
+
         // 9. 所持ポーション使用
         if (!isPrep && u.combatPotions.isNotEmpty()) {
             val modeTag = if (u.hasFeat("ポーションマスター")) "補助:ポーションマスター" else "主動作"
@@ -2514,6 +2555,23 @@ class CombatActivity : AppCompatActivity() {
         if (subdueHp > 0) {
             engine.subdueBossAtHpLe = subdueHp
         }
+        val grTag = sc.optString("griffonGimmickTag", "")
+        if (grTag.isNotEmpty()) {
+            engine.griffonGimmickTag = grTag
+            if (grTag == "ep9_curtain_mirror" && subdueHp > 0) {
+                engine.griffonHandMercyActive = true
+            }
+        }
+        val bmReg = sc.optString("bmArenaRegulation", "")
+        if (bmReg.isNotEmpty()) {
+            engine.bmArenaRegulation = bmReg
+            engine.bmArenaPuddleDrained = false
+            engine.bmArenaHypePoints = 0
+        }
+        val bmAi = sc.optInt("bmArenaAiRoll", 0)
+        if (bmAi in 1..6) {
+            engine.bmArenaAiRoll = bmAi
+        }
         val openThunder = sc.optInt("openingThunderPts", 0)
         if (openThunder > 0 && engine.allies().isNotEmpty()) {
             val victim = engine.allies().random()
@@ -2525,19 +2583,27 @@ class CombatActivity : AppCompatActivity() {
             }
         }
         if (sc.optBoolean("enemyPreBuffed", false)) {
-            for (e in engine.enemies()) {
-                e.effects.add(
-                    TimedEffect(
-                        sourceKey = "ysz_jin_prebuff",
-                        label = "🔮事前強化(防護+2/打撃+2)",
-                        casterId = "jin",
-                        remainingRounds = 18,
-                        defMod = 2,
-                        physDmgMod = 2
+            if (engine.griffonGimmickTag == "ep5_indoors") {
+                for (e in engine.enemies().filter { it.name.contains("ヴァンパイアハウンド") }) {
+                    e.abilityUsesCount["vamp_frenzy"] = 2
+                    e.effects.add(TimedEffect("gr:vamp_frenzy", "🩸吸血狂い×2(命+2/打+2/回-2)", e.id, 99, hitMod = 2, physDmgMod = 2, evaMod = -2))
+                }
+                engine.log("  🩸 【第5話移動速度2以下差分】到着が遅れたため、ヴァンパイアハウンドが既に血を啜り『○吸血狂い×2段階』強化状態となっています！（グリフォンロード p.62）")
+            } else {
+                for (e in engine.enemies()) {
+                    e.effects.add(
+                        TimedEffect(
+                            sourceKey = "ysz_jin_prebuff",
+                            label = "🔮事前強化(防護+2/打撃+2)",
+                            casterId = "jin",
+                            remainingRounds = 18,
+                            defMod = 2,
+                            physDmgMod = 2
+                        )
                     )
-                )
+                }
+                engine.log("  ⚠ 扉の破壊音に気づいたジンたちが事前に【プロテクション】【エンチャント・ウェポン】等で戦闘態勢を整えています！（ユーシズ p.86）")
             }
-            engine.log("  ⚠ 扉の破壊音に気づいたジンたちが事前に【プロテクション】【エンチャント・ウェポン】等で戦闘態勢を整えています！（ユーシズ p.86）")
         }
 
         if (sc.optBoolean("enemyAmbush", false)) {

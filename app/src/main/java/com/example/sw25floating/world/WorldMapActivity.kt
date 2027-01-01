@@ -666,7 +666,7 @@ class WorldMapActivity : AppCompatActivity() {
                 }
                 isGriffonRoad && ScenarioSaveRepository.hasSavedProgress(this, GriffonRoadCampaignEngine.SCENARIO_ID) -> {
                     val grSt = ScenarioSaveRepository.loadState(this, GriffonRoadCampaignEngine.SCENARIO_ID)
-                    "現在状況: ${GriffonRoadCampaignEngine.buildStatusSummaryBanner(this, grSt)}\nプラトーン編成や黄金呪刻鍛冶、第1話〜第7話の旅を進行できます。"
+                    "現在状況: ${GriffonRoadCampaignEngine.buildStatusSummaryBanner(this, grSt)}\nプラトーン編成（全20種＆専用装備36種）や黄金呪刻鍛冶（〈紅金〉強化・呪刻点修理）、OP〜第12話〜マルチEDを進行できます。"
                 }
                 else -> "現在この地域に滞在中です！重要NPC（👤 NPCタブ）に話しかけるか、下の地域イベントからすぐ冒険を進行できます。"
             }
@@ -794,12 +794,16 @@ class WorldMapActivity : AppCompatActivity() {
                         icon = "🦅",
                         title = "黄金のキャラバン＆黄金呪刻メニュー",
                         items = arrayOf(
-                            "🦅 プラトーン編成・専用装備（6枠）・蘇生メニュー",
-                            "✨ ユシフの黄金呪刻鍛冶屋（武器への黄金呪刻付与）"
+                            "🦅 プラトーン編成・人材雇用・専用装備（全36種）・修復メニュー",
+                            "✨ 黄金呪刻鍛冶工房（新規呪刻・〈紅金〉強化・呪刻点修理）",
+                            "📘 バトルギミック全25種図鑑（グリフォンロード pp.126-131）"
                         )
                     ) { pick ->
-                        if (pick == 0) GriffonRoadCampaignEngine.showPlatoonManagerDialog(this@WorldMapActivity, GriffonRoadCampaignEngine.currentEpisode(st)) { refreshAllUi() }
-                        else GriffonRoadCampaignEngine.showGoldEnchantmentForgeDialog(this@WorldMapActivity) { refreshAllUi() }
+                        when (pick) {
+                            0 -> GriffonRoadCampaignEngine.showPlatoonManagerDialog(this@WorldMapActivity, GriffonRoadCampaignEngine.currentEpisode(st).coerceAtLeast(1)) { refreshAllUi() }
+                            1 -> GriffonRoadCampaignEngine.showGoldEnchantmentForgeDialog(this@WorldMapActivity) { refreshAllUi() }
+                            else -> GriffonRoadCampaignEngine.showBattleGimmickCodexDialog(this@WorldMapActivity)
+                        }
                     }
                 }
             })

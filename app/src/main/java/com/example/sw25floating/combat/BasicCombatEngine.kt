@@ -87,7 +87,12 @@ data class CombatWeaponOption(
     val isSilver: Boolean = false,
     val isBladed: Boolean = true,
     val skillKey: String = "lvFig",
-    val reqStr: Int = 0
+    val reqStr: Int = 0,
+    var goldEnchantKind: String = "",
+    var goldEnchantPts: Int = 0,
+    var goldEnchantMaxPts: Int = 0,
+    var goldEnchantKugane: Boolean = false,
+    var giantSlayerTriggeredThisBattle: Boolean = false
 )
 
 data class LoadedBullet(
@@ -175,7 +180,7 @@ data class UnitPart(
     val damageExpr: String?,
     val evaBase: Int,
     val evaFixed: Int,
-    val defPoint: Int,
+    var defPoint: Int,
     var maxHp: Int,
     var currentHp: Int,
     var maxMp: Int,
@@ -447,8 +452,24 @@ data class CombatUnit(
     var demonRecommandReady: Boolean = false,
     var demonBranchReady: Boolean = false,
     var demonDismissRetryCount: Int = 0,
-    val symbolicLoreAppliedGroups: MutableSet<String> = mutableSetOf()
+    val symbolicLoreAppliedGroups: MutableSet<String> = mutableSetOf(),
+    val hasDistortionMaskItem: Boolean = false,
+    val hasRiverweedCloakItem: Boolean = false,
+    var useGoldEnchantActive: Boolean = true,
+    var distortionMaskExtraSteps: Int = 0,
+    var giantSlayerCursePts: Int = 0,
+    var giantSlayerAppliedSteps: Int = 0,
+    var griffonBaseSheetMaxHp: Int = 0,
+    var griffonBaseSheetMaxMp: Int = 0,
+    val allOwnedAndEquippedItemNames: Set<String> = emptySet(),
+    val hasFlexGripShield: Boolean = false,
+    var setsugekkaPattern: Int = 0,
+    var vindFirstAttackHitThisTurn: Boolean = false,
+    var vindAttackCountThisTurn: Int = 0,
+    var bmRoarEarringUsed: Boolean = false,
+    var bmFlareStoneCount: Int = 0
 ) {
+    fun hasBmItem(keyword: String): Boolean = allOwnedAndEquippedItemNames.any { it.contains(keyword) }
     fun skillLv(key: String): Int = skillLevels[key] ?: 0
 
     fun hasFeat(keyword: String): Boolean =
@@ -546,6 +567,9 @@ data class CombatUnit(
             m += ef.hitMod
             if (!isMelee) m += ef.rangedHitMod
         }
+        if (currentWeapon().skillKey == "lvBat" && effects.any { it.label.startsWith("呪歌:ダンス(") }) {
+            m += 2 // バトルダンサーはバトルダンサー技能の命中判定で呪歌【ダンス】のペナルティを受けない（BM p.6）
+        }
         if (isMounted) {
             if (learnedRidingArts.any { it.name.contains("騎乗指揮") } && effects.any { it.sourceKey == "ride:騎乗指揮" }) {
                 // handled by effect
@@ -558,13 +582,16 @@ data class CombatUnit(
         var m = 0
         if (rawAbilities.any { it.name.contains("低動力稼働") } && primaryPart().currentMp <= 0) m -= 2
         if (fullMovePenalty) m -= 4
-        if (withdrawPrepared) m -= 4
+        if (withdrawPrepared && effects.none { it.sourceKey == "bm:disengage_safe" }) m -= 4
         if (fullAttackActive) m -= 2
         if (isProne || stoodUpPenalty) m -= 2
         if (defenseStanceMode == "eva") m += 4
         if (isMelee) m += activeFlightMeleeBonus()
         if (standPenaltyActive() && part.basePartName !in standPenaltyPartKeys) m -= 2
         for (ef in effects) m += ef.evaMod
+        if (skillLv("lvBat") > 0 && effects.any { it.label.startsWith("呪歌:ダンス(") }) {
+            m += 2 // バトルダンサーは回避力判定で呪歌【ダンス】のペナルティを受けない（BM p.6）
+        }
         if (isMounted) {
             when {
                 learnedRidingArts.any { it.name == "超攻撃阻害" } -> m += 2
@@ -597,6 +624,11 @@ data class CombatUnit(
                 learnedRidingArts.any { it.name == "超高所攻撃" } -> 2
                 learnedRidingArts.any { it.name == "高所攻撃" } -> 1
                 else -> 0
+            }
+            if (currentWeapon().name.contains("クーハイケン・ランスハンマー") &&
+                effects.any { it.sourceKey.startsWith("bm:kuhaiken_") }
+            ) {
+                d += 2 // 〈クーハイケン・ランスハンマー〉：強竜乗法秘伝効果中の騎手近接D+2（BM p.71）
             }
         }
         return d
@@ -812,6 +844,21 @@ class BasicCombatEngine(
     var nonLethalMagiBattle: Boolean = false
     var subdueBossAtHpLe: Int = 0
     var bossCapturedAlive: Boolean? = null
+    var griffonGimmickTag: String = ""
+    var griffonHandMercyActive: Boolean = false
+    var bmArenaRegulation: String = ""
+    var bmArenaAiRoll: Int = 0
+    var bmArenaPuddleDrained: Boolean = false
+    var bmArenaHypePoints: Int = 0
+    var griffonPlatoonHp: Int = 20
+    var griffonPlatoonMaxHp: Int = 20
+    var griffonPlatoonMp: Int = 10
+    var griffonPlatoonMaxMp: Int = 10
+    var griffonPlatoonMainActedThisRound: Boolean = false
+    var griffonFieldEnchantUsesThisRound: Int = 0
+    val griffonTriggeredGimmicks: MutableSet<String> = mutableSetOf()
+    var onGoldEnchantPtsChanged: ((sheetId: String, weaponName: String, kind: String, newPts: Int, maxPts: Int, kugane: Boolean) -> Unit)? = null
+    var onFieldEnchantGoldSpent: ((costG: Int, reason: String) -> Boolean)? = null
     var isExpertCombatMode: Boolean = false
     var expertEncounterDistanceM: Int = 20
     var battlefieldTheme: HexBattlefieldTheme = HexBattlefieldTheme.URBAN_STREET
@@ -947,7 +994,9 @@ class BasicCombatEngine(
             }
             val isBladed = w.category in setOf("ソード", "アックス", "スピア", "投擲") &&
                 !w.name.contains("クラブ") && !w.name.contains("スリング") && !w.name.contains("ストーン")
-            val isMag = w.name.contains("+1") || w.name.contains("＋1") || w.note.contains("魔法の武器") || isGun
+            val parsedGold = com.example.sw25floating.scenario.GriffonRoadCampaignEngine.parseWeaponGoldEnchant(w.note)
+            val hasActiveGold = parsedGold != null && parsedGold.currentPts > 0
+            val isMag = w.name.contains("+1") || w.name.contains("＋1") || w.note.contains("魔法の武器") || isGun || hasActiveGold
             val isSilv = w.name.contains("銀") || w.note.contains("銀製")
             val rawRangeDb = weaponRangeRawCache[w.name]
             val parsedRangeM = ExpertCombatRules.parseWeaponRangeMeters(rawRangeDb, atkKind, w.name, w.category)
@@ -966,7 +1015,11 @@ class BasicCombatEngine(
                 isSilver = isSilv,
                 isBladed = isBladed,
                 skillKey = w.skillKey,
-                reqStr = w.reqStr
+                reqStr = w.reqStr,
+                goldEnchantKind = parsedGold?.kind ?: "",
+                goldEnchantPts = parsedGold?.currentPts ?: 0,
+                goldEnchantMaxPts = parsedGold?.maxPts ?: 0,
+                goldEnchantKugane = parsedGold?.kuganeBoosted ?: false
             )
         }
         val mainW = weaponOpts.first()
@@ -1068,7 +1121,11 @@ class BasicCombatEngine(
                     val key = "$color:$rank"
                     matCards[key] = (matCards[key] ?: 0) + entry.quantity
                 }
-                n in setOf("ヒーリングポーション", "ヒーリングポーション+1", "トリートポーション", "アウェイクポーション", "魔香水", "リペアテープ") -> {
+                n in setOf(
+                    "ヒーリングポーション", "ヒーリングポーション+1", "トリートポーション", "アウェイクポーション", "魔香水", "リペアテープ",
+                    "ヴィゴラスタブレット", "デモンズラフター", "金色の蜂蜜酒", "パリアティヴポーション", "ハイパリアティヴポーション",
+                    "歓声のポーション", "決闘士の香油", "不屈の軟膏", "闘気活性アンプル", "覇者の霊薬"
+                ) -> {
                     potions[n] = (potions[n] ?: 0) + entry.quantity
                 }
             }
@@ -1135,6 +1192,18 @@ class BasicCombatEngine(
             hasChickenBeltItem = allOwnedAndEquippedNames.any { it.contains("チキンベルト") },
             hasReflectorShieldItem = allOwnedAndEquippedNames.any { it.contains("リフレクターシールド") },
             hasTotalReflectorItem = allOwnedAndEquippedNames.any { it.contains("トータルリフレクター") },
+            hasDistortionMaskItem = allOwnedAndEquippedNames.any { it.contains("歪みの仮面") },
+            hasRiverweedCloakItem = allOwnedAndEquippedNames.any { it.contains("川藻のマント") },
+            griffonBaseSheetMaxHp = sheet.maxHp(),
+            griffonBaseSheetMaxMp = sheet.maxMp(),
+            allOwnedAndEquippedItemNames = allOwnedAndEquippedNames.toSet(),
+            hasFlexGripShield = sheet.armors.any { it.equipped && it.category == "盾" && (it.note.contains("フレックス") || it.name.contains("フレックス")) },
+            setsugekkaPattern = when {
+                allOwnedAndEquippedNames.none { it.contains("雪月花の宝石飾り") } -> 0
+                sheet.statusEffectNote.contains("雪月花:2") -> 2
+                else -> 1
+            },
+            bmFlareStoneCount = sheet.ownedInventory.filter { it.quantity > 0 && it.name.contains("喝采の閃光石") }.sumOf { it.quantity },
             weaponCategory = mainW.category,
             weaponK = mainW.k,
             weaponC = mainW.crit,
@@ -1160,7 +1229,7 @@ class BasicCombatEngine(
             hasHolySymbol = hasHoly,
             magisphereMaxTier = magTier,
             hasMagicCatalyst = hasCatalyst,
-            fairyGemCount = if (hasGem) 6 else 0,
+            fairyGemCount = if (hasGem) 8 else 0,
             fairyContractMode = sheet.fairyContractPattern.ifBlank { "4系統" },
             bottleDollLevel = if (sheet.bottleDollConfig.owned) sheet.bottleDollConfig.level else 0,
             bottleDollName = sheet.bottleDollConfig.name,
@@ -1754,33 +1823,9 @@ class BasicCombatEngine(
         }
         if (r > 1) pcAmbushActiveRound1 = false
         log("========== 第 $round ラウンド開始 ==========")
-        // 『グリフォンロード』プラトーン自動連携支援（オーレルム地方またはプラトーン編成中）
-        db?.let { database ->
-            val curReg = database.resolveCanonicalRegionId(database.getKv("raxia_current_party_region_id", "bullight_harves"))
-            if (curReg in com.example.sw25floating.scenario.GriffonRoadCampaignEngine.AURELM_REGIONS) {
-                val (pDmg, pHeal, pNames) = com.example.sw25floating.scenario.GriffonRoadCampaignEngine.computeActivePlatoonCombatAssistFromDb(database)
-                if (pDmg > 0 || pHeal > 0) {
-                    val foe = activeEnemies().firstOrNull()
-                    if (foe != null && pDmg > 0) {
-                        val fp = foe.primaryPart()
-                        fp.currentHp = (fp.currentHp - pDmg).coerceAtLeast(0)
-                        log("  🦅 【プラトーン支援($pNames)】${foe.name} へ確定ダメージ【$pDmg 点】！(残HP ${fp.currentHp}/${fp.maxHp})")
-                        handlePostDamage(foe, fp, null)
-                    }
-                    if (pHeal > 0) {
-                        val wounded = activeAllies().minByOrNull { it.primaryPart().currentHp.toDouble() / it.primaryPart().maxHp.coerceAtLeast(1) }
-                        if (wounded != null) {
-                            val wp = wounded.primaryPart()
-                            val before = wp.currentHp
-                            wp.currentHp = (wp.currentHp + pHeal).coerceAtMost(wp.maxHp)
-                            if (wp.currentHp > before) {
-                                log("  ✨ 【プラトーン神徒支援】${wounded.name} のHPを【+${wp.currentHp - before}点】回復！")
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        // 『グリフォンロード』プラトーン＆バトルギミック＆奈落の魔紋ラウンド処理
+        processGriffonRoadRoundStart(r)
+        processBattleMasteryRoundStart(r)
         phase = CombatPhase.TURN_FIRST
         val firstList = if (allyFirst) activeAlliesWithFellows() else activeEnemies()
         if (allyFirst) {
@@ -1831,6 +1876,8 @@ class BasicCombatEngine(
         unit.limitOverNextMagic = false
         unit.meleeAttackedThisTurn = false
         unit.magicCastThisTurn = false
+        unit.vindFirstAttackHitThisTurn = false
+        unit.vindAttackCountThisTurn = 0
         if (unit.hasManaRecycrystal && unit.manaRecycrystalRechargePending) {
             unit.manaRecycrystalRechargePending = false
             unit.manaRecycrystalPoints = 3
@@ -2358,8 +2405,67 @@ class BasicCombatEngine(
             unit.hasFeat("カニングキャストⅡ") -> out.add("《カニングキャストⅡ》")
             unit.hasFeat("カニングキャストⅠ") || unit.hasFeat("カニングキャスト") -> out.add("《カニングキャストⅠ》")
         }
-        if (unit.hasFeat("怒レル熊ノ一撃") && unit.currentWeapon().attackKind == "melee") {
-            out.add("《怒レル熊ノ一撃》(流派秘伝:近接D+6・怯み/回避-2)")
+        if (curW.attackKind == "melee") {
+            when {
+                unit.hasFeat("憤怒セシ熊ノ一撃") -> out.add("《憤怒セシ熊ノ一撃》(イーヴァル秘伝:近接D+24・怯み/回避-2)")
+                unit.hasFeat("激怒セシ熊ノ一撃") -> out.add("《激怒セシ熊ノ一撃》(イーヴァル秘伝:近接D+15・怯み/回避-2)")
+                unit.hasFeat("怒レル熊ノ一撃") -> out.add("《怒レル熊ノ一撃》(イーヴァル秘伝:近接D+6・怯み/回避-2)")
+            }
+            if (unit.hasFeat("ディスラプト") && (curW.category in setOf("スタッフ", "スピア", "メイジスタッフ") || curW.name.contains("スペード") || curW.name.contains("スタッフ"))) {
+                out.add("《ディスラプト》(ミハウ秘伝:D-4・敵誘引＆回避時反撃)")
+            }
+            if (unit.hasFeat("一撃万破・鉄砂崩拳") && (curW.name.contains("鉄砂") || curW.category == "格闘")) {
+                out.add("《一撃万破・鉄砂崩拳》(豪砂拳秘伝:Cなし・敵防護点を2/3に永続破砕!)")
+            }
+            if (unit.hasFeat("飛びつき蔓絡み") && curW.category == "格闘") {
+                out.add("《飛びつき蔓絡み》(プログラップリング秘伝:D0・敵1R回避-2&防護-2)")
+            }
+            if (unit.hasFeat("剣魔果敢撃")) out.add("《剣魔果敢撃》(ヒアデム秘伝:命中時次魔法行使+1/回避時-1)")
+            if (unit.hasFeat("剣魔流転撃")) out.add("《剣魔流転撃》(ヒアデム秘伝:回避時次魔法行使+2/命中時-2)")
+            if (unit.hasFeat("法剣魔測眼")) out.add("《法剣魔測眼》(ヒアデム秘伝:知力B追加D・抵抗-2＆敵能力看破)")
+            if (unit.isMounted) {
+                when {
+                    unit.hasFeat("本影断ち") -> out.add("《本影断ち》(スホルテン秘伝:命中D+4／回避時騎獣命中+2〜+3)")
+                    unit.hasFeat("影断ち") -> out.add("《影断ち》(スホルテン秘伝:回避時騎獣の次近接命中+2〜+3)")
+                }
+            }
+            if (unit.hasFeat("飛空投げ") && curW.category == "格闘") {
+                out.add("《飛空投げ》(アードリアン秘伝:飛行敵も投げ可・D+2＆転倒!)")
+            }
+            when {
+                unit.hasFeat("見えざる敵に苛立て・承") -> out.add("《見えざる敵に苛立て・承》(エルエレナ秘伝:命-2/命中D+8・回避時敵命回-2)")
+                unit.hasFeat("見えざる敵に苛立て") -> out.add("《見えざる敵に苛立て》(エルエレナ秘伝:命-2/命中D+2・回避時敵命回-1)")
+            }
+            when {
+                unit.hasFeat("迫る刃に怯えよ・極") -> out.add("《迫る刃に怯えよ・極》(エルエレナ秘伝:命中+3・敵1R回避-3)")
+                unit.hasFeat("迫る刃に怯えよ・承") -> out.add("《迫る刃に怯えよ・承》(エルエレナ秘伝:命中+2・敵1R回避-2)")
+                unit.hasFeat("迫る刃に怯えよ") -> out.add("《迫る刃に怯えよ》(エルエレナ秘伝:命中+1・敵1R回避-1)")
+            }
+            if (!curW.usage.contains("2H")) {
+                if (unit.hasFeat("乱風・双手分撃")) out.add("《乱風・双手分撃》(ヴィンド派秘伝:双撃標的分割・2撃目命中+2)")
+                if (unit.hasFeat("連風・虎視伏竜")) out.add("《連風・虎視伏竜》(ヴィンド派秘伝:1撃目命中後の2撃目C-1＆D+4)")
+            }
+            if (curW.category == "ソード") {
+                when {
+                    unit.hasFeat("殺し打ち・轟雷万雷") -> out.add("《殺し打ち・轟雷万雷》(ヴァルト秘伝:打撃属性化・D+12/自身反動6/回避-2)")
+                    unit.hasFeat("殺し打ち・轟雷") -> out.add("《殺し打ち・轟雷》(ヴァルト秘伝:打撃属性化・D+4/自身反動4/回避-2)")
+                }
+                if (unit.hasFeat("殺し打ち・電光")) out.add("《殺し打ち・電光》(ヴァルト秘伝:打撃属性化・威力出目+1/自身反動4/回避-2)")
+            }
+            if (unit.hasFeat("不敵なる攻守の備え")) {
+                out.add("《不敵なる攻守の備え》(ローガン秘伝:1R生命・精神抵抗+2)")
+            }
+        } else if (curW.attackKind == "shoot") {
+            if (unit.hasFeat("振り上げうち")) out.add("《振り上げうち》(アースト強射秘伝:C+1・射撃D+4)")
+            if (unit.hasFeat("足固めうち")) out.add("《足固めうち》(アースト強射秘伝:C+2・射撃D+10・回避-2)")
+            if (unit.hasFeat("横睨みうち")) out.add("《横睨みうち》(アースト強射秘伝:複数展開敵へ射撃命中+2)")
+            if (curW.category.contains("ボウ") && !curW.category.contains("クロスボウ")) {
+                if (unit.hasFeat("闇之壱・虚心穿")) out.add("《闇之壱・虚心穿》(クウェラン闇弓秘伝:C-1＆初回威力出目+1・回避-1)")
+                if (unit.hasFeat("闇之弐・内運命")) out.add("《闇之弐・内運命》(クウェラン闇弓秘伝:射撃命中+2)")
+            }
+        } else if (curW.attackKind == "throw") {
+            if (unit.hasFeat("巨獣頭槌")) out.add("《巨獣頭槌》(ガオン獣投秘伝:誤射なし・命中+1・D+3〜+4)")
+            if (unit.hasFeat("猛進獣殺")) out.add("《猛進獣殺》(ガオン獣投秘伝:投擲D+4＆移動半減牽制)")
         }
         out.add("【BM選択:部位狙い】(命中-2・狙った部位へ集中打撃)")
         if (unit.currentWeapon().attackKind == "melee") {
@@ -2424,6 +2530,41 @@ class BasicCombatEngine(
         val tPart = target.primaryPart()
 
         when (potionName) {
+            "歓声のポーション" -> {
+                val (d1, d2) = roll2d6()
+                val heal = d1 + d2 + (unit.level / 2).coerceAtLeast(1) * 2
+                val before = tPart.currentHp
+                tPart.currentHp = (tPart.currentHp + heal).coerceAtMost(tPart.maxHp)
+                log("  🏟🧪 [闘技場栄光品] ${unit.name} → ${target.name} に〈歓声のポーション〉使用！ HP+$heal ($before→${tPart.currentHp}/${tPart.maxHp})")
+            }
+            "決闘士の香油" -> {
+                target.upsertEffect(TimedEffect("bm:gladiator_oil", "🏟決闘士の香油(物理D+1)", unit.id, 18, physDmgMod = 1))
+                log("  🏟✨ [補助] ${target.name} に〈決闘士の香油〉を塗布！（18R物理ダメージ+1）")
+                return "OK"
+            }
+            "不屈の軟膏" -> {
+                target.upsertEffect(TimedEffect("bm:unyielding_salve", "🏟不屈の軟膏(障壁5点)", unit.id, 18, barrierHp = 5))
+                log("  🏟🛡 ${target.name} に〈不屈の軟膏〉を使用！（初回被ダメージ-5点軽減）")
+                return "OK"
+            }
+            "闘気活性アンプル" -> {
+                if ("bm_ampoule_used" in target.treasureUsedFlags) {
+                    unit.combatPotions[potionName] = count
+                    return "〈闘気活性アンプル〉は1戦闘に1回しか使用できません。"
+                }
+                target.treasureUsedFlags.add("bm_ampoule_used")
+                val before = tPart.currentMp
+                tPart.currentMp = (tPart.currentMp + 10).coerceAtMost(tPart.maxMp)
+                log("  🏟⚡ [補助] ${target.name} が〈闘気活性アンプル〉を使用！ MP+10回復 ($before→${tPart.currentMp}/${tPart.maxMp})")
+                return "OK"
+            }
+            "覇者の霊薬" -> {
+                val bHp = tPart.currentHp
+                val bMp = tPart.currentMp
+                tPart.currentHp = (tPart.currentHp + 30).coerceAtMost(tPart.maxHp)
+                tPart.currentMp = (tPart.currentMp + 15).coerceAtMost(tPart.maxMp)
+                log("  🏟👑 [${if (isAux) "補助" else "主動作"}] ${target.name} に〈覇者の霊薬〉使用！ HP+30($bHp→${tPart.currentHp}) ＆ MP+15($bMp→${tPart.currentMp})！")
+            }
             "ヒーリングポーション", "ヒーリングポーション+1", "トリートポーション" -> {
                 val k = when (potionName) {
                     "トリートポーション" -> 30
@@ -2463,6 +2604,63 @@ class BasicCombatEngine(
                 val before = tPart.currentHp
                 tPart.currentHp = (tPart.currentHp + heal).coerceAtMost(tPart.maxHp)
                 log("  🔧 [${if (isAux) "補助" else "主動作"}] ${unit.name} → ${target.name} に〈リペアテープ〉使用！ HP+$heal ($before→${tPart.currentHp}/${tPart.maxHp})")
+            }
+            "ヴィゴラスタブレット" -> {
+                if ("vigorous_tablet_used" in target.treasureUsedFlags) {
+                    unit.combatPotions[potionName] = count
+                    return "〈ヴィゴラスタブレット〉の効果を得られるのは1人1日1回までです（グリフォンロード p.132）。"
+                }
+                target.treasureUsedFlags.add("vigorous_tablet_used")
+                val baseHpCap = target.griffonBaseSheetMaxHp.takeIf { it > 0 } ?: (tPart.maxHp + 4)
+                val baseMpCap = target.griffonBaseSheetMaxMp.takeIf { it > 0 } ?: (tPart.maxMp + 4)
+                val prevMaxHp = tPart.maxHp
+                val prevMaxMp = tPart.maxMp
+                tPart.maxHp = (tPart.maxHp + 4).coerceAtMost(baseHpCap)
+                tPart.maxMp = (tPart.maxMp + 4).coerceAtMost(baseMpCap)
+                log("  💊 [${if (isAux) "補助" else "主動作"}] ${unit.name} → ${target.name} に〈ヴィゴラスタブレット〉使用！ 疲労点-4回復（最大HP $prevMaxHp→${tPart.maxHp} / 最大MP $prevMaxMp→${tPart.maxMp}）！")
+            }
+            "デモンズラフター" -> {
+                val baseHpCap = target.griffonBaseSheetMaxHp.takeIf { it > 0 } ?: tPart.maxHp
+                val baseMpCap = target.griffonBaseSheetMaxMp.takeIf { it > 0 } ?: tPart.maxMp
+                val estFatigue = (baseHpCap - tPart.maxHp).coerceAtLeast(3)
+                val tier = kotlin.math.ceil(estFatigue / 3.0).toInt().coerceAtLeast(1)
+                tPart.maxHp = maxOf(tPart.maxHp, baseHpCap)
+                tPart.maxMp = maxOf(tPart.maxMp, baseMpCap)
+                target.upsertEffect(
+                    TimedEffect(
+                        sourceKey = "gr:demons_laughter",
+                        label = "😈デモンズラフター(物理D+$tier/精抵-$tier)",
+                        casterId = unit.id,
+                        remainingRounds = 18,
+                        physDmgMod = tier,
+                        mndResMod = -tier
+                    )
+                )
+                log("  🧪😈 [${if (isAux) "補助" else "主動作"}] ${target.name} が〈デモンズラフター〉服用！ 18Rの間、疲労点による最大HP/MP減少を無視し、物理D+$tier・精神抵抗-$tier（終了後疲労点+2：p.132）！")
+            }
+            "金色の蜂蜜酒" -> {
+                target.upsertEffect(TimedEffect("gr:golden_mead", "🍯金色の蜂蜜酒(精抵+1)", unit.id, 18, mndResMod = 1))
+                log("  🍯 [${if (isAux) "補助" else "主動作"}] ${target.name} が〈金色の蜂蜜酒〉を飲み干し、18R精神抵抗+1！")
+            }
+            "パリアティヴポーション" -> {
+                val cured = target.effects.firstOrNull { it.isHarmful && (it.label.contains("毒") || it.label.contains("病")) }
+                if (cured != null) {
+                    target.effects.remove(cured)
+                    log("  🧪 [${if (isAux) "補助" else "主動作"}] ${target.name} に〈パリアティヴポーション〉使用 → [${cured.label}]を解除！")
+                } else {
+                    target.upsertEffect(TimedEffect("gr:palliative", "🧪耐毒病(生抵+2)", unit.id, 18, vitResMod = 2))
+                    log("  🧪 [${if (isAux) "補助" else "主動作"}] ${target.name} に〈パリアティヴポーション〉使用 → 18R生命抵抗+2！")
+                }
+            }
+            "ハイパリアティヴポーション" -> {
+                val cured = target.effects.firstOrNull { it.isHarmful }
+                if (cured != null) {
+                    target.effects.remove(cured)
+                    log("  🧪✨ [${if (isAux) "補助" else "主動作"}] ${target.name} に〈ハイパリアティヴポーション〉使用 → [${cured.label}]を完全解除！")
+                } else {
+                    target.upsertEffect(TimedEffect("gr:hi_palliative", "🧪✨耐毒病呪(生精抵+4)", unit.id, 18, vitResMod = 4, mndResMod = 4))
+                    log("  🧪✨ [${if (isAux) "補助" else "主動作"}] ${target.name} に〈ハイパリアティヴポーション〉使用 → 18R生命・精神抵抗+4！")
+                }
             }
         }
         if (!isAux) consumeMainAction(unit)
@@ -3901,12 +4099,131 @@ class BasicCombatEngine(
                         }
                     }
                 }
-                declarationFeat.contains("怒レル熊ノ一撃") -> {
+                declarationFeat.contains("憤怒セシ熊ノ一撃") || declarationFeat.contains("激怒セシ熊ノ一撃") || declarationFeat.contains("怒レル熊ノ一撃") -> {
                     if (isMelee) {
-                        declDmg += 6
-                        attacker.upsertEffect(TimedEffect("bm:bear_strike", "怒レル熊ノ一撃(回避-2)", attacker.id, 1, evaMod = -2))
+                        val bearAdd = when {
+                            declarationFeat.contains("憤怒セシ熊ノ一撃") -> 24
+                            declarationFeat.contains("激怒セシ熊ノ一撃") -> 15
+                            else -> 6
+                        }
+                        declDmg += bearAdd
+                        if (attacker.hasBmItem("巨熊の牙")) declHit += 1
+                        attacker.upsertEffect(TimedEffect("bm:bear_strike", "熊ノ一撃(回避-2)", attacker.id, 1, evaMod = -2))
                         intendedTarget.upsertEffect(TimedEffect("bm:bear_flinch", "熊ノ咆哮怯み(命中-1)", attacker.id, 1, isHarmful = true, hitMod = -1))
                     }
+                }
+                declarationFeat.contains("ディスラプト") -> {
+                    if (isMelee) {
+                        declDmg -= 4
+                        provokeTier = 2
+                        attacker.upsertEffect(TimedEffect("bm:disrupt_counter", "ディスラプト構え(回避反撃)", attacker.id, 1))
+                    }
+                }
+                declarationFeat.contains("一撃万破・鉄砂崩拳") -> {
+                    if (isMelee) declCritMod += 99 // Cなし（命中時に対象部位の防護点を2/3へ破砕）
+                }
+                declarationFeat.contains("飛びつき蔓絡み") -> {
+                    if (isMelee) { /* D=0＆回避-2/防護-2＋纏い蔓寸隙打ち追撃は命中後に適用 */ }
+                }
+                declarationFeat.contains("振り上げうち") -> {
+                    if (!isMelee) {
+                        declCritMod += 1
+                        declDmg += 4
+                        if (attacker.hasBmItem("アースト・パワーリスト")) declHit += 1
+                    }
+                }
+                declarationFeat.contains("足固めうち") -> {
+                    if (!isMelee) {
+                        declCritMod += 2
+                        declDmg += 10
+                        if (attacker.hasBmItem("アースト・パワーリスト")) declHit += 1
+                        attacker.upsertEffect(TimedEffect("bm:foot_brace_shot", "足固めうち(回避-2)", attacker.id, 1, evaMod = -2))
+                    }
+                }
+                declarationFeat.contains("横睨みうち") -> {
+                    if (!isMelee) {
+                        val foeAreas = activeEnemies().map { if (isExpertCombatMode) "${it.hexQ}:${it.hexR}" else it.area.name }.distinct().size
+                        if (foeAreas >= 2 || activeEnemies().size >= 2) declHit += 2
+                    }
+                }
+                declarationFeat.contains("法剣魔測眼") -> {
+                    if (isMelee) {
+                        declDmg += attacker.intB
+                        attacker.magicStrikeActive = true
+                        intendedTarget.knowledgeKnown = true
+                        intendedTarget.weaknessRevealed = true
+                    }
+                }
+                declarationFeat.contains("本影断ち") -> {
+                    if (isMelee && attacker.isMounted) declDmg += 4
+                }
+                declarationFeat.contains("飛空投げ") -> {
+                    if (isMelee) declDmg += 2
+                }
+                declarationFeat.contains("見えざる敵に苛立て・承") -> {
+                    if (isMelee) { declHit -= 2; declDmg += 8 }
+                }
+                declarationFeat.contains("見えざる敵に苛立て") -> {
+                    if (isMelee) { declHit -= 2; declDmg += 2 }
+                }
+                declarationFeat.contains("迫る刃に怯えよ・極") -> {
+                    if (isMelee) { declHit += 3; intendedTarget.upsertEffect(TimedEffect("bm:el_fear", "迫る刃・極(回避-3)", attacker.id, 1, isHarmful = true, evaMod = -3)) }
+                }
+                declarationFeat.contains("迫る刃に怯えよ・承") -> {
+                    if (isMelee) { declHit += 2; intendedTarget.upsertEffect(TimedEffect("bm:el_fear", "迫る刃・承(回避-2)", attacker.id, 1, isHarmful = true, evaMod = -2)) }
+                }
+                declarationFeat.contains("迫る刃に怯えよ") -> {
+                    if (isMelee) { declHit += 1; intendedTarget.upsertEffect(TimedEffect("bm:el_fear", "迫る刃(回避-1)", attacker.id, 1, isHarmful = true, evaMod = -1)) }
+                }
+                declarationFeat.contains("乱風・双手分撃") -> {
+                    if (isMelee && attacker.vindAttackCountThisTurn >= 1) declHit += 2
+                }
+                declarationFeat.contains("連風・虎視伏竜") -> {
+                    if (isMelee && attacker.vindFirstAttackHitThisTurn) { declCritMod -= 1; declDmg += 4 }
+                }
+                declarationFeat.contains("闇之壱・虚心穿") -> {
+                    if (!isMelee) {
+                        declCritMod -= 1
+                        attacker.upsertEffect(TimedEffect("bm:quellan_pierce", "虚心穿(初回出目+1/回-1)", attacker.id, 1, evaMod = -1, critRayBonus = 1))
+                    }
+                }
+                declarationFeat.contains("闇之弐・内運命") -> {
+                    if (!isMelee) declHit += 2
+                }
+                declarationFeat.contains("殺し打ち・轟雷万雷") -> {
+                    if (isMelee) {
+                        val red = 2 * attacker.allOwnedAndEquippedItemNames.count { it.contains("ヴァルツガントレット") }.coerceAtMost(2)
+                        declDmg += 12
+                        sutemiSelfDmg = (6 - red).coerceAtLeast(0)
+                        attacker.upsertEffect(TimedEffect("bm:walt_eva", "殺し打ち(回避-2)", attacker.id, 1, evaMod = -2))
+                    }
+                }
+                declarationFeat.contains("殺し打ち・轟雷") -> {
+                    if (isMelee) {
+                        val red = 2 * attacker.allOwnedAndEquippedItemNames.count { it.contains("ヴァルツガントレット") }.coerceAtMost(2)
+                        declDmg += 4
+                        sutemiSelfDmg = (4 - red).coerceAtLeast(0)
+                        attacker.upsertEffect(TimedEffect("bm:walt_eva", "殺し打ち(回避-2)", attacker.id, 1, evaMod = -2))
+                    }
+                }
+                declarationFeat.contains("殺し打ち・電光") -> {
+                    if (isMelee) {
+                        val red = 2 * attacker.allOwnedAndEquippedItemNames.count { it.contains("ヴァルツガントレット") }.coerceAtMost(2)
+                        sutemiSelfDmg = (4 - red).coerceAtLeast(0)
+                        attacker.upsertEffect(TimedEffect("bm:walt_flash", "殺し打ち・電光(初回出目+1/回-2)", attacker.id, 1, evaMod = -2, critRayBonus = 1))
+                    }
+                }
+                declarationFeat.contains("巨獣頭槌") -> {
+                    if (!isMelee) {
+                        declHit += 1
+                        declDmg += if (attacker.hasBmItem("ガオンの獣革帯")) 4 else 3
+                    }
+                }
+                declarationFeat.contains("猛進獣殺") -> {
+                    if (!isMelee) declDmg += 4
+                }
+                declarationFeat.contains("不敵なる攻守の備え") -> {
+                    attacker.upsertEffect(TimedEffect("bm:logan_poise", "不敵なる攻守の備え(生精抵+2)", attacker.id, 1, vitResMod = 2, mndResMod = 2))
                 }
                 declarationFeat.contains("部位狙い") -> {
                     declHit -= 2
@@ -3945,11 +4262,15 @@ class BasicCombatEngine(
                 }
             }
             log("  [宣言] ${attacker.name}: $declarationFeat")
+            if (attacker.isAlly && bmArenaRegulation == "audience_hype" && declarationFeat.contains("秘伝")) {
+                addArenaHype(1, "${attacker.name}の流派秘伝宣言")
+            }
         }
+        if (isMelee && attacker.isAlly) attacker.vindAttackCountThisTurn += 1
 
         var actualTarget = intendedTarget
         var actualPartIdx = targetPartIdx
-        if (!isMelee) {
+        if (!isMelee && !declarationFeat.contains("巨獣頭槌")) {
             if (isExpertCombatMode) {
                 val (picked, strayed) = ExpertCombatRules.resolveStrayShotTargetIfApplicable(attacker, intendedTarget, units, random)
                 if (strayed) {
@@ -4062,7 +4383,15 @@ class BasicCombatEngine(
                 val (d1, d2) = roll2d6()
                 evaRoll = Pair(d1, d2)
                 val s = d1 + d2
-                evaAutoFail = (s == 2); evaAutoSuccess = (s == 12); evaVal = defPart.evaBase + evaMod + s
+                val elDanceEf = actualTarget.effects.firstOrNull { it.sourceKey.startsWith("bm:el_dance_") }
+                val danceAuto = if (elDanceEf != null) {
+                    val req = elDanceEf.sourceKey.substringAfterLast("_").toIntOrNull() ?: 10
+                    if (s >= req) {
+                        log("  💃✨ ${actualTarget.name} のエルエレナ秘伝【${elDanceEf.label}】発動！（回避2d出目[$s]≧$req で自動回避成功！）")
+                        true
+                    } else false
+                } else false
+                evaAutoFail = (s == 2); evaAutoSuccess = (s == 12) || danceAuto; evaVal = defPart.evaBase + evaMod + s
                 if (evaAutoFail && actualTarget.isAlly) awardPcFumbleExp(actualTarget, "回避力判定")
             }
 
@@ -4122,6 +4451,41 @@ class BasicCombatEngine(
         }
 
         if (!isHit) {
+            if (declarationFeat.contains("剣魔果敢撃")) {
+                attacker.upsertEffect(TimedEffect("bm:hiadem_miss", "剣魔果敢撃反動(次行使-1)", attacker.id, 1, magicCastMod = -1, oneShotCast = true))
+            } else if (declarationFeat.contains("剣魔流転撃")) {
+                attacker.upsertEffect(TimedEffect("bm:hiadem_flow", "剣魔流転撃(次行使+2)", attacker.id, 1, magicCastMod = 2, oneShotCast = true))
+                log("  🗡✨ ${attacker.name} の《剣魔流転撃》発動！ 攻撃回避を魔力へ転化し、次の魔法行使判定+2！")
+            }
+            if ((declarationFeat.contains("影断ち") || declarationFeat.contains("本影断ち")) && attacker.isMounted) {
+                val mBonus = if (w.name.contains("スホルテン・スピア")) 3 else 2
+                units.firstOrNull { it.companionType == "mount" && it.ownerUnitId == attacker.id && it.isActiveOnField() }?.let { mnt ->
+                    mnt.upsertEffect(TimedEffect("bm:schorten_shadow", "影断ち連携(命中+$mBonus)", attacker.id, 1, hitMod = mBonus, oneShotOffense = true))
+                    log("  🐎⚔ ${attacker.name} の《影断ち》連携！ 騎獣 ${mnt.name} の次の近接命中力+$mBonus！")
+                }
+            }
+            if (declarationFeat.contains("見えざる敵に苛立て")) {
+                val pen = if (declarationFeat.contains("承")) -2 else -1
+                actualTarget.upsertEffect(TimedEffect("bm:el_irritate", "見えざる敵に苛立て(命回$pen)", attacker.id, 1, isHarmful = true, hitMod = pen, evaMod = pen))
+                log("  🧣 ${attacker.name} の《見えざる敵に苛立て》！ 回避した ${actualTarget.name} の体勢を崩し1R命中・回避$pen！")
+            }
+            if (isMelee && actualTarget.effects.any { it.sourceKey == "bm:parry_break" } && !actualTarget.isActionLocked()) {
+                val margin = (defPart.evaBase + actualTarget.totalEvaMod(true, defPart) + 7) - hitVal
+                val pen = if (margin >= 4) -2 else -1
+                attacker.upsertEffect(TimedEffect("bm:stagger", "体勢崩し(回避$pen)", actualTarget.id, 1, isHarmful = true, evaMod = pen))
+                log("  🛡💥 ${actualTarget.name} のナルザラント秘伝《パリィ＆ブレイク》発動！ ${attacker.name} の攻撃を受け流し1R回避$pen！")
+            }
+            if (isMelee && actualTarget.effects.any { it.sourceKey == "bm:disrupt_counter" } && !actualTarget.isActionLocked()) {
+                actualTarget.effects.removeAll { it.sourceKey == "bm:disrupt_counter" }
+                val cw = actualTarget.currentWeapon()
+                val cRes = calculator.calculate(cw.k, cw.crit.coerceAtLeast(8), cw.db + actualTarget.totalPhysDmgMod() - 4, random)
+                if (!cRes.isFumble) {
+                    val cApp = (cRes.totalDamage - atkPart.defPoint).coerceAtLeast(0)
+                    atkPart.currentHp -= cApp
+                    log("  🦯⚡ ${actualTarget.name} のミハウ秘伝《ディスラプト》流し打ち反撃！ ${attacker.name} に【$cApp 点】ダメージ！")
+                    handlePostDamage(attacker, atkPart, actualTarget)
+                }
+            }
             // グラップラーLv7《カウンター》：近接攻撃を回避成功時に反撃！
             if (isMelee && actualTarget.isAlly && actualTarget.hasFeat("カウンター") && !actualTarget.isActionLocked()) {
                 log("  ⚡ ${actualTarget.name} の《カウンター》発動！ ${attacker.name} に反撃ダメージ！")
@@ -4136,6 +4500,12 @@ class BasicCombatEngine(
                     handlePostDamage(attacker, atkPart, actualTarget)
                 }
             }
+            if (!attacker.isAlly && isMelee && attacker.rawAbilities.any { it.name.contains("錐の擦過傷") } && !actualTarget.isDefeated()) {
+                val graze = roll1d6()
+                defPart.currentHp -= graze
+                log("  🩸 ${attacker.name} の【○錐の擦過傷】発動！（回避されてもかすり傷）→ ${actualTarget.name} に確定ダメージ【$graze 点】(残HP ${defPart.currentHp}/${defPart.maxHp})")
+                handlePostDamage(actualTarget, defPart, attacker)
+            }
             attacker.consumeOneShotOffense()
             if (bullet != null) attacker.loadedBullet = null
             if (consumeTurnAction) consumeMainAction(attacker)
@@ -4144,7 +4514,7 @@ class BasicCombatEngine(
 
         // ダメージ算出
         val isMagicDmg = w.attackKind == "gun"
-        val weaponIsMagical = w.isMagical || attacker.effects.any { it.weaponMagical } || declarationFeat.contains("魔力撃")
+        val weaponIsMagical = w.isMagical || w.goldEnchantPts > 0 || attacker.effects.any { it.weaponMagical } || declarationFeat.contains("魔力撃")
         val weaponElement = bullet?.element?.ifEmpty {
             attacker.effects.firstOrNull { it.weaponElement.isNotEmpty() }?.weaponElement.orEmpty()
         } ?: attacker.effects.firstOrNull { it.weaponElement.isNotEmpty() }?.weaponElement.orEmpty()
@@ -4174,10 +4544,17 @@ class BasicCombatEngine(
                 meleeSkLv + attacker.strB
             } else w.db
             var critVal = if (shieldBashTier > 0) 12 else (w.crit + (bullet?.critDelta ?: 0) + declCritMod + attacker.effects.sumOf { it.critMod }).coerceAtLeast(8)
-            // ○機械の身体 / ○骨の身体 / ○石の身体：刃武器からクリティカルを受けない
-            if (!isMagicDmg && shieldBashTier == 0 && w.isBladed && actualTarget.immuneBladedCrit) {
+            val waltBludgeoning = declarationFeat.contains("殺し打ち・")
+            if (isMelee && attacker.hasFeat("ブランドリポスト") && actualTarget.effects.any { it.sourceKey == "bm:stagger" }) {
+                declDmg += 4
+                log("  🛡⚔ 《ブランドリポスト》発動！ 体勢を崩した ${actualTarget.name} への近接打撃点+4！")
+            }
+            // ○機械の身体 / ○骨の身体 / ○石の身体：刃武器からクリティカルを受けない（ヴァルト式《殺し打ち》は打撃属性化によりクリティカル有効！）
+            if (!isMagicDmg && shieldBashTier == 0 && w.isBladed && !waltBludgeoning && actualTarget.immuneBladedCrit) {
                 critVal = 13
                 log("  ※ ${actualTarget.name} の身体特性により刃武器クリティカル無効")
+            } else if (waltBludgeoning && actualTarget.immuneBladedCrit) {
+                log("  ⚔🔨 ヴァルト式秘伝《殺し打ち》により刃を打撃属性へ転換！ 機械/骨/石の身体にもクリティカル有効！")
             }
             val critRayEf = attacker.effects.firstOrNull { it.critRayBonus > 0 }
             val extraDmgMod = (if (isMagicDmg) attacker.totalMagicDmgMod() else attacker.totalPhysDmgMod()) + declDmg
@@ -4217,6 +4594,27 @@ class BasicCombatEngine(
             rawDmg = res.totalDamage
             val rollStr = res.steps.joinToString("+") { "(${it.die1},${it.die2})->${it.damage}" }
             log("  威力表 k$useK@${if (critVal >= 13) "なし" else critVal}: $rollStr + 追加D(${baseWeaponDb + extraDmgMod}) = 算出$rawDmg")
+            if (shieldBashTier == 0 && !isMagicDmg && attacker.useGoldEnchantActive && w.goldEnchantKind == "瞬撃" && w.goldEnchantPts > 0) {
+                val geBonus = w.goldEnchantPts
+                rawDmg += geBonus
+                val decay = com.example.sw25floating.scenario.GriffonRoadCampaignEngine.rollGoldEnchantDecay(
+                    currentPts = w.goldEnchantPts,
+                    kuganeBoosted = w.goldEnchantKugane,
+                    preferDamageOn4 = attacker.primaryPart().currentHp > w.goldEnchantPts + 8,
+                    rng = random
+                )
+                w.goldEnchantPts = decay.newPts
+                if (decay.newPts <= 0 && !w.name.contains("+1") && !w.name.contains("＋1")) {
+                    // 呪刻点0で通常武器に戻る
+                }
+                log("  ✨🗡 【瞬撃の呪刻】宣言！ 物理ダメージ+$geBonus（→算出$rawDmg）｜ ${decay.summaryLog}")
+                if (decay.selfTrueDamage > 0) {
+                    val ap = attacker.primaryPart()
+                    ap.currentHp = (ap.currentHp - decay.selfTrueDamage).coerceAtLeast(1)
+                    log("    ⚡ 呪刻の反動により ${attacker.name} に確定ダメージ【${decay.selfTrueDamage}点】(残HP ${ap.currentHp}/${ap.maxHp})")
+                }
+                onGoldEnchantPtsChanged?.invoke(attacker.sheetId, w.name, w.goldEnchantKind, decay.newPts, w.goldEnchantMaxPts, w.goldEnchantKugane)
+            }
             if (kasumetoriTriggered) {
                 attacker.kasumetoriUsedThisRound = true
                 attacker.kasumetoriDeclared = false
@@ -4283,14 +4681,19 @@ class BasicCombatEngine(
         }
 
         val extraBladeDef = if (!isMagicDmg && w.isBladed) actualTarget.bladedExtraDef else 0
-        val rawDef = if (isMagicDmg) 0 else ((defPart.defPoint + actualTarget.totalDefMod() + extraBladeDef) * armorPierceFactor).toInt().coerceAtLeast(0)
+        val baseCalcDef = if (isMagicDmg) 0 else ((defPart.defPoint + actualTarget.totalDefMod() + extraBladeDef) * armorPierceFactor).toInt().coerceAtLeast(0)
+        val rawDef = if (!isMagicDmg && isMelee && attacker.rawAbilities.any { it.name.contains("レーザーブレード") }) {
+            val halved = (baseCalcDef + 1) / 2
+            log("  ⚡ ${attacker.name} の【○レーザーブレード】により防護点半減（$baseCalcDef → $halved）！")
+            halved
+        } else baseCalcDef
         val flatReduce = (if (isMagicDmg) actualTarget.effects.sumOf { it.magicReduce } else actualTarget.effects.sumOf { it.physReduce }) +
             (if (!isMagicDmg && w.isBladed) actualTarget.slashImpactReduce else 0) +
             (if (weaponElement.isNotEmpty()) actualTarget.effects.sumOf { it.elementReduce[weaponElement] ?: 0 } else 0)
 
         val fearGeoRed = attacker.effects.filter { it.sourceKey == "geo:恐慌" && it.casterId == actualTarget.id }
             .sumOf { it.attribute.substringAfter("fear_geo:", "0").toIntOrNull() ?: 0 }
-        var applied = (combined - rawDef - flatReduce - fearGeoRed).coerceAtLeast(0)
+        var applied = if (declarationFeat.contains("飛びつき蔓絡み")) 0 else (combined - rawDef - flatReduce - fearGeoRed).coerceAtLeast(0)
         if (!isMagicDmg && !actualTarget.isAlly && applied > 3) {
             val defEnh = actualTarget.treasureEnhancements.firstOrNull {
                 it.kind == EpicTreasuryCatalog.TreasureEnhanceKind.INSTANT_DEF && "instant_def" !in actualTarget.treasureUsedFlags
@@ -4326,6 +4729,46 @@ class BasicCombatEngine(
             defPart.currentHp -= applied
             val dmgLabel = if (isMagicDmg) "魔法" else "物理"
             log("  ${dmgLabel}ダメージ: 合算$combined - 防護$rawDef${if (flatReduce > 0) " - 軽減$flatReduce" else ""} = 【適用 $applied 点】→ ${actualTarget.name}(${defPart.name}) 残HP ${defPart.currentHp}/${defPart.maxHp}")
+        }
+
+        // 『グリフォンロード』黄金呪刻【強者喰いの呪刻】＆魔物固有追撃（○翼での追撃・○錐の擦過傷・○吸血狂い）
+        if (attacker.isAlly && !isMagicDmg && applied >= 1 && w.goldEnchantKind == "強者喰い" && w.goldEnchantPts > 0 && !actualTarget.isDefeated()) {
+            actualTarget.giantSlayerCursePts += w.goldEnchantPts
+            w.giantSlayerTriggeredThisBattle = true
+            val tLv = actualTarget.level.coerceAtLeast(1)
+            val steps = actualTarget.giantSlayerCursePts / tLv
+            if (steps > actualTarget.giantSlayerAppliedSteps) {
+                actualTarget.giantSlayerAppliedSteps = steps
+                val pen = steps * 2
+                actualTarget.upsertEffect(TimedEffect("gr:giant_slayer", "強者喰い(防護-$pen)", attacker.id, 18, isHarmful = true, defMod = -pen))
+                log("  ✨🩸 【強者喰いの呪刻】蓄積 ${actualTarget.giantSlayerCursePts}（対象Lv.$tLv×$steps 到達）⇒ ${actualTarget.name} の防護点【-$pen】（18R）！")
+            } else {
+                log("  ✨ 【強者喰いの呪刻】呪い蓄積 +${w.goldEnchantPts}（現在 ${actualTarget.giantSlayerCursePts}/${tLv * (actualTarget.giantSlayerAppliedSteps + 1)}）")
+            }
+        }
+        if (!attacker.isAlly && isMelee && !actualTarget.isDefeated()) {
+            if (attacker.rawAbilities.any { it.name.contains("翼での追撃") }) {
+                val wingD = (4 - (defPart.defPoint + actualTarget.totalDefMod()).coerceAtLeast(0)).coerceAtLeast(1)
+                defPart.currentHp -= wingD
+                log("  🪶 ${attacker.name} の【○翼での追撃】発動！ 追加物理ダメージ【$wingD 点】(残HP ${defPart.currentHp}/${defPart.maxHp})")
+            }
+            if (attacker.rawAbilities.any { it.name.contains("錐の擦過傷") }) {
+                val graze = roll1d6()
+                defPart.currentHp -= graze
+                log("  🩸 ${attacker.name} の【○錐の擦過傷】発動！ 確定ダメージ【$graze 点】(残HP ${defPart.currentHp}/${defPart.maxHp})")
+            }
+            if (applied >= 1 && attacker.rawAbilities.any { it.name.contains("吸血狂い") }) {
+                val resVal = resolveResistance(actualTarget, isMind = false)
+                if (resVal < 14) {
+                    val curSt = (attacker.abilityUsesCount["vamp_frenzy"] ?: 0)
+                    if (curSt < 4) {
+                        val nextSt = curSt + 1
+                        attacker.abilityUsesCount["vamp_frenzy"] = nextSt
+                        attacker.upsertEffect(TimedEffect("gr:vamp_frenzy", "🩸吸血狂い×$nextSt(命+$nextSt/打+$nextSt/回-$nextSt)", attacker.id, 99, hitMod = nextSt, physDmgMod = nextSt, evaMod = -nextSt))
+                        log("  🩸 ${attacker.name} の【○吸血狂い】発効！（生命抵抗$resVal<14）⇒ 累積${nextSt}段階（命中+$nextSt・打撃+$nextSt・回避-$nextSt）！")
+                    }
+                }
+            }
         }
 
         // ファミリア・蛇［毒牙支援］：主の近接攻撃命中時に毒属性魔法ダメージ1点
@@ -4387,6 +4830,50 @@ class BasicCombatEngine(
             selfPart.currentHp -= sutemiSelfDmg
             log("  🩸 《捨て身攻撃》の反動で ${attacker.name} に確定【$sutemiSelfDmg 点】ダメージ！(残HP ${selfPart.currentHp}/${selfPart.maxHp})")
             handlePostDamage(attacker, selfPart, attacker)
+        }
+        if (isMelee && attacker.isAlly) attacker.vindFirstAttackHitThisTurn = true
+        if (declarationFeat.contains("剣魔果敢撃")) {
+            attacker.upsertEffect(TimedEffect("bm:hiadem_hit", "剣魔果敢撃(次行使+1)", attacker.id, 1, magicCastMod = 1, oneShotCast = true))
+            log("  🗡✨ ${attacker.name} の《剣魔果敢撃》成功！ 次の魔法行使判定+1！")
+        } else if (declarationFeat.contains("剣魔流転撃")) {
+            attacker.upsertEffect(TimedEffect("bm:hiadem_hit_pen", "剣魔流転撃反動(次行使-2)", attacker.id, 1, magicCastMod = -2, oneShotCast = true))
+        }
+        if (declarationFeat.contains("一撃万破・鉄砂崩拳") && applied >= 1 && !actualTarget.isDefeated()) {
+            val oldDef = defPart.defPoint
+            val newDef = (oldDef * 2 + 2) / 3
+            if (newDef < oldDef) {
+                defPart.defPoint = newDef
+                log("  👊💥 カスロット豪砂拳奥義《一撃万破・鉄砂崩拳》炸裂！ ${actualTarget.name}(${defPart.name})の防護点を永続破砕（$oldDef ➔ $newDef）！")
+            }
+        }
+        if (declarationFeat.contains("飛空投げ") && !actualTarget.isDefeated() && actualTarget.effects.none { it.sourceKey == "bm:logan_unmoving" }) {
+            actualTarget.isProne = true
+            log("  🥋💥 アードリアン秘伝《飛空投げ》により ${actualTarget.name} を地面へ叩きつけ【転倒】させた！")
+        }
+        if (declarationFeat.contains("猛進獣殺") && !actualTarget.isDefeated()) {
+            actualTarget.upsertEffect(TimedEffect("bm:gaon_slow", "猛進獣殺(移動半減・回避-1)", attacker.id, 1, isHarmful = true, evaMod = -1))
+            log("  🪓 ガオン秘伝《猛進獣殺》により ${actualTarget.name} の脚を止め1R移動半減・回避-1！")
+        }
+        if (coveredAutoHit && applied == 0 && (actualTarget.hasFeat("不屈なる庇護の意志") || actualTarget.hasFeat("不屈にして大いなる庇護の意志"))) {
+            actualTarget.coverUsedCountThisRound = (actualTarget.coverUsedCountThisRound - 1).coerceAtLeast(0)
+            log("  🛡✨ ローガン秘伝《不屈なる庇護の意志》発動！ 適用ダメージ0点のため《かばう》残り回数が消費されなかった！")
+        }
+        if (isMelee && actualTarget.effects.any { it.sourceKey == "bm:stop_stagger" } && applied < actualTarget.vitResBase && !attacker.isDefeated()) {
+            val pen = if (applied == 0) -2 else -1
+            attacker.upsertEffect(TimedEffect("bm:stagger", "体勢崩し(回避$pen)", actualTarget.id, 1, isHarmful = true, evaMod = pen))
+            log("  🛡💥 ${actualTarget.name} のナルザラント秘伝《ストップ＆スタッガー》発動！（被D:$applied < 生命抵抗:${actualTarget.vitResBase}）→ ${attacker.name} に1R回避$pen！")
+        }
+        if (declarationFeat.contains("飛びつき蔓絡み") && !actualTarget.isDefeated()) {
+            actualTarget.upsertEffect(TimedEffect("bm:vine_grapple", "飛びつき蔓絡み(回避-2/防護-2)", attacker.id, 1, isHarmful = true, evaMod = -2, defMod = -2))
+            log("  🌿🤼 《飛びつき蔓絡み》成功！（ダメージ0 → ${actualTarget.name} に1R回避-2・防護-2を付与！）")
+            if (attacker.hasFeat("纏い蔓寸隙打ち") && phase != CombatPhase.FINISHED) {
+                val punchIdx = attacker.weaponOptions.indexOfFirst { it.category == "格闘" && !it.name.contains("投げ") }.takeIf { it >= 0 } ?: attacker.selectedWeaponIndex
+                val prevIdx = attacker.selectedWeaponIndex
+                attacker.selectedWeaponIndex = punchIdx
+                log("  🌿👊 《纏い蔓寸隙打ち》連動！ 絡みついた隙へ即座に無償の〈パンチ〉追撃！")
+                performWeaponAttack(attacker, actualTarget, actualPartIdx, declarationFeat = "", consumeTurnAction = false)
+                attacker.selectedWeaponIndex = prevIdx
+            }
         }
         handlePostDamage(actualTarget, defPart, attacker, isMeleePhysical = isMelee && !isMagicDmg && applied > 0, appliedDamage = applied)
         attacker.consumeOneShotOffense()
@@ -4668,8 +5155,14 @@ class BasicCombatEngine(
             when {
                 m.magicGroup == "true_word_magic" || m.skillCategory == "真語魔法" ->
                     sorLv > 0 && (sorLv + limitOverBonus) >= m.level
-                m.magicGroup == "spirit_magic" || m.skillCategory == "操霊魔法" ->
-                    conLv > 0 && (conLv + limitOverBonus) >= m.level
+                m.magicGroup == "spirit_magic" || m.skillCategory == "操霊魔法" -> {
+                    if (conLv <= 0 || (conLv + limitOverBonus) < m.level) false
+                    else if (m.id.startsWith("bm_magic_daikehorn_")) {
+                        val cleanN = m.name.removePrefix("△").trim()
+                        val reqGems = when (m.level) { 2 -> 1; 4 -> 2; 6 -> 3; 9 -> 4; 11 -> 6; 14 -> 8; else -> 1 }
+                        unit.hasFeat(cleanN) && (unit.fairyGemCount >= reqGems || unit.hasBmItem("雪月花の宝石飾り"))
+                    } else true
+                }
                 m.magicGroup == "deep_wisdom_magic" || m.skillCategory == "深智魔法" ->
                     sorLv >= 1 && conLv >= 1 && (minOf(sorLv, conLv) + limitOverBonus) >= m.level
                 m.magicGroup == "divine_magic_basic" || m.skillCategory == "基本神聖魔法" -> {
@@ -5029,13 +5522,26 @@ class BasicCombatEngine(
         if (usingLimitOver) {
             secretAdjustedBaseMp = if (caster.hasFeat("魔法拡大の達人")) (secretAdjustedBaseMp * 3 + 1) / 2 else secretAdjustedBaseMp * 2
         }
-        val totalMpCost = calcAdjustedMpCost(
-            caster,
-            secretAdjustedBaseMp,
-            skKey,
-            targetMultiplier = expandMultiplier,
-            allowReduction = !cleanSpellName.contains("トランスファー・マナポイント")
-        )
+        val isDaikehornIceSpell = magic.id.startsWith("bm_magic_daikehorn_")
+        if (isDaikehornIceSpell && caster.setsugekkaPattern == 1) {
+            secretAdjustedBaseMp = (secretAdjustedBaseMp - 1).coerceAtLeast(1)
+        }
+        val usingTorquato = caster.effects.any { it.sourceKey == "bm:morgan_torquato" } && isHealingOrBuffMagic(magic)
+        val usingAnnaMaria = caster.effects.any { it.sourceKey == "bm:morgan_annamaria" } && expandMultiplier > 1
+        if (usingAnnaMaria && caster.hasBmItem("魔力の調声器")) {
+            secretAdjustedBaseMp = (secretAdjustedBaseMp - 1).coerceAtLeast(1)
+        }
+        val totalMpCost = if (usingTorquato && caster.hasBmItem("魔力の調声器")) {
+            ((secretAdjustedBaseMp - 1).coerceAtLeast(1) * 5)
+        } else {
+            calcAdjustedMpCost(
+                caster,
+                secretAdjustedBaseMp,
+                skKey,
+                targetMultiplier = expandMultiplier,
+                allowReduction = !cleanSpellName.contains("トランスファー・マナポイント")
+            )
+        }
 
         val burstCrystalIdx = if (usingBurstMagic) caster.manaCrystals.indexOfFirst { it >= 5 } else -1
         val burstCrystalSurplus = if (burstCrystalIdx >= 0) (caster.manaCrystals[burstCrystalIdx] - 5).coerceAtLeast(0) else 0
@@ -5104,6 +5610,10 @@ class BasicCombatEngine(
             caster.effects.removeAll { it.sourceKey == "ysz:burst_magic" }
         }
         caster.magicCastThisTurn = true
+        if (caster.hasBmItem("ミラージュパッド") || caster.hasBmItem("ミラージュコート") || caster.hasBmItem("ミラージュドレス")) {
+            caster.upsertEffect(TimedEffect("bm:mirage_armor", "✨ミラージュ防具(1R回避+1)", caster.id, 1, evaMod = 1))
+            log("  🧥✨ 〈ミラージュ防具〉効果発動！ 魔法行使に伴い1ラウンド回避力判定+1！")
+        }
         if (quickCastEligible && baseMp > 1) {
             log("  ⚡ 《クイックキャスト》適用！（抵抗:消滅のため消費MP $baseMp → $quickAdjustedBaseMp）")
         }
@@ -5201,16 +5711,22 @@ class BasicCombatEngine(
             log("  🩸 【アヴェンジャー】代償：${caster.name} に確定ダメージ 5 点 (残HP ${cp.currentHp}/${cp.maxHp})")
         }
 
+        val effectiveTargetsForMorgan = if (caster.effects.any { it.sourceKey == "bm:morgan_torquato" } && isHealingOrBuffMagic(magic)) {
+            caster.effects.removeAll { it.sourceKey == "bm:morgan_torquato" }
+            log("  📣✨ 古モルガナンシン秘伝《戦域魔導術トルクワート》発動！ 戦場全域の味方全員へ補助魔法を同時投射！")
+            activeAllies()
+        } else allTargets
+        val polarBonus = if (magic.id.startsWith("bm_magic_daikehorn_") && caster.hasBmItem("ポーラースタッフ")) 1 else 0
         resolveMagicEffectOnTargets(
             caster = caster,
             magic = magic,
             cleanSpellName = cleanSpellName,
             skKey = skKey,
-            magPwr = magPwr,
+            magPwr = magPwr + polarBonus,
             castVal = castVal,
             isSixZoro = isSixZoro,
             isAreaSpell = isAreaSpell,
-            allTargets = allTargets,
+            allTargets = effectiveTargetsForMorgan,
             preferredPartIdx = targetPartIdx,
             effK = effK,
             effC = effC
@@ -5416,6 +5932,50 @@ class BasicCombatEngine(
             val tPart = actualTarget.parts.getOrNull(if (allTargets.size == 1) preferredPartIdx else 0)?.takeIf { !it.isDefeated }
                 ?: actualTarget.primaryPart()
 
+            // ボス級魔物『エムパミャチ』『クリスタルウィーバー』対魔法反動特性（BM 第2部）
+            if (!actualTarget.isAlly && actualTarget.isAlly != caster.isAlly && !actualTarget.isDefeated()) {
+                if (actualTarget.name.contains("エムパミャチ")) {
+                    val cp = caster.primaryPart()
+                    cp.currentHp -= 4
+                    log("  👻⚡ 【エムパミャチ：怨念記憶の逆流】魔法を向けた ${caster.name} の脳裏に怨念が響き、精神魔法D【4点】！(残HP ${cp.currentHp}/${cp.maxHp})")
+                }
+                if (actualTarget.name.contains("クリスタルウィーバー") && allTargets.size == 1) {
+                    val cp = caster.primaryPart()
+                    cp.currentHp -= 3
+                    log("  🕸💎 【クリスタルウィーバー：魔晶網反射】単体魔法の一部が乱反射し ${caster.name} に魔法D【3点】！")
+                }
+            }
+
+            // バトルダンサーLv7自動習得《舞い流し》：射撃・貫通・突破魔法で唯一の対象になった際、回避判定で完全消滅！（BM p.6, 36）
+            val canMaiNagashi = allTargets.size == 1 && actualTarget.isAlly != caster.isAlly &&
+                (magic.rangeShape.contains("射撃") || magic.rangeShape.contains("貫通") || magic.rangeShape.contains("突破")) &&
+                !magic.resistance.contains("必中") && magic.resistance != "なし"
+            if (canMaiNagashi && tryBattleDancerMaiNagashi(actualTarget, castVal, isSixZoro, magic.name)) {
+                continue
+            }
+
+            // ダイケホーン双霊氷法6秘伝（スノウメン・エレメントスワップ・シバリング・レゾナンス）専用解決（BM pp.58-59）
+            if (cleanSpellName == "スノウメン") {
+                actualTarget.upsertEffect(TimedEffect("bm:snowmen", "⛄スノウメン(回避+2/被物理D-3)", caster.id, 3, isMagic = true, evaMod = 2, physReduce = 3))
+                log("  ⛄❄️ ダイケホーン秘伝【スノウメン】発動！ ${actualTarget.name} の周囲に氷雪人形が舞い、3R回避+2＆被物理ダメージ-3！")
+                continue
+            }
+            if (cleanSpellName == "エレメントスワップ") {
+                actualTarget.upsertEffect(TimedEffect("bm:element_swap", "❄️エレメントスワップ(水・氷魔法武器＆D+2)", caster.id, 3, isMagic = true, physDmgMod = 2, weaponMagical = true, weaponElement = "水・氷"))
+                log("  ❄️🗡 ダイケホーン秘伝【エレメントスワップ】発動！ ${actualTarget.name} の武器に冷気を宿し、3R「水・氷」属性魔法武器化＆物理D+2！")
+                continue
+            }
+            if (cleanSpellName == "シバリング・レゾナンス") {
+                val resVal = resolveResistance(actualTarget, isMind = false)
+                val resisted = !isSixZoro && resVal >= castVal
+                val pat2 = if (caster.setsugekkaPattern == 2 && caster.hasBmItem("雪月花の宝石飾り")) 1 else 0
+                val dot = (if (resisted) 1 else 4) + pat2
+                val dur = if (resisted) 1 else 3
+                actualTarget.upsertEffect(TimedEffect("bm:shivering_resonance", "❄️シバリング・レゾナンス(毎手番氷確定${dot}点)", caster.id, dur, isMagic = true, isHarmful = true, dotDmg = dot, evaMod = if (resisted) 0 else -1))
+                log("  ❄️🔔 ダイケホーン秘伝【シバリング・レゾナンス】→ ${actualTarget.name} (${if (resisted) "抵抗短縮1R" else "抵抗失敗3R"}：毎手番水・氷確定ダメージ【$dot 点】！)")
+                continue
+            }
+
             // 分類限定チェック（ホーリー・ライト / ホーリー・ライトⅡ / デーモン・バスター）
             if (cleanSpellName in setOf("ホーリー・ライト", "ホーリー・ライトⅡ", "ホーリー・ライトII") && !actualTarget.category.contains("アンデッド")) {
                 log("  → ${actualTarget.name}: [分類:${actualTarget.category}]のため【$cleanSpellName】効果なし（アンデッド専用）")
@@ -5465,6 +6025,27 @@ class BasicCombatEngine(
                     v to formatRatingSteps(res, k, 13, magPwr + runeBonus, "威力表")
                 }
                 var healAmt = (baseHeal + healExtra + actualTarget.effects.sumOf { it.healBonus }).coerceAtLeast(0)
+                if (caster.isAlly && caster.useGoldEnchantActive && rawT == allTargets.first()) {
+                    val sproutW = caster.weaponOptions.firstOrNull { it.goldEnchantKind == "萌芽" && it.goldEnchantPts > 0 }
+                    if (sproutW != null) {
+                        val spAdd = sproutW.goldEnchantPts
+                        healAmt += spAdd
+                        val decay = com.example.sw25floating.scenario.GriffonRoadCampaignEngine.rollGoldEnchantDecay(
+                            currentPts = sproutW.goldEnchantPts,
+                            kuganeBoosted = sproutW.goldEnchantKugane,
+                            preferDamageOn4 = caster.primaryPart().currentHp > sproutW.goldEnchantPts + 8,
+                            rng = random
+                        )
+                        sproutW.goldEnchantPts = decay.newPts
+                        log("  🌱✨ 【萌芽の呪刻(${sproutW.name})】宣言！ HP回復量+$spAdd ｜ ${decay.summaryLog}")
+                        if (decay.selfTrueDamage > 0) {
+                            val cp = caster.primaryPart()
+                            cp.currentHp = (cp.currentHp - decay.selfTrueDamage).coerceAtLeast(1)
+                            log("    ⚡ 呪刻の反動により ${caster.name} に確定ダメージ【${decay.selfTrueDamage}点】")
+                        }
+                        onGoldEnchantPtsChanged?.invoke(caster.sheetId, sproutW.name, sproutW.goldEnchantKind, decay.newPts, sproutW.goldEnchantMaxPts, sproutW.goldEnchantKugane)
+                    }
+                }
                 if (actualTarget.effects.any { it.sourceKey == "mag:ハーベスト" }) healAmt *= 2
                 val before = tPart.currentHp
                 tPart.currentHp = (tPart.currentHp + healAmt).coerceAtMost(tPart.maxHp)
@@ -5657,7 +6238,30 @@ class BasicCombatEngine(
                 }
 
                 val isPhysRating = isPhysicalRatingMagic(cleanSpellName, magic)
-                afterHalf += if (isPhysRating) caster.totalPhysDmgMod() else magicDmgBonus
+                var maskExtraDmg = 0
+                if (!isPhysRating && rawT == allTargets.first()) {
+                    if (caster.isAlly && caster.hasDistortionMaskItem && caster.distortionMaskExtraSteps > 0) {
+                        val foeParts = activeEnemies().sumOf { e -> e.parts.count { !it.isDefeated } }.coerceAtLeast(1)
+                        val maxSteps = (foeParts / 2).coerceAtLeast(1)
+                        val steps = caster.distortionMaskExtraSteps.coerceAtMost(maxSteps)
+                        val mpNeed = steps * 2
+                        if (caster.primaryPart().currentMp >= mpNeed) {
+                            caster.primaryPart().currentMp -= mpNeed
+                            maskExtraDmg = steps
+                            log("  🎭 〈歪みの仮面〉発動！ 追加MP-${mpNeed}消費（敵部位総数上限内）⇒ 魔法ダメージ+${maskExtraDmg}！")
+                        }
+                    } else if (!caster.isAlly && caster.rawAbilities.any { it.name.contains("歪みの仮面") }) {
+                        val allyParts = activeAllies().sumOf { a -> a.parts.count { !it.isDefeated } }.coerceAtLeast(2)
+                        val steps = (allyParts / 2).coerceIn(1, 3)
+                        val mpNeed = steps * 2
+                        if (caster.primaryPart().currentMp >= mpNeed + 10) {
+                            caster.primaryPart().currentMp -= mpNeed
+                            maskExtraDmg = steps
+                            log("  🎭 ${caster.name} の【○歪みの仮面】発動！（追加MP-${mpNeed} → 魔法ダメージ+${maskExtraDmg}）")
+                        }
+                    }
+                }
+                afterHalf += (if (isPhysRating) caster.totalPhysDmgMod() else (magicDmgBonus + maskExtraDmg))
                 if (actualTarget.category.contains("アンデッド") && cleanSpellName == "レイ") afterHalf += 3
                 if (actualTarget.category in setOf("アンデッド", "魔法生物", "魔動機") && cleanSpellName == "クリメイション") afterHalf += 5
                 if (cleanSpellName == "ミルストーム" && actualTarget.parts.size > 1) afterHalf += (actualTarget.parts.size - 1) * 2
@@ -5665,6 +6269,20 @@ class BasicCombatEngine(
                     afterHalf += calcWeaknessBonus(actualTarget.weaknessText, isMagic = !isPhysRating, elem = elem, doubled = actualTarget.weaknessDoubled)
                 }
                 afterHalf = applyMonsterElementalModifiers(actualTarget, afterHalf, elem, isMagic = !isPhysRating)
+                if (bmArenaRegulation == "puddle" && !bmArenaPuddleDrained && elem.contains("雷") && !actualTarget.isFlightActive() && !actualTarget.hasBmItem("砂塵踏みの闘靴")) {
+                    afterHalf += 2
+                    log("    🌊⚡ ［水たまり戦場］足元の水を伝い雷属性魔法ダメージ+2！")
+                }
+                if (actualTarget.hasBmItem("決闘士の緋マント") && (elem.contains("炎") || elem.contains("水・氷"))) {
+                    afterHalf = (afterHalf - 1).coerceAtLeast(0)
+                }
+                if (cleanSpellName == "フロストフィールドⅠ" && !resisted) {
+                    actualTarget.upsertEffect(TimedEffect("bm:frost_field", "❄️氷床(回避-1)", caster.id, 1, isMagic = true, isHarmful = true, evaMod = -1))
+                } else if (cleanSpellName == "フロストフィールドⅡ" && !resisted) {
+                    actualTarget.upsertEffect(TimedEffect("bm:frost_field2", "❄️大氷床(命回-2)", caster.id, 1, isMagic = true, isHarmful = true, hitMod = -2, evaMod = -2))
+                } else if (cleanSpellName == "フリージング・ゾーン" && !resisted) {
+                    actualTarget.upsertEffect(TimedEffect("bm:freezing_zone", "❄️極寒氷域(命回-3)", caster.id, 1, isMagic = true, isHarmful = true, hitMod = -3, evaMod = -3))
+                }
 
                 val defSub = if (isPhysRating) (tPart.defPoint + actualTarget.totalDefMod()) else 0
                 val flatRed = if (isPhysRating) actualTarget.effects.sumOf { it.physReduce }
@@ -6055,6 +6673,10 @@ class BasicCombatEngine(
                 log("  ＋特性【○${wElem}に弱い】+$bonus")
             }
         }
+        if ((elem.contains("断空") || elem.contains("衝撃")) && target.rawAbilities.any { it.name.contains("強靭な皮膚") }) {
+            out = (out - 3).coerceAtLeast(0)
+            log("  🛡 ${target.name} の【○強靭な皮膚】により${elem}属性ダメージ-3点！")
+        }
         if (elem.contains("水・氷") && target.effects.any { it.sourceKey == "item:pocket_heater" }) {
             out = (out - 1).coerceAtLeast(0)
             log("  🔥 〈ポケットヒーター〉防寒効果により水・氷属性ダメージ-1点！")
@@ -6235,6 +6857,79 @@ class BasicCombatEngine(
                     val app = absorbWithBarrier(v, dmg)
                     vp.currentHp -= app
                     log("    → ${v.name}: 世界の汚染により毒魔法D【$app 点】(残HP ${vp.currentHp}/${vp.maxHp})")
+                }
+            }
+        }
+
+        // 『バトルマスタリー』ボス級魔物ダメージ連動＆観客熱狂戦場ボーナス
+        if (!target.isAlly && !target.excludedFromField) {
+            if (bmArenaRegulation == "audience_hype" && appliedDamage > 0 && part.currentHp <= 0) {
+                addArenaHype(1, "${target.name}(${part.name})撃破")
+            }
+            if (target.name.contains("ボルグチャレンジャー") && part.currentHp in 1..(part.maxHp / 2) && target.effects.none { it.sourceKey == "bm:bolg_hakugeki" }) {
+                target.upsertEffect(TimedEffect("bm:bolg_hakugeki", "🔥迫撃(HP半減覚醒:物理D+3/命中+1)", target.id, 99, hitMod = 1, physDmgMod = 3))
+                log("  🥊🔥 【ボルグチャレンジャー：○迫撃】HPが半分を切り闘気が爆発！ 命中+1＆打撃点+3！")
+            }
+            if (target.name.contains("ポリシュトクラウン") && (part.basePartName.contains("冠") || part.basePartName.contains("頭")) && part.currentHp <= 0) {
+                activeEnemies().forEach { it.effects.removeAll { ef -> ef.sourceKey == "bm:polished_crown_aura" } }
+                log("  👑💥 ポリシュトクラウンの黄金冠部位が砕け散り、敵陣全体の黄金支配バフが消滅した！")
+            }
+        }
+        // 『グリフォンロード』特殊ボスイベント連動（第2話捕獲士／第2話レッサーオーガ正体露見／第9話アーティア手心宣言／第10話ヤミアデミア魔人化）
+        if (!target.isAlly && !target.excludedFromField) {
+            // ① 第2話前半：ハンマーヘッド［部位：胴体］HP0以下で捕獲士が生け捕り成功！
+            if (griffonGimmickTag == "ep2_capture" && target.name.contains("ハンマーヘッド") && part.basePartName.contains("胴体") && part.currentHp <= 0) {
+                val headAlive = target.parts.any { it.basePartName.contains("頭部") && it.currentHp > 0 }
+                if (headAlive) {
+                    bossCapturedAlive = true
+                    target.parts.forEach { it.currentHp = 0 }
+                    target.excludedFromField = true
+                    log("  🦬✨ 【バトルギミック：捕獲士】［部位：胴体］の無力化に成功！ 捕獲士たちが一斉にロープを投げ掛け、ハンマーヘッドを無傷で生け捕りにした！（満額報酬2,400G確定！）")
+                    checkCombatEnd()
+                    return
+                }
+            }
+            // ② 第2話決戦：武装商人がHP7以下になると正体のレッサーオーガへ変身！（Book p.38）
+            if (griffonGimmickTag == "ep2_poacher" && target.name == "武装商人" && part.currentHp <= 7 && "ep2_ogre_transformed" !in griffonTriggeredGimmicks) {
+                griffonTriggeredGimmicks.add("ep2_ogre_transformed")
+                val shards = target.swordShards.coerceAtLeast(2)
+                val ogreHp = 36 + shards * 5
+                val ogreMp = 22 + shards
+                target.excludedFromField = true
+                part.currentHp = 0
+                val ogreMaster = db?.searchMonsters(query = "レッサーオーガ", includeDetails = true)?.firstOrNull { it.name == "レッサーオーガ" }
+                if (ogreMaster != null) {
+                    addEnemyFromMonster(ogreMaster, 1, shards)
+                    log("  👹💥 追い詰められた武装商人の擬態が弾け飛び、正体である人喰い鬼【レッサーオーガ（剣のかけら×$shards）】へと変貌した！！（グリフォンロード p.38）")
+                } else {
+                    target.excludedFromField = false
+                    part.maxHp = ogreHp; part.currentHp = ogreHp; part.maxMp = ogreMp; part.currentMp = ogreMp
+                }
+                return
+            }
+            // ③ 第9話決戦：アーティア手心宣言（生け捕り）
+            if ((subdueBossAtHpLe > 0 || griffonHandMercyActive) && target.name.contains("アーティア") && part.currentHp <= subdueBossAtHpLe.coerceAtLeast(5)) {
+                bossCapturedAlive = true
+                part.currentHp = 0
+                target.excludedFromField = true
+                log("  🗡🤝 【手心宣言成功】${target.name} の武器を弾き飛ばし、生きたまま拘束・生け捕りに成功した！（第10話で30年前の黒幕ワリムの証言を獲得！）")
+                checkCombatEnd()
+                return
+            }
+            // ④ 第10話決戦：“三彩の魔女”ヤミアデミア（人間形態）→ ▶魔人化（2部位）変身！（Book p.143）
+            if (target.name.contains("ヤミアデミア") && target.name.contains("人間形態") && part.currentHp <= 12 && "ep10_yamiademia_demonized" !in griffonTriggeredGimmicks) {
+                griffonTriggeredGimmicks.add("ep10_yamiademia_demonized")
+                val shards = target.swordShards
+                target.excludedFromField = true
+                part.currentHp = 0
+                val demonMaster = db?.searchMonsters(includeDetails = true)?.firstOrNull { it.id == "mon_gr_yamiademia_demon" }
+                if (demonMaster != null) {
+                    addEnemyFromMonster(demonMaster, 1, shards)
+                    enemies().lastOrNull()?.let { dm ->
+                        activateAbyssTattooOnUnit(dm, "魔法")
+                    }
+                    log("  🌪😈 【▶魔人化】“三彩の魔女”ヤミアデミアが〈歪みの仮面〉を砕き鳴らし、2部位の異形【“三彩の魔女”ヤミアデミア（魔人形態）】（HP・MP全快／○攻撃障害＝不可・-4）へと変貌した！！（グリフォンロード p.143）")
+                    return
                 }
             }
         }
@@ -7889,6 +8584,7 @@ class BasicCombatEngine(
         if (phase == CombatPhase.SETUP || phase == CombatPhase.FINISHED) return phase == CombatPhase.FINISHED
         if (activeEnemies().isEmpty()) {
             phase = CombatPhase.FINISHED
+            resolveGiantSlayerEndOfBattleDecay()
             log("========== 戦闘勝利！ ==========")
             rollSpoilsReport()
             return true
@@ -7950,6 +8646,488 @@ class BasicCombatEngine(
         val m = Regex("2d([+-]\\d+)?", RegexOption.IGNORE_CASE).find(clean)
         val bonus = m?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
         return Pair(bonus, clean)
+    }
+
+    /**
+     * バトルダンサーLv7自動習得《舞い流し》解決（BM p.6, 36）
+     * 射撃・貫通・突破の魔法または遠隔特殊能力で唯一の対象になった際、生命/精神抵抗の代わりにバトルダンサー回避判定を行い成功で完全消滅させる
+     */
+    fun tryBattleDancerMaiNagashi(target: CombatUnit, casterAchieve: Int, isSixZoro: Boolean, attackLabel: String): Boolean {
+        if (target.skillLv("lvBat") < 7 && !target.hasFeat("舞い流し")) return false
+        if (target.isActionLocked()) return false
+        val tp = target.primaryPart()
+        val evaBase = tp.evaBase + target.totalEvaMod(false, tp)
+        // 《舞い流し》は抵抗：半減の攻撃魔法や遠隔ブレスでも成功時に「完全消滅」できる圧倒的利点があるため自動適用
+        val (d1, d2) = roll2d6(target)
+        val sum = d1 + d2
+        if (sum == 2 && target.isAlly) awardPcFumbleExp(target, "《舞い流し》回避判定")
+        val evaTotal = evaBase + sum
+        val negated = sum == 12 || (!isSixZoro && sum != 2 && evaTotal >= casterAchieve)
+        return if (negated) {
+            log("  💃✨ ${target.name} のバトルダンサー特技《舞い流し》成功！（回避 $evaBase+($d1,$d2)=$evaTotal ≧ 達成値$casterAchieve）→ 【$attackLabel】を華麗に舞い流して完全消滅（ダメージ0）！")
+            if (bmArenaRegulation == "audience_hype" && target.isAlly) addArenaHype(1, "${target.name}の《舞い流し》成功")
+            true
+        } else {
+            log("  💃 ${target.name} の《舞い流し》判定（回避 $evaBase+($d1,$d2)=$evaTotal < $casterAchieve）→ 舞い流し失敗")
+            false
+        }
+    }
+
+    fun addArenaHype(delta: Int, reason: String) {
+        if (delta <= 0) return
+        bmArenaHypePoints += delta
+        val tierBonus = when {
+            bmArenaHypePoints >= 8 -> 2
+            bmArenaHypePoints >= 4 -> 1
+            else -> 0
+        }
+        if (tierBonus > 0) {
+            activeAllies().forEach {
+                it.upsertEffect(TimedEffect("bm:arena_hype_buff", "🏟大歓声(命+$tierBonus/物魔D+$tierBonus)", "arena", 99, hitMod = tierBonus, physDmgMod = tierBonus, magicDmgMod = tierBonus))
+            }
+        }
+        log("  🏟🔥 【観客熱狂戦場】$reason により熱狂点 +$delta！（現在熱狂点: $bmArenaHypePoints" + (if (tierBonus > 0) " ／ 味方全員の命中・与D+$tierBonus！" else "") + "）")
+    }
+
+    /**
+     * 『バトルマスタリー』戦場レギュレーション全5種 ＆ 魔物鼓咆/相域 ＆ ボス級魔物10体ラウンド処理
+     */
+    private fun processBattleMasteryRoundStart(r: Int) {
+        // 1. 戦場レギュレーション処理（BM pp.182-183）
+        when (bmArenaRegulation) {
+            "puddle" -> {
+                if (!bmArenaPuddleDrained) {
+                    for (u in units.filter { it.isActiveOnField() }) {
+                        val immune = u.isFlightActive() || u.hasBmItem("砂塵踏みの闘靴") || u.rawAbilities.any { it.name.contains("水中") }
+                        if (!immune) {
+                            u.upsertEffect(TimedEffect("bm:arena_puddle", "🌊水たまり(回避-1/被雷D+2)", "arena", 1, isHarmful = true, evaMod = -1))
+                        }
+                    }
+                    if (r == 1) log("  🌊 【戦場レギュレーション：水たまり】足元の水により非飛行・闘靴なしの全ユニットは回避-1＆被雷魔法D+2！（補助メニューから主動作『排水バルブ開放』で解除可能）")
+                }
+            }
+            "narrow" -> {
+                if (r == 1) {
+                    val backAllies = allies().filter { it.area == BasicArea.ALLY_BACK }
+                    if (backAllies.size > 2) {
+                        backAllies.drop(2).forEach { it.area = BasicArea.FRONTLINE }
+                        log("  🚧 【戦場レギュレーション：狭所】後方エリア定員2名制限により、溢れたメンバーが前線エリアへ押し出されました！")
+                    } else {
+                        log("  🚧 【戦場レギュレーション：狭所】防護柵により自軍後方エリアの待機人数が最大2名に制限されています！")
+                    }
+                }
+            }
+            "magic_circle" -> {
+                if (r == 1) {
+                    log("  🔮 【戦場レギュレーション：魔法陣】床の古代魔法陣が脈動中！（各ラウンド終了→次ラウンド開始時に1d6暴走効果が発動！）")
+                } else {
+                    val roll = roll1d6()
+                    when (roll) {
+                        1 -> {
+                            val pool = units.filter { it.isActiveOnField() }
+                            if (pool.isNotEmpty()) {
+                                val v = pool[random.nextInt(pool.size)]
+                                val (d1, d2) = roll2d6()
+                                val dmg = d1 + d2
+                                v.primaryPart().currentHp -= dmg
+                                log("  🔮⚡ 【魔法陣暴走 1d=1：落雷】${v.name} に古代魔導落雷が直撃し雷魔法D【$dmg 点】！")
+                            }
+                        }
+                        2 -> {
+                            units.filter { it.isActiveOnField() && !it.isFlightActive() }.forEach {
+                                it.upsertEffect(TimedEffect("bm:mc_grav", "🔮重力波(回避-1)", "arena", 1, isHarmful = true, evaMod = -1))
+                            }
+                            log("  🔮🪐 【魔法陣暴走 1d=2：重力波】非飛行ユニット全員に1R回避-1！")
+                        }
+                        3 -> {
+                            units.filter { it.isActiveOnField() }.forEach {
+                                it.upsertEffect(TimedEffect("bm:mc_surge", "🔮魔力奔流(魔法D+2)", "arena", 1, magicDmgMod = 2))
+                            }
+                            log("  🔮🔥 【魔法陣暴走 1d=3：魔力奔流】全ユニットの魔法ダメージ1R +2！")
+                        }
+                        4 -> {
+                            units.filter { it.isActiveOnField() }.forEach {
+                                it.upsertEffect(TimedEffect("bm:mc_guard", "🔮守護光(防護+2)", "arena", 1, defMod = 2))
+                            }
+                            log("  🔮🛡 【魔法陣暴走 1d=4：守護光】全ユニットの防護点1R +2！")
+                        }
+                        5 -> {
+                            units.filter { it.isActiveOnField() }.forEach {
+                                val p = it.primaryPart()
+                                p.currentHp = (p.currentHp + 5).coerceAtMost(p.maxHp)
+                            }
+                            log("  🔮💚 【魔法陣暴走 1d=5：癒やしの風】戦場全員のHPが +5 回復！")
+                        }
+                        6 -> {
+                            units.filter { it.isActiveOnField() }.forEach {
+                                val p = it.primaryPart()
+                                p.currentMp = (p.currentMp + 2).coerceAtMost(p.maxMp)
+                            }
+                            log("  🔮💠 【魔法陣暴走 1d=6：マナ活性】戦場全員のMPが +2 回復！")
+                        }
+                    }
+                }
+            }
+            "audience_hype" -> {
+                if (r == 1) log("  🏟🔥 【戦場レギュレーション：観客熱狂】流派秘伝宣言・《舞い流し》・部位撃破・〈喝采の閃光石〉で熱狂点が上昇し、味方全員に歓声バフが宿ります！")
+            }
+        }
+
+        // 2. BM新規魔物の『≫鼓咆／陣率』『≫相域』＆ ボス級魔物全10体の固有ギミック自動処理
+        val livingFoes = activeEnemies()
+        for (foe in livingFoes) {
+            if (foe.rawAbilities.any { it.name.contains("鼓咆") || it.description.contains("鼓咆") }) {
+                livingFoes.forEach { allyFoe ->
+                    allyFoe.upsertEffect(TimedEffect("bm:foe_koho", "🚩敵鼓咆(物理D+2/防護+1)", foe.id, 1, physDmgMod = 2, defMod = 1))
+                }
+                log("  🚩🥁 ${foe.name} の【≫鼓咆】が戦場に轟き、敵陣全体の物理D+2＆防護点+1！")
+            }
+            if (foe.rawAbilities.any { it.name.contains("相域") || it.description.contains("命脈点") }) {
+                val victims = activeAllies()
+                if (victims.isNotEmpty()) {
+                    val v = victims[random.nextInt(victims.size)]
+                    val dmg = (r.coerceAtMost(3)) * 2
+                    v.primaryPart().currentHp -= dmg
+                    log("  ☯⚡ ${foe.name} の【≫相域】発動！ ${v.name} に命脈確定ダメージ【$dmg 点】！")
+                }
+            }
+            when {
+                foe.name.contains("ガーディアンザーレィ") && (r == 1 || r % 3 == 1) -> {
+                    foe.upsertEffect(TimedEffect("bm:zarey_shield", "🛡魔動再生障壁(20点)", foe.id, 3, barrierHp = 20))
+                    log("  🤖🛡 【ボス級：ガーディアンザーレィ】魔動コアが展開し、20点のエネルギー障壁を生成した！")
+                }
+                foe.name.contains("アンダーテイカー") -> {
+                    val coffinAlive = foe.parts.any { (it.basePartName.contains("棺") || it.basePartName.contains("鉄棺")) && !it.isDefeated } || foe.parts.size == 1
+                    if (coffinAlive) {
+                        foe.upsertEffect(TimedEffect("bm:undertaker_coffin", "⚰鉄棺守護(被物魔D-3)", foe.id, 1, physReduce = 3, magicReduce = 3))
+                        val spRoll = roll1d6()
+                        if (spRoll >= 4 && activeAllies().isNotEmpty()) {
+                            val v = activeAllies()[random.nextInt(activeAllies().size)]
+                            v.primaryPart().currentHp -= 5
+                            log("  ⚰👻 【ボス級：アンダーテイカー】鉄棺から怨霊が噴出(1d=$spRoll)！ ${v.name} に呪い確定ダメージ【5点】！")
+                        }
+                    }
+                }
+                foe.name.contains("ボルグチャレンジャー") && livingFoes.size == 1 -> {
+                    foe.upsertEffect(TimedEffect("bm:bolg_solo", "🥊孤高求道(命中+1/物理D+2)", foe.id, 1, hitMod = 1, physDmgMod = 2))
+                }
+                foe.name.contains("ポリシュトクラウン") -> {
+                    val crownOk = foe.parts.none { (it.basePartName.contains("冠") || it.basePartName.contains("頭")) && it.isDefeated }
+                    if (crownOk) {
+                        livingFoes.forEach { it.upsertEffect(TimedEffect("bm:polished_crown_aura", "👑黄金呪冠(命中+1/物理D+2)", foe.id, 1, hitMod = 1, physDmgMod = 2)) }
+                    }
+                }
+                foe.name.contains("フィラデルファス") -> {
+                    val fp = foe.primaryPart()
+                    if (r > 1 && fp.currentHp in 1 until fp.maxHp) {
+                        fp.currentHp = (fp.currentHp + 5).coerceAtMost(fp.maxHp)
+                        log("  🦇🩸 【ボス級：フィラデルファス】真祖の血脈によりHP+5再生（${fp.currentHp}/${fp.maxHp}）！")
+                    }
+                }
+                foe.name.contains("ランページウルフ") -> {
+                    if (livingFoes.size > 1) {
+                        foe.upsertEffect(TimedEffect("bm:wolf_pack", "🐺群狼統率(命中+1/D+1)", foe.id, 1, hitMod = 1, physDmgMod = 1))
+                    } else {
+                        foe.upsertEffect(TimedEffect("bm:wolf_berserk", "🐺孤狼狂乱(物理D+3)", foe.id, 1, physDmgMod = 3))
+                    }
+                }
+                foe.name.contains("グレートシルバーバック") && r == 1 -> {
+                    log("  🦍💥 【ボス級：グレートシルバーバック】開戦ドラミング咆哮！（目標値15 精神抵抗）")
+                    for (pc in activeAllies()) {
+                        if (resolveResistance(pc, isMind = true) < 15) {
+                            pc.upsertEffect(TimedEffect("bm:kong_roar", "🦍威圧咆哮(命回-1)", foe.id, 1, isHarmful = true, hitMod = -1, evaMod = -1))
+                            log("    → ${pc.name}: 威圧され1R命中・回避-1！")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * 『バトルマスタリー』全18流派の補助動作／戦闘準備(△)／専用主動作秘伝 ＆ 闘技場戦場アクション一覧
+     */
+    fun availableBattleMasteryTacticalActions(u: CombatUnit, isPrep: Boolean): List<Pair<String, () -> String>> {
+        val out = mutableListOf<Pair<String, () -> String>>()
+        if (!u.isAlly || u.isActionLocked()) return out
+        val curW = u.currentWeapon()
+
+        // --- 戦闘準備(△)および手番補助動作で使用可能な構え系秘伝 ---
+        if (!u.isDeclarationLocked()) {
+            if (u.hasFeat("ディスパース")) {
+                out.add("🥋 [ミハウ秘伝:△補助] 《ディスパース》（1R 被物魔D-2／回避・抵抗以外の判定-4）" to {
+                    u.upsertEffect(TimedEffect("bm:disperse", "△ディスパース(被物魔D-2/判定-4)", u.id, 1, physReduce = 2, magicReduce = 2, hitMod = -4, magicCastMod = -4))
+                    log("  🦯🛡 ${u.name} がミハウ式流円闘技《△ディスパース》を展開！（1R 被物理・魔法ダメージ-2）")
+                    "OK"
+                })
+            }
+            if (u.hasFlexGripShield || u.equippedShieldReqStr >= 0) {
+                if (u.hasFeat("パリィ＆ブレイク")) {
+                    out.add("🛡 [ナルザラント秘伝:△補助] 《パリィ＆ブレイク》（近接回避時に敵へ回避-1〜-2付与）" to {
+                        u.upsertEffect(TimedEffect("bm:parry_break", "△パリィ＆ブレイク", u.id, 1))
+                        log("  🛡✨ ${u.name} がナルザラント柔盾術《△パリィ＆ブレイク》を構えた！")
+                        "OK"
+                    })
+                }
+                if (u.hasFeat("ストップ＆スタッガー")) {
+                    out.add("🛡 [ナルザラント秘伝:△補助] 《ストップ＆スタッガー》（軽微被弾時に敵へ回避-1〜-2付与）" to {
+                        u.upsertEffect(TimedEffect("bm:stop_stagger", "△ストップ＆スタッガー", u.id, 1))
+                        log("  🛡✨ ${u.name} がナルザラント柔盾術《△ストップ＆スタッガー》を構えた！")
+                        "OK"
+                    })
+                }
+            }
+            when {
+                u.hasFeat("美しき舞に惑え・極") -> {
+                    out.add("💃 [エルエレナ秘伝:△補助] 《美しき舞に惑え・極》（1R 回避2d出目7以上で自動回避！）" to {
+                        u.upsertEffect(TimedEffect("bm:el_dance_7", "△美しき舞・極(出目7+自動回避)", u.id, 1))
+                        log("  💃🧣 ${u.name} が《△美しき舞に惑え・極》を披露！（1R 回避2d出目7以上で自動成功！）")
+                        "OK"
+                    })
+                }
+                u.hasFeat("美しき舞に惑え・承") -> {
+                    out.add("💃 [エルエレナ秘伝:△補助] 《美しき舞に惑え・承》（1R 回避2d出目9以上で自動回避！）" to {
+                        u.upsertEffect(TimedEffect("bm:el_dance_9", "△美しき舞・承(出目9+自動回避)", u.id, 1))
+                        log("  💃🧣 ${u.name} が《△美しき舞に惑え・承》を披露！（1R 回避2d出目9以上で自動成功！）")
+                        "OK"
+                    })
+                }
+                u.hasFeat("美しき舞に惑え") -> {
+                    out.add("💃 [エルエレナ秘伝:△補助] 《美しき舞に惑え》（1R 回避2d出目10以上で自動回避！）" to {
+                        u.upsertEffect(TimedEffect("bm:el_dance_10", "△美しき舞(出目10+自動回避)", u.id, 1))
+                        log("  💃🧣 ${u.name} が《△美しき舞に惑え》を披露！（1R 回避2d出目10以上で自動成功！）")
+                        "OK"
+                    })
+                }
+            }
+            if (u.hasFeat("不倒なる守りの構え")) {
+                out.add("🛡 [ローガン秘伝:△補助] 《不倒なる守りの構え》（1R 防護+4・精神抵抗+1・転倒無効／判定-4）" to {
+                    u.isProne = false
+                    u.upsertEffect(TimedEffect("bm:logan_unmoving", "△不倒なる守りの構え(防+4/精抵+1/転倒無効)", u.id, 1, defMod = 4, mndResMod = 1, hitMod = -4, magicCastMod = -4))
+                    log("  🛡⛪ ${u.name} が聖戦士ローガン秘伝《△不倒なる守りの構え》をとった！（防護+4・精神抵抗+1・転倒無効）")
+                    "OK"
+                })
+            }
+        }
+
+        if (isPrep) return out
+
+        // --- 戦闘中手番の補助動作秘伝・流派装備切替 ---
+        if (u.hasBmItem("雪月花の宝石飾り")) {
+            val curPat = if (u.setsugekkaPattern == 2) "パターン2(シバリング確定D+1)" else "パターン1(双霊氷法MP-1)"
+            out.add("❄️ [ダイケホーン専用装飾品:補助] 〈雪月花の宝石飾り〉効果切替（現在:$curPat）" to {
+                u.setsugekkaPattern = if (u.setsugekkaPattern == 2) 1 else 2
+                log("  ❄️💎 ${u.name} は〈雪月花の宝石飾り〉をパターン${u.setsugekkaPattern}へ切り替えた！")
+                "OK"
+            })
+        }
+        if (u.hasBmItem("魔力の調声器")) {
+            if (u.hasFeat("戦域魔導術アンナマリーア")) {
+                out.add("📣 [モルガナンシン秘伝:補助] 《戦域魔導術アンナマリーア》（数拡大時の基本MP-1）" to {
+                    u.upsertEffect(TimedEffect("bm:morgan_annamaria", "アンナマリーア(拡大基本MP-1)", u.id, 1))
+                    log("  📣✨ ${u.name} が〈魔力の調声器〉を起動し《戦域魔導術アンナマリーア》を宣言！")
+                    "OK"
+                })
+            }
+            if (u.hasFeat("戦域魔導術ベロニカ")) {
+                out.add("📣 [モルガナンシン秘伝:補助] 《戦域魔導術ベロニカ》（時差魔力凝縮：次魔法魔力+2）" to {
+                    u.upsertEffect(TimedEffect("bm:morgan_veronica", "ベロニカ(魔力+2)", u.id, 1, magicPowerMod = 2, oneShotCast = true))
+                    log("  📣✨ ${u.name} が《戦域魔導術ベロニカ》を起動！（次の魔法の魔力+2）")
+                    "OK"
+                })
+            }
+            if (u.hasFeat("戦域魔導術トルクワート")) {
+                out.add("📣 [モルガナンシン秘伝:補助] 《戦域魔導術トルクワート》（次の支援魔法を全エリア味方全員へ投射！）" to {
+                    u.upsertEffect(TimedEffect("bm:morgan_torquato", "トルクワート(全域味方投射)", u.id, 1))
+                    log("  📣✨ ${u.name} が《戦域魔導術トルクワート》を宣言！（次の補助・回復魔法が全エリアの味方全員に適用！）")
+                    "OK"
+                })
+            }
+        }
+        if (u.hasFeat("衝風・捨身相殺")) {
+            out.add("🌪 [ヴィンド派秘伝:補助] 《衝風・捨身相殺》（1R 回避+2＆被物理ダメージ-3）" to {
+                u.upsertEffect(TimedEffect("bm:vind_offset", "衝風・捨身相殺(回避+2/被物理D-3)", u.id, 1, evaMod = 2, physReduce = 3))
+                log("  🌪⚔ ${u.name} がヴィンド派秘伝《衝風・捨身相殺》を発動！（1R 回避+2・被物理D-3）")
+                "OK"
+            })
+        }
+        if (u.isMounted) {
+            val mountUnit = units.firstOrNull { it.companionType == "mount" && it.ownerUnitId == u.id && it.isActiveOnField() }
+            if (u.hasFeat("波崩し") && mountUnit != null) {
+                out.add("🐎 [スホルテン秘伝:補助] 《波崩し》（騎獣 ${mountUnit.name} に囮攻撃：打撃+2＆敵回避-1を指示）" to {
+                    mountUnit.upsertEffect(TimedEffect("bm:schorten_wave", "波崩し(命-2/D+2)", u.id, 1, hitMod = -2, physDmgMod = 2))
+                    activeEnemies().filter { it.area == u.area }.firstOrNull()?.upsertEffect(
+                        TimedEffect("bm:wave_feint", "波崩し牽制(回避-1)", u.id, 1, isHarmful = true, evaMod = -1)
+                    )
+                    log("  🐎🌊 ${u.name} のスホルテン秘伝《波崩し》！ 騎獣 ${mountUnit.name} が敵陣の盾を崩す！")
+                    "OK"
+                })
+            }
+            // クーハイケン強竜乗法 9秘伝（天馬・巨象・竜）
+            val pegasusTier = when {
+                u.hasFeat("天馬は華麗に大空を舞い狂う") -> 3
+                u.hasFeat("天馬は華麗に大空を舞い踊る") -> 2
+                u.hasFeat("天馬は華麗に大空を舞う") -> 1
+                else -> 0
+            }
+            if (pegasusTier > 0) {
+                out.add("🐎🪽 [クーハイケン秘伝:補助] 《天馬は華麗に大空を舞う(段階$pegasusTier)》（人馬回避+$pegasusTier／騎手C+1）" to {
+                    u.effects.removeAll { it.sourceKey.startsWith("bm:kuhaiken_") }
+                    u.upsertEffect(TimedEffect("bm:kuhaiken_pegasus", "天馬乗法(回避+$pegasusTier/C+1)", u.id, 1, evaMod = pegasusTier, critMod = 1))
+                    mountUnit?.upsertEffect(TimedEffect("bm:kuhaiken_pegasus_m", "天馬乗法(回避+$pegasusTier)", u.id, 1, evaMod = pegasusTier))
+                    log("  🐎🪽 ${u.name} がクーハイケン秘伝《天馬乗法》を展開！（人馬の回避+$pegasusTier）")
+                    "OK"
+                })
+            }
+            val mammothTier = when {
+                u.hasFeat("巨象は大地を踏みしめて耐え貫く") -> 10
+                u.hasFeat("巨象は大地を踏みしめて耐え抜く") -> 6
+                u.hasFeat("巨象は大地を踏みしめて耐える") -> 2
+                else -> 0
+            }
+            if (mammothTier > 0) {
+                out.add("🐎🐘 [クーハイケン秘伝:補助] 《巨象は大地を踏みしめて耐える》（人馬防護+$mammothTier／命中-2）" to {
+                    u.effects.removeAll { it.sourceKey.startsWith("bm:kuhaiken_") }
+                    u.upsertEffect(TimedEffect("bm:kuhaiken_mammoth", "巨象乗法(防護+$mammothTier/命-2)", u.id, 1, defMod = mammothTier, hitMod = -2))
+                    mountUnit?.upsertEffect(TimedEffect("bm:kuhaiken_mammoth_m", "巨象乗法(防護+$mammothTier/命-2)", u.id, 1, defMod = mammothTier, hitMod = -2))
+                    log("  🐎🐘 ${u.name} がクーハイケン秘伝《巨象乗法》を展開！（人馬の防護点+$mammothTier）")
+                    "OK"
+                })
+            }
+            val dragonPair = when {
+                u.hasFeat("竜は堅き鱗で打ち壊し尽くす") -> 10 to 5
+                u.hasFeat("竜は堅き鱗で打ち砕く") -> 6 to 3
+                u.hasFeat("竜は堅き鱗で打ち当たる") -> 2 to 1
+                else -> null
+            }
+            if (dragonPair != null) {
+                out.add("🐎🐉 [クーハイケン秘伝:補助] 《竜は堅き鱗で打ち当たる》（物理D+${dragonPair.first}・防護+${dragonPair.second}／回避-2）" to {
+                    u.effects.removeAll { it.sourceKey.startsWith("bm:kuhaiken_") }
+                    u.upsertEffect(TimedEffect("bm:kuhaiken_dragon", "強竜乗法(D+${dragonPair.first}/防+${dragonPair.second}/回-2)", u.id, 1, physDmgMod = dragonPair.first, defMod = dragonPair.second, evaMod = -2))
+                    mountUnit?.upsertEffect(TimedEffect("bm:kuhaiken_dragon_m", "強竜乗法(D+${dragonPair.first}/防+${dragonPair.second}/回-2)", u.id, 1, physDmgMod = dragonPair.first, defMod = dragonPair.second, evaMod = -2))
+                    log("  🐎🐉 ${u.name} がクーハイケン秘伝《強竜乗法》を展開！（物理D+${dragonPair.first}・防護+${dragonPair.second}）")
+                    "OK"
+                })
+            }
+        }
+
+        // --- 栄光アイテム戦闘中補助アクション ---
+        if (u.hasBmItem("歓呼の耳飾り") && !u.bmRoarEarringUsed) {
+            out.add("🏟 [栄光装飾品:補助] 〈歓呼の耳飾り〉起動（1戦闘1回：次の命中または魔法行使判定+1）" to {
+                u.bmRoarEarringUsed = true
+                u.upsertEffect(TimedEffect("bm:roar_earring", "歓呼の耳飾り(命/行使+1)", u.id, 1, hitMod = 1, magicCastMod = 1, oneShotOffense = true, oneShotCast = true))
+                log("  🏟✨ ${u.name} の〈歓呼の耳飾り〉が輝く！（次の命中または魔法行使+1）")
+                "OK"
+            })
+        }
+        if (bmArenaRegulation == "audience_hype" && u.bmFlareStoneCount > 0) {
+            out.add("🏟🔥 [栄光消耗品:補助] 〈喝采の閃光石〉を掲げる（残${u.bmFlareStoneCount}個 → 熱狂点+2！）" to {
+                u.bmFlareStoneCount -= 1
+                addArenaHype(2, "${u.name}の〈喝采の閃光石〉パフォーマンス")
+                "OK"
+            })
+        }
+
+        // --- 主動作を使用する流派専用秘伝＆戦場ギミック ---
+        if (u.remainingMainActions > 0) {
+            if (bmArenaRegulation == "puddle" && !bmArenaPuddleDrained) {
+                out.add("🌊 [闘技場ギミック:主動作] 排水バルブ開放／水引きを実行（水たまりペナルティを完全解除！）" to {
+                    bmArenaPuddleDrained = true
+                    units.forEach { it.effects.removeAll { ef -> ef.sourceKey == "bm:arena_puddle" } }
+                    consumeMainAction(u)
+                    log("  🌊🔧 ${u.name} が闘技場の排水機構を開放し、戦場の水たまりが一気に引いた！（回避-1・被雷D+2解除！）")
+                    "OK"
+                })
+            }
+            if (u.hasFeat("ディスエンゲージ") && isMeleeArea(u.area)) {
+                out.add("🦯 [ミハウ秘伝:主動作] 《ディスエンゲージ》（回避ペナルティなしで安全に乱戦離脱準備！）" to {
+                    u.withdrawPrepared = true
+                    u.upsertEffect(TimedEffect("bm:disengage_safe", "ディスエンゲージ(離脱回避ペナ無効)", u.id, 1))
+                    consumeMainAction(u)
+                    log("  🦯💨 ${u.name} がミハウ秘伝《ディスエンゲージ》を実行！（回避-4ペナルティなしで離脱準備完了！）")
+                    "OK"
+                })
+            }
+            if (u.hasFeat("鉄砂拳響") && (curW.name.contains("鉄砂") || curW.category == "格闘") && activeEnemies().any { it.area == u.area }) {
+                out.add("👊 [豪砂拳秘伝:主動作] 《鉄砂拳響》（グラップラーLv=${u.skillLv("lvGra")}点の衝撃追加Dを乗せた渾身一撃！）" to {
+                    val foe = activeEnemies().first { it.area == u.area }
+                    val graLv = u.skillLv("lvGra").coerceAtLeast(1)
+                    u.upsertEffect(TimedEffect("bm:iron_sand_echo", "鉄砂拳響(D+$graLv)", u.id, 1, physDmgMod = graLv, oneShotOffense = true))
+                    log("  👊💥 ${u.name} のカスロット豪砂拳秘伝《鉄砂拳響》！（打撃点+$graLv）")
+                    performWeaponAttack(u, foe, 0, declarationFeat = "", consumeTurnAction = true)
+                    "OK"
+                })
+            }
+            if (u.hasFeat("迅雷浴びせ独楽") && u.movedThisTurn == MoveType.NORMAL && activeEnemies().any { it.area == u.area }) {
+                out.add("🤼 [プログラップリング秘伝:主動作] 《迅雷浴びせ独楽》（助走の勢いで最大2体の敵へ連続格闘撃！）" to {
+                    val targets = activeEnemies().filter { it.area == u.area }.take(2)
+                    log("  🤼⚡ ${u.name} の《迅雷浴びせ独楽》発動！（対象:${targets.joinToString("・") { it.name }}）")
+                    targets.forEach { foe ->
+                        if (!foe.isDefeated()) performWeaponAttack(u, foe, 0, declarationFeat = "", consumeTurnAction = false)
+                    }
+                    consumeMainAction(u)
+                    "OK"
+                })
+            }
+            if (u.hasFeat("風薙ぎ") && u.isMounted) {
+                out.add("🐎 [スホルテン秘伝:主動作] 《風薙ぎ》（1R 騎手と騎獣双方の回避力+2！）" to {
+                    u.upsertEffect(TimedEffect("bm:wind_sweep", "風薙ぎ(回避+2)", u.id, 1, evaMod = 2))
+                    units.firstOrNull { it.companionType == "mount" && it.ownerUnitId == u.id && it.isActiveOnField() }
+                        ?.upsertEffect(TimedEffect("bm:wind_sweep_m", "風薙ぎ(回避+2)", u.id, 1, evaMod = 2))
+                    consumeMainAction(u)
+                    log("  🐎🌪 ${u.name} がスホルテン秘伝《風薙ぎ》を旋回！（1R 人馬とも回避力+2！）")
+                    "OK"
+                })
+            }
+            val tailMax = when {
+                u.hasFeat("大転がしテイルスイング") -> 5
+                u.hasFeat("転がしテイルスイング") -> 3
+                else -> 0
+            }
+            if (tailMax > 0 && activeEnemies().any { it.area == u.area }) {
+                val labelName = if (tailMax == 5) "大転がしテイルスイング" else "転がしテイルスイング"
+                val dmgDelta = if (tailMax == 5) 0 else -2
+                out.add("🦎 [アードリアン秘伝:主動作] 《$labelName》（最大${tailMax}体を薙ぎ払い命中者を転倒！）" to {
+                    val foes = activeEnemies().filter { it.area == u.area }.take(tailMax)
+                    log("  🦎💥 ${u.name} のアードリアン秘伝《$labelName》！（最大${tailMax}体対象）")
+                    for (foe in foes) {
+                        if (dmgDelta != 0) u.upsertEffect(TimedEffect("bm:tail_pen", "転がし尻尾(D-2)", u.id, 1, physDmgMod = -2, oneShotOffense = true))
+                        val res = performWeaponAttack(u, foe, 0, declarationFeat = "", consumeTurnAction = false)
+                        if (res == "HIT" && !foe.isDefeated() && foe.parts.size <= 2) {
+                            foe.isProne = true
+                            log("    → ${foe.name} の足元を払い【転倒】させた！")
+                        }
+                    }
+                    consumeMainAction(u)
+                    "OK"
+                })
+            }
+            if (u.hasFeat("闇之番外・三首蛟") && curW.attackKind == "shoot" && activeEnemies().isNotEmpty()) {
+                out.add("🏹 [クウェラン闇弓秘伝:主動作] 《闇之番外・三首蛟》（最大3体の敵を同時に射抜く！命中-2）" to {
+                    val foes = activeEnemies().take(3)
+                    log("  🏹🐍 ${u.name} のクウェラン秘伝《闇之番外・三首蛟》！（${foes.size}体同時射撃！）")
+                    for (foe in foes) {
+                        u.upsertEffect(TimedEffect("bm:three_heads", "三首蛟(命中-2)", u.id, 1, hitMod = -2, oneShotOffense = true))
+                        performWeaponAttack(u, foe, 0, declarationFeat = "", consumeTurnAction = false)
+                    }
+                    consumeMainAction(u)
+                    "OK"
+                })
+            }
+            if (u.hasFeat("撃爆投獣") && curW.attackKind == "throw" && activeEnemies().isNotEmpty()) {
+                out.add("🪓 [ガオン獣投秘伝:主動作] 《撃爆投獣》（同エリアの敵最大2体へ同時炸裂投擲！）" to {
+                    val firstFoe = activeEnemies().first()
+                    val foes = activeEnemies().filter { it.area == firstFoe.area }.take(2)
+                    log("  🪓💥 ${u.name} のガオン秘伝《撃爆投獣》！（${foes.joinToString("・") { it.name }} へ2体同時投擲！）")
+                    for (foe in foes) {
+                        performWeaponAttack(u, foe, 0, declarationFeat = "", consumeTurnAction = false)
+                    }
+                    consumeMainAction(u)
+                    "OK"
+                })
+            }
+        }
+        return out
     }
 
     internal fun calcWeaknessBonus(weakness: String, isMagic: Boolean, elem: String = "", doubled: Boolean = false): Int {
@@ -8378,6 +9556,523 @@ class BasicCombatEngine(
             }
             msg
         }
+    }
+
+
+    // =========================================================================
+    // 『グリフォンロード ―黄金のキャラバン―』プラトーン戦術・奈落の魔紋・バトルギミック実行エンジン
+    // =========================================================================
+    private fun resolveGiantSlayerEndOfBattleDecay() {
+        for (ally in allies()) {
+            for (w in ally.weaponOptions) {
+                if (w.giantSlayerTriggeredThisBattle && w.goldEnchantKind == "強者喰い" && w.goldEnchantPts > 0) {
+                    w.giantSlayerTriggeredThisBattle = false
+                    val decay = com.example.sw25floating.scenario.GriffonRoadCampaignEngine.rollGoldEnchantDecay(
+                        currentPts = w.goldEnchantPts,
+                        kuganeBoosted = w.goldEnchantKugane,
+                        preferDamageOn4 = ally.primaryPart().currentHp > w.goldEnchantPts + 5,
+                        rng = random
+                    )
+                    w.goldEnchantPts = decay.newPts
+                    log("  ✨🩸 [戦闘終了処理] ${ally.name} の【強者喰いの呪刻(${w.name})】：${decay.summaryLog}")
+                    if (decay.selfTrueDamage > 0) {
+                        val p = ally.primaryPart()
+                        p.currentHp = (p.currentHp - decay.selfTrueDamage).coerceAtLeast(1)
+                    }
+                    onGoldEnchantPtsChanged?.invoke(ally.sheetId, w.name, w.goldEnchantKind, decay.newPts, w.goldEnchantMaxPts, w.goldEnchantKugane)
+                }
+            }
+        }
+    }
+
+    fun activateAbyssTattooOnUnit(unit: CombatUnit, tattooType: String) {
+        if (unit.effects.any { it.sourceKey.startsWith("gr:abyss_tattoo") }) return
+        val r = roll1d6()
+        when (tattooType) {
+            "防御" -> {
+                val (lbl, ef) = when (r) {
+                    1, 2 -> "防御魔紋[1-2:回避+1/被D+2]" to TimedEffect("gr:abyss_tattoo", "奈落の魔紋・防御(回避+1/被D+2)", unit.id, 18, evaMod = 1, physReduce = -2, magicReduce = -2)
+                    3, 4 -> "防御魔紋[3-4:防護+3/被D+2]" to TimedEffect("gr:abyss_tattoo", "奈落の魔紋・防御(防護+3/被D+2)", unit.id, 18, defMod = 3, physReduce = -2, magicReduce = -2)
+                    5 -> "防御魔紋[5:生精抵+2/被D+2]" to TimedEffect("gr:abyss_tattoo", "奈落の魔紋・防御(抵抗+2/被D+2)", unit.id, 18, vitResMod = 2, mndResMod = 2, physReduce = -2, magicReduce = -2)
+                    else -> "防御魔紋[6:防護+3&再生5/被D+2]" to TimedEffect("gr:abyss_tattoo", "奈落の魔紋・防御(防護+3/被D+2)", unit.id, 18, defMod = 3, physReduce = -2, magicReduce = -2)
+                }
+                unit.upsertEffect(ef)
+                log("  🟣 ${unit.name} が【≫奈落の魔紋・防御タイプ】解放！ 1d6=[$r] ⇒ $lbl（○弱体化：被ダメージ+2・p.136）")
+            }
+            "魔法" -> {
+                val (lbl, ef) = when (r) {
+                    1, 2 -> "魔法魔紋[1-2:行使+1/被D+2]" to TimedEffect("gr:abyss_tattoo", "奈落の魔紋・魔法(行使+1/被D+2)", unit.id, 18, magicCastMod = 1, physReduce = -2, magicReduce = -2)
+                    3, 4 -> "魔法魔紋[3-4:魔法D+3/被D+2]" to TimedEffect("gr:abyss_tattoo", "奈落の魔紋・魔法(魔法D+3/被D+2)", unit.id, 18, magicDmgMod = 3, physReduce = -2, magicReduce = -2)
+                    5 -> "魔法魔紋[5:行使+1&魔法D+3/被D+2]" to TimedEffect("gr:abyss_tattoo", "奈落の魔紋・魔法(行使+1/魔法D+3/被D+2)", unit.id, 18, magicCastMod = 1, magicDmgMod = 3, physReduce = -2, magicReduce = -2)
+                    else -> "魔法魔紋[6:消費MP-2&魔力+2/被D+2]" to TimedEffect("gr:abyss_tattoo", "奈落の魔紋・魔法(魔力+2/被D+2)", unit.id, 18, magicPowerMod = 2, magicCastMod = 2, magicDmgMod = 2, physReduce = -2, magicReduce = -2)
+                }
+                unit.upsertEffect(ef)
+                log("  🟣 ${unit.name} が【≫奈落の魔紋・魔法タイプ】解放！ 1d6=[$r] ⇒ $lbl（○弱体化：被ダメージ+2・p.136）")
+            }
+            else -> {
+                val (lbl, ef) = when (r) {
+                    1, 2 -> "攻撃魔紋[1-2:命中+1/被D+2]" to TimedEffect("gr:abyss_tattoo", "奈落の魔紋・攻撃(命中+1/被D+2)", unit.id, 18, hitMod = 1, physReduce = -2, magicReduce = -2)
+                    3, 4 -> "攻撃魔紋[3-4:物理D+3/被D+2]" to TimedEffect("gr:abyss_tattoo", "奈落の魔紋・攻撃(物理D+3/被D+2)", unit.id, 18, physDmgMod = 3, physReduce = -2, magicReduce = -2)
+                    5 -> "攻撃魔紋[5:命中+1&物理D+3/被D+2]" to TimedEffect("gr:abyss_tattoo", "奈落の魔紋・攻撃(命中+1/物理D+3/被D+2)", unit.id, 18, hitMod = 1, physDmgMod = 3, physReduce = -2, magicReduce = -2)
+                    else -> "攻撃魔紋[6:命中+2&物理D+4/被D+2]" to TimedEffect("gr:abyss_tattoo", "奈落の魔紋・攻撃(命中+2/物理D+4/被D+2)", unit.id, 18, hitMod = 2, physDmgMod = 4, physReduce = -2, magicReduce = -2)
+                }
+                unit.upsertEffect(ef)
+                log("  🟣 ${unit.name} が【≫奈落の魔紋・攻撃タイプ】解放！ 1d6=[$r] ⇒ $lbl（○弱体化：被ダメージ+2・p.136）")
+            }
+        }
+    }
+
+    private fun processGriffonRoadRoundStart(r: Int) {
+        val database = db ?: return
+        val curReg = database.resolveCanonicalRegionId(database.getKv("raxia_current_party_region_id", "bullight_harves"))
+        val inGriffon = curReg in com.example.sw25floating.scenario.GriffonRoadCampaignEngine.AURELM_REGIONS || griffonGimmickTag.isNotEmpty()
+        if (!inGriffon) return
+
+        val avgLv = activeAllies().map { it.level }.average().toInt().coerceAtLeast(1)
+        val ep9Dep = griffonGimmickTag == "ep9_bison_fest"
+        val agg = com.example.sw25floating.scenario.GriffonRoadCampaignEngine.computePlatoonAggregateFromDb(database, avgLv, ep9Dep)
+
+        griffonPlatoonMainActedThisRound = false
+        griffonFieldEnchantUsesThisRound = 0
+
+        if (r == 1) {
+            griffonPlatoonMaxHp = agg.maxHp
+            griffonPlatoonHp = agg.maxHp
+            griffonPlatoonMaxMp = agg.maxMp
+            griffonPlatoonMp = agg.maxMp
+
+            // 開幕バトルギミック＆奈落の魔紋発動
+            for (foe in activeEnemies()) {
+                when {
+                    foe.rawAbilities.any { it.name.contains("奈落の魔紋・魔法") } -> activateAbyssTattooOnUnit(foe, "魔法")
+                    foe.rawAbilities.any { it.name.contains("奈落の魔紋") } -> activateAbyssTattooOnUnit(foe, "攻撃")
+                    griffonGimmickTag.startsWith("final_walim") && foe.name.contains("ワリム") -> activateAbyssTattooOnUnit(foe, "魔法")
+                }
+            }
+            when (griffonGimmickTag) {
+                "ep5_riverweed" -> {
+                    for (a in activeAllies()) {
+                        if (a.hasRiverweedCloakItem) {
+                            log("  🌿 【ギミック：川藻の繁殖域】${a.name} は〈川藻のマント〉により水草の足止めを完全無効化！")
+                        } else {
+                            a.upsertEffect(TimedEffect("gr:riverweed", "🌿川藻の絡み(回避-2)", "gimmick", 18, isHarmful = true, evaMod = -2))
+                            log("  🌿 【ギミック：川藻の繁殖域】${a.name} の足に川藻が絡みつく（回避-2・〈川藻のマント〉で無効化可）！")
+                        }
+                    }
+                }
+                "ep6_hologram" -> {
+                    enemies().forEach { it.upsertEffect(TimedEffect("gr:hologram", "📽幻影投影(回避+2)", "gimmick", 18, evaMod = 2)) }
+                    log("  📽 【ギミック：幻影投影装置×3】ホログラムにより敵魔動機の回避+2！（「習得技・補助」から装置を破壊して無効化可能！）")
+                }
+                "ep12_nio_support", "final_walim_clean" -> {
+                    allies().forEach { it.upsertEffect(TimedEffect("gr:caravan_support", "🦅黄金のキャラバン支援(命+1/打+1)", "caravan", 18, hitMod = 1, physDmgMod = 1)) }
+                    log("  🦅✨ 【ギミック：戦場外からの味方支援】黄金のキャラバンとゴールデングリフォン隊の援護により、味方全員の命中+1・物理D+1！")
+                }
+                "final_walim_chained" -> {
+                    allies().forEach {
+                        it.upsertEffect(TimedEffect("gr:black_chain", "⛓漆黒の鎖(全判定-2)", "walim", 18, isHarmful = true, hitMod = -2, evaMod = -2, magicCastMod = -2, vitResMod = -2, mndResMod = -2))
+                    }
+                    log("  ⛓ 【問1不正解ペナルティ：漆黒の鎖】不意を突かれた鎖が絡みつき、全行動判定-2！（ただしグリフォン隊の支援で物理D+1！）")
+                }
+            }
+            if (agg.activeMembers.isNotEmpty() && agg.openingQuiverAoeDmg > 0) {
+                for (foe in activeEnemies()) {
+                    val fp = foe.primaryPart()
+                    fp.currentHp = (fp.currentHp - agg.openingQuiverAoeDmg).coerceAtLeast(0)
+                    handlePostDamage(foe, fp, null)
+                }
+                log("  🏹 【プラトーン装備：〈狩人の矢筒〉】開幕一斉射により敵全体へ確定ダメージ【${agg.openingQuiverAoeDmg}点】！")
+            }
+        }
+
+        // 第8話クッシーニ修復装置（停止されるまで毎R敵HP+6）
+        if (griffonGimmickTag == "ep8_barba_devices" && r > 1 && "ep8_devices_stopped" !in griffonTriggeredGimmicks) {
+            for (foe in activeEnemies()) {
+                val fp = foe.primaryPart()
+                fp.currentHp = (fp.currentHp + 6).coerceAtMost(fp.maxHp)
+            }
+            log("  ⚙️ 【ギミック：魔動機修復装置】インサイドバルバの損傷が6点自動修復された！（補助メニューから装置を緊急停止できます）")
+        }
+        // 第10話 乱気流（毎R 1d6 風向決定表：Book p.97）
+        if (griffonGimmickTag == "ep10_turbulence") {
+            val wRoll = roll1d6()
+            units.forEach { it.effects.removeAll { ef -> ef.sourceKey == "gr:turbulence" } }
+            when (wRoll) {
+                1 -> {
+                    allies().forEach { it.upsertEffect(TimedEffect("gr:turbulence", "🌪向かい風(射撃-2)", "wind", 1, rangedHitMod = -2)) }
+                    log("  🌪 【ギミック：乱気流 1d6=[1] 北風（向かい風）】このラウンド、味方の遠隔攻撃命中-2！")
+                }
+                2 -> {
+                    allies().forEach { it.upsertEffect(TimedEffect("gr:turbulence", "🍃追い風(射撃+1/D+2)", "wind", 1, rangedHitMod = 1, physDmgMod = 2)) }
+                    log("  🍃 【ギミック：乱気流 1d6=[2] 南風（追い風）】このラウンド、味方の射撃命中+1・物理D+2！")
+                }
+                3 -> {
+                    units.filter { it.isFlightActive() }.forEach { it.upsertEffect(TimedEffect("gr:turbulence", "🦅上昇気流(命回+1)", "wind", 1, hitMod = 1, evaMod = 1)) }
+                    log("  🦅 【ギミック：乱気流 1d6=[3] 上昇気流】飛行中のユニットの命中・回避さらに+1！")
+                }
+                4 -> {
+                    units.filter { it.isFlightActive() }.forEach { it.upsertEffect(TimedEffect("gr:turbulence", "⬇下降気流(飛行相殺)", "wind", 1, hitMod = -1, evaMod = -1)) }
+                    log("  ⬇ 【ギミック：乱気流 1d6=[4] 下降気流】このラウンド、飛行ボーナスの優位が相殺された！")
+                }
+                5 -> {
+                    units.forEach { it.upsertEffect(TimedEffect("gr:turbulence", "💨横突風(射撃/行使-1)", "wind", 1, rangedHitMod = -1, magicCastMod = -1)) }
+                    log("  💨 【ギミック：乱気流 1d6=[5] 横殴りの突風】敵味方とも射撃・魔法行使-1！")
+                }
+                else -> log("  🌤 【ギミック：乱気流 1d6=[6] 凪（無風）】風による修正なし。")
+            }
+        }
+        // 最終話 真紅の魔方陣（破壊されるまで毎RワリムMP+5回復）
+        if (griffonGimmickTag.startsWith("final_walim") && r > 1 && "final_crimson_broken" !in griffonTriggeredGimmicks) {
+            activeEnemies().firstOrNull { it.name.contains("ワリム") }?.let { w ->
+                val wp = w.primaryPart()
+                wp.currentMp = (wp.currentMp + 5).coerceAtMost(wp.maxMp)
+                log("  🩸 【ギミック：真紅の魔方陣】神殿の魔方陣が脈動し、ワリムのMPが+5供給された！（補助メニューから真紅の魔方陣を浄化・破壊可能！）")
+            }
+        }
+
+        if (agg.activeMembers.isEmpty()) return
+
+        // サヤリ ○【月神の抱擁】再生
+        if (r > 1 && agg.sayariEndTurnRegen > 0 && griffonPlatoonHp < griffonPlatoonMaxHp) {
+            griffonPlatoonHp = (griffonPlatoonHp + agg.sayariEndTurnRegen).coerceAtMost(griffonPlatoonMaxHp)
+            log("  🌙 【サヤリ：○月神の抱擁】プラトーンのHPが +${agg.sayariEndTurnRegen} 回復（HP $griffonPlatoonHp/$griffonPlatoonMaxHp）！")
+        }
+
+        // プラトーン基本確定攻撃（ヤザン後衛時は○旋風陣で敵最大3体へ分割、通常は先頭敵へ確定ダメージ）
+        val foes = activeEnemies()
+        if (foes.isNotEmpty() && agg.totalAtk > 0) {
+            if (agg.whirlwindSplitActive && foes.size > 1) {
+                val targets = foes.take(3)
+                val baseShare = agg.totalAtk / targets.size
+                val rem = agg.totalAtk % targets.size
+                targets.forEachIndexed { idx, f ->
+                    val d = baseShare + (if (idx < rem) 1 else 0)
+                    if (d > 0) {
+                        val fp = f.primaryPart()
+                        fp.currentHp = (fp.currentHp - d).coerceAtLeast(0)
+                        handlePostDamage(f, fp, null)
+                    }
+                }
+                log("  🦅🌪 【プラトーン旋風陣(${agg.memberSummaryNames()})】敵${targets.size}体へ合計【${agg.totalAtk}点】の確定ダメージを分割攻撃！")
+            } else {
+                val foe = foes.first()
+                val fp = foe.primaryPart()
+                fp.currentHp = (fp.currentHp - agg.totalAtk).coerceAtLeast(0)
+                log("  🦅 【プラトーン突撃(${agg.memberSummaryNames()})】${foe.name} へ確定ダメージ【${agg.totalAtk}点】！(残HP ${fp.currentHp}/${fp.maxHp})")
+                handlePostDamage(foe, fp, null)
+            }
+        }
+    }
+
+    /**
+     * 戦闘画面の「習得技・補助・宣言」メニューに表示する『グリフォンロード』専用戦術コマンド群
+     */
+    fun availableGriffonTacticalActions(actor: CombatUnit): List<Pair<String, () -> String>> {
+        val database = db ?: return emptyList()
+        val curReg = database.resolveCanonicalRegionId(database.getKv("raxia_current_party_region_id", "bullight_harves"))
+        val inGriffon = curReg in com.example.sw25floating.scenario.GriffonRoadCampaignEngine.AURELM_REGIONS ||
+            griffonGimmickTag.isNotEmpty() ||
+            actor.weaponOptions.any { it.goldEnchantPts > 0 } ||
+            actor.hasDistortionMaskItem
+        if (!inGriffon) return emptyList()
+
+        val out = mutableListOf<Pair<String, () -> String>>()
+
+        // 1. 黄金呪刻の宣言ON/OFF切替
+        val geWeapon = actor.weaponOptions.firstOrNull { it.goldEnchantPts > 0 && it.goldEnchantKind in setOf("瞬撃", "萌芽") }
+        if (geWeapon != null) {
+            val stTxt = if (actor.useGoldEnchantActive) "ON（次の攻撃/回復で呪刻点+${geWeapon.goldEnchantPts}発動）" else "OFF（呪刻点を温存）"
+            out.add("✨ [黄金呪刻宣言] ${geWeapon.name}【${geWeapon.goldEnchantKind}の呪刻 残${geWeapon.goldEnchantPts}/${geWeapon.goldEnchantMaxPts}】：現在 $stTxt" to {
+                actor.useGoldEnchantActive = !actor.useGoldEnchantActive
+                log("  ✨ ${actor.name} の黄金呪刻宣言を ${if (actor.useGoldEnchantActive) "ON" else "OFF(温存)"} に切り替えました。")
+                "OK"
+            })
+        }
+
+        // 2. 〈歪みの仮面〉MP追加消費ブースト切替
+        if (actor.hasDistortionMaskItem) {
+            val foeParts = activeEnemies().sumOf { e -> e.parts.count { !it.isDefeated } }.coerceAtLeast(2)
+            val maxSteps = (foeParts / 2).coerceAtLeast(1)
+            val nextSteps = (actor.distortionMaskExtraSteps + 1) % (maxSteps + 1)
+            val curTxt = if (actor.distortionMaskExtraSteps == 0) "OFF" else "+${actor.distortionMaskExtraSteps * 2}MP消費→魔法D+${actor.distortionMaskExtraSteps}"
+            out.add("🎭 [補助:歪みの仮面] 威力魔法ブースト切替（現在:$curTxt ／ 上限:${maxSteps * 2}MP）" to {
+                actor.distortionMaskExtraSteps = nextSteps
+                log("  🎭 ${actor.name} の〈歪みの仮面〉追加MP段階を ${if (nextSteps == 0) "OFF" else "+${nextSteps * 2}MP(魔法D+$nextSteps)"} に設定しました。")
+                "OK"
+            })
+        }
+
+        // 3. プラトーン戦術指示（1R1回の主動作能力 ＋ 補助動作能力）
+        val avgLv = activeAllies().map { it.level }.average().toInt().coerceAtLeast(1)
+        val agg = com.example.sw25floating.scenario.GriffonRoadCampaignEngine.computePlatoonAggregateFromDb(
+            database, avgLv, ep9UlrisaDepressed = (griffonGimmickTag == "ep9_bison_fest")
+        )
+        if (agg.activeMembers.isNotEmpty()) {
+            // ファディヤ ≫【戦場呪刻 / 戦場呪刻・極】（補助・1R3回・味方武器を魔法の武器化＆物理D+2/+4！）
+            if (agg.fieldEnchantTier > 0 && griffonFieldEnchantUsesThisRound < 3) {
+                val skillName = if (agg.fieldEnchantTier >= 2) "戦場呪刻・極" else "戦場呪刻"
+                out.add("🦅⚒ [プラトーン補助:$skillName] ${agg.fieldEnchantCostG}G消費 → ${actor.name} の武器を18R【魔法の武器化＆物理D+${agg.fieldEnchantDmgBonus}】（残${3 - griffonFieldEnchantUsesThisRound}回/R）" to {
+                    val paid = onFieldEnchantGoldSpent?.invoke(agg.fieldEnchantCostG, "ファディヤ【$skillName】") ?: true
+                    if (!paid) {
+                        "パーティ所持金が不足しています（必要:${agg.fieldEnchantCostG}G）。"
+                    } else {
+                        griffonFieldEnchantUsesThisRound++
+                        actor.upsertEffect(
+                            TimedEffect(
+                                sourceKey = "gr:field_enchant",
+                                label = "⚒$skillName(魔法武器/物理D+${agg.fieldEnchantDmgBonus})",
+                                casterId = "platoon",
+                                remainingRounds = 18,
+                                isMagic = true,
+                                physDmgMod = agg.fieldEnchantDmgBonus,
+                                weaponMagical = true
+                            )
+                        )
+                        log("  🦅⚒ 【ファディヤ：≫$skillName】（${agg.fieldEnchantCostG}G消費）⇒ ${actor.name} の武器が黄金に輝き、18R【魔法の武器化 ＆ 物理D+${agg.fieldEnchantDmgBonus}】！（通常武器無効の吸血鬼ニオ等にも有効！）")
+                        "OK"
+                    }
+                })
+            }
+
+            // ゴールデングリフォン ≫【鷲獅子の献身／守護】
+            if (agg.hasGriffonCover && "griffon_cover_r$round" !in griffonTriggeredGimmicks) {
+                val cap = agg.griffonCoverMaxCount
+                val abName = if (cap >= 3) "鷲獅子の守護" else "鷲獅子の献身"
+                out.add("🦅🛡 [プラトーン補助:$abName] ゴールデングリフォンが味方最大${cap}名を身代わりに護衛（障壁+10付与）" to {
+                    griffonTriggeredGimmicks.add("griffon_cover_r$round")
+                    activeAllies().take(cap).forEach { a ->
+                        a.upsertEffect(TimedEffect("gr:griffon_guard", "🦅$abName(障壁10)", "platoon", 1, barrierHp = 10))
+                    }
+                    log("  🦅🛡 【ゴールデングリフォン：≫$abName】黄金の翼で味方を庇い、ダメージ肩代わり障壁(10点)を展開！")
+                    "OK"
+                })
+            }
+
+            // プラトーン魔物知識判定代行（〈学徒の本〉2d+7[弱点可] ／ 〈術徒の帽子〉2d+6）
+            if (agg.monsterLoreFixed > 0 && activeEnemies().any { !it.weaknessRevealed }) {
+                out.add("🦅📖 [プラトーン知識] 魔物知識判定を代行（2d+${agg.monsterLoreFixed}${if (agg.monsterLoreCanWeak) "・弱点看破可" else "・知名度のみ"}）" to {
+                    val (d1, d2) = roll2d6()
+                    val tot = d1 + d2 + agg.monsterLoreFixed
+                    for (e in activeEnemies()) {
+                        if (tot >= e.notoriety) e.knowledgeKnown = true
+                        val wv = e.weaknessVal ?: 0
+                        if (agg.monsterLoreCanWeak && wv > 0 && tot >= wv) e.weaknessRevealed = true
+                    }
+                    log("  🦅📖 【プラトーン魔物知識判定】2d6=($d1,$d2)+${agg.monsterLoreFixed} = 達成値【$tot】！（敵知名度・弱点を更新）")
+                    "OK"
+                })
+            }
+
+            // プラトーン主動作（1R1回：回復／断空魔法／シヴァニカ狙撃／アルナブ援護）
+            if (!griffonPlatoonMainActedThisRound) {
+                if (agg.healPerAction > 0 && griffonPlatoonMp >= agg.healMpCost) {
+                    val hLabel = if (agg.healAllCapable) "▶【慈愛】味方全員HP+${agg.healPerAction}" else "▶【癒し/回復】傷ついた味方HP+${agg.healPerAction}"
+                    out.add("🦅✨ [プラトーン手番(MP${agg.healMpCost}/残$griffonPlatoonMp)] $hLabel" to {
+                        griffonPlatoonMainActedThisRound = true
+                        griffonPlatoonMp -= agg.healMpCost
+                        val targets = if (agg.healAllCapable) activeAllies() else listOfNotNull(activeAllies().minByOrNull { it.primaryPart().currentHp })
+                        targets.forEach { t ->
+                            val tp = t.primaryPart()
+                            tp.currentHp = (tp.currentHp + agg.healPerAction).coerceAtMost(tp.maxHp)
+                        }
+                        log("  🦅✨ 【プラトーン回復支援】(MP-${agg.healMpCost} 残$griffonPlatoonMp) ⇒ ${targets.joinToString("・") { it.name }} のHPを【+${agg.healPerAction}点】回復！")
+                        "OK"
+                    })
+                }
+                if (agg.magicBlastDmg > 0 && griffonPlatoonMp >= agg.magicBlastMpCost && activeEnemies().isNotEmpty()) {
+                    out.add("🦅🔮 [プラトーン手番(MP${agg.magicBlastMpCost}/残$griffonPlatoonMp)] ▶【${agg.magicBlastElem}魔法】敵へ確定${agg.magicBlastDmg}点魔法D" to {
+                        val foe = activeEnemies().first()
+                        griffonPlatoonMainActedThisRound = true
+                        griffonPlatoonMp -= agg.magicBlastMpCost
+                        val dmg = applyMonsterElementalModifiers(foe, agg.magicBlastDmg, agg.magicBlastElem, isMagic = true)
+                        val fp = foe.primaryPart()
+                        fp.currentHp = (fp.currentHp - dmg).coerceAtLeast(0)
+                        log("  🦅🔮 【プラトーン魔法支援】${foe.name} に${agg.magicBlastElem}属性魔法ダメージ【$dmg 点】！(残HP ${fp.currentHp}/${fp.maxHp})")
+                        handlePostDamage(foe, fp, null)
+                        "OK"
+                    })
+                }
+                if (agg.sniperBackActive && griffonPlatoonMp >= 1 && activeEnemies().isNotEmpty()) {
+                    out.add("🦅🔫 [プラトーン手番(MP1/残$griffonPlatoonMp)] シヴァニカ○【狙撃手】射程30m射撃・確定${agg.sniperDmg}点D" to {
+                        val foe = activeEnemies().last()
+                        griffonPlatoonMainActedThisRound = true
+                        griffonPlatoonMp -= 1
+                        val fp = foe.primaryPart()
+                        fp.currentHp = (fp.currentHp - agg.sniperDmg).coerceAtLeast(0)
+                        log("  🦅🔫 【シヴァニカ：○狙撃手(30m)】後衛の ${foe.name} を精密狙撃し確定ダメージ【${agg.sniperDmg}点】！(残HP ${fp.currentHp}/${fp.maxHp})")
+                        handlePostDamage(foe, fp, null)
+                        "OK"
+                    })
+                }
+                if (agg.hasArnabSupport && griffonPlatoonMp >= 1) {
+                    val cost = (4 - agg.mpCostReduction).coerceAtLeast(1)
+                    if (griffonPlatoonMp >= cost) {
+                        out.add("🦅🐰 [プラトーン手番(MP$cost/残$griffonPlatoonMp)] アルナブ▶【炎武器＆抗魔の援護】（味方全員に炎属性物理D+2＆精神抵抗+2）" to {
+                            griffonPlatoonMainActedThisRound = true
+                            griffonPlatoonMp -= cost
+                            activeAllies().forEach { a ->
+                                a.upsertEffect(TimedEffect("gr:arnab_buff", "🐰アルナブ援護(炎D+2/精抵+2)", "platoon", 18, isMagic = true, physDmgMod = 2, mndResMod = 2, weaponMagical = true, weaponElement = "炎"))
+                            }
+                            log("  🦅🐰 【アルナブ：▶炎武器＆抗魔の援護】味方全員に18R【ファイア・ウェポン(炎属性・物理D+2)＆精神抵抗+2】を付与！")
+                            "OK"
+                        })
+                    }
+                }
+            }
+        }
+
+        // 4. エピソード固有バトルギミック発動コマンド（Book pp.126-131）
+        when (griffonGimmickTag) {
+            "ep3_tavern" -> {
+                if ("ep3_barrel_used" !in griffonTriggeredGimmicks) {
+                    out.add("🛢 [バトルギミック：酒樽] 酒樽を蹴り倒して敵全体に酒を浴びせる（炎属性弱点+3＆転倒誘発！）" to {
+                        griffonTriggeredGimmicks.add("ep3_barrel_used")
+                        activeEnemies().forEach { e ->
+                            e.isProne = true
+                            e.upsertEffect(TimedEffect("gr:soaked_alcohol", "🛢酒濡れ(転倒/回避-2/被D+2)", actor.id, 3, isHarmful = true, physReduce = -2, magicReduce = -2))
+                        }
+                        log("  🛢🔥 【ギミック：酒樽破裂】敵全体が酒を浴びて転倒＆被ダメージ+2状態になった！")
+                        "OK"
+                    })
+                }
+            }
+            "ep4_nui_circles" -> {
+                out.add("⭕ [バトルギミック：銀色＆銅色の魔方陣] 魔方陣へ踏み込む（銀製・魔法武器化＆物理D+2・防護+2）" to {
+                    actor.upsertEffect(TimedEffect("gr:nui_circle", "⭕銀銅の魔方陣(魔法武器D+2/防+2)", actor.id, 18, physDmgMod = 2, defMod = 2, magicReduce = 2, weaponMagical = true))
+                    log("  ⭕✨ ${actor.name} が【銀色・銅色の魔方陣】の上に陣取り、魔法武器化＆物理D+2・防護点+2を得た！")
+                    "OK"
+                })
+            }
+            "ep6_hologram" -> {
+                if ("ep6_hologram_broken" !in griffonTriggeredGimmicks) {
+                    out.add("📽💥 [バトルギミック：幻影投影装置] 投影装置を破壊して敵魔動機の回避+2を解除する" to {
+                        griffonTriggeredGimmicks.add("ep6_hologram_broken")
+                        enemies().forEach { it.effects.removeAll { ef -> ef.sourceKey == "gr:hologram" } }
+                        log("  📽💥 【ギミック解除】3基の幻影投影装置を破壊し、シャザーレィたちの幻影回避ボーナスを完全消滅させた！")
+                        "OK"
+                    })
+                }
+            }
+            "ep6_scrap_stairs" -> {
+                out.add("🪨 [バトルギミック：屑鉱石の山] 足元の〈屑鉱石〉を拾って敵へ投擲（威力10・射程10m牽制ダメージ）" to {
+                    val foe = activeEnemies().firstOrNull() ?: return@to "対象の敵がいません"
+                    val r = calculator.calculate(10, 12, actor.dexB + actor.level, random)
+                    val dmg = if (r.isFumble) 0 else (r.totalDamage - foe.primaryPart().defPoint).coerceAtLeast(2)
+                    foe.primaryPart().currentHp = (foe.primaryPart().currentHp - dmg).coerceAtLeast(0)
+                    log("  🪨 【ギミック：屑鉱石投擲】${actor.name} が〈屑鉱石〉を投げつけ ${foe.name} に【$dmg 点】ダメージ！")
+                    handlePostDamage(foe, foe.primaryPart(), actor)
+                    "OK"
+                })
+            }
+            "ep8_barba_devices" -> {
+                if ("ep8_devices_stopped" !in griffonTriggeredGimmicks) {
+                    out.add("⚙️🛑 [バトルギミック：非常扉＆修復装置] スイッチを操作し魔動機修復装置とマナ供給装置を緊急停止！" to {
+                        griffonTriggeredGimmicks.add("ep8_devices_stopped")
+                        enemies().forEach { it.upsertEffect(TimedEffect("gr:power_cut", "⚡マナ遮断(命回-1)", actor.id, 18, isHarmful = true, hitMod = -1, evaMod = -1)) }
+                        log("  ⚙️🛑 【ギミック停止】魔動機修復装置とマナ供給装置を完全遮断！インサイドバルバの毎R修復が止まり出力が低下した！")
+                        "OK"
+                    })
+                }
+            }
+            "ep8_true_name" -> {
+                if ("ep8_true_name_spoken" !in griffonTriggeredGimmicks) {
+                    out.add("📜🗣 [バトルギミック：6つの聖句] 古オーレルム語逆さ読みの真の名『ニミア・キィフラ』を宣言する！！" to {
+                        griffonTriggeredGimmicks.add("ep8_true_name_spoken")
+                        activeEnemies().filter { it.name.contains("ホローンダーヤ") }.forEach { h ->
+                            h.upsertEffect(TimedEffect("gr:true_name_exposed", "📜真の名看破(回抵-2/被D+3)", actor.id, 18, isHarmful = true, evaMod = -2, vitResMod = -2, mndResMod = -2, physReduce = -3, magicReduce = -3))
+                        }
+                        // 憑依から解放された聖堂騎士（悪の騎士）が正気に戻り味方支援へ転じる！（Book p.84）
+                        activeEnemies().filter { it.name.contains("悪の騎士") }.forEach { k ->
+                            k.parts.forEach { it.currentHp = 0 }
+                            k.excludedFromField = true
+                        }
+                        allies().forEach { a ->
+                            a.upsertEffect(TimedEffect("gr:cathedral_knights", "⚔聖堂騎士団の加勢(命+2/防+2)", "knights", 18, hitMod = 2, defMod = 2))
+                        }
+                        log("  📜⚡ 【真の名『ニミア・キィフラ（裏切りと敵意）』詠唱！】大司祭ヒアナの身体から憑依魔神ホローンダーヤが引き剥がされて弱体化（回避・抵抗-2／被D+3）！さらに正気に戻った聖堂騎士たちが味方に加勢した（全員命中+2・防護+2）！！")
+                        checkCombatEnd()
+                        "OK"
+                    })
+                }
+            }
+            "ep9_curtain_mirror" -> {
+                out.add("🤝 [手心宣言切替] アーティア生け捕りモード：現在 ${if (griffonHandMercyActive || subdueBossAtHpLe > 0) "ON（HP5以下で生け捕り）" else "OFF"}" to {
+                    griffonHandMercyActive = !(griffonHandMercyActive || subdueBossAtHpLe > 0)
+                    subdueBossAtHpLe = if (griffonHandMercyActive) 5 else 0
+                    log("  🤝 手心宣言を ${if (griffonHandMercyActive) "ON（生け捕り）" else "OFF（討伐）"} に切り替えました。")
+                    "OK"
+                })
+            }
+            "ep11_hope_power" -> {
+                if ("ep11_hope_r$round" !in griffonTriggeredGimmicks) {
+                    out.add("🌟 [バトルギミック：希望の力（1d6表・p.102）] 疫病集落の人々の祈り『希望の欠片』を解放する！（1R1回）" to {
+                        griffonTriggeredGimmicks.add("ep11_hope_r$round")
+                        when (val hr = roll1d6()) {
+                            1 -> {
+                                activeAllies().forEach { val p = it.primaryPart(); p.currentHp = (p.currentHp + 10).coerceAtMost(p.maxHp) }
+                                log("  🌟 【希望の力 1d6=[1] 癒やしの光】味方全員のHPが +10点 回復！")
+                            }
+                            2 -> {
+                                activeAllies().forEach { val p = it.primaryPart(); p.currentMp = (p.currentMp + 5).coerceAtMost(p.maxMp) }
+                                log("  🌟 【希望の力 1d6=[2] 魔力の湧出】味方全員のMPが +5点 回復！")
+                            }
+                            3 -> {
+                                activeAllies().forEach { it.upsertEffect(TimedEffect("gr:hope_3", "🌟勇気の鼓動(命行+2)", actor.id, 1, hitMod = 2, magicCastMod = 2)) }
+                                log("  🌟 【希望の力 1d6=[3] 勇気の鼓動】1R味方全員の命中・魔法行使+2！")
+                            }
+                            4 -> {
+                                activeAllies().forEach { it.upsertEffect(TimedEffect("gr:hope_4", "🌟守護の輝き(被D-4)", actor.id, 1, physReduce = 4, magicReduce = 4)) }
+                                log("  🌟 【希望の力 1d6=[4] 守護の輝き】1R味方全員の被ダメージ-4点！")
+                            }
+                            5 -> {
+                                activeEnemies().forEach { val fp = it.primaryPart(); fp.currentHp = (fp.currentHp - 10).coerceAtLeast(0); handlePostDamage(it, fp, actor) }
+                                log("  🌟 【希望の力 1d6=[5] 破邪の閃光】敵全体に純エネルギー確定ダメージ【10点】！")
+                            }
+                            else -> {
+                                activeAllies().forEach {
+                                    val p = it.primaryPart()
+                                    p.currentHp = (p.currentHp + 10).coerceAtMost(p.maxHp)
+                                    p.currentMp = (p.currentMp + 5).coerceAtMost(p.maxMp)
+                                    it.upsertEffect(TimedEffect("gr:hope_6", "🌟奇跡の奔流(命行+1)", actor.id, 1, hitMod = 1, magicCastMod = 1))
+                                }
+                                log("  🌟 【希望の力 1d6=[$hr] 奇跡の奔流】味方全員のHP+10・MP+5回復 ＆ 1R命中・行使+1！")
+                            }
+                        }
+                        "OK"
+                    })
+                }
+            }
+            "ep12_snowfield" -> {
+                if ("ep12_avalanche_used" !in griffonTriggeredGimmicks) {
+                    out.add("🏔❄️ [バトルギミック：雪原・雪崩誘発] 崖上の雪庇を崩して敵陣に雪崩を起こす！" to {
+                        griffonTriggeredGimmicks.add("ep12_avalanche_used")
+                        activeEnemies().filter { !it.rawAbilities.any { ab -> ab.name.contains("雪原・氷上適応") } }.forEach { e ->
+                            val fp = e.primaryPart()
+                            fp.currentHp = (fp.currentHp - 12).coerceAtLeast(0)
+                            e.isProne = true
+                            handlePostDamage(e, fp, actor)
+                        }
+                        log("  🏔❄️ 【ギミック：雪崩発生！】雪原・氷上適応を持たない敵蛮族が雪崩に呑まれ12点ダメージ＆転倒！（ハイランドフーグルは○雪原・氷上適応で回避）")
+                        "OK"
+                    })
+                }
+            }
+            "final_walim_clean", "final_walim_chained" -> {
+                if ("final_crimson_broken" !in griffonTriggeredGimmicks) {
+                    out.add("🩸💥 [バトルギミック：真紅の魔方陣] 神殿の『真紅の魔方陣』を打ち砕きワリムの魔力供給と鎖を断つ！" to {
+                        griffonTriggeredGimmicks.add("final_crimson_broken")
+                        allies().forEach { it.effects.removeAll { ef -> ef.sourceKey == "gr:black_chain" } }
+                        activeEnemies().filter { it.name.contains("ワリム") }.forEach { w ->
+                            w.effects.removeAll { ef -> ef.sourceKey == "gr:abyss_tattoo" }
+                            w.upsertEffect(TimedEffect("gr:circle_backlash", "💥魔方陣逆流(防-2/抵-2)", actor.id, 18, isHarmful = true, defMod = -2, vitResMod = -2, mndResMod = -2))
+                        }
+                        log("  🩸💥 【真紅の魔方陣破壊！】ワリムへのMP供給が完全に断たれ、逆流した魔力でワリムの防護・抵抗-2！（味方の『漆黒の鎖』も解除！）")
+                        "OK"
+                    })
+                }
+            }
+        }
+        return out
     }
 
 }

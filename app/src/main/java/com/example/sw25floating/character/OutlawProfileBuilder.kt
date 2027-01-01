@@ -1706,7 +1706,7 @@ object OutlawProfileBuilder {
         val featSlots = mutableMapOf<String, String>()
         featSlots["1"] = youngResult.chosenFeat
         if ((skillsMap["lvBat"] ?: 0) >= 1) {
-            featSlots["bat"] = if (youngResult.chosenFeat.contains("必殺攻撃")) "《武器習熟A/ソード》" else "《必殺攻撃Ⅰ》"
+            featSlots["bat"] = if (youngResult.chosenFeat.contains("必殺攻撃")) "《牽制攻撃Ⅰ》" else "《必殺攻撃Ⅰ》"
         }
         if (options.isLevel4Creation && (skillsMap.values.maxOrNull() ?: 0) >= 3) {
             val lv1Feat = featSlots["1"].orEmpty()

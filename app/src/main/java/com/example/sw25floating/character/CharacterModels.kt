@@ -725,6 +725,61 @@ object Sw25Calc {
         "乱撃", "掠め取り", "クルードテイク"
     )
 
+    /**
+     * 『バトルマスタリー』p.4, 6 バトルダンサーLv1「宣言特技枠追加」で選択可能な全11種の基礎特技
+     */
+    val BATTLE_DANCER_EXTRA_SLOT_STANDARD_STEMS = setOf(
+        "囮攻撃", "斬り返し", "牽制攻撃", "全力攻撃", "挑発攻撃", "必殺攻撃", "魔力撃"
+    )
+    val BATTLE_DANCER_EXTRA_SLOT_VAGRANT_STEMS = setOf(
+        "シャドウステップ", "捨て身攻撃", "露払い", "乱撃"
+    )
+
+    fun isEligibleForBattleDancerExtraSlot(feat: MasterFeat, allowVagrant: Boolean): Boolean {
+        val clean = feat.name.removePrefix("△").removePrefix("●").removePrefix("《").removeSuffix("》").trim()
+        // 追加枠では初期Ⅰ段階（または単段階特技）を選択し、奇数冒険者レベルで自動置き換え（全力攻撃Ⅲは不可）
+        if (clean.endsWith("Ⅱ") || clean.endsWith("Ⅲ")) return false
+        val stem = clean.removeSuffix("Ⅰ").trim()
+        if (stem in BATTLE_DANCER_EXTRA_SLOT_STANDARD_STEMS) return true
+        if (allowVagrant && stem in BATTLE_DANCER_EXTRA_SLOT_VAGRANT_STEMS) return true
+        return false
+    }
+
+    /**
+     * バトルダンサー追加宣言特技枠の奇数冒険者レベル自動置き換え（BM p.4, 6：※《全力攻撃Ⅲ》への置き換えは不可！）
+     */
+    fun upgradeBattleDancerExtraFeat(rawFeat: String, advLv: Int): String {
+        val trimmed = rawFeat.trim()
+        if (trimmed.isEmpty()) return ""
+        val clean = trimmed.removePrefix("《").removeSuffix("》").trim()
+        val stem = clean.removeSuffix("Ⅰ").removeSuffix("Ⅱ").removeSuffix("Ⅲ").trim()
+        val upgraded = when (stem) {
+            "囮攻撃" -> if (advLv >= 9) "囮攻撃Ⅱ" else "囮攻撃Ⅰ"
+            "斬り返し" -> if (advLv >= 7) "斬り返しⅡ" else "斬り返しⅠ"
+            "牽制攻撃" -> when {
+                advLv >= 11 -> "牽制攻撃Ⅲ"
+                advLv >= 7 -> "牽制攻撃Ⅱ"
+                else -> "牽制攻撃Ⅰ"
+            }
+            "全力攻撃" -> if (advLv >= 9) "全力攻撃Ⅱ" else "全力攻撃Ⅰ" // 全力攻撃Ⅲはバトルダンサー不可
+            "挑発攻撃" -> if (advLv >= 7) "挑発攻撃Ⅱ" else "挑発攻撃Ⅰ"
+            "必殺攻撃" -> when {
+                advLv >= 11 -> "必殺攻撃Ⅲ"
+                advLv >= 7 -> "必殺攻撃Ⅱ"
+                else -> "必殺攻撃Ⅰ"
+            }
+            "シャドウステップ" -> if (advLv >= 7) "シャドウステップⅡ" else "シャドウステップⅠ"
+            "捨て身攻撃" -> when {
+                advLv >= 15 -> "捨て身攻撃Ⅲ"
+                advLv >= 7 -> "捨て身攻撃Ⅱ"
+                else -> "捨て身攻撃Ⅰ"
+            }
+            "乱撃" -> if (advLv >= 7) "乱撃Ⅱ" else "乱撃Ⅰ"
+            else -> clean
+        }
+        return "《$upgraded》"
+    }
+
     fun isVagrantExclusiveFeat(feat: MasterFeat): Boolean {
         if (feat.packId == "core_opb" || feat.name.startsWith("●")) return true
         val clean = feat.name.removePrefix("△").removePrefix("●").removePrefix("《").removeSuffix("》")
@@ -1139,7 +1194,7 @@ data class CharacterSheet(
             }
             if (skillLevel("lvBat") >= 1) {
                 val bv = featSlots["bat"]?.trim().orEmpty()
-                if (bv.isNotEmpty()) selected.add(bv)
+                if (bv.isNotEmpty()) selected.add(Sw25Calc.upgradeBattleDancerExtraFeat(bv, advLv))
             }
         } else if (combatFeatsText.isNotBlank()) {
             val autoSet = autoList.map { it.removePrefix("《").removeSuffix("》").trim() }.toSet()
@@ -1449,16 +1504,30 @@ data class CharacterSheet(
         return b
     }
 
+    fun gloryHpBonus(): Int =
+        if (accessories.any { it.name == "闘技王者のベルト" && !it.note.contains("@HP") }) 5 else 0
+
+    fun gloryMpBonus(): Int =
+        if (accessories.any { it.name == "魔闘のサークレット" && !it.note.contains("@MP") }) 5 else 0
+
+    fun gloryVitResBonus(): Int =
+        if (accessories.any { it.name == "黄金の月桂冠" && !it.note.contains("@生命抵抗") }) 1 else 0
+
+    fun gloryMndResBonus(): Int = when {
+        accessories.any { it.name in setOf("黄金の月桂冠", "白銀の月桂冠") && !it.note.contains("@精神抵抗") } -> 1
+        else -> 0
+    }
+
     fun maxHp(): Int =
-        vit() + adventurerLevel() * 3 + passiveFeatHpBonus() + dedicatedAccessoryHpBonus() + globalAtMods().hpMod + hpAdd
+        vit() + adventurerLevel() * 3 + passiveFeatHpBonus() + dedicatedAccessoryHpBonus() + gloryHpBonus() + globalAtMods().hpMod + hpAdd
 
     fun maxMp(): Int {
         if (hasNoMp()) return 0
-        return mnd() + magicLvSum() * 3 + raceMpBonus() + passiveFeatMpBonus() + dedicatedAccessoryMpBonus() + familiarConfig.sharedMpPool + globalAtMods().mpMod + mpAdd
+        return mnd() + magicLvSum() * 3 + raceMpBonus() + passiveFeatMpBonus() + dedicatedAccessoryMpBonus() + gloryMpBonus() + familiarConfig.sharedMpPool + globalAtMods().mpMod + mpAdd
     }
 
-    fun vitResist(): Int = adventurerLevel() + vitB() + passiveFeatResistBonus() + globalAtMods().vitResMod + vitResistAdd
-    fun mndResist(): Int = adventurerLevel() + mndB() + raceMndResistBonus() + passiveFeatResistBonus() + globalAtMods().mndResMod + mndResistAdd
+    fun vitResist(): Int = adventurerLevel() + vitB() + passiveFeatResistBonus() + gloryVitResBonus() + globalAtMods().vitResMod + vitResistAdd
+    fun mndResist(): Int = adventurerLevel() + mndB() + raceMndResistBonus() + passiveFeatResistBonus() + gloryMndResBonus() + globalAtMods().mndResMod + mndResistAdd
 
     fun monsterKnowledgeBase(): Int {
         val bestLv = maxOf(skillLevel("lvSag"), skillLevel("lvRid"))
@@ -1588,7 +1657,18 @@ data class CharacterSheet(
         return combined.take(maxPets)
     }
 
-    fun initiative(): Int = initiativeBase() + initiativeAdd + packAgiAdd + globalAtMods().initiativeMod
+    fun gloryInitiativeBonus(): Int = when {
+        accessories.any { it.name == "黄金の月桂冠" && !it.note.contains("@先制") } -> 2
+        accessories.any { it.name in setOf("青銅の月桂冠", "白銀の月桂冠") && !it.note.contains("@先制") } -> 1
+        else -> 0
+    }
+
+    fun hasFeilastenDualPairEquipped(): Boolean =
+        Sw25EquipRules.hasAmbidexterity(this) &&
+            weapons.any { it.name == "ファイラステン・ロングソード" } &&
+            weapons.any { it.name == "ファイラステン・ショートソード" }
+
+    fun initiative(): Int = initiativeBase() + gloryInitiativeBonus() + initiativeAdd + packAgiAdd + globalAtMods().initiativeMod
 
     fun moveSpeed(): Int = (agi() + mobilityAdd + globalAtMods().moveMod).coerceAtLeast(0)
     fun limitMove(): Int = minOf(3, moveSpeed())
@@ -1616,7 +1696,10 @@ data class CharacterSheet(
         val stableFeetBonus = if (Sw25EquipRules.isThrowWeapon(weapon.name, weapon.note) &&
             accessories.any { it.name == "ステイブルフィート" && !it.note.contains("@命中") }
         ) 1 else 0
-        return (if (lv > 0) lv + effDexB else 0) + weapon.hitMod + stableFeetBonus + raceWeaponHitBonus(weapon) + at.hitMod + rowHash.hitDelta
+        val feilastenHitBonus = if (hasFeilastenDualPairEquipped() &&
+            weapon.name in setOf("ファイラステン・ロングソード", "ファイラステン・ショートソード")
+        ) 1 else 0
+        return (if (lv > 0) lv + effDexB else 0) + weapon.hitMod + stableFeetBonus + feilastenHitBonus + raceWeaponHitBonus(weapon) + at.hitMod + rowHash.hitDelta
     }
 
     fun calcWeaponEffectiveReqStrLimit(weapon: WeaponEntry): Int {
@@ -1670,7 +1753,9 @@ data class CharacterSheet(
             else -> {
                 val effStrB = rowHash.resolveStat("str", str()) / 6
                 val skLv = effectiveWarriorSkillLevel(weapon.skillKey)
-                (if (skLv > 0) skLv + effStrB else 0) + weapon.extraDb + masteryBonus + raceWeaponDbBonus(weapon) + at.dbMod + rowHash.dbDelta
+                val scaleTailBonus = if (weapon.name == "尻尾" && armors.any { it.equipped && it.name == "スケイルガード" }) 1 else 0
+                val bloodIronBonus = if (accessories.any { it.name == "血鉄の腕輪" && !it.note.contains("@追加D") }) 1 else 0
+                (if (skLv > 0) skLv + effStrB else 0) + weapon.extraDb + masteryBonus + scaleTailBonus + bloodIronBonus + raceWeaponDbBonus(weapon) + at.dbMod + rowHash.dbDelta
             }
         }
     }
@@ -1720,7 +1805,9 @@ data class CharacterSheet(
         val evaBase = if (evaSkillLv > 0) evaSkillLv + effAgiB else 0
         val armorEvaSum = selectedArmors.sumOf { it.evaMod }
         val shoesPen = if (hasLetterDanceShoesEquipped()) -1 else 0
-        val totalEva = evaBase + armorEvaSum + shoesPen + passiveFeatEvasionBonus() + at.evaMod + rowHash.evaDelta
+        val bmWeaponEvaBonus = (if (weapons.any { it.name in setOf("バタフライダガー", "エルエレナ・ケープ", "エルエレナ・ダンスケープ") && !it.note.contains("@回避") }) 1 else 0) +
+            (if (hasFeilastenDualPairEquipped()) 1 else 0)
+        val totalEva = evaBase + armorEvaSum + shoesPen + bmWeaponEvaBonus + passiveFeatEvasionBonus() + at.evaMod + rowHash.evaDelta
 
         val armorDefSum = selectedArmors.sumOf { a ->
             when (a.name) {
@@ -1734,9 +1821,11 @@ data class CharacterSheet(
         ) 1 else 0
         val masteryDef = armorMasteryDefBonus(selectedArmors.filter { it.name.isNotBlank() }.map { it.category })
         val staffDefBonus = if (weapons.any {
-                it.name in setOf("オークスタッフ", "アイアンバンド", "デンスオークスタッフ", "ポーラースタッフ") && !it.note.contains("@防護")
+                (it.name in setOf("オークスタッフ", "アイアンバンド", "デンスオークスタッフ", "ポーラースタッフ") ||
+                    (it.name == "ウォースペード" && it.usage.contains("杖"))) && !it.note.contains("@防護")
             }) 1 else 0
-        val totalDef = armorDefSum + corsetBonus + staffDefBonus + raceDefBonus() + masteryDef + at.defMod + rowHash.defDelta
+        val gloryBeltDef = if (accessories.any { it.name == "闘技王者のベルト" && !it.note.contains("@防護") }) 1 else 0
+        val totalDef = armorDefSum + corsetBonus + gloryBeltDef + staffDefBonus + raceDefBonus() + masteryDef + at.defMod + rowHash.defDelta
         return totalEva to totalDef
     }
 

@@ -5,14 +5,14 @@
     android:background="@color/bg_dark"
     android:orientation="vertical">
 
-    <!-- ==================== 上部固定ヘッダー ＆ 3タブナビゲーション ==================== -->
+    <!-- ==================== 上部コンパクト・ゲームステータスHUD ==================== -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/surface_panel"
+        android:background="@drawable/bg_rpg_hud_bar"
         android:orientation="vertical"
-        android:paddingHorizontal="14dp"
-        android:paddingTop="12dp"
+        android:paddingHorizontal="12dp"
+        android:paddingTop="10dp"
         android:paddingBottom="8dp">
 
         <LinearLayout
@@ -21,273 +21,316 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
+            <!-- 現在地カプセル（タップでワールドマップへ） -->
             <LinearLayout
+                android:id="@+id/layout_hud_region_chip"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginEnd="6dp"
                 android:layout_weight="1"
-                android:orientation="vertical">
+                android:background="@drawable/bg_rpg_resource_pill"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="10dp">
 
                 <TextView
-                    android:layout_width="wrap_content"
+                    android:id="@+id/tv_hud_region_name"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="SW2.5 統合アシスタント"
-                    android:textColor="@color/text_primary"
-                    android:textSize="19sp"
+                    android:ellipsize="end"
+                    android:singleLine="true"
+                    android:text="📍 ハーヴェス王国"
+                    android:textColor="#F8FAFC"
+                    android:textSize="11.5sp"
                     android:textStyle="bold" />
-
-                <TextView
-                    android:id="@+id/tv_home_header_sub"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="パーティ編成・アーケインレリック対応・基本戦闘＆店舗"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="11sp" />
             </LinearLayout>
 
+            <!-- 総所持金カプセル -->
             <TextView
-                android:id="@+id/tv_floating_quick_badge"
+                android:id="@+id/tv_hud_gold"
                 android:layout_width="wrap_content"
-                android:layout_height="28dp"
-                android:background="@drawable/bg_stat_cell"
+                android:layout_height="30dp"
+                android:layout_marginEnd="5dp"
+                android:background="@drawable/bg_rpg_resource_pill"
                 android:gravity="center"
                 android:paddingHorizontal="10dp"
-                android:text="🧮 ツール"
-                android:textColor="@color/accent_blue"
-                android:textSize="11sp"
+                android:singleLine="true"
+                android:text="💰 0 G"
+                android:textColor="@color/accent_amber"
+                android:textSize="11.5sp"
+                android:textStyle="bold" />
+
+            <!-- 最高名誉点カプセル -->
+            <TextView
+                android:id="@+id/tv_hud_honor"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:background="@drawable/bg_rpg_resource_pill"
+                android:gravity="center"
+                android:paddingHorizontal="10dp"
+                android:singleLine="true"
+                android:text="🎖 0"
+                android:textColor="#38BDF8"
+                android:textSize="11.5sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- 3タブ切替バー：パーティ・冒険 ／ サンプル群 ／ ツール・設定 -->
-        <LinearLayout
+        <TextView
+            android:id="@+id/tv_hud_calendar_and_party"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="10dp"
-            android:orientation="horizontal">
-
-            <TextView
-                android:id="@+id/tab_home_party"
-                android:layout_width="0dp"
-                android:layout_height="36dp"
-                android:layout_marginEnd="3dp"
-                android:layout_weight="1.15"
-                android:background="@drawable/bg_tab_active"
-                android:gravity="center"
-                android:singleLine="true"
-                android:text="🛡 パーティ・冒険"
-                android:textColor="@color/text_primary"
-                android:textSize="12sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/tab_home_samples"
-                android:layout_width="0dp"
-                android:layout_height="36dp"
-                android:layout_marginHorizontal="3dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_tab_inactive"
-                android:gravity="center"
-                android:singleLine="true"
-                android:text="📚 サンプル群"
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
-
-            <TextView
-                android:id="@+id/tab_home_tools"
-                android:layout_width="0dp"
-                android:layout_height="36dp"
-                android:layout_marginStart="3dp"
-                android:layout_weight="1.05"
-                android:background="@drawable/bg_tab_inactive"
-                android:gravity="center"
-                android:singleLine="true"
-                android:text="🧮 ツール・設定"
-                android:textColor="@color/text_secondary"
-                android:textSize="12sp" />
-        </LinearLayout>
+            android:layout_marginTop="5dp"
+            android:ellipsize="end"
+            android:paddingHorizontal="2dp"
+            android:singleLine="true"
+            android:text="☀ 第1年目 4月1日 ｜ パーティ未編成"
+            android:textColor="@color/text_secondary"
+            android:textSize="10.5sp" />
     </LinearLayout>
 
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:background="@color/stroke_subtle" />
+        android:background="#26334D" />
 
-    <!-- ==================== メインスクロール領域 ==================== -->
+    <!-- ==================== メインコンテンツ領域（縦画面1画面最適化） ==================== -->
     <ScrollView
         android:id="@+id/scroll_home_body"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
+        android:clipToPadding="false"
         android:fillViewport="true">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:padding="12dp">
+            android:paddingHorizontal="12dp"
+            android:paddingTop="12dp"
+            android:paddingBottom="16dp">
 
             <!-- ========================================================== -->
-            <!-- TAB 0: パーティ・冒険（デフォルト初期画面） -->
+            <!-- TAB 0: ホーム（マイページ／看板キャラ＆メインクエスト＆4タイル） -->
+            <!-- ※パーティ全員の詳細カード一覧はホームから撤廃し『編成』へ分離 -->
             <!-- ========================================================== -->
             <LinearLayout
-                android:id="@+id/panel_home_party"
+                android:id="@+id/panel_tab_home"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical">
 
-                <!-- 1. ラクシア世界地図 ＆ 冒険アクションメニュー -->
+                <!-- 1. 看板冒険者（リーダー／推しPC）ショーケースステージ -->
+                <LinearLayout
+                    android:id="@+id/container_home_hero_stage"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:background="@drawable/bg_rpg_hero_stage"
+                    android:orientation="vertical"
+                    android:padding="14dp" />
+
+                <!-- 2. メインクエスト／現在地の冒険出撃バナー -->
+                <LinearLayout
+                    android:id="@+id/card_home_main_quest"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_rpg_quest_banner"
+                    android:orientation="vertical"
+                    android:padding="14dp">
+
+                    <TextView
+                        android:id="@+id/tv_home_quest_eyebrow"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="▶ ACTIVE ADVENTURE"
+                        android:textColor="#93C5FD"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tv_home_quest_title"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:text="ラクシア大陸の冒険へ出発"
+                        android:textColor="#FFFFFF"
+                        android:textSize="16sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tv_home_quest_sub"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:ellipsize="end"
+                        android:lineSpacingExtra="2dp"
+                        android:maxLines="2"
+                        android:text="世界地図から都市や魔域を巡り、シナリオや依頼に挑戦しましょう"
+                        android:textColor="#DBEAFE"
+                        android:textSize="11.5sp" />
+
+                    <Button
+                        android:id="@+id/btn_home_quest_go"
+                        android:layout_width="match_parent"
+                        android:layout_height="44dp"
+                        android:layout_marginTop="10dp"
+                        android:backgroundTint="#F59E0B"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:singleLine="true"
+                        android:text="▶ 物語を進める"
+                        android:textColor="#0F172A"
+                        android:textSize="13.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <!-- 3. 直感2×2ショートカットタイル -->
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:layout_marginBottom="6dp"
+                    android:text="クイックアクセス"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:background="@drawable/bg_result_panel"
-                    android:orientation="vertical"
-                    android:padding="12dp">
+                    android:orientation="horizontal">
 
                     <LinearLayout
-                        android:layout_width="match_parent"
+                        android:id="@+id/tile_home_world_map"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:layout_marginBottom="8dp"
-                        android:background="@drawable/bg_stat_cell"
-                        android:gravity="center_vertical"
+                        android:layout_marginEnd="5dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_rpg_tile_card"
                         android:orientation="vertical"
-                        android:padding="10dp">
+                        android:padding="12dp">
 
                         <TextView
-                            android:id="@+id/tv_main_world_banner"
-                            android:layout_width="match_parent"
+                            android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="📍 現在地: “導きの港”ハーヴェス王国 ｜ ☀ 第1年目 4月1日"
-                            android:textColor="@color/accent_amber"
-                            android:textSize="11.5sp"
+                            android:text="🗺 ワールド移動"
+                            android:textColor="#38BDF8"
+                            android:textSize="13.5sp"
                             android:textStyle="bold" />
 
-                        <Button
-                            android:id="@+id/btn_open_world_map"
-                            android:layout_width="match_parent"
-                            android:layout_height="44dp"
-                            android:layout_marginTop="6dp"
-                            android:backgroundTint="#0284C7"
-                            android:insetTop="0dp"
-                            android:insetBottom="0dp"
-                            android:singleLine="true"
-                            android:text="🗺 ラクシア世界地図（街移動・重要NPC・冒険）"
-                            android:textColor="#FFFFFF"
-                            android:textSize="13sp"
-                            android:textStyle="bold" />
-
-                        <Button
-                            android:id="@+id/btn_resume_regional_adventure"
-                            android:layout_width="match_parent"
-                            android:layout_height="40dp"
-                            android:layout_marginTop="6dp"
-                            android:backgroundTint="#4F46E5"
-                            android:insetTop="0dp"
-                            android:insetBottom="0dp"
-                            android:singleLine="true"
-                            android:text="▶ 現在地の冒険を再開"
-                            android:textColor="#FFFFFF"
-                            android:textSize="12sp"
-                            android:textStyle="bold"
-                            android:visibility="gone" />
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:text="都市移動・施設・NPC交流"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="10.5sp" />
                     </LinearLayout>
 
                     <LinearLayout
-                        android:layout_width="match_parent"
+                        android:id="@+id/tile_home_free_battle"
+                        android:layout_width="0dp"
                         android:layout_height="wrap_content"
-                        android:orientation="horizontal">
+                        android:layout_marginStart="5dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_rpg_tile_card"
+                        android:orientation="vertical"
+                        android:padding="12dp">
 
-                        <Button
-                            android:id="@+id/btn_open_combat"
-                            android:layout_width="0dp"
-                            android:layout_height="46dp"
-                            android:layout_marginEnd="5dp"
-                            android:layout_weight="1"
-                            android:backgroundTint="@color/accent_red"
-                            android:insetTop="0dp"
-                            android:insetBottom="0dp"
-                            android:singleLine="true"
-                            android:text="⚔ 戦闘に出撃"
-                            android:textColor="#FFFFFF"
-                            android:textSize="13sp"
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="⚔ フリー戦闘"
+                            android:textColor="@color/accent_red"
+                            android:textSize="13.5sp"
                             android:textStyle="bold" />
 
-                        <Button
-                            android:id="@+id/btn_open_shop"
-                            android:layout_width="0dp"
-                            android:layout_height="46dp"
-                            android:layout_marginStart="5dp"
-                            android:layout_weight="1"
-                            android:backgroundTint="@color/accent_green"
-                            android:insetTop="0dp"
-                            android:insetBottom="0dp"
-                            android:singleLine="true"
-                            android:text="🛒 地域ショップ"
-                            android:textColor="#FFFFFF"
-                            android:textSize="13sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:orientation="horizontal">
-
-                        <Button
-                            android:id="@+id/btn_create_new_pc"
-                            android:layout_width="0dp"
-                            android:layout_height="40dp"
-                            android:layout_marginEnd="4dp"
-                            android:layout_weight="0.95"
-                            android:backgroundTint="@color/accent_blue"
-                            android:insetTop="0dp"
-                            android:insetBottom="0dp"
-                            android:paddingHorizontal="6dp"
-                            android:singleLine="true"
-                            android:text="✨ 新規作成"
-                            android:textColor="#FFFFFF"
-                            android:textSize="11sp"
-                            android:textStyle="bold" />
-
-                        <Button
-                            android:id="@+id/btn_quick_opb_autobuild"
-                            android:layout_width="0dp"
-                            android:layout_height="40dp"
-                            android:layout_marginHorizontal="3dp"
-                            android:layout_weight="1.15"
-                            android:backgroundTint="#7C3AED"
-                            android:insetTop="0dp"
-                            android:insetBottom="0dp"
-                            android:paddingHorizontal="6dp"
-                            android:singleLine="true"
-                            android:text="⚡ OPBお任せ一括"
-                            android:textColor="#FFFFFF"
-                            android:textSize="11sp"
-                            android:textStyle="bold" />
-
-                        <Button
-                            android:id="@+id/btn_go_sample_tab"
-                            android:layout_width="0dp"
-                            android:layout_height="40dp"
-                            android:layout_marginStart="4dp"
-                            android:layout_weight="1"
-                            android:backgroundTint="@color/surface_input"
-                            android:insetTop="0dp"
-                            android:insetBottom="0dp"
-                            android:paddingHorizontal="6dp"
-                            android:singleLine="true"
-                            android:text="📚 サンプル群"
-                            android:textColor="@color/accent_amber"
-                            android:textSize="11sp"
-                            android:textStyle="bold" />
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:text="基本戦闘＆熟練ヘクスSRPG"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="10.5sp" />
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- 2. パーティ編成ヘッダー＆総合サマリー -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="14dp"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:id="@+id/tile_home_arena"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="5dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_rpg_tile_card"
+                        android:orientation="vertical"
+                        android:padding="12dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="🏟 闘技場興行"
+                            android:textColor="@color/accent_amber"
+                            android:textSize="13.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:text="栄光点・D66街角・全7ランク"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="10.5sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/tile_home_shop"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="5dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_rpg_tile_card"
+                        android:orientation="vertical"
+                        android:padding="12dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="🛒 地域ショップ"
+                            android:textColor="@color/accent_green"
+                            android:textSize="13.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:text="武具購入・消耗品補充"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="10.5sp" />
+                    </LinearLayout>
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- ========================================================== -->
+            <!-- TAB 1: 編成（パーティ ／ 待機ベンチ ／ 同行フェロー） -->
+            <!-- ========================================================== -->
+            <LinearLayout
+                android:id="@+id/panel_tab_party"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
 
@@ -296,15 +339,15 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="🛡 現在のパーティ（0名）"
+                        android:text="🛡 部隊編成・育成"
                         android:textColor="@color/text_primary"
-                        android:textSize="15.5sp"
+                        android:textSize="16sp"
                         android:textStyle="bold" />
 
                     <Button
                         android:id="@+id/btn_open_characters"
                         android:layout_width="wrap_content"
-                        android:layout_height="30dp"
+                        android:layout_height="32dp"
                         android:backgroundTint="@color/surface_input"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
@@ -312,8 +355,8 @@
                         android:minHeight="0dp"
                         android:paddingHorizontal="10dp"
                         android:singleLine="true"
-                        android:text="📂 シート管理・JSON入出力"
-                        android:textColor="@color/text_secondary"
+                        android:text="📂 シート管理・JSON"
+                        android:textColor="@color/text_primary"
                         android:textSize="10.5sp" />
                 </LinearLayout>
 
@@ -326,80 +369,113 @@
                     android:lineSpacingExtra="2dp"
                     android:paddingHorizontal="10dp"
                     android:paddingVertical="7dp"
-                    android:text="パーティメンバーを作成またはサンプル群から追加してください"
+                    android:text="パーティメンバーを編成してください"
                     android:textColor="@color/text_secondary"
                     android:textSize="11.5sp" />
 
-                <!-- 3. パーティメンバー簡易ステータスカード一覧 -->
+                <!-- 編成サブタブ（パーティ / 待機ベンチ / 同行フェロー） -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:layout_marginBottom="8dp"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/subtab_party_active"
+                        android:layout_width="0dp"
+                        android:layout_height="34dp"
+                        android:layout_marginEnd="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_tab_active"
+                        android:gravity="center"
+                        android:singleLine="true"
+                        android:text="出撃パーティ"
+                        android:textColor="@color/text_primary"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/subtab_party_standby"
+                        android:layout_width="0dp"
+                        android:layout_height="34dp"
+                        android:layout_marginHorizontal="2dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_tab_inactive"
+                        android:gravity="center"
+                        android:singleLine="true"
+                        android:text="待機ベンチ"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11.5sp" />
+
+                    <TextView
+                        android:id="@+id/subtab_party_fellows"
+                        android:layout_width="0dp"
+                        android:layout_height="34dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_tab_inactive"
+                        android:gravity="center"
+                        android:singleLine="true"
+                        android:text="同行フェロー"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11.5sp" />
+                </LinearLayout>
+
                 <LinearLayout
                     android:id="@+id/container_party_members"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
                     android:orientation="vertical" />
 
-                <!-- 3.5 同行フェロー編成（1d6行動表NPC）セクション -->
+                <LinearLayout
+                    android:id="@+id/container_standby_members"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:visibility="gone" />
+
                 <LinearLayout
                     android:id="@+id/container_party_fellows"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:orientation="vertical" />
-
-                <!-- 4. 待機メンバー（パーティ外ベンチ）折りたたみセクション -->
-                <LinearLayout
-                    android:id="@+id/layout_standby_wrapper"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="10dp"
                     android:orientation="vertical"
-                    android:visibility="gone">
-
-                    <TextView
-                        android:id="@+id/btn_toggle_standby"
-                        android:layout_width="match_parent"
-                        android:layout_height="36dp"
-                        android:background="@drawable/bg_stat_cell"
-                        android:gravity="center_vertical"
-                        android:paddingHorizontal="12dp"
-                        android:text="▶ 待機メンバー（0名）を表示"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp"
-                        android:textStyle="bold" />
-
-                    <LinearLayout
-                        android:id="@+id/container_standby_members"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:orientation="vertical"
-                        android:visibility="gone" />
-                </LinearLayout>
+                    android:visibility="gone" />
             </LinearLayout>
 
             <!-- ========================================================== -->
-            <!-- TAB 1: サンプルキャラクター群（事前登録32種カタログ） -->
+            <!-- TAB 2: 作成・募集（中央ガチャ枠＝冒険者の酒場・新規作成・スカウト） -->
             <!-- ========================================================== -->
             <LinearLayout
-                android:id="@+id/panel_home_samples"
+                android:id="@+id/panel_tab_recruit"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:visibility="gone">
 
+                <!-- 1. 酒場の運命邂逅（ランダム経歴スカウト召喚バナー） -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:background="@drawable/bg_result_panel"
+                    android:background="@drawable/bg_rpg_gacha_banner"
                     android:orientation="vertical"
-                    android:padding="12dp">
+                    android:padding="14dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="✦ TAVERN DESTINY SCOUT ✦"
+                        android:textColor="#FDE68A"
+                        android:textSize="10sp"
+                        android:textStyle="bold" />
 
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="📚 サンプルキャラクター群（全32種）"
-                        android:textColor="@color/text_primary"
-                        android:textSize="15sp"
+                        android:layout_marginTop="2dp"
+                        android:text="🎲 酒場の運命邂逅（ランダム冒険者スカウト）"
+                        android:textColor="#FFFFFF"
+                        android:textSize="15.5sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -407,15 +483,133 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="3dp"
                         android:lineSpacingExtra="2dp"
-                        android:text="『アーケインレリック』公式サンプル全28種＋基本種族スターター4種を収録。任意のキャラクターを複製してパーティへ自由に加えられます（元のサンプルデータは保持されます）。"
+                        android:text="全種族・希少種と『アウトロープロファイルブック』D66経歴・信条・初期装備を即時ロール！どんな冒険者と出会えるか試して気に入ればそのまま迎え入れられます。"
+                        android:textColor="#E9D5FF"
+                        android:textSize="11sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btn_gacha_scout_lv2"
+                            android:layout_width="0dp"
+                            android:layout_height="42dp"
+                            android:layout_marginEnd="5dp"
+                            android:layout_weight="1"
+                            android:backgroundTint="#F59E0B"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:singleLine="true"
+                            android:text="✨ 新鋭スカウト(Lv2)"
+                            android:textColor="#0F172A"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <Button
+                            android:id="@+id/btn_gacha_scout_lv4"
+                            android:layout_width="0dp"
+                            android:layout_height="42dp"
+                            android:layout_marginStart="5dp"
+                            android:layout_weight="1"
+                            android:backgroundTint="#EC4899"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:singleLine="true"
+                            android:text="🌟 熟練スカウト(Lv4)"
+                            android:textColor="#FFFFFF"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- 2. こだわり新規作成 ＆ 条件指定OPB一括ビルド -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_rpg_tile_card"
+                    android:orientation="vertical"
+                    android:padding="12dp">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="✍️ 自分で冒険者をメイキングする"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="種族・生まれ（BM追加74種対応）・ダイス/ETポイント割振・特技・武具を自由に設計します。"
                         android:textColor="@color/text_secondary"
                         android:textSize="11sp" />
 
-                    <!-- おすすめ4人パーティ一括編成ボタン -->
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btn_create_new_pc"
+                            android:layout_width="0dp"
+                            android:layout_height="42dp"
+                            android:layout_marginEnd="5dp"
+                            android:layout_weight="1"
+                            android:backgroundTint="@color/accent_blue"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:singleLine="true"
+                            android:text="✨ ゼロから新規作成"
+                            android:textColor="#FFFFFF"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <Button
+                            android:id="@+id/btn_quick_opb_autobuild"
+                            android:layout_width="0dp"
+                            android:layout_height="42dp"
+                            android:layout_marginStart="5dp"
+                            android:layout_weight="1"
+                            android:backgroundTint="#7C3AED"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:singleLine="true"
+                            android:text="⚡ 条件指定OPB一括"
+                            android:textColor="#FFFFFF"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- 3. 公式サンプル英雄カタログ（全サプリ収録） -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/bg_result_panel"
+                    android:orientation="vertical"
+                    android:padding="12dp">
+
+                    <TextView
+                        android:id="@+id/tv_sample_catalog_title"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="📚 公式サンプル英雄スカウト"
+                        android:textColor="@color/text_primary"
+                        android:textSize="14.5sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp"
                         android:orientation="horizontal">
 
                         <Button
@@ -424,13 +618,13 @@
                             android:layout_height="36dp"
                             android:layout_marginEnd="4dp"
                             android:layout_weight="1"
-                            android:backgroundTint="@color/accent_blue"
+                            android:backgroundTint="@color/surface_input"
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
                             android:paddingHorizontal="6dp"
                             android:singleLine="true"
-                            android:text="⚡ AR新種族4人を一括加入"
-                            android:textColor="#FFFFFF"
+                            android:text="⚡ AR新種族4人一括"
+                            android:textColor="#38BDF8"
                             android:textSize="10.5sp"
                             android:textStyle="bold" />
 
@@ -445,13 +639,12 @@
                             android:insetBottom="0dp"
                             android:paddingHorizontal="6dp"
                             android:singleLine="true"
-                            android:text="⚡ 王道4人を一括加入"
+                            android:text="⚡ 王道4人一括"
                             android:textColor="@color/accent_green"
                             android:textSize="10.5sp"
                             android:textStyle="bold" />
                     </LinearLayout>
 
-                    <!-- 出典フィルタチップ -->
                     <HorizontalScrollView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -465,7 +658,6 @@
                             android:orientation="horizontal" />
                     </HorizontalScrollView>
 
-                    <!-- ロールフィルタチップ -->
                     <HorizontalScrollView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
@@ -485,7 +677,7 @@
                         android:layout_height="36dp"
                         android:layout_marginTop="7dp"
                         android:background="@drawable/bg_input_box"
-                        android:hint="🔍 種族名・希少種・職業・特技で絞り込み..."
+                        android:hint="🔍 種族名・バトルダンサー・職業で検索..."
                         android:inputType="text"
                         android:paddingHorizontal="10dp"
                         android:singleLine="true"
@@ -503,459 +695,882 @@
             </LinearLayout>
 
             <!-- ========================================================== -->
-            <!-- TAB 2: ツール・設定（オーバーレイ権限・プリセット・試算・MOD管理） -->
+            <!-- TAB 3: 出撃（世界地図・闘技場・フリー戦闘・全公式キャンペーン） -->
             <!-- ========================================================== -->
             <LinearLayout
-                android:id="@+id/panel_home_tools"
+                android:id="@+id/panel_tab_quest"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical"
                 android:visibility="gone">
 
-                <!-- 1. フローティング表示＆オーバーレイ権限管理 -->
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="フローティング威力計算・オーバーレイ権限"
-                    android:textColor="@color/text_primary"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:background="@drawable/bg_result_panel"
+                    android:background="@drawable/bg_rpg_quest_banner"
                     android:orientation="vertical"
                     android:padding="14dp">
 
                     <TextView
-                        android:id="@+id/tv_permission_status"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="他のアプリの上に表示：確認中"
-                        android:textColor="@color/accent_amber"
-                        android:textSize="13.5sp"
+                        android:text="🗺 OPEN WORLD &amp; SHALLOW ABYSS"
+                        android:textColor="#93C5FD"
+                        android:textSize="10sp"
                         android:textStyle="bold" />
 
-                    <Button
-                        android:id="@+id/btn_overlay_permission"
-                        android:layout_width="match_parent"
-                        android:layout_height="40dp"
-                        android:layout_marginTop="8dp"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
-                        android:text="オーバーレイ権限を許可する"
-                        android:textSize="12.5sp" />
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="8dp"
-                        android:orientation="horizontal">
-
-                        <Button
-                            android:id="@+id/btn_start_floating"
-                            android:layout_width="0dp"
-                            android:layout_height="40dp"
-                            android:layout_marginEnd="5dp"
-                            android:layout_weight="1"
-                            android:backgroundTint="@color/accent_blue"
-                            android:insetTop="0dp"
-                            android:insetBottom="0dp"
-                            android:text="フロート開始"
-                            android:textColor="#FFFFFF"
-                            android:textSize="12.5sp"
-                            android:textStyle="bold" />
-
-                        <Button
-                            android:id="@+id/btn_stop_floating"
-                            android:layout_width="0dp"
-                            android:layout_height="40dp"
-                            android:layout_marginStart="5dp"
-                            android:layout_weight="1"
-                            android:backgroundTint="@color/surface_input"
-                            android:insetTop="0dp"
-                            android:insetBottom="0dp"
-                            android:text="フロート終了"
-                            android:textColor="@color/text_primary"
-                            android:textSize="12.5sp" />
-                    </LinearLayout>
-                </LinearLayout>
-
-                <!-- 2. プリセット（6枠・キャラデータ＆フロート連動） -->
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:text="プリセット（6枠・キャラデータ＆フロート連動）"
-                    android:textColor="@color/text_primary"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:background="@drawable/bg_result_panel"
-                    android:orientation="vertical"
-                    android:padding="12dp">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginBottom="8dp"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:layout_marginEnd="6dp"
-                            android:text="連動PC:"
-                            android:textColor="@color/accent_blue"
-                            android:textSize="12sp"
-                            android:textStyle="bold" />
-
-                        <Spinner
-                            android:id="@+id/sp_linked_character"
-                            android:layout_width="0dp"
-                            android:layout_height="36dp"
-                            android:layout_marginEnd="6dp"
-                            android:layout_weight="1"
-                            android:background="@drawable/bg_input_box"
-                            android:paddingHorizontal="6dp" />
-
-                        <Button
-                            android:id="@+id/btn_sync_char_presets"
-                            android:layout_width="wrap_content"
-                            android:layout_height="36dp"
-                            android:backgroundTint="@color/accent_blue"
-                            android:insetTop="0dp"
-                            android:insetBottom="0dp"
-                            android:minWidth="0dp"
-                            android:minHeight="0dp"
-                            android:paddingHorizontal="10dp"
-                            android:text="装備同期"
-                            android:textColor="#FFFFFF"
-                            android:textSize="11sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
                     <TextView
-                        android:id="@+id/tv_selected_preset"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginBottom="8dp"
-                        android:text="選択中: 枠1（未保存）"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp" />
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal">
-
-                        <Button
-                            android:id="@+id/btn_preset_0"
-                            android:layout_width="0dp"
-                            android:layout_height="40dp"
-                            android:layout_marginEnd="4dp"
-                            android:layout_weight="1"
-                            android:ellipsize="end"
-                            android:maxLines="1"
-                            android:padding="4dp"
-                            android:text="枠1"
-                            android:textAllCaps="false"
-                            android:textSize="12sp" />
-
-                        <Button
-                            android:id="@+id/btn_preset_1"
-                            android:layout_width="0dp"
-                            android:layout_height="40dp"
-                            android:layout_marginHorizontal="2dp"
-                            android:layout_weight="1"
-                            android:ellipsize="end"
-                            android:maxLines="1"
-                            android:padding="4dp"
-                            android:text="枠2"
-                            android:textAllCaps="false"
-                            android:textSize="12sp" />
-
-                        <Button
-                            android:id="@+id/btn_preset_2"
-                            android:layout_width="0dp"
-                            android:layout_height="40dp"
-                            android:layout_marginStart="4dp"
-                            android:layout_weight="1"
-                            android:ellipsize="end"
-                            android:maxLines="1"
-                            android:padding="4dp"
-                            android:text="枠3"
-                            android:textAllCaps="false"
-                            android:textSize="12sp" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="6dp"
-                        android:orientation="horizontal">
-
-                        <Button
-                            android:id="@+id/btn_preset_3"
-                            android:layout_width="0dp"
-                            android:layout_height="40dp"
-                            android:layout_marginEnd="4dp"
-                            android:layout_weight="1"
-                            android:ellipsize="end"
-                            android:maxLines="1"
-                            android:padding="4dp"
-                            android:text="枠4"
-                            android:textAllCaps="false"
-                            android:textSize="12sp" />
-
-                        <Button
-                            android:id="@+id/btn_preset_4"
-                            android:layout_width="0dp"
-                            android:layout_height="40dp"
-                            android:layout_marginHorizontal="2dp"
-                            android:layout_weight="1"
-                            android:ellipsize="end"
-                            android:maxLines="1"
-                            android:padding="4dp"
-                            android:text="枠5"
-                            android:textAllCaps="false"
-                            android:textSize="12sp" />
-
-                        <Button
-                            android:id="@+id/btn_preset_5"
-                            android:layout_width="0dp"
-                            android:layout_height="40dp"
-                            android:layout_marginStart="4dp"
-                            android:layout_weight="1"
-                            android:ellipsize="end"
-                            android:maxLines="1"
-                            android:padding="4dp"
-                            android:text="枠6"
-                            android:textAllCaps="false"
-                            android:textSize="12sp" />
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:orientation="horizontal">
-
-                        <Button
-                            android:id="@+id/btn_preset_save"
-                            android:layout_width="0dp"
-                            android:layout_height="38dp"
-                            android:layout_marginEnd="3dp"
-                            android:layout_weight="1.15"
-                            android:backgroundTint="@color/accent_green"
-                            android:padding="0dp"
-                            android:singleLine="true"
-                            android:text="装備割当"
-                            android:textColor="#FFFFFF"
-                            android:textSize="11sp"
-                            android:textStyle="bold" />
-
-                        <Button
-                            android:id="@+id/btn_preset_buff"
-                            android:layout_width="0dp"
-                            android:layout_height="38dp"
-                            android:layout_marginHorizontal="3dp"
-                            android:layout_weight="1"
-                            android:backgroundTint="@color/surface_input"
-                            android:padding="0dp"
-                            android:singleLine="true"
-                            android:text="バフ補正"
-                            android:textColor="@color/accent_amber"
-                            android:textSize="11sp" />
-
-                        <Button
-                            android:id="@+id/btn_preset_rename"
-                            android:layout_width="0dp"
-                            android:layout_height="38dp"
-                            android:layout_marginHorizontal="3dp"
-                            android:layout_weight="1"
-                            android:backgroundTint="@color/surface_input"
-                            android:padding="0dp"
-                            android:singleLine="true"
-                            android:text="名前変更"
-                            android:textColor="@color/text_primary"
-                            android:textSize="11sp" />
-
-                        <Button
-                            android:id="@+id/btn_preset_delete"
-                            android:layout_width="0dp"
-                            android:layout_height="38dp"
-                            android:layout_marginStart="3dp"
-                            android:layout_weight="0.85"
-                            android:backgroundTint="@color/surface_input"
-                            android:padding="0dp"
-                            android:singleLine="true"
-                            android:text="削除"
-                            android:textColor="@color/accent_red"
-                            android:textSize="11sp" />
-                    </LinearLayout>
-                </LinearLayout>
-
-                <!-- 3. アプリ内でテスト計算（試算ロール） -->
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="16dp"
-                    android:text="アプリ内でテスト計算（試算ロール）"
-                    android:textColor="@color/text_primary"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
-                    android:background="@drawable/bg_result_panel"
-                    android:orientation="vertical"
-                    android:padding="14dp">
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="k【"
-                            android:textColor="@color/text_primary"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
-
-                        <EditText
-                            android:id="@+id/et_rating"
-                            android:layout_width="48dp"
-                            android:layout_height="38dp"
-                            android:background="@drawable/bg_input_box"
-                            android:gravity="center"
-                            android:inputType="number"
-                            android:maxLength="3"
-                            android:padding="4dp"
-                            android:text="20"
-                            android:textColor="@color/text_primary"
-                            android:textSize="15sp" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="】@【"
-                            android:textColor="@color/text_primary"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
-
-                        <EditText
-                            android:id="@+id/et_crit"
-                            android:layout_width="44dp"
-                            android:layout_height="38dp"
-                            android:background="@drawable/bg_input_box"
-                            android:gravity="center"
-                            android:inputType="number"
-                            android:maxLength="2"
-                            android:maxLines="1"
-                            android:padding="4dp"
-                            android:text="10"
-                            android:textColor="@color/text_primary"
-                            android:textSize="15sp" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="】db【"
-                            android:textColor="@color/text_primary"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
-
-                        <EditText
-                            android:id="@+id/et_db"
-                            android:layout_width="48dp"
-                            android:layout_height="38dp"
-                            android:background="@drawable/bg_input_box"
-                            android:gravity="center"
-                            android:inputType="numberSigned"
-                            android:maxLength="4"
-                            android:padding="4dp"
-                            android:text="0"
-                            android:textColor="@color/text_primary"
-                            android:textSize="15sp" />
-
-                        <TextView
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            android:text="】"
-                            android:textColor="@color/text_primary"
-                            android:textSize="15sp"
-                            android:textStyle="bold" />
-                    </LinearLayout>
-
-                    <Button
-                        android:id="@+id/btn_calc"
-                        android:layout_width="match_parent"
-                        android:layout_height="40dp"
-                        android:layout_marginTop="10dp"
-                        android:backgroundTint="@color/accent_blue"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
-                        android:text="2d6を振って算出"
+                        android:layout_marginTop="2dp"
+                        android:text="アルフレイム大陸・オープンワールド探索"
                         android:textColor="#FFFFFF"
+                        android:textSize="15.5sp"
                         android:textStyle="bold" />
 
                     <TextView
-                        android:id="@+id/tv_result"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="10dp"
-                        android:fontFamily="monospace"
-                        android:lineSpacingExtra="3dp"
-                        android:text="ここに計算結果が表示されます"
-                        android:textColor="@color/text_primary"
-                        android:textSize="14.5sp" />
+                        android:layout_marginTop="3dp"
+                        android:text="全49都市・84街道・146施設・306名の公式NPCと“奈落の魔域”を巡る自由な旅へ。"
+                        android:textColor="#DBEAFE"
+                        android:textSize="11sp" />
 
-                    <TextView
-                        android:id="@+id/tv_detail"
+                    <Button
+                        android:id="@+id/btn_quest_open_world_map"
                         android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:text=""
-                        android:textColor="@color/text_secondary"
-                        android:textSize="11.5sp" />
+                        android:layout_height="42dp"
+                        android:layout_marginTop="10dp"
+                        android:backgroundTint="#38BDF8"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:text="🗺 ラクシア世界地図を開く"
+                        android:textColor="#0F172A"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
 
-                <!-- 4. MOD・拡張データパック管理 -->
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btn_quest_open_arena"
+                        android:layout_width="0dp"
+                        android:layout_height="46dp"
+                        android:layout_marginEnd="5dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="#D97706"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:singleLine="true"
+                        android:text="🏟 アルフレイム闘技場"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <Button
+                        android:id="@+id/btn_quest_open_combat"
+                        android:layout_width="0dp"
+                        android:layout_height="46dp"
+                        android:layout_marginStart="5dp"
+                        android:layout_weight="1"
+                        android:backgroundTint="@color/accent_red"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:singleLine="true"
+                        android:text="⚔ フリー戦闘・SRPG"
+                        android:textColor="#FFFFFF"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp"
+                    android:layout_marginBottom="6dp"
+                    android:text="📖 公式キャンペーン・シナリオ選択"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:id="@+id/container_campaign_banners"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+            </LinearLayout>
+
+            <!-- ========================================================== -->
+            <!-- TAB 4: 拠点・設定（ショップ・道場・鍛冶・MOD・折りたたみ計算機） -->
+            <!-- ========================================================== -->
+            <LinearLayout
+                android:id="@+id/panel_tab_menu"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="6dp"
+                    android:text="🏛 拠点施設・育成ワークショップ"
+                    android:textColor="@color/text_primary"
+                    android:textSize="14.5sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:id="@+id/tile_menu_shop"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="5dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_rpg_tile_card"
+                        android:orientation="vertical"
+                        android:padding="12dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="🛒 地域ショップ"
+                            android:textColor="@color/accent_green"
+                            android:textSize="13.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:text="武具・装飾品・消耗品の売買"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="10.5sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/tile_menu_dojo"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="5dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_rpg_tile_card"
+                        android:orientation="vertical"
+                        android:padding="12dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="🥋 流派・秘伝道場"
+                            android:textColor="@color/accent_amber"
+                            android:textSize="13.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:text="全18流派入門・秘伝・専用装備"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="10.5sp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="horizontal">
+
+                    <LinearLayout
+                        android:id="@+id/tile_menu_forge"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="5dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_rpg_tile_card"
+                        android:orientation="vertical"
+                        android:padding="12dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="🔨 鍛冶・アビス工房"
+                            android:textColor="#38BDF8"
+                            android:textSize="13.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:text="アビス強化・柔盾・黄金呪刻"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="10.5sp" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/tile_menu_sheets"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="5dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/bg_rpg_tile_card"
+                        android:orientation="vertical"
+                        android:padding="12dp">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="📂 シート管理・出力"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:text="キャラクター一覧・JSON保存"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="10.5sp" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <!-- 拡張データパック（MOD）管理 -->
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="16dp"
-                    android:text="拡張データパック（MOD）管理"
+                    android:text="📦 拡張データ・システム設定"
                     android:textColor="@color/text_primary"
-                    android:textSize="15sp"
+                    android:textSize="14.5sp"
                     android:textStyle="bold" />
 
                 <Button
                     android:id="@+id/btn_manage_packs"
                     android:layout_width="match_parent"
-                    android:layout_height="42dp"
+                    android:layout_height="44dp"
                     android:layout_marginTop="6dp"
-                    android:layout_marginBottom="16dp"
                     android:backgroundTint="@color/surface_input"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
-                    android:text="📦 MOD・拡張データパック管理（アイテム・魔物・地域追加）"
+                    android:text="📦 MOD・拡張データパック管理（JSON入出力）"
                     android:textColor="@color/text_primary"
                     android:textSize="12sp" />
+
+                <!-- 使用頻度の低いフローティング威力計算機はデフォルト折りたたみでスッキリ格納 -->
+                <LinearLayout
+                    android:id="@+id/card_floating_calc_toggle"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:background="@drawable/bg_rpg_tile_card"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:padding="13dp">
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="🧮 フローティング威力計算機（外部セッション補助）"
+                            android:textColor="@color/text_primary"
+                            android:textSize="12.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tv_floating_compact_hint"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="オーバーレイ表示・6枠プリセット・威力表テスト計算"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="10.5sp" />
+                    </LinearLayout>
+
+                    <TextView
+                        android:id="@+id/tv_floating_accordion_state"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="▶ 開く"
+                        android:textColor="#38BDF8"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/layout_floating_calc_body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:orientation="vertical"
+                    android:visibility="gone">
+
+                    <!-- 1. フローティング表示＆オーバーレイ権限管理 -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@drawable/bg_result_panel"
+                        android:orientation="vertical"
+                        android:padding="12dp">
+
+                        <TextView
+                            android:id="@+id/tv_permission_status"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="他のアプリの上に表示：確認中"
+                            android:textColor="@color/accent_amber"
+                            android:textSize="12.5sp"
+                            android:textStyle="bold" />
+
+                        <Button
+                            android:id="@+id/btn_overlay_permission"
+                            android:layout_width="match_parent"
+                            android:layout_height="38dp"
+                            android:layout_marginTop="6dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="オーバーレイ権限を許可する"
+                            android:textSize="12sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btn_start_floating"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginEnd="5dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="@color/accent_blue"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:text="フロート開始"
+                                android:textColor="#FFFFFF"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/btn_stop_floating"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginStart="5dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="@color/surface_input"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:text="フロート終了"
+                                android:textColor="@color/text_primary"
+                                android:textSize="12sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- 2. プリセット（6枠） -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_result_panel"
+                        android:orientation="vertical"
+                        android:padding="12dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="8dp"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginEnd="6dp"
+                                android:text="連動PC:"
+                                android:textColor="@color/accent_blue"
+                                android:textSize="12sp"
+                                android:textStyle="bold" />
+
+                            <Spinner
+                                android:id="@+id/sp_linked_character"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_marginEnd="6dp"
+                                android:layout_weight="1"
+                                android:background="@drawable/bg_input_box"
+                                android:paddingHorizontal="6dp" />
+
+                            <Button
+                                android:id="@+id/btn_sync_char_presets"
+                                android:layout_width="wrap_content"
+                                android:layout_height="36dp"
+                                android:backgroundTint="@color/accent_blue"
+                                android:insetTop="0dp"
+                                android:insetBottom="0dp"
+                                android:minWidth="0dp"
+                                android:minHeight="0dp"
+                                android:paddingHorizontal="10dp"
+                                android:text="装備同期"
+                                android:textColor="#FFFFFF"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/tv_selected_preset"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginBottom="8dp"
+                            android:text="選択中: 枠1（未保存）"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11.5sp" />
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btn_preset_0"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginEnd="4dp"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:maxLines="1"
+                                android:padding="4dp"
+                                android:text="枠1"
+                                android:textAllCaps="false"
+                                android:textSize="11.5sp" />
+
+                            <Button
+                                android:id="@+id/btn_preset_1"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginHorizontal="2dp"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:maxLines="1"
+                                android:padding="4dp"
+                                android:text="枠2"
+                                android:textAllCaps="false"
+                                android:textSize="11.5sp" />
+
+                            <Button
+                                android:id="@+id/btn_preset_2"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginStart="4dp"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:maxLines="1"
+                                android:padding="4dp"
+                                android:text="枠3"
+                                android:textAllCaps="false"
+                                android:textSize="11.5sp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btn_preset_3"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginEnd="4dp"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:maxLines="1"
+                                android:padding="4dp"
+                                android:text="枠4"
+                                android:textAllCaps="false"
+                                android:textSize="11.5sp" />
+
+                            <Button
+                                android:id="@+id/btn_preset_4"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginHorizontal="2dp"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:maxLines="1"
+                                android:padding="4dp"
+                                android:text="枠5"
+                                android:textAllCaps="false"
+                                android:textSize="11.5sp" />
+
+                            <Button
+                                android:id="@+id/btn_preset_5"
+                                android:layout_width="0dp"
+                                android:layout_height="38dp"
+                                android:layout_marginStart="4dp"
+                                android:layout_weight="1"
+                                android:ellipsize="end"
+                                android:maxLines="1"
+                                android:padding="4dp"
+                                android:text="枠6"
+                                android:textAllCaps="false"
+                                android:textSize="11.5sp" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:orientation="horizontal">
+
+                            <Button
+                                android:id="@+id/btn_preset_save"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_marginEnd="3dp"
+                                android:layout_weight="1.15"
+                                android:backgroundTint="@color/accent_green"
+                                android:padding="0dp"
+                                android:singleLine="true"
+                                android:text="装備割当"
+                                android:textColor="#FFFFFF"
+                                android:textSize="11sp"
+                                android:textStyle="bold" />
+
+                            <Button
+                                android:id="@+id/btn_preset_buff"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_marginHorizontal="3dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="@color/surface_input"
+                                android:padding="0dp"
+                                android:singleLine="true"
+                                android:text="バフ補正"
+                                android:textColor="@color/accent_amber"
+                                android:textSize="11sp" />
+
+                            <Button
+                                android:id="@+id/btn_preset_rename"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_marginHorizontal="3dp"
+                                android:layout_weight="1"
+                                android:backgroundTint="@color/surface_input"
+                                android:padding="0dp"
+                                android:singleLine="true"
+                                android:text="名前変更"
+                                android:textColor="@color/text_primary"
+                                android:textSize="11sp" />
+
+                            <Button
+                                android:id="@+id/btn_preset_delete"
+                                android:layout_width="0dp"
+                                android:layout_height="36dp"
+                                android:layout_marginStart="3dp"
+                                android:layout_weight="0.85"
+                                android:backgroundTint="@color/surface_input"
+                                android:padding="0dp"
+                                android:singleLine="true"
+                                android:text="削除"
+                                android:textColor="@color/accent_red"
+                                android:textSize="11sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <!-- 3. テスト計算（試算ロール） -->
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:background="@drawable/bg_result_panel"
+                        android:orientation="vertical"
+                        android:padding="12dp">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="k【"
+                                android:textColor="@color/text_primary"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
+
+                            <EditText
+                                android:id="@+id/et_rating"
+                                android:layout_width="46dp"
+                                android:layout_height="36dp"
+                                android:background="@drawable/bg_input_box"
+                                android:gravity="center"
+                                android:inputType="number"
+                                android:maxLength="3"
+                                android:padding="4dp"
+                                android:text="20"
+                                android:textColor="@color/text_primary"
+                                android:textSize="14sp" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="】@【"
+                                android:textColor="@color/text_primary"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
+
+                            <EditText
+                                android:id="@+id/et_crit"
+                                android:layout_width="42dp"
+                                android:layout_height="36dp"
+                                android:background="@drawable/bg_input_box"
+                                android:gravity="center"
+                                android:inputType="number"
+                                android:maxLength="2"
+                                android:maxLines="1"
+                                android:padding="4dp"
+                                android:text="10"
+                                android:textColor="@color/text_primary"
+                                android:textSize="14sp" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="】db【"
+                                android:textColor="@color/text_primary"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
+
+                            <EditText
+                                android:id="@+id/et_db"
+                                android:layout_width="46dp"
+                                android:layout_height="36dp"
+                                android:background="@drawable/bg_input_box"
+                                android:gravity="center"
+                                android:inputType="numberSigned"
+                                android:maxLength="4"
+                                android:padding="4dp"
+                                android:text="0"
+                                android:textColor="@color/text_primary"
+                                android:textSize="14sp" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="】"
+                                android:textColor="@color/text_primary"
+                                android:textSize="14sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <Button
+                            android:id="@+id/btn_calc"
+                            android:layout_width="match_parent"
+                            android:layout_height="38dp"
+                            android:layout_marginTop="8dp"
+                            android:backgroundTint="@color/accent_blue"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:text="2d6を振って算出"
+                            android:textColor="#FFFFFF"
+                            android:textSize="12.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tv_result"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:fontFamily="monospace"
+                            android:lineSpacingExtra="2dp"
+                            android:text="ここに計算結果が表示されます"
+                            android:textColor="@color/text_primary"
+                            android:textSize="13.5sp" />
+
+                        <TextView
+                            android:id="@+id/tv_detail"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:text=""
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+                </LinearLayout>
             </LinearLayout>
         </LinearLayout>
     </ScrollView>
+
+    <!-- ==================== 下部5タブ・スマホRPGナビゲーションバー ==================== -->
+    <View
+        android:layout_width="match_parent"
+        android:layout_height="1dp"
+        android:background="#28354E" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="64dp"
+        android:background="@drawable/bg_rpg_bottom_nav"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingHorizontal="6dp"
+        android:paddingVertical="5dp">
+
+        <!-- 0: ホーム -->
+        <LinearLayout
+            android:id="@+id/nav_tab_home"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tv_nav_icon_home"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="🏠"
+                android:textSize="17sp" />
+
+            <TextView
+                android:id="@+id/tv_nav_label_home"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:singleLine="true"
+                android:text="ホーム"
+                android:textColor="#38BDF8"
+                android:textSize="10.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- 1: 編成 -->
+        <LinearLayout
+            android:id="@+id/nav_tab_party"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tv_nav_icon_party"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="🛡"
+                android:textSize="17sp" />
+
+            <TextView
+                android:id="@+id/tv_nav_label_party"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:singleLine="true"
+                android:text="編成"
+                android:textColor="@color/text_secondary"
+                android:textSize="10.5sp" />
+        </LinearLayout>
+
+        <!-- 2: 作成・募集（中央ガチャ枠ハイライト！） -->
+        <LinearLayout
+            android:id="@+id/nav_tab_recruit"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_marginHorizontal="3dp"
+            android:layout_weight="1.22"
+            android:background="@drawable/bg_rpg_nav_center_idle"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:paddingHorizontal="4dp">
+
+            <TextView
+                android:id="@+id/tv_nav_icon_recruit"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="✨"
+                android:textSize="17sp" />
+
+            <TextView
+                android:id="@+id/tv_nav_label_recruit"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:singleLine="true"
+                android:text="作成・募集"
+                android:textColor="#FDE68A"
+                android:textSize="10.5sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- 3: 出撃 -->
+        <LinearLayout
+            android:id="@+id/nav_tab_quest"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tv_nav_icon_quest"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="⚔"
+                android:textSize="17sp" />
+
+            <TextView
+                android:id="@+id/tv_nav_label_quest"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:singleLine="true"
+                android:text="出撃"
+                android:textColor="@color/text_secondary"
+                android:textSize="10.5sp" />
+        </LinearLayout>
+
+        <!-- 4: 拠点・設定 -->
+        <LinearLayout
+            android:id="@+id/nav_tab_menu"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tv_nav_icon_menu"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="🧰"
+                android:textSize="17sp" />
+
+            <TextView
+                android:id="@+id/tv_nav_label_menu"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:singleLine="true"
+                android:text="拠点・設定"
+                android:textColor="@color/text_secondary"
+                android:textSize="10.5sp" />
+        </LinearLayout>
+    </LinearLayout>
 </LinearLayout>

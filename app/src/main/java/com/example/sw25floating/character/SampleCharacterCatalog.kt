@@ -21,6 +21,7 @@ object SampleCharacterCatalog {
 
     enum class SeriesFilter(val label: String) {
         ALL("すべて"),
+        BATTLE_MASTERY("バトルマスタリー"),
         MAGUS_ARTS("メイガスアーツ"),
         AR_NEW_OPB("AR新種族・OPB"),
         AR_RARE("AR希少種"),
@@ -45,6 +46,8 @@ object SampleCharacterCatalog {
                 "巧みの指輪" -> "@器用度+1"
                 "怪力の指輪" -> "@筋力+1"
                 "知性の指輪" -> "@知力+1"
+                "剛力の腕輪" -> "@筋力+2"
+                "信念のリング" -> "@精神抵抗+1"
                 else -> ""
             }
             val idx = list.indexOfFirst { it.slot == slot && it.name.isBlank() }
@@ -1109,6 +1112,85 @@ object SampleCharacterCatalog {
                     itemsText = "魔晶石（5点）×5 / 魔香草×5 / 冒険者セット"
                 ),
                 extraConsumables = listOf("魔晶石（5点）" to 5, "魔香草" to 5, "冒険者セット" to 1)
+            ),
+            // =================================================================
+            // V. 『バトルマスタリー』（p.5）公式サンプルキャラクター2種（Lv.2 & Lv.11）
+            // =================================================================
+            SampleCharacterTemplate(
+                sampleId = "bm_01_lycanthrope_battledancer_lv2",
+                title = "リカントの戦舞士（初期Lv.2）",
+                roleFilter = RoleFilter.LIGHT_MELEE,
+                seriesFilter = SeriesFilter.BATTLE_MASTERY,
+                catchphrase = "《両手利き》＋追加宣言枠《牽制攻撃Ⅰ》で双剣を舞わせる公式初期戦舞士（BM p.5）",
+                sheet = CharacterSheet(
+                    id = "sample_bm_01", group = "sample", characterName = "リカントの戦舞士",
+                    race = "リカント", raceAbility = "［暗視（獣変貌）］［獣変貌］", birth = "軽戦士", sin = 0,
+                    exp = 3000, initialExp = 3000, money = 396,
+                    sttBaseTec = 13, sttBasePhy = 6, sttBaseSpi = 6,
+                    sttBaseA = 5, sttBaseB = 5, sttBaseC = 9, sttBaseD = 6, sttBaseE = 8, sttBaseF = 2,
+                    skills = mapOf("lvBat" to 2, "lvSco" to 1, "lvRan" to 1),
+                    featSlots = mapOf("1" to "《両手利き》", "bat" to "《牽制攻撃Ⅰ》"),
+                    weapons = listOf(
+                        WeaponEntry("ブロードソード", "1H", reqStr = 15, hitMod = 0, k = 15, critical = 10, category = "ソード", skillKey = "lvBat"),
+                        WeaponEntry("ブロードソード", "1H", reqStr = 15, hitMod = 0, k = 15, critical = 10, category = "ソード", skillKey = "lvBat")
+                    ),
+                    armors = listOf(
+                        ArmorEntry("ポイントガード", "非金属鎧", reqStr = 1, evaMod = 1, defPoint = 0),
+                        ArmorEntry("", "盾", reqStr = 0, evaMod = 0, defPoint = 0)
+                    ),
+                    itemsText = "スカウト用ツール / アウェイクポーション / 救命草×3 / 冒険者セット"
+                ),
+                extraConsumables = listOf("スカウト用ツール" to 1, "アウェイクポーション" to 1, "救命草" to 3, "冒険者セット" to 1)
+            ),
+            SampleCharacterTemplate(
+                sampleId = "bm_02_lycanthrope_battledancer_lv11",
+                title = "リカントの戦舞士（熟練Lv.11）",
+                roleFilter = RoleFilter.LIGHT_MELEE,
+                seriesFilter = SeriesFilter.BATTLE_MASTERY,
+                catchphrase = "《二刀無双》《舞い流し》《変幻自在Ⅰ》＋フランベルジュ二刀流の公式高Lv戦舞士！（BM p.5）",
+                sheet = CharacterSheet(
+                    id = "sample_bm_02", group = "sample", characterName = "リカントの戦舞士（Lv11）",
+                    race = "リカント", raceAbility = "［暗視（獣変貌）］［獣変貌］", birth = "踊り子", sin = 0,
+                    exp = 55350, initialExp = 3000, earnedExp = 52350, money = 15900, honor = 850,
+                    sttBaseTec = 13, sttBasePhy = 6, sttBaseSpi = 6,
+                    sttBaseA = 5, sttBaseB = 5, sttBaseC = 9, sttBaseD = 6, sttBaseE = 8, sttBaseF = 2,
+                    sttGrowA = 6, sttGrowB = 6, sttGrowC = 7, sttGrowD = 6, sttGrowE = 5, sttGrowF = 8,
+                    skills = mapOf("lvBat" to 11, "lvSco" to 10, "lvEnh" to 6, "lvRan" to 1),
+                    featSlots = mapOf(
+                        "1" to "《両手利き》",
+                        "3" to "《武器習熟A/ソード》",
+                        "5" to "《二刀流》",
+                        "7" to "《必殺攻撃Ⅲ》",
+                        "9" to "《変幻自在Ⅰ》",
+                        "11" to "《二刀無双》",
+                        "bat" to "《牽制攻撃Ⅰ》"
+                    ),
+                    artSlots = mapOf(
+                        "練技" to listOf("ガゼルフット", "キャッツアイ", "ストロングブラッド", "ビートルスキン", "マッスルベアー", "リカバリィ")
+                    ),
+                    weapons = listOf(
+                        WeaponEntry("フランベルジュ", "1H", reqStr = 23, hitMod = 1, k = 28, critical = 10, category = "ソード", skillKey = "lvBat"),
+                        WeaponEntry("フランベルジュ", "1H", reqStr = 23, hitMod = 1, k = 28, critical = 10, category = "ソード", skillKey = "lvBat"),
+                        WeaponEntry("フランベルジュ", "2H", reqStr = 23, hitMod = 1, k = 38, critical = 10, category = "ソード", skillKey = "lvBat")
+                    ),
+                    armors = listOf(
+                        ArmorEntry("ポイントガード＋1", "非金属鎧", reqStr = 1, evaMod = 1, defPoint = 1, note = "グラップラー専用"),
+                        ArmorEntry("", "盾", reqStr = 0, evaMod = 0, defPoint = 0)
+                    ),
+                    accessories = buildAccList(
+                        "頭" to "ひらめき眼鏡",
+                        "耳" to "熊の爪",
+                        "背中" to "野伏のマント",
+                        "右手" to "剛力の腕輪",
+                        "左手" to "信念のリング",
+                        "腰" to "レースアップコルセット",
+                        "足" to "妖精の羽",
+                        "他" to "ブレードスカート"
+                    ),
+                    honorItems = listOf(HonorItemEntry("専用装飾品：〈レースアップコルセット〉", 50)),
+                    itemsText = "スカウト用ツール / 救命草×10 / 魔香草×10 / 陽光の魔符(+1)×4・(+2)×2・(+3)×2 / 月光の魔符(+1)×4・(+2)×2・(+3)×2 / 魔晶石(3点)×10 / 冒険者セット"
+                ),
+                extraConsumables = listOf("スカウト用ツール" to 1, "救命草" to 10, "魔香草" to 10, "魔晶石（3点）" to 10, "冒険者セット" to 1)
             )
         )
     }

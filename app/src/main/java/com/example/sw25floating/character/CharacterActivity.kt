@@ -1388,7 +1388,11 @@ class CharacterActivity : AppCompatActivity() {
         }
 
         activeFeatSlots.forEach { (slotKey, slotLabel, onlyDecl) ->
-            val currentFeat = featSlotValues[slotKey] ?: ""
+            val rawCurrentFeat = featSlotValues[slotKey] ?: ""
+            val currentFeat = if (slotKey == "bat" && rawCurrentFeat.isNotBlank()) {
+                val upg = Sw25Calc.upgradeBattleDancerExtraFeat(rawCurrentFeat, advLv)
+                if (upg != rawCurrentFeat) "$upg（基礎:$rawCurrentFeat）" else upg
+            } else rawCurrentFeat
             val slotReqLv = slotKey.toIntOrNull() ?: maxOf(1, advLv)
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -1429,7 +1433,8 @@ class CharacterActivity : AppCompatActivity() {
                         currentValue = featSlotValues[slotKey] ?: "",
                         onlyDeclaration = onlyDecl,
                         slotLevel = slotReqLv,
-                        alreadyPickedFeats = otherPicked
+                        alreadyPickedFeats = otherPicked,
+                        isBattleDancerExtraSlot = (slotKey == "bat")
                     ) { picked ->
                         if (picked.isBlank()) featSlotValues.remove(slotKey) else featSlotValues[slotKey] = picked
                         setDirty(true)
