@@ -431,7 +431,7 @@
                         android:minHeight="0dp"
                         android:paddingHorizontal="10dp"
                         android:singleLine="true"
-                        android:text="📂 シート管理・JSON"
+                        android:text="🔄 データ・ゆとシート連携"
                         android:textColor="@color/text_primary"
                         android:textSize="10.5sp" />
                 </LinearLayout>
@@ -662,6 +662,20 @@
                             android:textSize="11.5sp"
                             android:textStyle="bold" />
                     </LinearLayout>
+
+                    <Button
+                        android:id="@+id/btn_import_yutosheet_pc"
+                        android:layout_width="match_parent"
+                        android:layout_height="38dp"
+                        android:layout_marginTop="7dp"
+                        android:backgroundTint="@color/surface_input"
+                        android:insetTop="0dp"
+                        android:insetBottom="0dp"
+                        android:singleLine="true"
+                        android:text="📄 ゆとシートⅡから冒険者を読み込む（JSON／テキスト貼付）"
+                        android:textColor="#DDD6FE"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
 
                 <!-- 3. 公式サンプル英雄カタログ（全サプリ収録） -->
@@ -1005,8 +1019,8 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="📂 シート管理・出力"
-                            android:textColor="@color/text_primary"
+                            android:text="📄 ゆとシートⅡ連携"
+                            android:textColor="#DDD6FE"
                             android:textSize="13.5sp"
                             android:textStyle="bold" />
 
@@ -1014,27 +1028,91 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="3dp"
-                            android:text="キャラクター一覧・JSON保存"
+                            android:text="キャラJSON読込・書出・コピー"
                             android:textColor="@color/text_secondary"
                             android:textSize="10.5sp" />
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- 拡張データパック（MOD）管理 -->
+                <!-- 冒険データ全体のバックアップ・引き継ぎ ＆ MOD管理 -->
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="16dp"
-                    android:text="📦 拡張データ・システム設定"
+                    android:text="💾 セーブデータ管理・引き継ぎ・拡張MOD"
                     android:textColor="@color/text_primary"
                     android:textSize="14.5sp"
                     android:textStyle="bold" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:background="@drawable/bg_rpg_tile_card"
+                    android:orientation="vertical"
+                    android:padding="12dp">
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="💾 これまでの冒険データ（全体インポート・エクスポート）"
+                        android:textColor="#7DD3FC"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/tv_menu_backup_summary"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="4dp"
+                        android:lineSpacingExtra="2dp"
+                        android:text="PC・フェロー・現在地・暦・シナリオ進行・工房預かり品を一括保存"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="10.8sp" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="9dp"
+                        android:orientation="horizontal">
+
+                        <Button
+                            android:id="@+id/btn_export_adventure_backup"
+                            android:layout_width="0dp"
+                            android:layout_height="40dp"
+                            android:layout_marginEnd="5dp"
+                            android:layout_weight="1"
+                            android:backgroundTint="@color/accent_blue"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:singleLine="true"
+                            android:text="📤 冒険データ出力"
+                            android:textColor="#FFFFFF"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <Button
+                            android:id="@+id/btn_import_adventure_backup"
+                            android:layout_width="0dp"
+                            android:layout_height="40dp"
+                            android:layout_marginStart="5dp"
+                            android:layout_weight="1"
+                            android:backgroundTint="@color/surface_input"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:singleLine="true"
+                            android:text="📥 冒険データ読込"
+                            android:textColor="#E0F2FE"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </LinearLayout>
 
                 <Button
                     android:id="@+id/btn_manage_packs"
                     android:layout_width="match_parent"
                     android:layout_height="44dp"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="8dp"
                     android:backgroundTint="@color/surface_input"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"

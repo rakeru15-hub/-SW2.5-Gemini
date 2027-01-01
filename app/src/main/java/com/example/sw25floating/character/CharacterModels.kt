@@ -1896,6 +1896,31 @@ data class CharacterSheet(
         return meleeLv > 0 && meleeLv >= rangedOrPureMage
     }
 
+    /**
+     * 習得している冒険者技能（未習得時は一般技能）のうち最もレベルが高い技能名を返す
+     */
+    fun highestSkillLabel(includeLevel: Boolean = true): String {
+        val active = SKILL_DEFS.mapNotNull { def ->
+            val lv = skillLevel(def.key)
+            if (lv > 0) def.name to lv else null
+        }
+        if (active.isNotEmpty()) {
+            val maxLv = active.maxOf { it.second }
+            val topNames = active.filter { it.second == maxLv }.map { it.first }
+            val joined = when {
+                topNames.size == 1 -> topNames[0]
+                topNames.size == 2 -> "${topNames[0]}・${topNames[1]}"
+                else -> "${topNames[0]}・${topNames[1]}他"
+            }
+            return if (includeLevel) "$joined Lv.$maxLv" else joined
+        }
+        val topCommon = commonSkills.filter { it.name.isNotBlank() && it.level > 0 }.maxByOrNull { it.level }
+        if (topCommon != null) {
+            return if (includeLevel) "${topCommon.name} Lv.${topCommon.level}" else topCommon.name
+        }
+        return ""
+    }
+
     fun learnedSkillsCompactSummary(maxItems: Int = 4): String {
         val active = SKILL_DEFS.mapNotNull { def ->
             val lv = skillLevel(def.key)

@@ -16,7 +16,7 @@
         android:paddingTop="8dp"
         android:paddingBottom="6dp">
 
-        <!-- 1段目: 戻る / キャラ名＆サマリ / 未保存バッジ / 保存ボタン -->
+        <!-- 1段目: 戻る / アイコン / キャラ名＆サマリ / キャラ切替ピル / シート管理(⋯) / 保存ボタン -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -25,8 +25,8 @@
 
             <Button
                 android:id="@+id/btn_char_back"
-                android:layout_width="38dp"
-                android:layout_height="36dp"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
                 android:backgroundTint="@color/surface_input"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
@@ -35,23 +35,24 @@
                 android:padding="0dp"
                 android:text="←"
                 android:textColor="@color/text_primary"
-                android:textSize="15sp"
+                android:textSize="14.5sp"
                 android:textStyle="bold" />
 
             <ImageView
                 android:id="@+id/iv_char_pixel_icon"
                 android:layout_width="36dp"
                 android:layout_height="36dp"
-                android:layout_marginStart="6dp"
+                android:layout_marginStart="5dp"
                 android:background="@drawable/bg_stat_cell"
                 android:contentDescription="ドット絵アイコン"
                 android:padding="4dp"
                 android:scaleType="fitCenter" />
 
             <LinearLayout
+                android:id="@+id/layout_char_header_title"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginHorizontal="8dp"
+                android:layout_marginHorizontal="7dp"
                 android:layout_weight="1"
                 android:orientation="vertical">
 
@@ -63,7 +64,7 @@
                     android:maxLines="1"
                     android:text="（名称未入力）"
                     android:textColor="@color/text_primary"
-                    android:textSize="15sp"
+                    android:textSize="14.5sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -74,27 +75,60 @@
                     android:maxLines="1"
                     android:text="Lv.0 / 人間 | 残EXP 3,000"
                     android:textColor="@color/text_secondary"
-                    android:textSize="10.5sp" />
+                    android:textSize="10sp" />
             </LinearLayout>
 
             <TextView
                 android:id="@+id/tv_unsaved_badge"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="6dp"
+                android:layout_marginEnd="4dp"
                 android:background="@drawable/bg_badge_unsaved"
-                android:paddingHorizontal="7dp"
-                android:paddingVertical="3dp"
-                android:text="未保存"
+                android:paddingHorizontal="5dp"
+                android:paddingVertical="2dp"
+                android:text="●"
                 android:textColor="@color/accent_amber"
-                android:textSize="10.5sp"
+                android:textSize="9.5sp"
                 android:textStyle="bold"
                 android:visibility="gone" />
 
             <Button
+                android:id="@+id/btn_char_select"
+                android:layout_width="wrap_content"
+                android:layout_height="34dp"
+                android:layout_marginEnd="4dp"
+                android:backgroundTint="@color/surface_input"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:paddingHorizontal="8dp"
+                android:singleLine="true"
+                android:text="👥0"
+                android:textColor="@color/text_primary"
+                android:textSize="10.5sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btn_char_menu"
+                android:layout_width="34dp"
+                android:layout_height="34dp"
+                android:layout_marginEnd="4dp"
+                android:backgroundTint="@color/surface_input"
+                android:insetTop="0dp"
+                android:insetBottom="0dp"
+                android:minWidth="0dp"
+                android:minHeight="0dp"
+                android:padding="0dp"
+                android:text="⋯"
+                android:textColor="@color/text_primary"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <Button
                 android:id="@+id/btn_char_save"
-                android:layout_width="64dp"
-                android:layout_height="36dp"
+                android:layout_width="56dp"
+                android:layout_height="34dp"
                 android:backgroundTint="#16A34A"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
@@ -103,96 +137,40 @@
                 android:padding="0dp"
                 android:text="保存"
                 android:textColor="#FFFFFF"
-                android:textSize="12.5sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- 2段目: キャラ切替 / 新規 / JSON入出力 / 削除 -->
+        <!-- 旧2段目ツールバーはゆとシート連携・編成・設定ハブおよび［⋯］シート管理メニューへ再配置済（互換非表示保持） -->
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:orientation="horizontal">
-
-            <Button
-                android:id="@+id/btn_char_select"
-                android:layout_width="0dp"
-                android:layout_height="30dp"
-                android:layout_marginEnd="3dp"
-                android:layout_weight="1.15"
-                android:backgroundTint="@color/surface_input"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:padding="0dp"
-                android:text="切替(0)"
-                android:textColor="@color/text_primary"
-                android:textSize="10.5sp" />
+            android:layout_height="0dp"
+            android:orientation="horizontal"
+            android:visibility="gone">
 
             <Button
                 android:id="@+id/btn_char_new"
                 android:layout_width="0dp"
-                android:layout_height="30dp"
-                android:layout_marginHorizontal="2dp"
-                android:layout_weight="0.9"
-                android:backgroundTint="@color/surface_input"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:padding="0dp"
-                android:text="＋新規"
-                android:textColor="@color/text_primary"
-                android:textSize="10.5sp" />
+                android:layout_height="0dp"
+                android:text="＋新規" />
 
             <Button
                 android:id="@+id/btn_char_import"
                 android:layout_width="0dp"
-                android:layout_height="30dp"
-                android:layout_marginHorizontal="2dp"
-                android:layout_weight="1.1"
-                android:backgroundTint="@color/surface_input"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:padding="0dp"
-                android:text="JSON読込"
-                android:textColor="@color/text_primary"
-                android:textSize="10.5sp" />
+                android:layout_height="0dp"
+                android:text="JSON読込" />
 
             <Button
                 android:id="@+id/btn_char_export"
                 android:layout_width="0dp"
-                android:layout_height="30dp"
-                android:layout_marginHorizontal="2dp"
-                android:layout_weight="1.1"
-                android:backgroundTint="@color/surface_input"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:padding="0dp"
-                android:text="JSON書出"
-                android:textColor="@color/text_primary"
-                android:textSize="10.5sp" />
+                android:layout_height="0dp"
+                android:text="JSON書出" />
 
             <Button
                 android:id="@+id/btn_char_delete"
                 android:layout_width="0dp"
-                android:layout_height="30dp"
-                android:layout_marginStart="3dp"
-                android:layout_weight="0.8"
-                android:backgroundTint="@color/surface_input"
-                android:insetTop="0dp"
-                android:insetBottom="0dp"
-                android:minWidth="0dp"
-                android:minHeight="0dp"
-                android:padding="0dp"
-                android:text="削除"
-                android:textColor="@color/accent_red"
-                android:textSize="10.5sp" />
+                android:layout_height="0dp"
+                android:text="削除" />
         </LinearLayout>
 
         <!-- 3段目: 7セクション切替サブタブ（ステータス / 技能 / 魔法 / 特技・判定 / 装備 / 資産・履歴 / 騎獣・従者） -->

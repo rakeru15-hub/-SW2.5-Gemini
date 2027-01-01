@@ -691,11 +691,12 @@ object CharacterGrowthEngine {
         })
         titleCol.addView(nameRow)
 
-        // 登録済み固定プロフィールバッジ群（種族・生まれ・Lv・信仰・穢れ）
+        // 登録済み固定プロフィールバッジ群（冒険者Lv・種族・最高技能・年齢性別 ※生まれ表示は省略）
         val metaLine = buildList {
             add("冒険者 Lv.$advLv")
             add(sheet.race.ifBlank { "人間" })
-            if (sheet.birth.isNotBlank()) add("生まれ:${sheet.birth}")
+            val topSkill = sheet.highestSkillLabel(includeLevel = true)
+            if (topSkill.isNotBlank()) add(topSkill)
             val ag = listOf(sheet.age.takeIf { it.isNotBlank() }?.let { if (it.endsWith("歳")) it else "${it}歳" }, sheet.gender.takeIf { it.isNotBlank() }).filterNotNull().joinToString("・")
             if (ag.isNotBlank()) add(ag)
         }.joinToString("  ｜  ")

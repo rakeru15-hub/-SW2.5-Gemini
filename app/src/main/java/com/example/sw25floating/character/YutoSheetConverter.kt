@@ -31,13 +31,16 @@ object YutoSheetConverter {
     private val ART_YUTO_PREFIX = listOf(
         "練技" to "craftEnhance",
         "呪歌" to "craftSong",
+        "終律" to "craftFinal",
         "騎芸" to "craftRiding",
         "賦術" to "craftAlchemy",
         "鼓咆" to "craftCommand",
+        "陣率" to "craftSetup",
         "相域" to "craftGeomancy"
     )
 
     fun toJson(s: CharacterSheet): JSONObject = JSONObject().apply {
+        put("system", "sw2.5")
         put("id", s.id)
         put("group", s.group)
         put("tags", s.tags)
@@ -345,7 +348,12 @@ object YutoSheetConverter {
         fun intVal(vararg keys: String): Int {
             for (k in keys) {
                 if (obj.has(k) && !obj.isNull(k)) {
-                    val s = obj.optString(k, "").trim()
+                    val s = obj.optString(k, "")
+                        .replace(",", "")
+                        .replace("G", "")
+                        .replace("点", "")
+                        .trim()
+                        .removePrefix("+")
                     s.toIntOrNull()?.let { return it }
                     return obj.optInt(k, 0)
                 }
@@ -360,8 +368,9 @@ object YutoSheetConverter {
         }
 
         val skillMap = mutableMapOf<String, Int>()
-        CharacterSheet.ALL_SKILL_KEYS.forEach { (key, _) ->
-            val lv = intVal(key)
+        CharacterSheet.ALL_SKILL_KEYS.forEach { (key, jpName) ->
+            val altKey = "level" + key.removePrefix("lv")
+            val lv = if (key == "lvGeo") intVal(key, "lvMys", altKey, jpName) else intVal(key, altKey, jpName)
             if (lv > 0) skillMap[key] = lv
         }
 
@@ -449,23 +458,40 @@ object YutoSheetConverter {
                 armorsArr.optJSONObject(i)?.let { armorList.add(ArmorEntry.fromJson(it)) }
             }
         } else {
-            val maxA = intVal("armourNum").coerceIn(4, 12)
+            val maxA = intVal("armourNum", "armorNum").coerceIn(4, 12)
             for (n in 1..maxA) {
-                val name = obj.optString("armour${n}Name", "")
-                val note = obj.optString("armour${n}Note", "")
-                if (name.isNotBlank() || note.isNotBlank() || intVal("armour${n}Def") != 0 || intVal("armour${n}Eva") != 0) {
+                val name = obj.optString("armour${n}Name", obj.optString("armor${n}Name", ""))
+                val note = obj.optString("armour${n}Note", obj.optString("armor${n}Note", ""))
+                val defVal = intVal("armour${n}Def", "armor${n}Def")
+                val evaVal = intVal("armour${n}Eva", "armor${n}Eva")
+                if (name.isNotBlank() || note.isNotBlank() || defVal != 0 || evaVal != 0) {
                     armorList.add(
                         ArmorEntry(
                             name = name,
-                            category = obj.optString("armour${n}Category", "非金属鎧").ifBlank { "非金属鎧" },
-                            reqStr = intVal("armour${n}Reqd"),
-                            evaMod = intVal("armour${n}Eva"),
-                            defPoint = intVal("armour${n}Def"),
+                            category = obj.optString("armour${n}Category", obj.optString("armor${n}Category", "非金属鎧")).ifBlank { "非金属鎧" },
+                            reqStr = intVal("armour${n}Reqd", "armor${n}Reqd"),
+                            evaMod = evaVal,
+                            defPoint = defVal,
                             note = note,
-                            isDedicated = truthy("armour${n}Own")
+                            isDedicated = truthy("armour${n}Own") || truthy("armor${n}Own")
                         )
                     )
                 }
+            }
+            // 旧ゆとシートⅡ固定キー（shield1Name / other1Name）からのフォールバック読込
+            val legacyShieldName = obj.optString("shield1Name", obj.optString("shieldName", "")).trim()
+            if (legacyShieldName.isNotBlank() && armorList.none { it.name == legacyShieldName }) {
+                armorList.add(
+                    ArmorEntry(
+                        name = legacyShieldName,
+                        category = "盾",
+                        reqStr = intVal("shield1Reqd", "shieldReqd"),
+                        evaMod = intVal("shield1Eva", "shieldEva"),
+                        defPoint = intVal("shield1Def", "shieldDef"),
+                        note = obj.optString("shield1Note", obj.optString("shieldNote", "")),
+                        isDedicated = truthy("shield1Own")
+                    )
+                )
             }
         }
         if (armorList.isEmpty()) {
@@ -699,7 +725,7 @@ object YutoSheetConverter {
         } else {
             false
         }
-        val regionId = obj.optString("currentRegionId", "region_adventurer_city").ifBlank { "region_adventurer_city" }
+        val regionId = obj.optString("currentRegionId", "bullight_harves").ifBlank { "bullight_harves" }
 
         val hasBreakdown = obj.has("sw25InitialExp") || obj.has("sw25EarnedExp") || obj.has("sw25FumbleExp")
         val parsedTotalExp = when {

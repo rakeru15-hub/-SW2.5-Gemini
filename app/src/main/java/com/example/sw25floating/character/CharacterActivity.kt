@@ -37,7 +37,9 @@ import com.example.sw25floating.data.MasterArt
 import com.example.sw25floating.data.MasterFeat
 import com.example.sw25floating.data.MasterRace
 import com.example.sw25floating.data.MasterWeapon
+import com.example.sw25floating.data.AdventureBackupManager
 import com.example.sw25floating.data.Sw25Database
+import com.example.sw25floating.ui.DataManagementUiHelper
 import android.widget.ImageView
 import com.example.sw25floating.ui.PixelArtIconRenderer
 import com.example.sw25floating.ui.StyledChoiceDialog
@@ -488,13 +490,19 @@ class CharacterActivity : AppCompatActivity() {
         "MP" to "専用MP+2"
     )
 
+    private var pendingYutoExportSheet: CharacterSheet? = null
+    private var pendingYutoImportJoinParty: Boolean = true
+    private var pendingYutoImportOverwriteCurrent: Boolean = false
+
     private val exportLauncher =
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
             if (uri != null) {
                 try {
-                    val json = YutoSheetConverter.toJson(buildSheetFromUi()).toString(2)
+                    val targetSheet = pendingYutoExportSheet ?: buildSheetFromUi()
+                    pendingYutoExportSheet = null
+                    val json = YutoSheetConverter.toJson(targetSheet).toString(2)
                     contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
-                    Toast.makeText(this, "ゆとシートⅡ互換JSONを書き出しました", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "「${targetSheet.characterName}」のゆとシートⅡ互換JSONを書き出しました", Toast.LENGTH_SHORT).show()
                 } catch (e: Exception) {
                     Toast.makeText(this, "出力失敗: ${e.message}", Toast.LENGTH_SHORT).show()
                 }
@@ -507,16 +515,97 @@ class CharacterActivity : AppCompatActivity() {
                 try {
                     val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                     if (!raw.isNullOrBlank()) {
-                        val sheet = YutoSheetConverter.fromJsonString(raw)
-                        characters = CharacterRepository.upsert(this, sheet)
-                        PresetRepository.onCharacterSaved(this, sheet)
-                        isCreationMode = false
-                        applySheetToUi(sheet, markDirty = false)
-                        refreshSavedCountUi()
-                        Toast.makeText(this, "「${sheet.characterName}」を読み込み保存しました", Toast.LENGTH_SHORT).show()
+                        val trimmed = raw.trim().removePrefix("\uFEFF")
+                        val inspection = AdventureBackupManager.inspectAndPreviewInputJson(this, trimmed)
+                        if (inspection.kind == AdventureBackupManager.DetectedInputKind.ADVENTURE_BACKUP && !pendingYutoImportOverwriteCurrent) {
+                            DataManagementUiHelper.showBackupImportPreviewBottomSheet(this, trimmed) { report ->
+                                characters = CharacterRepository.loadAll(this)
+                                val target = report.primaryImportedSheet ?: characters.firstOrNull()
+                                if (target != null) {
+                                    isCreationMode = false
+                                    applySheetToUi(target, markDirty = false)
+                                }
+                                refreshSavedCountUi()
+                            }
+                        } else {
+                            val notes = mutableListOf<String>()
+                            val overwriteId = if (pendingYutoImportOverwriteCurrent && currentId.isNotBlank()) currentId else null
+                            val sheet = if (trimmed.startsWith("[")) {
+                                val arr = JSONArray(trimmed)
+                                var first: CharacterSheet? = null
+                                for (i in 0 until arr.length()) {
+                                    val o = arr.optJSONObject(i) ?: continue
+                                    val s = AdventureBackupManager.importSingleYutoCharacter(
+                                        context = this,
+                                        rawObj = o,
+                                        forceInParty = if (i == 0 && overwriteId != null) null else pendingYutoImportJoinParty,
+                                        overwriteTargetId = if (i == 0) overwriteId else null,
+                                        notesOut = notes
+                                    )
+                                    if (first == null) first = s
+                                }
+                                first ?: throw IllegalArgumentException("有効なキャラクターデータが見つかりません")
+                            } else {
+                                val obj = org.json.JSONObject(trimmed)
+                                val charObj = if (obj.has("characters") && (obj.optJSONArray("characters")?.length() ?: 0) > 0) {
+                                    obj.getJSONArray("characters").getJSONObject(0)
+                                } else {
+                                    obj
+                                }
+                                AdventureBackupManager.importSingleYutoCharacter(
+                                    context = this,
+                                    rawObj = charObj,
+                                    forceInParty = if (overwriteId != null) null else pendingYutoImportJoinParty,
+                                    overwriteTargetId = overwriteId,
+                                    notesOut = notes
+                                )
+                            }
+                            characters = CharacterRepository.loadAll(this)
+                            isCreationMode = false
+                            applySheetToUi(sheet, markDirty = false)
+                            refreshSavedCountUi()
+                            val convMsg = if (notes.isNotEmpty()) "（自動コンバート${notes.distinct().size}件適用）" else ""
+                            Toast.makeText(this, "「${sheet.characterName}」を読み込み保存しました$convMsg", Toast.LENGTH_LONG).show()
+                        }
                     }
                 } catch (e: Exception) {
-                    Toast.makeText(this, "読込失敗: ${e.message}", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, "読込失敗: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+    private val exportAdventureBackupLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+            if (uri != null) {
+                try {
+                    if (isDirty) saveCurrentCharacter(silent = true)
+                    val payload = AdventureBackupManager.exportAdventureDataJson(this)
+                    contentResolver.openOutputStream(uri)?.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+                    Toast.makeText(this, "冒険データ全体のバックアップJSONを書き出しました", Toast.LENGTH_LONG).show()
+                } catch (e: Exception) {
+                    Toast.makeText(this, "バックアップ出力失敗: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+    private val importAdventureBackupLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            if (uri != null) {
+                try {
+                    val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    if (!raw.isNullOrBlank()) {
+                        DataManagementUiHelper.showBackupImportPreviewBottomSheet(this, raw) { report ->
+                            characters = CharacterRepository.loadAll(this)
+                            val target = report.primaryImportedSheet ?: characters.firstOrNull()
+                            if (target != null) {
+                                isCreationMode = false
+                                applySheetToUi(target, markDirty = false)
+                            }
+                            refreshSavedCountUi()
+                        }
+                    }
+                } catch (e: Exception) {
+                    Toast.makeText(this, "バックアップ読込失敗: ${e.message}", Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -3906,17 +3995,98 @@ class CharacterActivity : AppCompatActivity() {
             scrollCharBody.post { scrollCharBody.scrollTo(0, 0) }
         }
 
+        findViewById<View>(R.id.layout_char_header_title)?.setOnClickListener {
+            if (activeTabIndex != TAB_INDEX_STATUS) {
+                switchTab(TAB_INDEX_STATUS)
+            }
+        }
+
         btnCharSelect.setOnClickListener {
             guardUnsavedBefore("キャラクター切替") { showCharacterPicker() }
         }
 
-        findViewById<Button>(R.id.btn_char_new).setOnClickListener {
+        val startNewCreationFlow: () -> Unit = {
             guardUnsavedBefore("新規キャラクター作成") {
                 isCreationMode = true
-                applySheetToUi(CharacterSheet(characterName = "新規キャラ"), markDirty = true)
-                switchTab(0)
+                applySheetToUi(CharacterSheet(characterName = "新規冒険者", inParty = true), markDirty = true)
+                switchTab(TAB_INDEX_STATUS)
                 Toast.makeText(this, "新規作成フォームを開きました", Toast.LENGTH_SHORT).show()
             }
+        }
+
+        findViewById<Button>(R.id.btn_char_new).setOnClickListener {
+            startNewCreationFlow()
+        }
+
+        findViewById<Button>(R.id.btn_char_menu)?.setOnClickListener {
+            val currentPreview = buildSheetFromUi()
+            DataManagementUiHelper.showCharacterSheetMenuBottomSheet(
+                ctx = this,
+                currentSheet = currentPreview,
+                allCharacters = characters,
+                isCreationMode = isCreationMode,
+                onOpenYutoHub = {
+                    DataManagementUiHelper.showYutoSheetHubBottomSheet(
+                        ctx = this,
+                        characters = characters,
+                        currentEditingSheet = currentPreview,
+                        onRequestImportYutoFile = { joinParty, overwriteCur ->
+                            guardUnsavedBefore("ゆとシートⅡ読込") {
+                                pendingYutoImportJoinParty = joinParty
+                                pendingYutoImportOverwriteCurrent = overwriteCur
+                                importLauncher.launch(arrayOf("application/json", "text/*"))
+                            }
+                        },
+                        onRequestExportYutoFile = { sheetToExport ->
+                            val latestSheet = if (sheetToExport.id == currentId) buildSheetFromUi() else sheetToExport
+                            pendingYutoExportSheet = latestSheet
+                            val fname = latestSheet.characterName.trim().ifEmpty { "sw25_character" }
+                            exportLauncher.launch("${fname}.json")
+                        },
+                        onImportedSheetReady = { imported, _ ->
+                            characters = CharacterRepository.loadAll(this)
+                            isCreationMode = false
+                            applySheetToUi(imported, markDirty = false)
+                            refreshSavedCountUi()
+                        }
+                    )
+                },
+                onTogglePartyMembership = {
+                    inPartyState = !inPartyState
+                    val saved = saveCurrentCharacter(silent = true)
+                    val msg = if (saved.inParty) "「${saved.characterName}」を出撃パーティへ編成しました" else "「${saved.characterName}」を待機ベンチへ移しました"
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                },
+                onCreateNewCharacter = {
+                    startNewCreationFlow()
+                },
+                onRequestExportAdventureBackup = {
+                    exportAdventureBackupLauncher.launch(AdventureBackupManager.defaultBackupFileName())
+                },
+                onRequestImportAdventureBackup = {
+                    guardUnsavedBefore("冒険データの読込") {
+                        importAdventureBackupLauncher.launch(arrayOf("application/json", "text/*"))
+                    }
+                },
+                onDeleteCurrentCharacter = {
+                    if (currentId.isNotBlank()) {
+                        val deletedId = currentId
+                        val deletedName = currentPreview.characterName
+                        characters = CharacterRepository.delete(this, deletedId)
+                        PresetRepository.onCharacterDeleted(this, deletedId)
+                        if (characters.isNotEmpty()) {
+                            isCreationMode = false
+                            val nextTarget = characters.firstOrNull { it.inParty } ?: characters.first()
+                            applySheetToUi(nextTarget, markDirty = false)
+                            refreshSavedCountUi()
+                            Toast.makeText(this, "「$deletedName」を削除しました", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(this, "「$deletedName」を削除しました", Toast.LENGTH_SHORT).show()
+                            finish()
+                        }
+                    }
+                }
+            )
         }
 
         findViewById<Button>(R.id.btn_char_delete).setOnClickListener {
@@ -4873,24 +5043,25 @@ class CharacterActivity : AppCompatActivity() {
     }
 
     private fun refreshSavedCountUi() {
-        btnCharSelect.text = "切替(${characters.size})"
+        btnCharSelect.text = "👥${characters.size}"
     }
 
     private fun showCharacterPicker() {
-        if (characters.isEmpty()) {
-            Toast.makeText(this, "保存済みキャラクターがいません", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val names = characters.map {
-            "${it.characterName}（Lv.${it.adventurerLevel()} / ${it.race} / 残EXP ${fmtNum(it.remainingExp())}）"
-        }.toTypedArray()
-        StyledChoiceDialog.Builder(this)
-            .setTitle("キャラクター選択")
-            .setItems(names) { _, which ->
+        DataManagementUiHelper.showModernCharacterSwitcherBottomSheet(
+            ctx = this,
+            characters = characters,
+            currentId = currentId,
+            onSelectCharacter = { picked ->
                 isCreationMode = false
-                applySheetToUi(characters[which], markDirty = false)
+                applySheetToUi(picked, markDirty = false)
+            },
+            onCreateNewCharacter = {
+                isCreationMode = true
+                applySheetToUi(CharacterSheet(characterName = "新規冒険者", inParty = true), markDirty = true)
+                switchTab(TAB_INDEX_STATUS)
+                Toast.makeText(this, "新規作成フォームを開きました", Toast.LENGTH_SHORT).show()
             }
-            .show()
+        )
     }
 
     // =========================================================================
@@ -5383,7 +5554,8 @@ class CharacterActivity : AppCompatActivity() {
         tvHeaderTitle.text = if (rawName.isEmpty()) "（名称未入力）" else rawName
         val availGrowHeader = if (!isCreationMode) CharacterGrowthEngine.availableAbilityGrowthCount(this, s) else 0
         val growTagHeader = if (availGrowHeader > 0) "  |  🌟成長${availGrowHeader}回" else ""
-        tvHeaderSubtitle.text = "Lv.$advLv / ${s.race}  |  ${fmtNum(s.money)}G  |  残EXP ${fmtNum(remExp)}$growTagHeader"
+        val topSkillHeader = s.highestSkillLabel(includeLevel = true).let { if (it.isNotBlank()) " / $it" else "" }
+        tvHeaderSubtitle.text = "Lv.$advLv / ${s.race}$topSkillHeader  |  ${fmtNum(s.money)}G  |  残EXP ${fmtNum(remExp)}$growTagHeader"
         tvHeaderSubtitle.setTextColor(if (remExp < 0) colorRed else colorSecondary)
 
         // 1.5 キャラクター作成モード vs 登録後モダンステータス＆成長ビューの切替

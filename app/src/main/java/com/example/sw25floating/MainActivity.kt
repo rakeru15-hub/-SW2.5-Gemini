@@ -49,9 +49,12 @@ import com.example.sw25floating.character.OutlawProfileCatalog
 import com.example.sw25floating.character.SampleCharacterCatalog
 import com.example.sw25floating.character.Sw25Calc
 import com.example.sw25floating.combat.CombatActivity
+import com.example.sw25floating.character.YutoSheetConverter
+import com.example.sw25floating.data.AdventureBackupManager
 import com.example.sw25floating.data.DataPackImporter
 import com.example.sw25floating.data.StatModifier
 import com.example.sw25floating.data.Sw25Database
+import com.example.sw25floating.ui.DataManagementUiHelper
 import com.example.sw25floating.scenario.BattleMasteryArenaEngine
 import com.example.sw25floating.scenario.GmScenarioActivity
 import com.example.sw25floating.scenario.ScenarioSaveRepository
@@ -219,6 +222,165 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+
+    private var pendingYutoExportSheet: CharacterSheet? = null
+    private var pendingYutoImportJoinParty: Boolean = true
+
+    private val exportAdventureBackupLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+            if (uri != null) {
+                try {
+                    val json = AdventureBackupManager.exportAdventureDataJson(this)
+                    contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                    Toast.makeText(this, "これまでの冒険データ全体をエクスポートしました", Toast.LENGTH_LONG).show()
+                } catch (e: Exception) {
+                    Toast.makeText(this, "バックアップ出力失敗: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+    private val importAdventureBackupLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            if (uri != null) {
+                try {
+                    val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    if (!raw.isNullOrBlank()) {
+                        DataManagementUiHelper.showBackupImportPreviewBottomSheet(this, raw) {
+                            reloadCharactersAndPresets()
+                        }
+                    }
+                } catch (e: Exception) {
+                    Toast.makeText(this, "バックアップ読込失敗: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+    private val exportYutoCharacterLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
+            if (uri != null) {
+                try {
+                    val target = pendingYutoExportSheet ?: return@registerForActivityResult
+                    pendingYutoExportSheet = null
+                    val json = YutoSheetConverter.toJson(target).toString(2)
+                    contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                    Toast.makeText(this, "「${target.characterName}」のゆとシートⅡ互換JSONを保存しました", Toast.LENGTH_SHORT).show()
+                } catch (e: Exception) {
+                    Toast.makeText(this, "ゆとシート出力失敗: ${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+
+    private val importYutoCharacterLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            if (uri != null) {
+                try {
+                    val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+                    if (!raw.isNullOrBlank()) {
+                        val trimmed = raw.trim().removePrefix("\uFEFF")
+                        val inspection = AdventureBackupManager.inspectAndPreviewInputJson(this, trimmed)
+                        if (inspection.kind == AdventureBackupManager.DetectedInputKind.ADVENTURE_BACKUP) {
+                            DataManagementUiHelper.showBackupImportPreviewBottomSheet(this, trimmed) {
+                                reloadCharactersAndPresets()
+                            }
+                        } else {
+                            val notes = mutableListOf<String>()
+                            val imported = if (trimmed.startsWith("[")) {
+                                val arr = org.json.JSONArray(trimmed)
+                                var first: CharacterSheet? = null
+                                for (i in 0 until arr.length()) {
+                                    val o = arr.optJSONObject(i) ?: continue
+                                    val s = AdventureBackupManager.importSingleYutoCharacter(
+                                        context = this,
+                                        rawObj = o,
+                                        forceInParty = pendingYutoImportJoinParty,
+                                        overwriteTargetId = null,
+                                        notesOut = notes
+                                    )
+                                    if (first == null) first = s
+                                }
+                                first ?: throw IllegalArgumentException("有効なキャラクターデータがありません")
+                            } else {
+                                val obj = org.json.JSONObject(trimmed)
+                                val charObj = if (obj.has("characters") && (obj.optJSONArray("characters")?.length() ?: 0) > 0) {
+                                    obj.getJSONArray("characters").getJSONObject(0)
+                                } else {
+                                    obj
+                                }
+                                AdventureBackupManager.importSingleYutoCharacter(
+                                    context = this,
+                                    rawObj = charObj,
+                                    forceInParty = pendingYutoImportJoinParty,
+                                    overwriteTargetId = null,
+                                    notesOut = notes
+                                )
+                            }
+                            reloadCharactersAndPresets()
+                            val convMsg = if (notes.isNotEmpty()) "（自動コンバート${notes.distinct().size}件適用）" else ""
+                            Toast.makeText(this, "「${imported.characterName}」を取り込みました！$convMsg", Toast.LENGTH_LONG).show()
+                            openCharacterStatusScreen(imported.id)
+                        }
+                    }
+                } catch (e: Exception) {
+                    Toast.makeText(this, "ゆとシート読込失敗: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+    private fun openCharacterStatusScreen(charId: String) {
+        if (charId.isBlank()) return
+        startActivity(
+            Intent(this, CharacterActivity::class.java)
+                .putExtra(CharacterActivity.EXTRA_CHAR_ID, charId)
+                .putExtra(CharacterActivity.EXTRA_OPEN_TAB, CharacterActivity.TAB_INDEX_STATUS)
+        )
+    }
+
+    private fun openUnifiedDataHubSheet() {
+        DataManagementUiHelper.showAdventureAndYutoHubBottomSheet(
+            ctx = this,
+            characters = savedCharacters,
+            onRequestExportBackupFile = {
+                exportAdventureBackupLauncher.launch(AdventureBackupManager.defaultBackupFileName())
+            },
+            onRequestImportBackupFile = {
+                importAdventureBackupLauncher.launch(arrayOf("application/json", "text/*"))
+            },
+            onRequestImportYutoFile = { joinParty ->
+                pendingYutoImportJoinParty = joinParty
+                importYutoCharacterLauncher.launch(arrayOf("application/json", "text/*"))
+            },
+            onRequestExportYutoFile = { targetSheet ->
+                pendingYutoExportSheet = targetSheet
+                val fname = targetSheet.characterName.trim().ifEmpty { "sw25_character" }
+                exportYutoCharacterLauncher.launch("${fname}.json")
+            },
+            onCharactersChanged = { imported ->
+                reloadCharactersAndPresets()
+                if (imported != null) openCharacterStatusScreen(imported.id)
+            }
+        )
+    }
+
+    private fun openYutoFocusedSheet() {
+        DataManagementUiHelper.showYutoSheetHubBottomSheet(
+            ctx = this,
+            characters = savedCharacters,
+            currentEditingSheet = null,
+            onRequestImportYutoFile = { joinParty, _ ->
+                pendingYutoImportJoinParty = joinParty
+                importYutoCharacterLauncher.launch(arrayOf("application/json", "text/*"))
+            },
+            onRequestExportYutoFile = { targetSheet ->
+                pendingYutoExportSheet = targetSheet
+                val fname = targetSheet.characterName.trim().ifEmpty { "sw25_character" }
+                exportYutoCharacterLauncher.launch("${fname}.json")
+            },
+            onImportedSheetReady = { imported, _ ->
+                reloadCharactersAndPresets()
+                openCharacterStatusScreen(imported.id)
+            }
+        )
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -504,8 +666,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun setupPartyAndRecruitActions() {
         findViewById<Button>(R.id.btn_open_characters).setOnClickListener {
-            val targetId = savedCharacters.firstOrNull { it.inParty }?.id ?: currentLinkedSheet()?.id ?: ""
-            startActivity(Intent(this, CharacterActivity::class.java).putExtra(CharacterActivity.EXTRA_CHAR_ID, targetId))
+            openUnifiedDataHubSheet()
+        }
+        findViewById<Button>(R.id.btn_import_yutosheet_pc)?.setOnClickListener {
+            openYutoFocusedSheet()
         }
 
         subtabPartyActive.setOnClickListener { switchPartySubTab(0) }
@@ -617,8 +781,13 @@ class MainActivity : AppCompatActivity() {
             }
         }
         findViewById<View>(R.id.tile_menu_sheets).setOnClickListener {
-            val targetId = savedCharacters.firstOrNull { it.inParty }?.id ?: currentLinkedSheet()?.id ?: ""
-            startActivity(Intent(this, CharacterActivity::class.java).putExtra(CharacterActivity.EXTRA_CHAR_ID, targetId))
+            openYutoFocusedSheet()
+        }
+        findViewById<Button>(R.id.btn_export_adventure_backup)?.setOnClickListener {
+            exportAdventureBackupLauncher.launch(AdventureBackupManager.defaultBackupFileName())
+        }
+        findViewById<Button>(R.id.btn_import_adventure_backup)?.setOnClickListener {
+            importAdventureBackupLauncher.launch(arrayOf("application/json", "text/*"))
         }
 
         // フローティング計算機アコーディオン開閉（初期状態は折りたたみ）
@@ -745,9 +914,11 @@ class MainActivity : AppCompatActivity() {
             val badgeRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
+                setOnClickListener { openCharacterStatusScreen(leader.id) }
             }
+            val leaderTopSk = leader.highestSkillLabel(includeLevel = true).let { if (it.isNotBlank()) " ／ $it" else "" }
             badgeRow.addView(TextView(this).apply {
-                text = "${leader.partyRoleBadge()} ｜ Lv.${leader.adventurerLevel()} ${leader.race}"
+                text = "${leader.partyRoleBadge()} ｜ Lv.${leader.adventurerLevel()} ${leader.race}$leaderTopSk"
                 textSize = 10.5f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.parseColor("#7DD3FC"))
@@ -773,12 +944,14 @@ class MainActivity : AppCompatActivity() {
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.WHITE)
                 setPadding(0, dp(2), 0, dp(2))
+                setOnClickListener { openCharacterStatusScreen(leader.id) }
             })
 
             infoCol.addView(TextView(this).apply {
                 text = "${leader.learnedSkillsCompactSummary(4)} ｜ HP ${leader.maxHp()} / MP ${if (leader.hasNoMp()) "-" else leader.maxMp()}"
                 textSize = 11f
                 setTextColor(colorSecondary)
+                setOnClickListener { openCharacterStatusScreen(leader.id) }
             })
 
             val miniBtnRow = LinearLayout(this).apply {
@@ -793,7 +966,7 @@ class MainActivity : AppCompatActivity() {
                 setBackgroundResource(R.drawable.bg_rpg_resource_pill)
                 setPadding(dp(10), dp(4), dp(10), dp(4))
                 setOnClickListener {
-                    startActivity(Intent(this@MainActivity, CharacterActivity::class.java).putExtra(CharacterActivity.EXTRA_CHAR_ID, leader.id))
+                    openCharacterStatusScreen(leader.id)
                 }
             })
             if (partyList.size >= 2) {
@@ -1101,11 +1274,13 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(8) }
+            setOnClickListener { openCharacterStatusScreen(pc.id) }
         }
 
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            setOnClickListener { openCharacterStatusScreen(pc.id) }
         }
         val roleColor = if (pc.isFrontlinePreferred()) colorRed else colorBlue
         headerRow.addView(
@@ -1117,6 +1292,7 @@ class MainActivity : AppCompatActivity() {
                 borderHex = if (pc.isFrontlinePreferred()) "#F87171" else "#38BDF8"
             ).apply {
                 (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(8)
+                setOnClickListener { openCharacterStatusScreen(pc.id) }
             }
         )
         headerRow.addView(TextView(this).apply {
@@ -1130,6 +1306,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 marginEnd = dp(6)
             }
+            setOnClickListener { openCharacterStatusScreen(pc.id) }
         })
         headerRow.addView(TextView(this).apply {
             val prefix = if (isPartyMember) "#$orderNumber " else "[待機] "
@@ -1138,6 +1315,7 @@ class MainActivity : AppCompatActivity() {
             setTypeface(null, Typeface.BOLD)
             setTextColor(colorPrimary)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { openCharacterStatusScreen(pc.id) }
         })
         if (isPartyMember) {
             val isShowcase = db.getKv(KV_HOME_SHOWCASE_CHAR_ID, "") == pc.id
@@ -1161,11 +1339,13 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(3), 0, dp(5))
         }
+        val pcTopSk = pc.highestSkillLabel(includeLevel = true).let { if (it.isNotBlank()) " ／ $it" else "" }
         subRow.addView(TextView(this).apply {
-            text = "Lv.${pc.adventurerLevel()} ／ ${pc.race}"
+            text = "Lv.${pc.adventurerLevel()} ／ ${pc.race}$pcTopSk"
             textSize = 11.5f
             setTextColor(colorSecondary)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { openCharacterStatusScreen(pc.id) }
         })
         val levelUpHint = if (canLevelAnySkill) " ▲成長可" else ""
         subRow.addView(TextView(this).apply {
@@ -1258,7 +1438,7 @@ class MainActivity : AppCompatActivity() {
                 if (hasPendingGrowth) Color.parseColor("#D97706") else colorBlue,
                 1.15f
             ) {
-                startActivity(Intent(this, CharacterActivity::class.java).putExtra(CharacterActivity.EXTRA_CHAR_ID, pc.id))
+                openCharacterStatusScreen(pc.id)
             }
         )
         actionRow.addView(
@@ -1570,6 +1750,7 @@ class MainActivity : AppCompatActivity() {
             val hRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
+                setOnClickListener { showSampleDetailDialog(tpl) }
             }
             hRow.addView(
                 PixelArtIconRenderer.createAvatarImageView(
@@ -1647,7 +1828,8 @@ class MainActivity : AppCompatActivity() {
         val accs = s.accessories.filter { it.name.isNotBlank() }.joinToString(" / ") { "${it.slot}:${it.name}" }.ifBlank { "なし" }
 
         val detail = buildString {
-            append("種族: ${s.race} （生まれ:${s.birth} / 穢れ:${s.sin}）\n")
+            val sampleTopSk = s.highestSkillLabel(includeLevel = true).let { if (it.isNotBlank()) " / 最高技能:$it" else "" }
+            append("種族: ${s.race} （穢れ:${s.sin}$sampleTopSk）\n")
             if (s.faith.isNotBlank()) append("信仰: ${s.faith}\n")
             append("種族特徴: ${s.raceAbility}\n\n")
             append("【能力値】\n")
@@ -2021,6 +2203,8 @@ class MainActivity : AppCompatActivity() {
         }
         refreshPresetUi()
         updateTopHudBar()
+        findViewById<TextView>(R.id.tv_menu_backup_summary)?.text =
+            AdventureBackupManager.buildCurrentSaveQuickSummary(this)
         renderHomeLobbySection()
         renderPartyFormationSection()
         if (activeBottomTab == TAB_TOWN) renderCurrentTownTabSection()
@@ -2386,6 +2570,14 @@ class MainActivity : AppCompatActivity() {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(0, 0, 0, dp(4))
+                    setOnClickListener {
+                        val matchedPc = savedCharacters.firstOrNull { it.characterName == f.name }
+                        if (matchedPc != null) {
+                            openCharacterStatusScreen(matchedPc.id)
+                        } else {
+                            showEditFellowDialog(f)
+                        }
+                    }
                 }
                 fHeadRow.addView(
                     PixelArtIconRenderer.createAvatarImageView(
