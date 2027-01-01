@@ -61,12 +61,15 @@ class ShopActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_CHAR_ID = "extra_char_id"
         const val EXTRA_INITIAL_KIND = "extra_initial_kind"
+        const val EXTRA_INITIAL_SUB_CATEGORY = "extra_initial_sub_category"
         const val EXTRA_REGION_ID = "extra_region_id"
         const val EXTRA_FACILITY_ID = "extra_facility_id"
 
         private const val FILTER_ALL = ""
         private const val FILTER_RECOMMENDED = "__rec__"
         private const val FILTER_SPECIALTY = "__spec__"
+        private const val FILTER_MOUNT = "mount"
+        private const val FILTER_MATERIAL = "golem_material"
 
         private const val SELL_FILTER_ALL = "all"
         private const val SELL_FILTER_EQUIPPED = "equipped"
@@ -141,6 +144,8 @@ class ShopActivity : AppCompatActivity() {
         CategoryChipDef("potion", "🧪", "薬草・ポーション"),
         CategoryChipDef("ammo", "🏹", "矢弾"),
         CategoryChipDef("skill_item", "💎", "魔晶石・技能"),
+        CategoryChipDef(FILTER_MATERIAL, "🗿", "素材・強化"),
+        CategoryChipDef(FILTER_MOUNT, "🐎", "騎獣・装備"),
         CategoryChipDef("gear", "🎒", "冒険道具")
     )
 
@@ -194,9 +199,18 @@ class ShopActivity : AppCompatActivity() {
         db = Sw25Database.getInstance(this)
         bindViews()
 
-        val initialKind = intent.getStringExtra(EXTRA_INITIAL_KIND).orEmpty()
-        if (buyCategoryDefs.any { it.key == initialKind }) {
-            selectedBuyCategory = initialKind
+        val rawInitKind = intent.getStringExtra(EXTRA_INITIAL_KIND).orEmpty().trim()
+        val normalizedInitKind = when (rawInitKind) {
+            "mount_equip", "rider" -> FILTER_MOUNT
+            "material", "golem" -> FILTER_MATERIAL
+            else -> rawInitKind
+        }
+        if (buyCategoryDefs.any { it.key == normalizedInitKind }) {
+            selectedBuyCategory = normalizedInitKind
+        }
+        val initialSub = intent.getStringExtra(EXTRA_INITIAL_SUB_CATEGORY).orEmpty().trim()
+        if (initialSub.isNotEmpty()) {
+            selectedSubCategory = initialSub
         }
 
         listAdapter = ShopListAdapter()
@@ -732,18 +746,18 @@ class ShopActivity : AppCompatActivity() {
             btnRecommendInfo.visibility = View.GONE
         } else {
             val shop = currentShopFacility()
+            var selectedCatChipView: View? = null
             for (def in buyCategoryDefs) {
-                if (def.key == FILTER_SPECIALTY && (shop == null || shop.specialItemIds.isEmpty())) {
-                    // 特産品のない店舗でも一般地域特産があれば表示可能だが、見やすさのためそのまま選択可
-                }
                 val sel = selectedBuyCategory == def.key
                 val fill = when (def.key) {
                     FILTER_RECOMMENDED -> "#F59E0B"
                     FILTER_SPECIALTY -> "#10B981"
+                    FILTER_MOUNT -> "#059669"
+                    FILTER_MATERIAL -> "#7C3AED"
                     else -> "#0284C7"
                 }
                 val fg = if (def.key == FILTER_RECOMMENDED && sel) "#0F172A" else "#FFFFFF"
-                containerCategoryChips.addView(buildFilterChipView(
+                val chipView = buildFilterChipView(
                     label = "${def.icon} ${def.label}",
                     selected = sel,
                     accentFill = fill,
@@ -755,24 +769,53 @@ class ShopActivity : AppCompatActivity() {
                         refreshFilterBarUi()
                         refreshList()
                     }
-                })
+                }
+                if (sel) selectedCatChipView = chipView
+                containerCategoryChips.addView(chipView)
             }
 
-            // 2. 小分類チップ（実カテゴリのときのみ表示）
-            val realKind = selectedBuyCategory.takeIf { it.isNotEmpty() && !it.startsWith("__") }.orEmpty()
-            val subList = if (realKind.isNotEmpty()) Sw25EquipSort.shopSubCategoriesForKind(realKind) else emptyList()
+            // 選択されているショップタブが画面外に隠れないよう横スクロール位置を自動センタリング
+            val targetCatView = selectedCatChipView
+            (containerCategoryChips.parent as? HorizontalScrollView)?.let { catHsv ->
+                if (targetCatView != null) {
+                    catHsv.post {
+                        val scrollX = (targetCatView.left - (catHsv.width - targetCatView.width) / 2).coerceAtLeast(0)
+                        catHsv.smoothScrollTo(scrollX, 0)
+                    }
+                }
+            }
+
+            // 2. 小分類チップ（実カテゴリまたは素材・強化タブのときに表示）
+            val subList = when (selectedBuyCategory) {
+                FILTER_MOUNT -> emptyList()
+                FILTER_MATERIAL -> listOf("ゴーレム素材・強化品", "賦術カード・素材")
+                else -> {
+                    val rk = selectedBuyCategory.takeIf { it.isNotEmpty() && !it.startsWith("__") }.orEmpty()
+                    if (rk.isNotEmpty()) Sw25EquipSort.shopSubCategoriesForKind(rk) else emptyList()
+                }
+            }
             containerSubCatChips.removeAllViews()
             if (subList.size >= 2) {
                 hsvSubCats.visibility = View.VISIBLE
                 val allSubs = listOf("すべて") + subList
                 if (selectedSubCategory !in allSubs) selectedSubCategory = "すべて"
+                var selectedSubView: View? = null
                 for (sub in allSubs) {
                     val sel = selectedSubCategory == sub
-                    containerSubCatChips.addView(buildSubCatChipView(sub, sel) {
+                    val sv = buildSubCatChipView(sub, sel) {
                         selectedSubCategory = sub
                         refreshFilterBarUi()
                         refreshList()
-                    })
+                    }
+                    if (sel) selectedSubView = sv
+                    containerSubCatChips.addView(sv)
+                }
+                val targetSub = selectedSubView
+                if (targetSub != null) {
+                    hsvSubCats.post {
+                        val sx = (targetSub.left - (hsvSubCats.width - targetSub.width) / 2).coerceAtLeast(0)
+                        hsvSubCats.smoothScrollTo(sx, 0)
+                    }
                 }
             } else {
                 selectedSubCategory = "すべて"
@@ -974,7 +1017,13 @@ class ShopActivity : AppCompatActivity() {
 
         val onlyRecChip = selectedBuyCategory == FILTER_RECOMMENDED
         val onlySpecialtyChip = selectedBuyCategory == FILTER_SPECIALTY
-        val selectedRealKind = selectedBuyCategory.takeIf { it.isNotEmpty() && !it.startsWith("__") }.orEmpty()
+        val onlyMountChip = selectedBuyCategory == FILTER_MOUNT
+        val onlyMaterialChip = selectedBuyCategory == FILTER_MATERIAL
+        val selectedRealKind = when {
+            onlyMountChip || onlyMaterialChip -> ""
+            selectedBuyCategory.isNotEmpty() && !selectedBuyCategory.startsWith("__") -> selectedBuyCategory
+            else -> ""
+        }
 
         val curRegId = currentRegion?.id ?: RaxiaWorldRepository.getCurrentPartyRegionId(this)
         val shelfBase = allCatalogItems.filter { item ->
@@ -998,6 +1047,8 @@ class ShopActivity : AppCompatActivity() {
                 if (excludeMag && item.isMagical) return@filter false
             }
 
+            if (onlyMountChip && item.subCategoryJa != "騎獣・動物関連") return@filter false
+            if (onlyMaterialChip && item.subCategoryJa !in setOf("ゴーレム素材・強化品", "賦術カード・素材")) return@filter false
             if (selectedRealKind.isNotEmpty() && item.kind != selectedRealKind) return@filter false
             if (selectedSubCategory != "すべて" && item.subCategoryJa != selectedSubCategory) return@filter false
             if (onlyAffordable && calcBuyPrice(item, shop) > sheet.money) return@filter false
@@ -1037,7 +1088,7 @@ class ShopActivity : AppCompatActivity() {
             allWeapons = cachedWeapons,
             allArmors = cachedArmors,
             allAccessories = cachedAccessories,
-            isFilteredCategory = selectedRealKind.isNotEmpty()
+            isFilteredCategory = selectedRealKind.isNotEmpty() || onlyMountChip || onlyMaterialChip
         )
         latestDiagnosis = diagnosis
         val recs = diagnosis.recommendations

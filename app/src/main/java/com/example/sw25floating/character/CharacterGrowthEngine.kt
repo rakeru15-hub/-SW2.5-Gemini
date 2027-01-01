@@ -27,6 +27,7 @@ import com.example.sw25floating.ui.PixelArtIconRenderer
 import com.example.sw25floating.world.RaxiaWorldRepository
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
+import org.json.JSONArray
 import org.json.JSONObject
 import java.text.NumberFormat
 import java.util.Locale
@@ -51,23 +52,50 @@ object CharacterGrowthEngine {
         val baselinePreGrowTotal: Int,
         val bonusTickets: Int = 0,
         val rolledD1: Int = 0,
-        val rolledD2: Int = 0
+        val rolledD2: Int = 0,
+        val pendingRolls: List<Pair<Int, Int>> = emptyList()
     ) {
         fun toJson(): JSONObject = JSONObject().apply {
             put("baseGrow", baselinePreGrowTotal)
             put("bonusTickets", bonusTickets)
-            put("d1", rolledD1)
-            put("d2", rolledD2)
+            val first = pendingRolls.firstOrNull()
+            put("d1", first?.first ?: rolledD1)
+            put("d2", first?.second ?: rolledD2)
+            val arr = JSONArray()
+            for ((a, b) in pendingRolls) {
+                arr.put(JSONArray().put(a).put(b))
+            }
+            put("rolls", arr)
         }
 
         companion object {
             fun fromJson(o: JSONObject?): GrowthLedgerEntry? {
                 if (o == null) return null
+                val d1 = o.optInt("d1", 0)
+                val d2 = o.optInt("d2", 0)
+                val parsedRolls = mutableListOf<Pair<Int, Int>>()
+                val arr = o.optJSONArray("rolls")
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        val pairArr = arr.optJSONArray(i)
+                        if (pairArr != null && pairArr.length() >= 2) {
+                            val r1 = pairArr.optInt(0, 0)
+                            val r2 = pairArr.optInt(1, 0)
+                            if (r1 in 1..6 && r2 in 1..6) {
+                                parsedRolls.add(r1 to r2)
+                            }
+                        }
+                    }
+                }
+                if (parsedRolls.isEmpty() && d1 in 1..6 && d2 in 1..6) {
+                    parsedRolls.add(d1 to d2)
+                }
                 return GrowthLedgerEntry(
                     baselinePreGrowTotal = o.optInt("baseGrow", 0),
                     bonusTickets = o.optInt("bonusTickets", 0),
-                    rolledD1 = o.optInt("d1", 0),
-                    rolledD2 = o.optInt("d2", 0)
+                    rolledD1 = parsedRolls.firstOrNull()?.first ?: 0,
+                    rolledD2 = parsedRolls.firstOrNull()?.second ?: 0,
+                    pendingRolls = parsedRolls
                 )
             }
         }
@@ -216,11 +244,38 @@ object CharacterGrowthEngine {
         saveAllLedgerMap(ctx, map)
     }
 
-    private fun saveRolledDicePair(ctx: Context, sheet: CharacterSheet, d1: Int, d2: Int) {
+    private fun savePendingRollQueue(ctx: Context, sheet: CharacterSheet, rolls: List<Pair<Int, Int>>) {
         val map = loadAllLedgerMap(ctx)
         val cur = getOrInitLedgerEntry(ctx, sheet)
-        map[sheet.id] = cur.copy(rolledD1 = d1, rolledD2 = d2)
+        val first = rolls.firstOrNull()
+        map[sheet.id] = cur.copy(
+            rolledD1 = first?.first ?: 0,
+            rolledD2 = first?.second ?: 0,
+            pendingRolls = rolls
+        )
         saveAllLedgerMap(ctx, map)
+    }
+
+    /**
+     * 成長可能回数 avail 分の2d6ロールを自動生成・保持する（成長ダイスを毎回手動タップする必要をなくす）
+     */
+    private fun ensurePendingRollsForAvailableCount(ctx: Context, sheet: CharacterSheet, avail: Int): List<Pair<Int, Int>> {
+        if (avail <= 0) {
+            val cur = getOrInitLedgerEntry(ctx, sheet)
+            if (cur.pendingRolls.isNotEmpty() || cur.rolledD1 != 0 || cur.rolledD2 != 0) {
+                savePendingRollQueue(ctx, sheet, emptyList())
+            }
+            return emptyList()
+        }
+        val cur = getOrInitLedgerEntry(ctx, sheet)
+        val validExisting = cur.pendingRolls.filter { it.first in 1..6 && it.second in 1..6 }
+        if (validExisting.size == avail) return validExisting
+        val updated = validExisting.take(avail).toMutableList()
+        while (updated.size < avail) {
+            updated.add(Random.nextInt(1, 7) to Random.nextInt(1, 7))
+        }
+        savePendingRollQueue(ctx, sheet, updated)
+        return updated
     }
 
     fun canLevelUpAnyLearnedSkill(sheet: CharacterSheet): Boolean {
@@ -557,7 +612,8 @@ object CharacterGrowthEngine {
         onJumpToFeatsTab: () -> Unit,
         onOpenManualCreationEditor: () -> Unit,
         onJumpToSkillsTab: (() -> Unit)? = null,
-        onJumpToEquipTab: (() -> Unit)? = null
+        onJumpToEquipTab: (() -> Unit)? = null,
+        onJumpToMagicTab: (() -> Unit)? = null
     ) {
         container.removeAllViews()
 
@@ -709,48 +765,46 @@ object CharacterGrowthEngine {
             heroCard.addView(runtimeToggleRow)
         }
 
-        // 種族特徴・OPBパーソナリティの読みやすいサマリーボックス（編集不可のクリーン表示）
-        val traitSummaryBox = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            background = makeRoundedBg("#0F172A", "#1E293B", 10, 1, ctx)
-            setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                topMargin = dp(ctx, 9)
-            }
-        }
+        // 種族特徴のみをシンプルに表示（パーソナリティ・OPB経歴文言は省略）
         val cleanRaceTrait = sheet.raceAbility.ifBlank {
-            raceSummaryText.lines().firstOrNull { it.contains("特徴") }.orEmpty()
+            raceSummaryText.lines().firstOrNull { it.contains("特徴") }?.substringAfter("特徴:")?.trim().orEmpty()
         }
-        if (cleanRaceTrait.isNotBlank()) {
-            traitSummaryBox.addView(TextView(ctx).apply {
-                text = "🧬 種族特徴: $cleanRaceTrait"
-                textSize = 11.2f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.parseColor("#E2E8F0"))
-            })
-        }
-        val extraRaceLines = raceSummaryText.lines()
-            .filter { it.isNotBlank() && !it.startsWith("ダイス:") && !it.startsWith("特徴:") }
+        val racialEnhancementLines = raceSummaryText.lines()
+            .map { it.trim() }
+            .filter { line ->
+                line.isNotBlank() &&
+                    (line.startsWith("Lv6") || line.startsWith("Lv11") || line.startsWith("弱点:"))
+            }
             .joinToString("\n")
-        if (extraRaceLines.isNotBlank()) {
-            traitSummaryBox.addView(TextView(ctx).apply {
-                text = extraRaceLines
-                textSize = 10.5f
-                setLineSpacing(dp(ctx, 2).toFloat(), 1f)
-                setTextColor(Color.parseColor("#94A3B8"))
-                setPadding(0, dp(ctx, 3), 0, 0)
-            })
+
+        if (cleanRaceTrait.isNotBlank() || racialEnhancementLines.isNotBlank()) {
+            val traitSummaryBox = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeRoundedBg("#0F172A", "#1E293B", 10, 1, ctx)
+                setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(ctx, 9)
+                }
+            }
+            if (cleanRaceTrait.isNotBlank()) {
+                traitSummaryBox.addView(TextView(ctx).apply {
+                    text = "🧬 種族特徴: $cleanRaceTrait"
+                    textSize = 11.2f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#E2E8F0"))
+                })
+            }
+            if (racialEnhancementLines.isNotBlank()) {
+                traitSummaryBox.addView(TextView(ctx).apply {
+                    text = racialEnhancementLines
+                    textSize = 10.3f
+                    setLineSpacing(dp(ctx, 2).toFloat(), 1f)
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    setPadding(0, dp(ctx, 3), 0, 0)
+                })
+            }
+            heroCard.addView(traitSummaryBox)
         }
-        if (sheet.hasOpbProfile() && opbSummaryText.isNotBlank() && !opbSummaryText.contains("未設定")) {
-            traitSummaryBox.addView(TextView(ctx).apply {
-                text = opbSummaryText
-                textSize = 10.5f
-                setLineSpacing(dp(ctx, 2).toFloat(), 1f)
-                setTextColor(Color.parseColor("#CBD5E1"))
-                setPadding(0, dp(ctx, 4), 0, 0)
-            })
-        }
-        heroCard.addView(traitSummaryBox)
         container.addView(heroCard)
 
         // ---------------------------------------------------------------------
@@ -807,12 +861,16 @@ object CharacterGrowthEngine {
         )
         vitalRow1.addView(
             makeVitalTile(
-                "💧 最大ＭＰ",
+                if (onJumpToMagicTab != null) "💧 最大ＭＰ（魔法一覧▸）" else "💧 最大ＭＰ",
                 if (sheet.hasNoMp()) "なし" else "${sheet.maxMp()}",
                 if (sheet.hasNoMp()) "マナ不干渉" else "魔Lv計${sheet.magicLvSum()}×3 + 精神${sheet.mnd()}" + (if (sheet.maxMp() - (sheet.magicLvSum() * 3 + sheet.mnd()) != 0) " + 補正${sheet.maxMp() - (sheet.magicLvSum() * 3 + sheet.mnd())}" else ""),
                 "#38BDF8",
                 0
-            )
+            ).apply {
+                if (onJumpToMagicTab != null) {
+                    setOnClickListener { onJumpToMagicTab() }
+                }
+            }
         )
         vitalsCard.addView(vitalRow1)
 
@@ -872,7 +930,8 @@ object CharacterGrowthEngine {
                 def = def,
                 onJumpToSkillsTab = onJumpToSkillsTab,
                 onJumpToFeatsTab = onJumpToFeatsTab,
-                onJumpToEquipTab = onJumpToEquipTab
+                onJumpToEquipTab = onJumpToEquipTab,
+                onJumpToMagicTab = onJumpToMagicTab
             )
         )
 
@@ -1278,6 +1337,8 @@ object CharacterGrowthEngine {
         val dialog = BottomSheetDialog(ctx)
         var workingSheet = initialSheet
         var freePickMode = false
+        val rollChoiceSides = mutableMapOf<Int, Int>() // roundIdx -> 0(d1) or 1(d2)
+        val freeAllocCounts = IntArray(6) { 0 }
 
         val scroll = ScrollView(ctx).apply {
             isFillViewport = true
@@ -1400,34 +1461,71 @@ object CharacterGrowthEngine {
             })
             root.addView(modeBar)
 
-            fun applyAbilityPlusOne(targetAdv: AbilityGrowthAdvice, viaRollNote: String) {
-                val updated = when (targetAdv.index) {
-                    0 -> workingSheet.copy(sttGrowA = workingSheet.sttGrowA + 1)
-                    1 -> workingSheet.copy(sttGrowB = workingSheet.sttGrowB + 1)
-                    2 -> workingSheet.copy(sttGrowC = workingSheet.sttGrowC + 1)
-                    3 -> workingSheet.copy(sttGrowD = workingSheet.sttGrowD + 1)
-                    4 -> workingSheet.copy(sttGrowE = workingSheet.sttGrowE + 1)
-                    else -> workingSheet.copy(sttGrowF = workingSheet.sttGrowF + 1)
+            fun incrementSheetStat(base: CharacterSheet, statIdx: Int, delta: Int = 1): CharacterSheet = when (statIdx) {
+                0 -> base.copy(sttGrowA = base.sttGrowA + delta)
+                1 -> base.copy(sttGrowB = base.sttGrowB + delta)
+                2 -> base.copy(sttGrowC = base.sttGrowC + delta)
+                3 -> base.copy(sttGrowD = base.sttGrowD + delta)
+                4 -> base.copy(sttGrowE = base.sttGrowE + delta)
+                else -> base.copy(sttGrowF = base.sttGrowF + delta)
+            }
+
+            fun commitGrowthBatch(
+                chosenStatIndices: List<Int>,
+                rollNotesPerStep: List<String>,
+                remainingPendingRollsAfter: List<Pair<Int, Int>>
+            ) {
+                if (chosenStatIndices.isEmpty()) return
+                val beforeAdvices = analyzeAbilitiesForSheet(workingSheet)
+                var nextSheet = workingSheet
+                val stepLogs = mutableListOf<String>()
+
+                chosenStatIndices.forEachIndexed { i, stIdx ->
+                    val stepAdvices = analyzeAbilitiesForSheet(nextSheet)
+                    val adv = stepAdvices[stIdx]
+                    nextSheet = incrementSheetStat(nextSheet, stIdx, 1)
+                    val bMsg = if (adv.reachesBonusUpNow) "（🔥${adv.shortName}B +${adv.currentBonus}→+${adv.afterBonus}！）" else ""
+                    val note = rollNotesPerStep.getOrNull(i) ?: "成長"
+                    stepLogs.add("[${CharacterRepository.nowTimestamp()}] 能力値成長($note): ${adv.nameJa} ${adv.currentEffective}→${adv.afterPlusOne}$bMsg")
                 }
-                val bonusUpMsg = if (targetAdv.reachesBonusUpNow) {
-                    "（🔥${targetAdv.shortName}ボーナス +${targetAdv.currentBonus}→+${targetAdv.afterBonus} に上昇！）"
-                } else ""
-                val histLine = "[${CharacterRepository.nowTimestamp()}] 能力値成長($viaRollNote): ${targetAdv.nameJa} ${targetAdv.currentEffective}→${targetAdv.afterPlusOne}$bonusUpMsg"
-                val withHist = updated.copy(
-                    sessionHistoryText = listOf(histLine, updated.sessionHistoryText.trim()).filter { it.isNotBlank() }.joinToString("\n")
+
+                val afterAdvices = analyzeAbilitiesForSheet(nextSheet)
+                val summaryDiffs = (0 until 6).mapNotNull { idx ->
+                    val b = beforeAdvices[idx]
+                    val a = afterAdvices[idx]
+                    val diff = a.currentEffective - b.currentEffective
+                    if (diff <= 0) null
+                    else {
+                        val bUp = if (a.currentBonus > b.currentBonus) " [🔥B+${b.currentBonus}→+${a.currentBonus}]" else ""
+                        "${b.nameJa}+${diff}(${b.currentEffective}→${a.currentEffective})$bUp"
+                    }
+                }
+                val summaryStr = summaryDiffs.joinToString(" ／ ")
+
+                val withHist = nextSheet.copy(
+                    sessionHistoryText = (stepLogs.asReversed() + listOf(nextSheet.sessionHistoryText.trim()))
+                        .filter { it.isNotBlank() }
+                        .joinToString("\n")
                 )
                 CharacterRepository.upsert(ctx, withHist)
                 PresetRepository.onCharacterSaved(ctx, withHist)
-                saveRolledDicePair(ctx, withHist, 0, 0)
-                RaxiaWorldRepository.appendTravelLog(ctx, "【能力成長】${withHist.characterName} の${targetAdv.nameJa}が ${targetAdv.currentEffective}→${targetAdv.afterPlusOne} に成長！$bonusUpMsg")
+                savePendingRollQueue(ctx, withHist, remainingPendingRollsAfter)
+                RaxiaWorldRepository.appendTravelLog(
+                    ctx,
+                    "【能力成長×${chosenStatIndices.size}】${withHist.characterName}: $summaryStr"
+                )
+                rollChoiceSides.clear()
+                for (i in 0 until 6) freeAllocCounts[i] = 0
                 workingSheet = withHist
                 onSheetUpdated(withHist)
-                Toast.makeText(ctx, "✨ ${targetAdv.nameJa} が ${targetAdv.currentEffective} → ${targetAdv.afterPlusOne} に成長しました！$bonusUpMsg", Toast.LENGTH_LONG).show()
+                Toast.makeText(ctx, "✨ 成長完了（${chosenStatIndices.size}回）: $summaryStr", Toast.LENGTH_LONG).show()
                 rebuildContent()
             }
 
+            val pendingRolls = ensurePendingRollsForAvailableCount(ctx, workingSheet, avail)
+
             if (!freePickMode) {
-                // ---------------- 公式2d6成長ロールモード ----------------
+                // ---------------- 公式2d6成長ロールモード（自動ロール済・連続一括確定対応） ----------------
                 val rollPanel = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
                     background = makeRoundedBg("#111827", "#334155", 12, 1, ctx)
@@ -1437,72 +1535,49 @@ object CharacterGrowthEngine {
                     }
                 }
                 rollPanel.addView(TextView(ctx).apply {
-                    text = "出目対応: [1]器用度 ／ [2]敏捷度 ／ [3]筋力 ／ [4]生命力 ／ [5]知力 ／ [6]精神力（2個振って片方を選択）"
+                    text = "出目対応: [1]器用度 ／ [2]敏捷度 ／ [3]筋力 ／ [4]生命力 ／ [5]知力 ／ [6]精神力"
                     textSize = 10.5f
                     setTextColor(Color.parseColor("#94A3B8"))
                 })
 
-                val hasRolled = ledger.rolledD1 in 1..6 && ledger.rolledD2 in 1..6
-                if (!hasRolled) {
+                if (avail <= 0 || pendingRolls.isEmpty()) {
                     rollPanel.addView(TextView(ctx).apply {
-                        text = if (avail > 0) {
-                            "🎲 成長ダイス（2d6）を振る！（残り ${avail} 回）"
-                        } else {
-                            "🔒 現在、成長可能回数は 0 回です\n（経験点1,000点獲得ごと、または右上「＋成長1回追加」で実行できます）"
-                        }
-                        isEnabled = avail > 0
+                        text = "🔒 現在、成長可能回数は 0 回です\n（経験点1,000点獲得ごと、または右上「＋成長1回追加」で実行できます）"
                         gravity = Gravity.CENTER
-                        textSize = if (avail > 0) 13.5f else 11.5f
+                        textSize = 11.5f
                         setLineSpacing(dp(ctx, 2).toFloat(), 1f)
                         setTypeface(null, Typeface.BOLD)
-                        setTextColor(Color.parseColor(if (avail > 0) "#FFFFFF" else "#CBD5E1"))
-                        background = makeRoundedBg(
-                            if (avail > 0) "#D97706" else "#1E293B",
-                            if (avail > 0) "#FBBF24" else "#475569",
-                            10,
-                            1,
-                            ctx
-                        )
+                        setTextColor(Color.parseColor("#CBD5E1"))
+                        background = makeRoundedBg("#1E293B", "#475569", 10, 1, ctx)
                         setPadding(dp(ctx, 12), dp(ctx, 11), dp(ctx, 12), dp(ctx, 11))
-                        layoutParams = LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.WRAP_CONTENT
-                        ).apply {
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                             topMargin = dp(ctx, 8)
                         }
-                        if (avail > 0) {
-                            setOnClickListener {
-                                val d1 = Random.nextInt(1, 7)
-                                val d2 = Random.nextInt(1, 7)
-                                saveRolledDicePair(ctx, workingSheet, d1, d2)
-                                rebuildContent()
-                            }
-                        }
                     })
-                } else {
-                    val adv1 = advices[ledger.rolledD1 - 1]
-                    val adv2 = advices[ledger.rolledD2 - 1]
+                } else if (avail == 1) {
+                    val (d1, d2) = pendingRolls.first()
+                    val adv1 = advices[d1 - 1]
+                    val adv2 = advices[d2 - 1]
                     val diceRow = LinearLayout(ctx).apply {
                         orientation = LinearLayout.HORIZONTAL
                         gravity = Gravity.CENTER_VERTICAL
                         setPadding(0, dp(ctx, 8), 0, dp(ctx, 6))
                     }
-                    diceRow.addView(create2d6PairBadge(ctx, ledger.rolledD1, ledger.rolledD2))
+                    diceRow.addView(create2d6PairBadge(ctx, d1, d2))
                     diceRow.addView(TextView(ctx).apply {
-                        text = if (ledger.rolledD1 == ledger.rolledD2) {
+                        text = if (d1 == d2) {
                             "  ゾロ目！【${adv1.nameJa}】が確定候補です"
                         } else {
-                            "  【${adv1.nameJa}】 または 【${adv2.nameJa}】 から1つ選んで+1成長！"
+                            "  【${adv1.nameJa}】 または 【${adv2.nameJa}】 をタップして即成長！"
                         }
-                        textSize = 12.5f
+                        textSize = 12f
                         setTypeface(null, Typeface.BOLD)
                         setTextColor(Color.parseColor("#FDE68A"))
                     })
                     rollPanel.addView(diceRow)
 
-                    val pickedCandidates = if (ledger.rolledD1 == ledger.rolledD2) listOf(adv1) else listOf(adv1, adv2)
+                    val pickedCandidates = if (d1 == d2) listOf(adv1) else listOf(adv1, adv2)
                     val bestIdx = pickedCandidates.maxByOrNull { it.recommendationScore }?.index ?: adv1.index
-
                     for (cand in pickedCandidates) {
                         val isRecommended = pickedCandidates.size >= 2 && cand.index == bestIdx &&
                             (pickedCandidates[0].recommendationScore != pickedCandidates[1].recommendationScore)
@@ -1511,17 +1586,235 @@ object CharacterGrowthEngine {
                                 ctx = ctx,
                                 adv = cand,
                                 isTopPick = isRecommended,
-                                canApply = avail > 0,
+                                canApply = true,
                                 buttonLabel = "✨ ${cand.nameJa} を +1 成長させる（${cand.currentEffective} → ${cand.afterPlusOne}）"
                             ) {
-                                applyAbilityPlusOne(cand, "2d6=[${ledger.rolledD1},${ledger.rolledD2}]")
+                                commitGrowthBatch(
+                                    chosenStatIndices = listOf(cand.index),
+                                    rollNotesPerStep = listOf("2d6=[$d1,$d2]"),
+                                    remainingPendingRollsAfter = emptyList()
+                                )
                             }
                         )
                     }
+                } else {
+                    // ======== 複数回（avail >= 2）溜まっている場合：全回数自動ロール＆連続一括消費UI ========
+                    data class SimRound(
+                        val roundIdx: Int,
+                        val d1: Int,
+                        val d2: Int,
+                        val advLeft: AbilityGrowthAdvice,
+                        val advRight: AbilityGrowthAdvice,
+                        val recommendedSide: Int,
+                        val selectedSide: Int,
+                        val chosenAdv: AbilityGrowthAdvice
+                    )
+
+                    var simSheet = workingSheet
+                    val simRounds = mutableListOf<SimRound>()
+                    for ((rIdx, pair) in pendingRolls.withIndex()) {
+                        val (d1, d2) = pair
+                        val stepAdvices = analyzeAbilitiesForSheet(simSheet)
+                        val a1 = stepAdvices[d1 - 1]
+                        val a2 = stepAdvices[d2 - 1]
+                        val recSide = if (d1 == d2 || a1.recommendationScore >= a2.recommendationScore) 0 else 1
+                        val selSide = if (d1 == d2) 0 else (rollChoiceSides[rIdx] ?: recSide).coerceIn(0, 1)
+                        rollChoiceSides[rIdx] = selSide
+                        val pickedAdv = if (selSide == 0) a1 else a2
+                        simRounds.add(SimRound(rIdx, d1, d2, a1, a2, recSide, selSide, pickedAdv))
+                        simSheet = incrementSheetStat(simSheet, pickedAdv.index, 1)
+                    }
+
+                    val afterSimAdvices = analyzeAbilitiesForSheet(simSheet)
+                    val totalPreviewParts = (0 until 6).mapNotNull { idx ->
+                        val gain = afterSimAdvices[idx].currentEffective - advices[idx].currentEffective
+                        if (gain <= 0) null
+                        else {
+                            val bUp = if (afterSimAdvices[idx].currentBonus > advices[idx].currentBonus) {
+                                "🔥B+${afterSimAdvices[idx].currentBonus}"
+                            } else ""
+                            "${advices[idx].shortName}+${gain}$bUp"
+                        }
+                    }
+                    val totalPreviewText = totalPreviewParts.joinToString("・")
+
+                    rollPanel.addView(TextView(ctx).apply {
+                        text = "🔥 残り ${avail} 回分の成長ダイスをすべて自動ロール済みです！\n各回の伸ばす能力を確認（タップで切替可）して、全回数を一気に成長できます。"
+                        textSize = 11.2f
+                        setLineSpacing(dp(ctx, 2).toFloat(), 1f)
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.parseColor("#FDE68A"))
+                        setPadding(0, dp(ctx, 6), 0, dp(ctx, 6))
+                    })
+
+                    // 上部一括確定CTA（スクロールせず即全消費も可能）
+                    rollPanel.addView(TextView(ctx).apply {
+                        text = "✨ 選択中の全 ${avail} 回分をまとめて成長確定！（$totalPreviewText）"
+                        gravity = Gravity.CENTER
+                        textSize = 12.5f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.WHITE)
+                        background = makeRoundedBg("#D97706", "#FBBF24", 10, 1, ctx)
+                        setPadding(dp(ctx, 12), dp(ctx, 11), dp(ctx, 12), dp(ctx, 11))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            bottomMargin = dp(ctx, 8)
+                        }
+                        setOnClickListener {
+                            commitGrowthBatch(
+                                chosenStatIndices = simRounds.map { it.chosenAdv.index },
+                                rollNotesPerStep = simRounds.map { "連続#${it.roundIdx + 1}:2d6=[${it.d1},${it.d2}]" },
+                                remainingPendingRollsAfter = emptyList()
+                            )
+                        }
+                    })
+
+                    // 各ロールラウンドの2択カード
+                    for (sr in simRounds) {
+                        val rCard = LinearLayout(ctx).apply {
+                            orientation = LinearLayout.VERTICAL
+                            background = makeRoundedBg("#162032", "#334155", 10, 1, ctx)
+                            setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                bottomMargin = dp(ctx, 7)
+                            }
+                        }
+                        val rHead = LinearLayout(ctx).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                        }
+                        rHead.addView(TextView(ctx).apply {
+                            text = "第${sr.roundIdx + 1}回"
+                            textSize = 11f
+                            setTypeface(null, Typeface.BOLD)
+                            setTextColor(Color.parseColor("#BAE6FD"))
+                            background = makeRoundedBg("#0369A1", null, 6, 0, ctx)
+                            setPadding(dp(ctx, 7), dp(ctx, 2), dp(ctx, 7), dp(ctx, 2))
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                marginEnd = dp(ctx, 7)
+                            }
+                        })
+                        rHead.addView(create2d6PairBadge(ctx, sr.d1, sr.d2))
+                        rHead.addView(TextView(ctx).apply {
+                            text = if (sr.d1 == sr.d2) " ゾロ目（${sr.advLeft.nameJa} 確定）" else " タップで選択切替"
+                            textSize = 10.5f
+                            setTextColor(Color.parseColor("#94A3B8"))
+                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        })
+                        rCard.addView(rHead)
+
+                        val optRow = LinearLayout(ctx).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                topMargin = dp(ctx, 6)
+                            }
+                        }
+
+                        fun buildRoundChoiceOption(side: Int, adv: AbilityGrowthAdvice, isSelected: Boolean, isRec: Boolean, endMarginDp: Int): LinearLayout {
+                            val stroke = when {
+                                isSelected && adv.reachesBonusUpNow -> "#F59E0B"
+                                isSelected -> "#34D399"
+                                else -> "#334155"
+                            }
+                            val fill = when {
+                                isSelected && adv.reachesBonusUpNow -> "#3B1D0A"
+                                isSelected -> "#064E3B"
+                                else -> "#0F172A"
+                            }
+                            return LinearLayout(ctx).apply {
+                                orientation = LinearLayout.VERTICAL
+                                background = makeRoundedBg(fill, stroke, 9, if (isSelected) 2 else 1, ctx)
+                                setPadding(dp(ctx, 9), dp(ctx, 7), dp(ctx, 9), dp(ctx, 7))
+                                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                                    marginEnd = dp(ctx, endMarginDp)
+                                }
+                                setOnClickListener {
+                                    if (sr.d1 != sr.d2 && rollChoiceSides[sr.roundIdx] != side) {
+                                        rollChoiceSides[sr.roundIdx] = side
+                                        rebuildContent()
+                                    }
+                                }
+                                val checkPrefix = if (isSelected) "✓ " else ""
+                                val recSuffix = if (isRec && sr.d1 != sr.d2) " 👑" else ""
+                                addView(TextView(ctx).apply {
+                                    text = "$checkPrefix[出目${adv.dieFace}] ${adv.nameJa}$recSuffix"
+                                    textSize = 11.8f
+                                    isSingleLine = true
+                                    setTypeface(null, Typeface.BOLD)
+                                    setTextColor(Color.parseColor(if (isSelected) "#FFFFFF" else "#CBD5E1"))
+                                })
+                                val bTag = if (adv.reachesBonusUpNow) " 🔥B+${adv.afterBonus}UP!" else " (B+${adv.afterBonus})"
+                                addView(TextView(ctx).apply {
+                                    text = "${adv.currentEffective} → ${adv.afterPlusOne}$bTag"
+                                    textSize = 11f
+                                    isSingleLine = true
+                                    setTypeface(null, if (adv.reachesBonusUpNow) Typeface.BOLD else Typeface.NORMAL)
+                                    setTextColor(Color.parseColor(if (adv.reachesBonusUpNow) "#FCD34D" else "#93C5FD"))
+                                    setPadding(0, dp(ctx, 2), 0, 0)
+                                })
+                            }
+                        }
+
+                        if (sr.d1 == sr.d2) {
+                            optRow.addView(buildRoundChoiceOption(0, sr.advLeft, isSelected = true, isRec = true, endMarginDp = 0))
+                        } else {
+                            val bothDiffScore = sr.advLeft.recommendationScore != sr.advRight.recommendationScore
+                            optRow.addView(buildRoundChoiceOption(0, sr.advLeft, sr.selectedSide == 0, bothDiffScore && sr.recommendedSide == 0, 6))
+                            optRow.addView(buildRoundChoiceOption(1, sr.advRight, sr.selectedSide == 1, bothDiffScore && sr.recommendedSide == 1, 0))
+                        }
+                        rCard.addView(optRow)
+                        rollPanel.addView(rCard)
+                    }
+
+                    // 下部アクション行（全N回まとめて確定 ＋ 1回ずつ順に進める補助ボタン）
+                    rollPanel.addView(TextView(ctx).apply {
+                        text = "✨ 全 ${avail} 回分の成長をまとめて確定する！（$totalPreviewText）"
+                        gravity = Gravity.CENTER
+                        textSize = 12.5f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.WHITE)
+                        background = makeRoundedBg("#059669", "#34D399", 10, 1, ctx)
+                        setPadding(dp(ctx, 12), dp(ctx, 11), dp(ctx, 12), dp(ctx, 11))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            topMargin = dp(ctx, 2)
+                        }
+                        setOnClickListener {
+                            commitGrowthBatch(
+                                chosenStatIndices = simRounds.map { it.chosenAdv.index },
+                                rollNotesPerStep = simRounds.map { "連続#${it.roundIdx + 1}:2d6=[${it.d1},${it.d2}]" },
+                                remainingPendingRollsAfter = emptyList()
+                            )
+                        }
+                    })
+
+                    val firstRound = simRounds.first()
+                    rollPanel.addView(TextView(ctx).apply {
+                        text = "▶ 第1回（${firstRound.chosenAdv.nameJa} +1）だけ先に確定して残り ${avail - 1} 回を続ける"
+                        gravity = Gravity.CENTER
+                        textSize = 11f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.parseColor("#BAE6FD"))
+                        background = makeRoundedBg("#1E293B", "#38BDF8", 9, 1, ctx)
+                        setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            topMargin = dp(ctx, 6)
+                        }
+                        setOnClickListener {
+                            val shiftedChoices = mutableMapOf<Int, Int>()
+                            for (i in 1 until simRounds.size) {
+                                rollChoiceSides[i]?.let { shiftedChoices[i - 1] = it }
+                            }
+                            commitGrowthBatch(
+                                chosenStatIndices = listOf(firstRound.chosenAdv.index),
+                                rollNotesPerStep = listOf("2d6=[${firstRound.d1},${firstRound.d2}]"),
+                                remainingPendingRollsAfter = pendingRolls.drop(1)
+                            )
+                            rollChoiceSides.putAll(shiftedChoices)
+                            rebuildContent()
+                        }
+                    })
                 }
                 root.addView(rollPanel)
 
-                // 参考用：全6能力のボーナス到達＆優先度サマリー一覧
                 root.addView(TextView(ctx).apply {
                     text = "📋 全6能力の成長優先度・ボーナス到達一覧（確認用）"
                     textSize = 12f
@@ -1542,7 +1835,142 @@ object CharacterGrowthEngine {
                     )
                 }
             } else {
-                // ---------------- 6能力から任意選択モード ----------------
+                // ---------------- 6能力から任意選択モード（複数回の一括割振＆1タップ連続成長対応） ----------------
+                while (freeAllocCounts.sum() > avail) {
+                    val idx = freeAllocCounts.indexOfLast { it > 0 }
+                    if (idx >= 0) freeAllocCounts[idx]-- else break
+                }
+
+                if (avail >= 2) {
+                    val batchBox = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.VERTICAL
+                        background = makeRoundedBg("#111827", "#38BDF8", 12, 1, ctx)
+                        setPadding(dp(ctx, 11), dp(ctx, 10), dp(ctx, 11), dp(ctx, 10))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            topMargin = dp(ctx, 9)
+                        }
+                    }
+                    val allocatedSum = freeAllocCounts.sum()
+                    val unallocated = (avail - allocatedSum).coerceAtLeast(0)
+
+                    val bHead = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                    }
+                    bHead.addView(TextView(ctx).apply {
+                        text = "🎯 まとめて配分（割振済 $allocatedSum / 残り $unallocated 回）"
+                        textSize = 12f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.parseColor("#F8FAFC"))
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    bHead.addView(TextView(ctx).apply {
+                        text = "👑 おすすめ自動配分"
+                        textSize = 10.5f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.parseColor("#FEF3C7"))
+                        background = makeRoundedBg("#78350F", "#F59E0B", 999, 1, ctx)
+                        setPadding(dp(ctx, 9), dp(ctx, 4), dp(ctx, 9), dp(ctx, 4))
+                        setOnClickListener {
+                            for (i in 0 until 6) freeAllocCounts[i] = 0
+                            var sim = workingSheet
+                            repeat(avail) {
+                                val best = analyzeAbilitiesForSheet(sim).maxByOrNull { it.recommendationScore } ?: return@repeat
+                                freeAllocCounts[best.index]++
+                                sim = incrementSheetStat(sim, best.index, 1)
+                            }
+                            rebuildContent()
+                        }
+                    })
+                    batchBox.addView(bHead)
+
+                    for (idx in 0 until 6) {
+                        val baseAdv = advices[idx]
+                        val addCnt = freeAllocCounts[idx]
+                        val afterVal = baseAdv.currentEffective + addCnt
+                        val afterB = afterVal / 6
+                        val bonusUp = afterB > baseAdv.currentBonus
+
+                        val sRow = LinearLayout(ctx).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            gravity = Gravity.CENTER_VERTICAL
+                            setPadding(0, dp(ctx, 5), 0, 0)
+                        }
+                        sRow.addView(TextView(ctx).apply {
+                            val bTxt = if (bonusUp) " 🔥B+${baseAdv.currentBonus}→+$afterB!" else " (B+$afterB)"
+                            text = "${baseAdv.nameJa}: ${baseAdv.currentEffective}" + (if (addCnt > 0) " → $afterVal (+$addCnt)$bTxt" else bTxt)
+                            textSize = 11.5f
+                            setTypeface(null, if (addCnt > 0) Typeface.BOLD else Typeface.NORMAL)
+                            setTextColor(Color.parseColor(if (bonusUp) "#FCD34D" else if (addCnt > 0) "#6EE7B7" else "#E2E8F0"))
+                            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        })
+                        sRow.addView(TextView(ctx).apply {
+                            text = "－"
+                            textSize = 12f
+                            gravity = Gravity.CENTER
+                            setTypeface(null, Typeface.BOLD)
+                            setTextColor(Color.parseColor(if (addCnt > 0) "#F8FAFC" else "#475569"))
+                            background = makeRoundedBg("#1E293B", "#334155", 7, 1, ctx)
+                            layoutParams = LinearLayout.LayoutParams(dp(ctx, 32), dp(ctx, 28))
+                            setOnClickListener {
+                                if (freeAllocCounts[idx] > 0) {
+                                    freeAllocCounts[idx]--
+                                    rebuildContent()
+                                }
+                            }
+                        })
+                        sRow.addView(TextView(ctx).apply {
+                            text = "+$addCnt"
+                            textSize = 11.5f
+                            gravity = Gravity.CENTER
+                            setTypeface(null, Typeface.BOLD)
+                            setTextColor(Color.parseColor(if (addCnt > 0) "#FCD34D" else "#94A3B8"))
+                            layoutParams = LinearLayout.LayoutParams(dp(ctx, 38), ViewGroup.LayoutParams.WRAP_CONTENT)
+                        })
+                        sRow.addView(TextView(ctx).apply {
+                            text = "＋"
+                            textSize = 12f
+                            gravity = Gravity.CENTER
+                            setTypeface(null, Typeface.BOLD)
+                            setTextColor(Color.parseColor(if (unallocated > 0) "#FFFFFF" else "#475569"))
+                            background = makeRoundedBg(if (unallocated > 0) "#0284C7" else "#1E293B", "#38BDF8", 7, 1, ctx)
+                            layoutParams = LinearLayout.LayoutParams(dp(ctx, 32), dp(ctx, 28))
+                            setOnClickListener {
+                                if (freeAllocCounts.sum() < avail) {
+                                    freeAllocCounts[idx]++
+                                    rebuildContent()
+                                }
+                            }
+                        })
+                        batchBox.addView(sRow)
+                    }
+
+                    if (allocatedSum > 0) {
+                        batchBox.addView(TextView(ctx).apply {
+                            text = "✨ 配分した ${allocatedSum} 回分の成長をまとめて確定する！"
+                            gravity = Gravity.CENTER
+                            textSize = 12.2f
+                            setTypeface(null, Typeface.BOLD)
+                            setTextColor(Color.WHITE)
+                            background = makeRoundedBg("#059669", "#34D399", 9, 1, ctx)
+                            setPadding(dp(ctx, 10), dp(ctx, 10), dp(ctx, 10), dp(ctx, 10))
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                topMargin = dp(ctx, 9)
+                            }
+                            setOnClickListener {
+                                val expanded = mutableListOf<Int>()
+                                for (i in 0 until 6) repeat(freeAllocCounts[i]) { expanded.add(i) }
+                                commitGrowthBatch(
+                                    chosenStatIndices = expanded,
+                                    rollNotesPerStep = List(expanded.size) { "任意一括選択" },
+                                    remainingPendingRollsAfter = pendingRolls.drop(expanded.size)
+                                )
+                            }
+                        })
+                    }
+                    root.addView(batchBox)
+                }
+
                 val bestOverallIdx = advices.maxByOrNull { it.recommendationScore }?.index ?: 0
                 root.addView(TextView(ctx).apply {
                     text = "💡 6/12/18/24等のボーナス上昇ラインや、習得技能の優先度が高い順に並べています。"
@@ -1559,7 +1987,13 @@ object CharacterGrowthEngine {
                             canApply = avail > 0,
                             buttonLabel = if (avail > 0) "✨ ${adv.nameJa} を +1 成長させる（${adv.currentEffective} → ${adv.afterPlusOne}）" else "🔒 成長可能回数が0回です"
                         ) {
-                            if (avail > 0) applyAbilityPlusOne(adv, "任意選択")
+                            if (avail > 0) {
+                                commitGrowthBatch(
+                                    chosenStatIndices = listOf(adv.index),
+                                    rollNotesPerStep = listOf("任意選択"),
+                                    remainingPendingRollsAfter = pendingRolls.drop(1)
+                                )
+                            }
                         }
                     )
                 }
@@ -2159,7 +2593,8 @@ object CharacterGrowthEngine {
         def: Int,
         onJumpToSkillsTab: (() -> Unit)?,
         onJumpToFeatsTab: (() -> Unit)?,
-        onJumpToEquipTab: (() -> Unit)?
+        onJumpToEquipTab: (() -> Unit)?,
+        onJumpToMagicTab: (() -> Unit)? = null
     ): LinearLayout {
         ensureMasterMaps(ctx)
         val featMap = cachedMasterFeatMap.orEmpty()
@@ -2327,7 +2762,42 @@ object CharacterGrowthEngine {
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.parseColor("#BAE6FD"))
             })
+            if (onJumpToMagicTab != null) {
+                val usableCnt = CharacterMagicTabRenderer.countUsableMagics(ctx, sheet)
+                magBox.addView(TextView(ctx).apply {
+                    text = "✦ 使用可能な魔法一覧を開く（全 ${usableCnt} 種） ▸"
+                    textSize = 11.2f
+                    gravity = Gravity.CENTER
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.WHITE)
+                    background = makeRoundedBg("#0284C7", "#7DD3FC", 8, 1, ctx)
+                    setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        topMargin = dp(ctx, 6)
+                    }
+                    setOnClickListener { onJumpToMagicTab() }
+                })
+            }
             card.addView(magBox)
+        } else if (onJumpToMagicTab != null) {
+            val nonCasterMagRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = makeRoundedBg("#0F172A", "#1E3A8A", 8, 1, ctx)
+                setPadding(dp(ctx, 9), dp(ctx, 6), dp(ctx, 9), dp(ctx, 6))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(ctx, 4)
+                }
+                setOnClickListener { onJumpToMagicTab() }
+            }
+            nonCasterMagRow.addView(TextView(ctx).apply {
+                text = "✦ 魔法: 現在習得している魔法技能はありません"
+                textSize = 10.8f
+                setTextColor(Color.parseColor("#94A3B8"))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            nonCasterMagRow.addView(makeJumpPill("魔法一覧へ ▸", onJumpToMagicTab))
+            card.addView(nonCasterMagRow)
         }
 
         val equippedArmorNames = sheet.armors.filter { it.name.isNotBlank() }.map { a ->

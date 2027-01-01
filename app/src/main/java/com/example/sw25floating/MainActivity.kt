@@ -1273,7 +1273,7 @@ class MainActivity : AppCompatActivity() {
                 startActivity(
                     Intent(this, CharacterActivity::class.java)
                         .putExtra(CharacterActivity.EXTRA_CHAR_ID, pc.id)
-                        .putExtra(CharacterActivity.EXTRA_OPEN_TAB, 5)
+                        .putExtra(CharacterActivity.EXTRA_OPEN_TAB, CharacterActivity.TAB_INDEX_COMPANIONS)
                 )
             }
         )

@@ -195,88 +195,120 @@
                 android:textSize="10.5sp" />
         </LinearLayout>
 
-        <!-- 3段目: 5セクション切替タブ -->
-        <LinearLayout
+        <!-- 3段目: 7セクション切替サブタブ（ステータス / 技能 / 魔法 / 特技・判定 / 装備 / 資産・履歴 / 騎獣・従者） -->
+        <HorizontalScrollView
+            android:id="@+id/hsv_char_subtabs"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="6dp"
-            android:orientation="horizontal">
+            android:fillViewport="true"
+            android:scrollbars="none">
 
-            <TextView
-                android:id="@+id/tab_btn_basic"
-                android:layout_width="0dp"
-                android:layout_height="34dp"
-                android:layout_marginEnd="2dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_tab_active"
-                android:gravity="center"
-                android:text="基本・能力"
-                android:textColor="@color/text_primary"
-                android:textSize="11sp"
-                android:textStyle="bold" />
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
 
-            <TextView
-                android:id="@+id/tab_btn_skills"
-                android:layout_width="0dp"
-                android:layout_height="34dp"
-                android:layout_marginHorizontal="2dp"
-                android:layout_weight="0.85"
-                android:background="@drawable/bg_tab_inactive"
-                android:gravity="center"
-                android:text="技能"
-                android:textColor="@color/text_secondary"
-                android:textSize="11sp" />
+                <TextView
+                    android:id="@+id/tab_btn_basic"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginEnd="3dp"
+                    android:background="@drawable/bg_tab_active"
+                    android:gravity="center"
+                    android:minWidth="64dp"
+                    android:paddingHorizontal="9dp"
+                    android:singleLine="true"
+                    android:text="ステータス"
+                    android:textColor="@color/text_primary"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
 
-            <TextView
-                android:id="@+id/tab_btn_checks"
-                android:layout_width="0dp"
-                android:layout_height="34dp"
-                android:layout_marginHorizontal="2dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_tab_inactive"
-                android:gravity="center"
-                android:text="特技・判定"
-                android:textColor="@color/text_secondary"
-                android:textSize="11sp" />
+                <TextView
+                    android:id="@+id/tab_btn_skills"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginHorizontal="2dp"
+                    android:background="@drawable/bg_tab_inactive"
+                    android:gravity="center"
+                    android:minWidth="46dp"
+                    android:paddingHorizontal="9dp"
+                    android:singleLine="true"
+                    android:text="技能"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
 
-            <TextView
-                android:id="@+id/tab_btn_equip"
-                android:layout_width="0dp"
-                android:layout_height="34dp"
-                android:layout_marginHorizontal="2dp"
-                android:layout_weight="0.85"
-                android:background="@drawable/bg_tab_inactive"
-                android:gravity="center"
-                android:text="装備"
-                android:textColor="@color/text_secondary"
-                android:textSize="11sp" />
+                <TextView
+                    android:id="@+id/tab_btn_magic"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginHorizontal="2dp"
+                    android:background="@drawable/bg_tab_inactive"
+                    android:gravity="center"
+                    android:minWidth="48dp"
+                    android:paddingHorizontal="9dp"
+                    android:singleLine="true"
+                    android:text="魔法"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
 
-            <TextView
-                android:id="@+id/tab_btn_assets"
-                android:layout_width="0dp"
-                android:layout_height="34dp"
-                android:layout_marginHorizontal="2dp"
-                android:layout_weight="0.95"
-                android:background="@drawable/bg_tab_inactive"
-                android:gravity="center"
-                android:singleLine="true"
-                android:text="資産・履歴"
-                android:textColor="@color/text_secondary"
-                android:textSize="10.5sp" />
+                <TextView
+                    android:id="@+id/tab_btn_checks"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginHorizontal="2dp"
+                    android:background="@drawable/bg_tab_inactive"
+                    android:gravity="center"
+                    android:minWidth="64dp"
+                    android:paddingHorizontal="9dp"
+                    android:singleLine="true"
+                    android:text="特技・判定"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
 
-            <TextView
-                android:id="@+id/tab_btn_companions"
-                android:layout_width="0dp"
-                android:layout_height="34dp"
-                android:layout_marginStart="2dp"
-                android:layout_weight="1.05"
-                android:background="@drawable/bg_tab_inactive"
-                android:gravity="center"
-                android:singleLine="true"
-                android:text="騎獣・従者"
-                android:textColor="@color/text_secondary"
-                android:textSize="10.5sp" />
-        </LinearLayout>
+                <TextView
+                    android:id="@+id/tab_btn_equip"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginHorizontal="2dp"
+                    android:background="@drawable/bg_tab_inactive"
+                    android:gravity="center"
+                    android:minWidth="46dp"
+                    android:paddingHorizontal="9dp"
+                    android:singleLine="true"
+                    android:text="装備"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/tab_btn_assets"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginHorizontal="2dp"
+                    android:background="@drawable/bg_tab_inactive"
+                    android:gravity="center"
+                    android:minWidth="62dp"
+                    android:paddingHorizontal="9dp"
+                    android:singleLine="true"
+                    android:text="資産・履歴"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="10.5sp" />
+
+                <TextView
+                    android:id="@+id/tab_btn_companions"
+                    android:layout_width="wrap_content"
+                    android:layout_height="34dp"
+                    android:layout_marginStart="2dp"
+                    android:background="@drawable/bg_tab_inactive"
+                    android:gravity="center"
+                    android:minWidth="64dp"
+                    android:paddingHorizontal="9dp"
+                    android:singleLine="true"
+                    android:text="騎獣・従者"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="10.5sp" />
+            </LinearLayout>
+        </HorizontalScrollView>
     </LinearLayout>
 
     <View
@@ -1250,7 +1282,24 @@
             </LinearLayout>
 
             <!-- ========================================================== -->
-            <!-- TAB 2: 戦闘特技枠・練技等ピッカー・判定パッケージ・言語     -->
+            <!-- TAB 2 (NEW): 使用可能な魔法一覧                             -->
+            <!-- ========================================================== -->
+            <LinearLayout
+                android:id="@+id/panel_tab_magic"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:id="@+id/container_magic_dynamic"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
+            </LinearLayout>
+
+            <!-- ========================================================== -->
+            <!-- TAB 3: 戦闘特技枠・練技等ピッカー・判定パッケージ・言語     -->
             <!-- ========================================================== -->
             <LinearLayout
                 android:id="@+id/panel_tab_checks"
