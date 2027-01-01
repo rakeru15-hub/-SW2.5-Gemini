@@ -5,15 +5,15 @@
     android:background="@color/bg_dark"
     android:orientation="vertical">
 
-    <!-- ==================== 上部ヘッダーバー（2段構成でタイトル・日時・肩書を省略せず全文高視認表示） ==================== -->
+    <!-- ==================== スリム上部ヘッダー（会話領域を最大化） ==================== -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:background="@drawable/bg_rpg_hud_bar"
         android:orientation="vertical"
-        android:paddingHorizontal="10dp"
-        android:paddingTop="8dp"
-        android:paddingBottom="7dp">
+        android:paddingHorizontal="9dp"
+        android:paddingTop="6dp"
+        android:paddingBottom="5dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -24,21 +24,22 @@
             <Button
                 android:id="@+id/btn_scenario_back"
                 android:layout_width="wrap_content"
-                android:layout_height="34dp"
+                android:layout_height="30dp"
                 android:backgroundTint="@color/surface_input"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
-                android:paddingHorizontal="11dp"
+                android:paddingHorizontal="9dp"
                 android:text="← 戻る"
                 android:textColor="@color/text_primary"
-                android:textSize="11.5sp" />
+                android:textSize="11sp" />
 
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginStart="9dp"
+                android:layout_marginStart="8dp"
+                android:layout_marginEnd="6dp"
                 android:layout_weight="1"
                 android:orientation="vertical">
 
@@ -47,81 +48,69 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:ellipsize="end"
-                    android:maxLines="2"
-                    android:text="🎭 オープンワールドGM進行"
+                    android:maxLines="1"
+                    android:text="🎭 オープンワールド会話・進行"
                     android:textColor="@color/text_primary"
-                    android:textSize="13.8sp"
+                    android:textSize="13sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/tv_scenario_header_sub"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
                     android:ellipsize="end"
-                    android:maxLines="2"
-                    android:text="地域シナリオ・NPC会話＆街区/迷宮探索"
+                    android:maxLines="1"
+                    android:text="建物内会話・シナリオ進行"
                     android:textColor="@color/accent_amber"
-                    android:textSize="11sp" />
+                    android:textSize="10.2sp" />
             </LinearLayout>
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
 
             <Button
                 android:id="@+id/btn_toggle_dungeon_map"
-                android:layout_width="0dp"
-                android:layout_height="34dp"
-                android:layout_marginEnd="5dp"
-                android:layout_weight="1"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:layout_marginEnd="4dp"
                 android:backgroundTint="#0369A1"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
-                android:paddingHorizontal="8dp"
-                android:text="🗺 マップ表示"
+                android:paddingHorizontal="7dp"
+                android:text="🗺地図"
                 android:textColor="#FFFFFF"
-                android:textSize="11sp"
+                android:textSize="10sp"
                 android:textStyle="bold"
                 android:visibility="gone" />
 
             <Button
                 android:id="@+id/btn_scenario_party_menu"
-                android:layout_width="0dp"
-                android:layout_height="34dp"
-                android:layout_marginEnd="5dp"
-                android:layout_weight="1"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
+                android:layout_marginEnd="4dp"
                 android:backgroundTint="@color/accent_green"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
                 android:paddingHorizontal="8dp"
-                android:text="🎒 回復・支援・アイテム"
+                android:text="🎒支援"
                 android:textColor="#FFFFFF"
-                android:textSize="11sp"
+                android:textSize="10sp"
                 android:textStyle="bold" />
 
             <Button
                 android:id="@+id/btn_scenario_switch"
-                android:layout_width="0dp"
-                android:layout_height="34dp"
-                android:layout_weight="0.85"
+                android:layout_width="wrap_content"
+                android:layout_height="28dp"
                 android:backgroundTint="@color/surface_input"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
-                android:paddingHorizontal="8dp"
-                android:text="📍 街・地図"
+                android:paddingHorizontal="7dp"
+                android:text="📍街へ"
                 android:textColor="@color/accent_blue"
-                android:textSize="11sp"
+                android:textSize="10sp"
                 android:textStyle="bold" />
         </LinearLayout>
     </LinearLayout>
@@ -139,8 +128,8 @@
             android:layout_height="wrap_content"
             android:gravity="center_vertical"
             android:orientation="horizontal"
-            android:paddingHorizontal="10dp"
-            android:paddingVertical="5dp" />
+            android:paddingHorizontal="9dp"
+            android:paddingVertical="4dp" />
     </HorizontalScrollView>
 
     <View
@@ -152,7 +141,7 @@
     <FrameLayout
         android:id="@+id/frame_dungeon_map_panel"
         android:layout_width="match_parent"
-        android:layout_height="185dp"
+        android:layout_height="175dp"
         android:background="#0B1120"
         android:visibility="gone">
 
@@ -171,31 +160,31 @@
             <Button
                 android:id="@+id/btn_dungeon_map_center"
                 android:layout_width="wrap_content"
-                android:layout_height="28dp"
+                android:layout_height="26dp"
                 android:layout_marginEnd="4dp"
                 android:backgroundTint="#CC1E293B"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
-                android:paddingHorizontal="8dp"
+                android:paddingHorizontal="7dp"
                 android:text="📍現在地"
                 android:textColor="#FFFFFF"
-                android:textSize="10sp" />
+                android:textSize="9.5sp" />
 
             <Button
                 android:id="@+id/btn_dungeon_map_resize"
                 android:layout_width="wrap_content"
-                android:layout_height="28dp"
+                android:layout_height="26dp"
                 android:backgroundTint="#CC1E293B"
                 android:insetTop="0dp"
                 android:insetBottom="0dp"
                 android:minWidth="0dp"
                 android:minHeight="0dp"
-                android:paddingHorizontal="8dp"
+                android:paddingHorizontal="7dp"
                 android:text="🔍拡大"
                 android:textColor="#FFFFFF"
-                android:textSize="10sp" />
+                android:textSize="9.5sp" />
         </LinearLayout>
 
         <TextView
@@ -212,7 +201,7 @@
             android:textSize="9.5sp" />
     </FrameLayout>
 
-    <!-- ==================== 現代的メッセンジャー会話＆チャット内インライン選択肢タイムライン ==================== -->
+    <!-- ==================== メイン会話タイムライン（画面の約75〜85%を確保） ==================== -->
     <ScrollView
         android:id="@+id/scroll_chat_timeline"
         android:layout_width="match_parent"
@@ -221,8 +210,8 @@
         android:clipToPadding="false"
         android:fillViewport="false"
         android:paddingHorizontal="10dp"
-        android:paddingTop="10dp"
-        android:paddingBottom="18dp">
+        android:paddingTop="8dp"
+        android:paddingBottom="12dp">
 
         <LinearLayout
             android:id="@+id/container_chat_messages"
@@ -234,33 +223,58 @@
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:background="@color/stroke_subtle" />
+        android:background="#233858" />
 
-    <!-- ==================== 下部：コンパクト選択肢ジャンプ＆案内バー（旧サブスクロール枠は非表示） ==================== -->
+    <!-- ==================== 下部：省スペース・折りたたみ式コマンド選択肢ドロワー ==================== -->
     <LinearLayout
+        android:id="@+id/layout_choice_dock"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/surface_card"
-        android:gravity="center_vertical"
+        android:background="#0B1324"
         android:orientation="vertical"
-        android:paddingHorizontal="12dp"
-        android:paddingVertical="8dp">
+        android:paddingHorizontal="10dp"
+        android:paddingTop="5dp"
+        android:paddingBottom="6dp">
 
-        <TextView
-            android:id="@+id/tv_choice_dock_prompt"
+        <LinearLayout
+            android:id="@+id/row_choice_dock_header"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
+            android:layout_height="28dp"
             android:gravity="center_vertical"
-            android:text="💬 チャット内の選択肢カードをタップして会話を進めます（⬇ タップで選択肢へ移動）"
-            android:textColor="#93C5FD"
-            android:textSize="11.2sp"
-            android:textStyle="bold" />
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/tv_choice_dock_prompt"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:singleLine="true"
+                android:text="💬 返答・行動を選択"
+                android:textColor="#7DD3FC"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tv_choice_dock_toggle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_rpg_resource_pill"
+                android:paddingHorizontal="9dp"
+                android:paddingVertical="2dp"
+                android:text="▼ 隠す"
+                android:textColor="#BAE6FD"
+                android:textSize="10sp"
+                android:textStyle="bold" />
+        </LinearLayout>
 
         <ScrollView
             android:id="@+id/scroll_player_choices"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:visibility="gone">
+            android:layout_marginTop="4dp"
+            android:fadeScrollbars="false"
+            android:scrollbarThumbVertical="@color/stroke_subtle"
+            android:scrollbars="vertical">
 
             <LinearLayout
                 android:id="@+id/container_player_choices"

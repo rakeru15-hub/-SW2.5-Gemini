@@ -28,7 +28,9 @@ import com.example.sw25floating.data.Sw25Database
 import com.example.sw25floating.data.WorldNpc
 import com.example.sw25floating.data.WorldRegion
 import com.example.sw25floating.shop.ShopActivity
+import android.text.TextUtils
 import com.example.sw25floating.world.NpcConversationEngine
+import com.example.sw25floating.world.TownMapAndBuildingEngine
 import com.example.sw25floating.world.RaxiaWorldRepository
 import com.example.sw25floating.world.WorldCombatPayload
 import com.example.sw25floating.ui.PixelArtIconRenderer
@@ -51,6 +53,9 @@ class GmScenarioActivity : AppCompatActivity() {
         const val EXTRA_FOCUS_NPC_TARGET = "extra_focus_npc_target"
         const val EXTRA_TRIGGER_NPC_NAME = "extra_trigger_npc_name"
         const val EXTRA_FREE_TALK_NPC_ID = "extra_free_talk_npc_id"
+        const val EXTRA_BUILDING_ID = "extra_building_id"
+        const val EXTRA_BUILDING_NAME = "extra_building_name"
+        const val EXTRA_RESIDENT_JSON = "extra_resident_json"
     }
 
     private lateinit var db: Sw25Database
@@ -66,13 +71,19 @@ class GmScenarioActivity : AppCompatActivity() {
     private lateinit var tvMapLegend: TextView
     private lateinit var scrollChat: ScrollView
     private lateinit var containerChat: LinearLayout
+    private lateinit var rowChoiceDockHeader: LinearLayout
     private lateinit var tvChoicePrompt: TextView
+    private lateinit var tvChoiceDockToggle: TextView
     private lateinit var scrollChoices: ScrollView
     private lateinit var containerChoices: LinearLayout
 
     private var activeScenarioId: String = ""
     private var freeTalkNpc: WorldNpc? = null
+    private var freeTalkResident: TownMapAndBuildingEngine.TownResident? = null
     private var freeTalkRegion: WorldRegion? = null
+    private var freeTalkBuildingId: String = ""
+    private var freeTalkBuildingName: String = ""
+    private var isChoiceDockCollapsed: Boolean = false
     private var state: ScenarioRuntimeState = ScenarioRuntimeState(ScenarioSaveRepository.SCENARIO_1_ID)
     private var isMapPanelVisible: Boolean = false
     private var isMapPanelExpanded: Boolean = false
@@ -114,7 +125,7 @@ class GmScenarioActivity : AppCompatActivity() {
             }
 
             dispatchBattleFinished(pendingId, victory, defeatedLvSum, bossCapturedAlive)
-            if (freeTalkNpc == null) {
+            if (freeTalkNpc == null && freeTalkResident == null) {
                 ScenarioSaveRepository.saveState(this, state)
             }
             renderAll(scrollToBottom = true)
@@ -131,9 +142,21 @@ class GmScenarioActivity : AppCompatActivity() {
         setupControls()
 
         val freeNpcId = intent.getStringExtra(EXTRA_FREE_TALK_NPC_ID).orEmpty()
+        val residentJson = intent.getStringExtra(EXTRA_RESIDENT_JSON).orEmpty()
+        freeTalkBuildingId = intent.getStringExtra(EXTRA_BUILDING_ID).orEmpty()
+        freeTalkBuildingName = intent.getStringExtra(EXTRA_BUILDING_NAME).orEmpty()
         val requestedId = intent.getStringExtra(EXTRA_SCENARIO_ID).orEmpty()
         val focusTarget = intent.getStringExtra(EXTRA_FOCUS_NPC_TARGET).orEmpty()
         val triggerNpcName = intent.getStringExtra(EXTRA_TRIGGER_NPC_NAME).orEmpty()
+
+        if (residentJson.isNotBlank()) {
+            try {
+                val res = TownMapAndBuildingEngine.TownResident.fromJson(JSONObject(residentJson))
+                startResidentTalkSession(res)
+                return
+            } catch (_: Exception) {
+            }
+        }
 
         if (freeNpcId.isNotBlank()) {
             val npc = db.loadWorldNpcs().firstOrNull { it.id == freeNpcId }
@@ -182,23 +205,32 @@ class GmScenarioActivity : AppCompatActivity() {
         tvMapLegend = findViewById(R.id.tv_dungeon_map_legend)
         scrollChat = findViewById(R.id.scroll_chat_timeline)
         containerChat = findViewById(R.id.container_chat_messages)
+        rowChoiceDockHeader = findViewById(R.id.row_choice_dock_header)
         tvChoicePrompt = findViewById(R.id.tv_choice_dock_prompt)
+        tvChoiceDockToggle = findViewById(R.id.tv_choice_dock_toggle)
         scrollChoices = findViewById(R.id.scroll_player_choices)
         containerChoices = findViewById(R.id.container_player_choices)
     }
 
     private fun setupControls() {
         findViewById<Button>(R.id.btn_scenario_back).setOnClickListener {
-            if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+            if (freeTalkNpc == null && freeTalkResident == null) ScenarioSaveRepository.saveState(this, state)
             finish()
         }
         findViewById<Button>(R.id.btn_scenario_switch).setOnClickListener {
-            if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+            if (freeTalkNpc == null && freeTalkResident == null) ScenarioSaveRepository.saveState(this, state)
             navigateToWorldMapRegion(RaxiaWorldRepository.getCurrentPartyRegionId(this))
         }
         findViewById<Button>(R.id.btn_scenario_party_menu).setOnClickListener {
             showExplorationSupportDialog()
         }
+
+        val toggleDockListener = View.OnClickListener {
+            isChoiceDockCollapsed = !isChoiceDockCollapsed
+            renderChoiceDock()
+        }
+        rowChoiceDockHeader.setOnClickListener(toggleDockListener)
+        tvChoiceDockToggle.setOnClickListener(toggleDockListener)
 
         btnToggleMap.setOnClickListener {
             isMapPanelVisible = !isMapPanelVisible
@@ -237,6 +269,7 @@ class GmScenarioActivity : AppCompatActivity() {
         triggerNpcName: String = ""
     ) {
         freeTalkNpc = null
+        freeTalkResident = null
         freeTalkRegion = null
         activeScenarioId = scenarioId
 
@@ -323,23 +356,172 @@ class GmScenarioActivity : AppCompatActivity() {
     // オープンワールド一般NPC会話モード（ラクシア全土の有名人NPCと現代チャット対話）
     // =========================================================================
     private fun startFreeTalkNpcSession(npc: WorldNpc) {
+        val curRegId = RaxiaWorldRepository.getCurrentPartyRegionId(this)
+        val npcRegion = db.loadWorldRegions().firstOrNull { it.id == npc.regionId }
+        val assignedBld = if (npcRegion != null) TownMapAndBuildingEngine.findBuildingForNpc(db, npcRegion, npc) else null
+
+        // 建物限定会話ルール：現在地に滞在し、かつ該当する建物に入館している場合のみ会話成立
+        if (curRegId != npc.regionId || freeTalkBuildingId.isBlank() || (assignedBld != null && assignedBld.id != freeTalkBuildingId)) {
+            val reqBldName = assignedBld?.name ?: "該当施設・建物"
+            val reqRegName = npcRegion?.name?.substringBefore("（") ?: npc.regionId
+            Toast.makeText(
+                this,
+                "『${npc.name}』と会話するには「$reqRegName」の建物『$reqBldName』に入館してください",
+                Toast.LENGTH_LONG
+            ).show()
+            finish()
+            return
+        }
+        if (freeTalkBuildingName.isBlank() && assignedBld != null) {
+            freeTalkBuildingName = assignedBld.name
+        }
+
         freeTalkNpc = npc
-        freeTalkRegion = db.loadWorldRegions().firstOrNull { it.id == npc.regionId }
+        freeTalkResident = null
+        freeTalkRegion = npcRegion
         activeScenarioId = "freetalk_${npc.id}"
         state = ScenarioRuntimeState(activeScenarioId)
         val party = ScenarioPartyHelper.loadActiveParty(this)
         state.syncPartySheets(party)
         state.inDungeonMapMode = false
         isMapPanelVisible = false
+        isChoiceDockCollapsed = false
 
         NpcConversationEngine.initializeConversationSession(
             ctx = this,
             db = db,
             npc = npc,
             region = freeTalkRegion,
-            state = state
+            state = state,
+            buildingName = freeTalkBuildingName
         )
         renderAll(scrollToBottom = true)
+    }
+
+    private fun startResidentTalkSession(resident: TownMapAndBuildingEngine.TownResident) {
+        val curRegId = RaxiaWorldRepository.getCurrentPartyRegionId(this)
+        if (curRegId != resident.regionId || freeTalkBuildingId != resident.buildingId) {
+            Toast.makeText(
+                this,
+                "住民と会話するには現地で『${resident.buildingName}』に入館してください",
+                Toast.LENGTH_LONG
+            ).show()
+            finish()
+            return
+        }
+        freeTalkNpc = null
+        freeTalkResident = resident
+        freeTalkRegion = db.loadWorldRegions().firstOrNull { it.id == resident.regionId }
+        freeTalkBuildingName = resident.buildingName
+        activeScenarioId = "resident_${resident.id}"
+        state = ScenarioRuntimeState(activeScenarioId)
+        val party = ScenarioPartyHelper.loadActiveParty(this)
+        state.syncPartySheets(party)
+        state.inDungeonMapMode = false
+        isMapPanelVisible = false
+        isChoiceDockCollapsed = false
+
+        val cal = RaxiaWorldRepository.loadCalendar(this)
+        val timeTag = if (cal.hour >= 18 || cal.hour < 6) "🌙 夜間" else "☀️ 日中"
+        state.appendGm(
+            "${resident.regionName}・『${resident.buildingName}』の館内にて、${resident.demeanor}である${resident.race}の『${resident.name}』に声をかけました。",
+            "🏛 ${resident.buildingName} ｜ $timeTag"
+        )
+        state.appendNpc(
+            name = resident.name,
+            title = "${resident.jobTitle}・${resident.race}・${resident.ageLabel}",
+            emoji = "🛠",
+            colorHex = "#38BDF8",
+            speech = resident.greeting
+        )
+        renderAll(scrollToBottom = true)
+    }
+
+    private fun buildResidentChoices(res: TownMapAndBuildingEngine.TownResident): List<ScenarioChoiceOption> = listOf(
+        ScenarioChoiceOption(
+            "res_work", "🛠", "仕事の内容・この施設について聞く",
+            "「お仕事中すみません、こちらでは普段どんな業務をされているのですか？」",
+            res.jobTitle, "primary"
+        ),
+        ScenarioChoiceOption(
+            "res_town", "🏘", "『${res.regionName}』の暮らし・街の様子を聞く",
+            "「この街の最近の暮らしぶりや、旅人が知っておくべきことを教えてください」",
+            "", "sub"
+        ),
+        ScenarioChoiceOption(
+            "res_vip_rumor", "🗣", "この建物や街にいる重要人物の噂を聞く",
+            "「この施設や街の中で、頼りになる方や気をつけるべき人物の噂はありますか？」",
+            "", "sub"
+        ),
+        ScenarioChoiceOption(
+            "res_abyss_check", "🎲", "近隣の“奈落の魔域”や事件の噂を聞き込む",
+            "「最近この周辺で“奈落の魔域”や困り事の噂を耳にしませんでしたか？」",
+            "聞き込み判定", "check"
+        ),
+        ScenarioChoiceOption(
+            "res_leave", "🚪", "会話を終えて『${TownMapAndBuildingEngine.run { res.buildingName.take(12) }}』館内へ戻る",
+            "「お仕事の合間にありがとうございました！」",
+            "", "move"
+        )
+    )
+
+    private fun handleResidentChoice(
+        res: TownMapAndBuildingEngine.TownResident,
+        choice: ScenarioChoiceOption,
+        onRequestCheck: (ActionCheckSpec, (ActionCheckResult) -> Unit) -> Unit
+    ) {
+        if (choice.playerSpeechText.isNotBlank()) state.appendPlayer(choice.playerSpeechText)
+        val titleStr = "${res.jobTitle}・${res.race}"
+        when (choice.id) {
+            "res_work" -> {
+                state.appendNpc(res.name, titleStr, "🛠", "#38BDF8", res.workTalk)
+                renderAll(true)
+            }
+            "res_town" -> {
+                state.appendNpc(res.name, titleStr, "🏘", "#60A5FA", res.townTalk)
+                renderAll(true)
+            }
+            "res_vip_rumor" -> {
+                state.appendNpc(res.name, titleStr, "🗣", "#FBBF24", res.rumorOrVipHint)
+                renderAll(true)
+            }
+            "res_abyss_check" -> {
+                val reg = freeTalkRegion
+                val baseLv = Regex("\\d+").find(reg?.recommendedLv.orEmpty())?.value?.toIntOrNull() ?: 3
+                val dc = (baseLv + 7).coerceIn(9, 16)
+                onRequestCheck(
+                    ActionCheckSpec(
+                        checkId = "res_rumor_${res.id}",
+                        title = "${res.name}からの街角聞き込み（聞き込み判定）",
+                        skillKind = CheckSkillKind.GATHER_INFO,
+                        mode = CheckExecutionMode.PARTY_ANY_ONE,
+                        targetDc = dc,
+                        description = "現場で働く住民から近隣の“奈落の魔域”や街の噂を聞き出します。"
+                    )
+                ) { checkRes ->
+                    state.appendSystem(checkRes.formatChipText(), "聞き込み判定")
+                    if (reg != null) {
+                        val abyss = RaxiaWorldRepository.getOrSpawnShallowAbyssForRegion(this, reg)
+                        if (checkRes.overallSuccess) {
+                            val map = RaxiaWorldRepository.loadActiveShallowAbysses(this)
+                            map[reg.id] = abyss.copy(isAppraised = true)
+                            RaxiaWorldRepository.saveActiveShallowAbysses(this, map)
+                            state.appendNpc(
+                                res.name, titleStr, "✨", "#34D399",
+                                "「そういえば仕事仲間が話していましたが、街の外れで『${abyss.title}』（脅威度 Lv.${abyss.threatLevel}前後 ／ 環境:『${abyss.warpEnvironment}』）が見つかったそうですよ！ 『🕳 魔域』タブから向かえるはずです」"
+                            )
+                        } else {
+                            state.appendNpc(
+                                res.name, titleStr, "🗣", "#94A3B8",
+                                "「うーん、近郊で『${abyss.title}』という歪みを見かけた噂はあるんですが、詳しい危険度までは分かりません。ギルドか〈悪魔の血盤〉で確かめてみてください」"
+                            )
+                        }
+                    }
+                    renderAll(true)
+                }
+            }
+            "res_leave" -> finish()
+        }
     }
 
     private fun buildFreeTalkChoices(npc: WorldNpc): List<ScenarioChoiceOption> =
@@ -378,7 +560,7 @@ class GmScenarioActivity : AppCompatActivity() {
                             val nowEval = NpcConversationEngine.evaluateAccess(this, db, npc, freshParty)
                             if (!wasConversable && nowEval.status.isConversable) {
                                 state.appendSystem("🔓 正式な人脈・武勲が確認され、『${npc.fullDisplayName}』との直接対話が解禁されました！", "面会解禁")
-                                NpcConversationEngine.initializeConversationSession(this, db, npc, freeTalkRegion, state)
+                                NpcConversationEngine.initializeConversationSession(this, db, npc, freeTalkRegion, state, freeTalkBuildingName)
                             } else {
                                 val line = NpcConversationEngine.buildConnectionAcquiredSpeech(npc, chosenPc.characterName, tName)
                                 if (line.isNotBlank()) {
@@ -431,11 +613,16 @@ class GmScenarioActivity : AppCompatActivity() {
         state.syncPartySheets(party)
 
         val npc = freeTalkNpc
+        val resident = freeTalkResident
         if (npc != null) {
-            val regShort = freeTalkRegion?.name?.substringBefore("（") ?: "ラクシア"
-            tvHeaderTitle.text = "💬 ${npc.fullDisplayName}（$regShort）"
-            tvHeaderSub.text = listOf(npc.roleTitle, npc.race, npc.gender, npc.age).filter { it.isNotBlank() }.joinToString(" ／ ")
+            val bldShort = freeTalkBuildingName.ifBlank { freeTalkRegion?.name?.substringBefore("（") ?: "館内" }
+            tvHeaderTitle.text = "💬 ${npc.fullDisplayName}"
+            tvHeaderSub.text = "🏛 $bldShort ｜ " + listOf(npc.roleTitle, npc.race, npc.age).filter { it.isNotBlank() }.joinToString("・")
             currentChoices = buildFreeTalkChoices(npc)
+        } else if (resident != null) {
+            tvHeaderTitle.text = "🛠 ${resident.name}"
+            tvHeaderSub.text = "🏛 ${resident.buildingName} ｜ ${resident.race}・${resident.ageLabel}"
+            currentChoices = buildResidentChoices(resident)
         } else {
             when (activeScenarioId) {
                 ScenarioSaveRepository.SCENARIO_1_ID -> {
@@ -679,12 +866,55 @@ class GmScenarioActivity : AppCompatActivity() {
         dungeonMapView.invalidate()
     }
 
+    private fun buildResidentProfileBanner(res: TownMapAndBuildingEngine.TownResident): View {
+        val banner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.bg_rpg_hero_stage)
+            setPadding(dp(10), dp(7), dp(10), dp(7))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+        }
+        val spriteId = PixelArtIconRenderer.resolveForSpeaker(res.name, "${res.jobTitle} ${res.race} ${res.gender}")
+        val demo = "${res.jobTitle} · ${res.race} · ${res.gender} · ${res.ageLabel}"
+        banner.addView(
+            PixelArtIconRenderer.createAvatarImageView(this, spriteId, sizeDp = 46, bgHex = "#090E1A", borderHex = "#38BDF8").apply {
+                (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(9)
+            }
+        )
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        col.addView(TextView(this).apply {
+            text = "🏛 ${res.buildingName} ｜ 街の住民（職業:${res.jobTitle}）"
+            textSize = 9.8f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#7DD3FC"))
+        })
+        col.addView(TextView(this).apply {
+            text = res.name
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+        })
+        col.addView(TextView(this).apply {
+            text = "$demo ｜ ${res.demeanor}"
+            textSize = 10.3f
+            setTextColor(Color.parseColor("#CBD5E1"))
+        })
+        banner.addView(col)
+        return banner
+    }
+
     private fun buildFreeTalkNpcProfileBanner(npc: WorldNpc): View {
         val banner = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setBackgroundResource(R.drawable.bg_rpg_hero_stage)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            setPadding(dp(10), dp(7), dp(10), dp(7))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
@@ -696,7 +926,7 @@ class GmScenarioActivity : AppCompatActivity() {
             PixelArtIconRenderer.createAvatarImageView(
                 context = this,
                 spriteId = spriteId,
-                sizeDp = 62,
+                sizeDp = 48,
                 bgHex = "#090E1A",
                 borderHex = if (npc.alignment == "hostile") "#FB7185" else "#38BDF8"
             ).apply {
@@ -713,7 +943,7 @@ class GmScenarioActivity : AppCompatActivity() {
         val partyNow = ScenarioPartyHelper.loadActiveParty(this)
         val evalNow = NpcConversationEngine.evaluateAccess(this, db, npc, partyNow)
         col.addView(TextView(this).apply {
-            val regTitle = freeTalkRegion?.name?.substringBefore("（") ?: "街の拠点"
+            val regTitle = freeTalkBuildingName.ifBlank { freeTalkRegion?.name?.substringBefore("（") ?: "街の拠点" }
             val modeText = if (evalNow.status.isConversable) " ｜ ${evalNow.sufficiency.badgeLabel}" else ""
             text = "📍 $regTitle ｜ ${evalNow.badgeLabel}$modeText"
             textSize = 10f
@@ -749,6 +979,7 @@ class GmScenarioActivity : AppCompatActivity() {
     private fun renderChatTimeline(previousCount: Int): View? {
         containerChat.removeAllViews()
         freeTalkNpc?.let { containerChat.addView(buildFreeTalkNpcProfileBanner(it)) }
+        freeTalkResident?.let { containerChat.addView(buildResidentProfileBanner(it)) }
         var firstAddedView: View? = null
         state.chatHistory.forEachIndexed { idx, entry ->
             val view = when (entry.role) {
@@ -938,138 +1169,127 @@ class GmScenarioActivity : AppCompatActivity() {
         }
     }
 
+    private fun shortChoiceBadge(opt: ScenarioChoiceOption): String {
+        return when {
+            opt.accentStyle == "combat" -> "戦闘"
+            opt.accentStyle == "check" -> "判定"
+            opt.id == "ft_make_connection" -> "名誉"
+            opt.id.startsWith("ft_goto_scenario") -> "本編"
+            opt.subHint.length in 1..10 -> opt.subHint
+            else -> ""
+        }
+    }
+
     private fun renderChoiceDock() {
         containerChoices.removeAllViews()
-        scrollChoices.visibility = View.GONE
-
-        tvChoicePrompt.text = "💬 チャット内の選択肢をタップして会話・行動を進行（全${currentChoices.size}件 ｜ ⬇ タップで選択肢へ移動）"
-        tvChoicePrompt.setOnClickListener {
-            inlineChoiceSectionView?.let { section ->
-                scrollChat.post {
-                    scrollChat.smoothScrollTo(0, (section.top - dp(10)).coerceAtLeast(0))
-                }
-            }
-        }
+        inlineChoiceSectionView = null
 
         if (currentChoices.isEmpty()) {
-            inlineChoiceSectionView = null
+            tvChoicePrompt.text = "💬 選択可能な行動はありません"
+            tvChoiceDockToggle.visibility = View.GONE
+            scrollChoices.visibility = View.GONE
             return
         }
 
-        // チャットタイムライン末尾へ直接インライン選択肢ブロックを配置（狭い下部窓での行切れを完全解消）
-        val inlineBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = dp(14).toFloat()
-                setColor(Color.parseColor("#0B1526"))
-                setStroke(dp(1), Color.parseColor("#1E3A8A"))
-            }
-            setPadding(dp(11), dp(10), dp(11), dp(11))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(8)
-                marginStart = dp(14)
-                bottomMargin = dp(8)
-            }
+        tvChoiceDockToggle.visibility = View.VISIBLE
+        if (isChoiceDockCollapsed) {
+            tvChoicePrompt.text = "💬 返答・行動を選択（${currentChoices.size}件 ｜ タップして開く）"
+            tvChoiceDockToggle.text = "▲ 開く"
+            scrollChoices.visibility = View.GONE
+            return
         }
 
-        inlineBox.addView(TextView(this).apply {
-            text = "💬 あなたの返答・行動を選択（${currentChoices.size}件）"
-            textSize = 11.5f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#7DD3FC"))
-            setPadding(dp(2), 0, dp(2), dp(8))
-        })
+        tvChoicePrompt.text = "💬 返答・行動（${currentChoices.size}件）"
+        tvChoiceDockToggle.text = "▼ 隠す"
+        scrollChoices.visibility = View.VISIBLE
+
+        // 画面占有率を最大約20%（148dp）までに制限し、上の会話ログが常時広く読めるようにする
+        val lp = scrollChoices.layoutParams
+        lp.height = if (currentChoices.size >= 4) dp(148) else ViewGroup.LayoutParams.WRAP_CONTENT
+        scrollChoices.layoutParams = lp
 
         currentChoices.forEachIndexed { idx, opt ->
-            val (bgHex, pressedHex, strokeHex, badgeHex) = when (opt.accentStyle) {
-                "combat" -> listOf("#2E1219", "#4C1D24", "#EF4444", "#DC2626")
-                "check" -> listOf("#132A4A", "#1E3A66", "#38BDF8", "#0284C7")
-                "move" -> listOf("#1B2538", "#27354F", "#64748B", "#475569")
-                "warn" -> listOf("#2E1F0F", "#452E14", "#F59E0B", "#D97706")
-                "sub" -> listOf("#172033", "#22304C", "#475569", "#334155")
-                else -> listOf("#102E4A", "#184168", "#38BDF8", "#0284C7")
+            val (bgHex, pressedHex, strokeHex, tagBgHex) = when (opt.accentStyle) {
+                "combat" -> listOf("#2E1219", "#4C1D24", "#EF4444", "#7F1D1D")
+                "check" -> listOf("#122742", "#1B385E", "#38BDF8", "#0C4A6E")
+                "move" -> listOf("#172030", "#233047", "#475569", "#334155")
+                "warn" -> listOf("#2B1D0E", "#422C13", "#F59E0B", "#78350F")
+                "sub" -> listOf("#151E30", "#202D46", "#3B4C6B", "#1E293B")
+                else -> listOf("#102942", "#173B5E", "#38BDF8", "#075985")
             }
 
-            val card = LinearLayout(this).apply {
+            val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 isClickable = true
                 isFocusable = true
-                minimumHeight = dp(48)
+                minimumHeight = dp(34)
                 background = StyledChoiceDialog.buildSelectableCardDrawable(
                     this@GmScenarioActivity,
                     bgHex,
                     pressedHex,
                     strokeHex,
-                    cornerDp = 11,
+                    cornerDp = 8,
                     strokeWidthDp = 1
                 )
-                setPadding(dp(11), dp(10), dp(11), dp(10))
+                setPadding(dp(9), dp(5), dp(8), dp(5))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    if (idx < currentChoices.lastIndex) bottomMargin = dp(8)
+                    if (idx < currentChoices.lastIndex) bottomMargin = dp(4)
                 }
                 setOnClickListener {
                     onPlayerChoiceSelected(opt)
                 }
             }
 
-            val badge = TextView(this).apply {
-                text = opt.categoryIcon.ifBlank { "${idx + 1}" }
-                textSize = 13f
-                gravity = Gravity.CENTER
-                setTextColor(Color.WHITE)
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor(badgeHex))
-                }
-                layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)).apply {
-                    marginEnd = dp(10)
-                }
-            }
-            card.addView(badge)
-
-            val textCol = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            textCol.addView(TextView(this).apply {
-                text = opt.label
-                textSize = 13f
-                setTypeface(null, Typeface.BOLD)
-                setLineSpacing(dp(2).toFloat(), 1f)
-                setTextColor(Color.parseColor("#F8FAFC"))
+            row.addView(TextView(this).apply {
+                text = opt.categoryIcon.ifBlank { "•" }
+                textSize = 12f
+                setPadding(0, 0, dp(7), 0)
             })
-            if (opt.subHint.isNotBlank()) {
-                textCol.addView(TextView(this).apply {
-                    text = opt.subHint
-                    textSize = 11.2f
-                    setLineSpacing(dp(1).toFloat(), 1f)
-                    setTextColor(Color.parseColor("#BAE6FD"))
-                    setPadding(0, dp(3), 0, 0)
+
+            row.addView(TextView(this).apply {
+                text = opt.label
+                textSize = 11.8f
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#F8FAFC"))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+
+            val shortTag = shortChoiceBadge(opt)
+            if (shortTag.isNotBlank()) {
+                row.addView(TextView(this).apply {
+                    text = shortTag
+                    textSize = 9.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#E2E8F0"))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dp(6).toFloat()
+                        setColor(Color.parseColor(tagBgHex))
+                    }
+                    setPadding(dp(6), dp(2), dp(6), dp(2))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginStart = dp(6) }
                 })
             }
-            card.addView(textCol)
 
-            card.addView(TextView(this).apply {
+            row.addView(TextView(this).apply {
                 text = "›"
-                textSize = 18f
+                textSize = 14f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.parseColor("#7DD3FC"))
-                setPadding(dp(6), 0, dp(2), 0)
+                setPadding(dp(5), 0, dp(1), 0)
             })
 
-            inlineBox.addView(card)
+            containerChoices.addView(row)
         }
-
-        inlineChoiceSectionView = inlineBox
-        containerChat.addView(inlineBox)
     }
 
     private fun onPlayerChoiceSelected(choice: ScenarioChoiceOption) {
@@ -1077,7 +1297,7 @@ class GmScenarioActivity : AppCompatActivity() {
         val requestCheck: (ActionCheckSpec, (ActionCheckResult) -> Unit) -> Unit = { spec, cb ->
             ActionCheckResolver.promptAndExecuteCheck(this, spec, party, state) { res ->
                 cb(res)
-                if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+                if (freeTalkNpc == null && freeTalkResident == null) ScenarioSaveRepository.saveState(this, state)
                 renderAll(scrollToBottom = true)
             }
         }
@@ -1085,10 +1305,15 @@ class GmScenarioActivity : AppCompatActivity() {
             launchScenarioBattle(battleSpec)
         }
         val onUpdated = {
-            if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+            if (freeTalkNpc == null && freeTalkResident == null) ScenarioSaveRepository.saveState(this, state)
             renderAll(scrollToBottom = true)
         }
 
+        val resident = freeTalkResident
+        if (resident != null) {
+            handleResidentChoice(resident, choice, requestCheck)
+            return
+        }
         val npc = freeTalkNpc
         if (npc != null) {
             handleFreeTalkChoice(npc, choice, requestCheck)
@@ -1299,7 +1524,7 @@ class GmScenarioActivity : AppCompatActivity() {
                         val updatedNote = if (pc.statusEffectNote.contains("[ポケットヒーター]")) pc.statusEffectNote else "${pc.statusEffectNote} [ポケットヒーター]".trim()
                         com.example.sw25floating.character.CharacterRepository.upsert(this, pc.copy(statusEffectNote = updatedNote))
                         state.appendSystem("🔥 ${pc.characterName} が◆〈ポケットヒーター〉を起動！（3時間、水・氷属性被ダメージ自動-1点）", "防寒起動")
-                        if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+                        if (freeTalkNpc == null && freeTalkResident == null) ScenarioSaveRepository.saveState(this, state)
                         renderAll(false)
                     }
                 }
@@ -1313,7 +1538,7 @@ class GmScenarioActivity : AppCompatActivity() {
                         val updatedNote = if (pc.statusEffectNote.contains("[氷結トラウト]")) pc.statusEffectNote else "${pc.statusEffectNote} [氷結トラウト]".trim()
                         com.example.sw25floating.character.CharacterRepository.upsert(this, pc.copy(statusEffectNote = updatedNote))
                         state.appendSystem("🐟 ${pc.characterName} が〈氷結トラウトスモーク〉を食事！（1時間、寒さ・水・氷への生命抵抗力判定+1）", "食事効果")
-                        if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+                        if (freeTalkNpc == null && freeTalkResident == null) ScenarioSaveRepository.saveState(this, state)
                         renderAll(false)
                     }
                 }
@@ -1326,7 +1551,7 @@ class GmScenarioActivity : AppCompatActivity() {
                     if (ScenarioPartyHelper.consumeItem(this, "cyk_itm_wind_feather", "風読みの羽", 1)) {
                         state.setFlag("cyk_wind_feather_active", true)
                         state.appendSystem("🪶 ${pc.characterName} が◆〈風読みの羽〉を使用！（3時間、天候予測判定＆飛行状態での騎乗判定+1）", "空路補助")
-                        if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+                        if (freeTalkNpc == null && freeTalkResident == null) ScenarioSaveRepository.saveState(this, state)
                         renderAll(false)
                     }
                 }
@@ -1341,7 +1566,7 @@ class GmScenarioActivity : AppCompatActivity() {
                         val nextFat = (curFat - 1).coerceAtLeast(0)
                         state.setCount("dl_fatigue_${pc.id}", nextFat)
                         state.appendSystem("🧪 ${pc.characterName} が〈ノマリの疲労回復薬〉を服用し、疲労度が ${curFat} ➔ ${nextFat} に回復しました！", "疲労回復")
-                        if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+                        if (freeTalkNpc == null && freeTalkResident == null) ScenarioSaveRepository.saveState(this, state)
                         renderAll(false)
                     }
                 }
@@ -1362,7 +1587,7 @@ class GmScenarioActivity : AppCompatActivity() {
                         )
                         state.setCount("dl_fatigue_${pc.id}", 0)
                         state.appendSystem("💎 〈妖精姫の宝石〉が眩い光を放ち、${pc.characterName} のHP・MPが全回復、状態異常と疲労度が完全解消されました！", "妖精姫の奇跡")
-                        if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+                        if (freeTalkNpc == null && freeTalkResident == null) ScenarioSaveRepository.saveState(this, state)
                         renderAll(false)
                     }
                 }
@@ -1379,7 +1604,7 @@ class GmScenarioActivity : AppCompatActivity() {
                         val nextHp = (cur.currentHp + roll.totalDamage).coerceAtMost(cur.maxHp)
                         state.pcStatuses[pc.id] = cur.copy(currentHp = nextHp)
                         state.appendSystem("🧪 ${pc.characterName} に〈ヒーリングポーション〉を使用！HP +${roll.totalDamage} 回復（${nextHp}/${cur.maxHp}）", "HP回復")
-                        if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+                        if (freeTalkNpc == null && freeTalkResident == null) ScenarioSaveRepository.saveState(this, state)
                         renderAll(false)
                     }
                 }
@@ -1396,7 +1621,7 @@ class GmScenarioActivity : AppCompatActivity() {
                         val nextHp = (cur.currentHp + roll.totalDamage).coerceAtMost(cur.maxHp)
                         state.pcStatuses[pc.id] = cur.copy(currentHp = nextHp)
                         state.appendSystem("🌿 ${pc.characterName} に〈レイチェン特製救命草〉を使用！HP +${roll.totalDamage} 回復（${nextHp}/${cur.maxHp}）", "特製HP回復")
-                        if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+                        if (freeTalkNpc == null && freeTalkResident == null) ScenarioSaveRepository.saveState(this, state)
                         renderAll(false)
                     }
                 }
@@ -1413,7 +1638,7 @@ class GmScenarioActivity : AppCompatActivity() {
                         val nextHp = (cur.currentHp + roll.totalDamage).coerceAtMost(cur.maxHp)
                         state.pcStatuses[pc.id] = cur.copy(currentHp = nextHp)
                         state.appendSystem("🌿 ${pc.characterName} に〈救命草〉を使用！HP +${roll.totalDamage} 回復（${nextHp}/${cur.maxHp}）", "HP回復")
-                        if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+                        if (freeTalkNpc == null && freeTalkResident == null) ScenarioSaveRepository.saveState(this, state)
                         renderAll(false)
                     }
                 }
@@ -1428,7 +1653,7 @@ class GmScenarioActivity : AppCompatActivity() {
                         val nextHp = (cur.currentHp + 20).coerceAtMost(cur.maxHp)
                         state.pcStatuses[pc.id] = cur.copy(currentHp = nextHp)
                         state.appendSystem("💉 ${pc.characterName} に〈実験薬19号〉を使用！HP +20 回復（${nextHp}/${cur.maxHp}）", "HP回復")
-                        if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+                        if (freeTalkNpc == null && freeTalkResident == null) ScenarioSaveRepository.saveState(this, state)
                         renderAll(false)
                     }
                 }
@@ -1445,7 +1670,7 @@ class GmScenarioActivity : AppCompatActivity() {
                         val nextMp = (cur.currentMp + roll.totalDamage).coerceAtMost(cur.maxMp)
                         state.pcStatuses[pc.id] = cur.copy(currentMp = nextMp)
                         state.appendSystem("💠 ${pc.characterName} に〈レイチェン特製魔香草〉を使用！MP +${roll.totalDamage} 回復（${nextMp}/${cur.maxMp}）", "特製MP回復")
-                        if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+                        if (freeTalkNpc == null && freeTalkResident == null) ScenarioSaveRepository.saveState(this, state)
                         renderAll(false)
                     }
                 }
@@ -1462,7 +1687,7 @@ class GmScenarioActivity : AppCompatActivity() {
                         val nextMp = (cur.currentMp + roll.totalDamage).coerceAtMost(cur.maxMp)
                         state.pcStatuses[pc.id] = cur.copy(currentMp = nextMp)
                         state.appendSystem("💠 ${pc.characterName} に〈魔香草〉を使用！MP +${roll.totalDamage} 回復（${nextMp}/${cur.maxMp}）", "MP回復")
-                        if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+                        if (freeTalkNpc == null && freeTalkResident == null) ScenarioSaveRepository.saveState(this, state)
                         renderAll(false)
                     }
                 }
@@ -1476,7 +1701,7 @@ class GmScenarioActivity : AppCompatActivity() {
                         val cur = state.pcStatuses[target.id] ?: PcScenarioStatus.fromSheet(target)
                         state.pcStatuses[target.id] = cur.copy(hasPoisonDebuff = false, hasRotLungDisease = false)
                         state.appendSystem("🧴 ${target.characterName} に〈アンチドーテポーション〉を使用し、毒・病気状態を解除しました！", "解毒完了")
-                        if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+                        if (freeTalkNpc == null && freeTalkResident == null) ScenarioSaveRepository.saveState(this, state)
                         renderAll(false)
                     }
                 }
@@ -1499,7 +1724,7 @@ class GmScenarioActivity : AppCompatActivity() {
                     val nextHp = (cur.currentHp + healAmt).coerceAtMost(cur.maxHp)
                     state.pcStatuses[target.id] = cur.copy(currentHp = nextHp)
                     state.appendSystem("✨ ${h.characterName} の治癒魔法（MP-3）！${target.characterName} のHPが +${healAmt} 回復（${nextHp}/${cur.maxHp}）", "魔法治療")
-                    if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+                    if (freeTalkNpc == null && freeTalkResident == null) ScenarioSaveRepository.saveState(this, state)
                     renderAll(false)
                 }
             })
@@ -1515,7 +1740,7 @@ class GmScenarioActivity : AppCompatActivity() {
                     val cur = state.pcStatuses[target.id] ?: PcScenarioStatus.fromSheet(target)
                     state.pcStatuses[target.id] = cur.copy(hasRotLungDisease = false, hasPoisonDebuff = false, hasWraithCurse = false)
                     state.appendSystem("⛪ ${caster.characterName} の浄化魔法（MP-4）により ${target.characterName} の状態異常がすべて解除されました！", "状態異常解除")
-                    if (freeTalkNpc == null) ScenarioSaveRepository.saveState(this, state)
+                    if (freeTalkNpc == null && freeTalkResident == null) ScenarioSaveRepository.saveState(this, state)
                     renderAll(false)
                 }
             })
@@ -1594,7 +1819,7 @@ class GmScenarioActivity : AppCompatActivity() {
         }
 
         // 同一地域内に複数のイベントが存在する場合（例：グランゼールの〈欠片喰らい〉と『夜の目を追え』）、現在地内のイベント間のみ切替可
-        if (freeTalkNpc == null) {
+        if (freeTalkNpc == null && freeTalkResident == null) {
             val curRegId = RaxiaWorldRepository.getCurrentPartyRegionId(this)
             val regionalScenarios = ScenarioSaveRepository.listScenariosForRegion(db, curRegId)
                 .filter { it.scenarioId != activeScenarioId }

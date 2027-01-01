@@ -1768,12 +1768,14 @@ object NpcConversationEngine {
         db: Sw25Database,
         npc: WorldNpc,
         region: WorldRegion?,
-        state: ScenarioRuntimeState
+        state: ScenarioRuntimeState,
+        buildingName: String = ""
     ): NpcAccessEvaluation {
         val party = com.example.sw25floating.character.CharacterRepository.loadPartyMembers(ctx)
         val eval = evaluateAccess(ctx, db, npc, party)
         val snap = capturePartySituation(ctx, db, npc, party)
-        val regTitle = region?.fullTitle ?: "街の拠点"
+        val baseReg = region?.name?.substringBefore("（") ?: "街の拠点"
+        val regTitle = if (buildingName.isNotBlank()) "$baseReg・『$buildingName』" else (region?.fullTitle ?: "街の拠点")
         val timeTag = if (snap.isNight) "🌙 夜間(${String.format("%02d:00", snap.calendar.hour)})" else "☀️ 日中(${String.format("%02d:00", snap.calendar.hour)})"
 
         // --- 1) 会話不可・制限状態の場合：不自然な本人挨拶を出さず門衛・環境・手配書シーンを描写 ---

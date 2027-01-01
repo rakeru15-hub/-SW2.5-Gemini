@@ -450,6 +450,7 @@ class WorldMapActivity : AppCompatActivity() {
             state = sharedTownState,
             showDestinationPickerInTravel = (sel.id == cur.id),
             onRefresh = {
+                activeTabIndex = sharedTownState.subTabIndex
                 npcScopeMode = sharedTownState.npcScopeMode
                 isTravelLogExpanded = sharedTownState.isTravelLogExpanded
                 val prevPartyReg = currentPartyRegionId

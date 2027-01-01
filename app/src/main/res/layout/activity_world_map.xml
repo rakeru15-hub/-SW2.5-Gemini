@@ -356,7 +356,7 @@
                     android:layout_weight="1"
                     android:gravity="center"
                     android:singleLine="true"
-                    android:text="👤 NPC"
+                    android:text="👤 名鑑"
                     android:textColor="@color/text_secondary"
                     android:textSize="11.3sp"
                     android:textStyle="bold" />
