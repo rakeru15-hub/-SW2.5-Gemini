@@ -242,11 +242,11 @@ class MainActivity : AppCompatActivity() {
         if (victory != null) {
             when (victory.sourceKind) {
                 "abyss_guardian", "northern_abyss" -> {
-                    townHubState.subTabIndex = 3
+                    townHubState.subTabIndex = TownHubUiHelper.SUBTAB_ABYSS
                     Toast.makeText(this, "🏆 守護魔神を撃破！『現在地』の魔域タブから〈奈落の核〉を破壊してシャードを回収できます！", Toast.LENGTH_LONG).show()
                 }
                 "guild_quest" -> {
-                    townHubState.subTabIndex = 0
+                    townHubState.subTabIndex = TownHubUiHelper.SUBTAB_FACILITIES
                     Toast.makeText(this, "🏆 依頼標的を討伐！冒険者ギルドで達成報告を行えます！", Toast.LENGTH_LONG).show()
                 }
             }

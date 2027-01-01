@@ -50,18 +50,23 @@ import kotlin.random.Random
  */
 object TownHubUiHelper {
 
+    const val SUBTAB_FACILITIES = 0
+    const val SUBTAB_TOWN_MAP = 1
+    const val SUBTAB_TRAVEL = 2
+    const val SUBTAB_DIRECTORY = 3
+    const val SUBTAB_ABYSS = 4
+
     class State {
-        var subTabIndex: Int = 0 // 0:街図・建物, 1:移動, 2:人物名鑑, 3:魔域
+        var subTabIndex: Int = SUBTAB_FACILITIES // 0:施設, 1:街図(初期格納), 2:移動, 3:名鑑, 4:魔域
         var npcScopeMode: Int = 0 // 0:この街, 1:地方全域, 2:大陸全有名人
         var npcAccessFilter: Int = 0 // 0:全員, 1:いま会話可, 2:要資格/条件, 3:敵対/特殊
         var isLoreExpanded: Boolean = false
         var isTravelLogExpanded: Boolean = false
         var remoteTravelDestId: String = ""
-        var isTownMapVisible: Boolean = true
         var isTownMapExpanded: Boolean = false
+        var isInsideBuilding: Boolean = false
         var enteredBuildingRegionId: String = ""
         var enteredBuildingId: String = ""
-        var buildingCategoryFilter: Int = 0 // 0:全建物, 1:商店/ギルド/宿, 2:公邸/学府/神殿/道場, 3:広場/港駅/裏通り
     }
 
     private fun dp(ctx: Context, v: Int): Int =
@@ -166,10 +171,7 @@ object TownHubUiHelper {
             )
         )
 
-        // 2. タウン内4サブタブ（🏛 施設 ｜ 🚂 移動 ｜ 👤 NPC・会話 ｜ 🕳 魔域）
-        val townLayoutForCount = TownMapAndBuildingEngine.buildTownLayout(db, curRegion)
-        val buildingsCount = townLayoutForCount.buildings.size
-        val localNpcCount = db.loadWorldNpcs(regionId = curRegion.id).size
+        // 2. タウン内5サブタブ（🏛 施設 ｜ 🗺 街図［初期格納］ ｜ 🚂 移動 ｜ 👤 名鑑 ｜ 🕳 魔域）
         val tabBar = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             setBackgroundResource(R.drawable.bg_result_panel)
@@ -183,22 +185,23 @@ object TownHubUiHelper {
             }
         }
         val tabSpecs = listOf(
-            "🏘 街・建物($buildingsCount)",
+            "🏛 施設",
+            "🗺 街図",
             "🚂 移動",
-            "👤 名鑑($localNpcCount)",
+            "👤 名鑑",
             "🕳 魔域"
         )
         tabSpecs.forEachIndexed { idx, title ->
             val sel = state.subTabIndex == idx
             tabBar.addView(TextView(ctx).apply {
                 text = title
-                textSize = 11.2f
+                textSize = 11.0f
                 gravity = Gravity.CENTER
                 isSingleLine = true
                 setTypeface(null, if (sel) Typeface.BOLD else Typeface.NORMAL)
                 setTextColor(Color.parseColor(if (sel) "#FFFFFF" else "#94A3B8"))
                 setBackgroundResource(if (sel) R.drawable.bg_tab_active else 0)
-                setPadding(dp(ctx, 4), dp(ctx, 8), dp(ctx, 4), dp(ctx, 8))
+                setPadding(dp(ctx, 2), dp(ctx, 9), dp(ctx, 2), dp(ctx, 9))
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                 setOnClickListener {
                     state.subTabIndex = idx
@@ -227,7 +230,7 @@ object TownHubUiHelper {
             ctx = ctx,
             db = db,
             container = bodyBox,
-            viewedRegion = if (state.subTabIndex == 1) targetTravelRegion else curRegion,
+            viewedRegion = if (state.subTabIndex == SUBTAB_TRAVEL) targetTravelRegion else curRegion,
             currentPartyRegion = curRegion,
             allRegions = allRegions,
             macroRegions = macroRegions,
@@ -237,7 +240,7 @@ object TownHubUiHelper {
             onRefresh = onStateChanged,
             onSwitchToTravelForRegion = { destReg ->
                 state.remoteTravelDestId = destReg.id
-                state.subTabIndex = 1
+                state.subTabIndex = SUBTAB_TRAVEL
                 onStateChanged()
             },
             onFocusRegionInBrowser = null
@@ -263,7 +266,7 @@ object TownHubUiHelper {
         onFocusRegionInBrowser: ((String) -> Unit)?
     ) {
         when (state.subTabIndex) {
-            0 -> renderFacilitiesSection(
+            SUBTAB_FACILITIES -> renderFacilitiesSection(
                 ctx = ctx,
                 db = db,
                 container = container,
@@ -274,7 +277,17 @@ object TownHubUiHelper {
                 onRefresh = onRefresh,
                 onSwitchToTravel = { onSwitchToTravelForRegion(viewedRegion) }
             )
-            1 -> renderTravelSection(
+            SUBTAB_TOWN_MAP -> renderTownMapSection(
+                ctx = ctx,
+                db = db,
+                container = container,
+                region = viewedRegion,
+                currentPartyRegion = currentPartyRegion,
+                state = state,
+                onRefresh = onRefresh,
+                onSwitchToTravel = { onSwitchToTravelForRegion(viewedRegion) }
+            )
+            SUBTAB_TRAVEL -> renderTravelSection(
                 ctx = ctx,
                 db = db,
                 container = container,
@@ -287,7 +300,7 @@ object TownHubUiHelper {
                 showDestinationPicker = showDestinationPickerInTravel,
                 onRefresh = onRefresh
             )
-            2 -> renderNpcsSection(
+            SUBTAB_DIRECTORY -> renderNpcsSection(
                 ctx = ctx,
                 db = db,
                 container = container,
@@ -298,7 +311,7 @@ object TownHubUiHelper {
                 onRefresh = onRefresh,
                 onSwitchToTravelForRegion = onSwitchToTravelForRegion
             )
-            3 -> renderAbyssSection(
+            SUBTAB_ABYSS -> renderAbyssSection(
                 ctx = ctx,
                 db = db,
                 container = container,
@@ -478,8 +491,125 @@ object TownHubUiHelper {
         return card
     }
 
+    private fun ensureValidBuildingSelection(
+        region: WorldRegion,
+        buildings: List<TownMapAndBuildingEngine.TownBuilding>,
+        state: State
+    ): TownMapAndBuildingEngine.TownBuilding? {
+        if (state.enteredBuildingRegionId != region.id) {
+            state.enteredBuildingRegionId = region.id
+            state.isInsideBuilding = false
+            state.enteredBuildingId = (
+                buildings.firstOrNull { it.category == TownMapAndBuildingEngine.BuildingCategory.GUILD }
+                    ?: buildings.firstOrNull { it.category == TownMapAndBuildingEngine.BuildingCategory.INN }
+                    ?: buildings.firstOrNull()
+                )?.id.orEmpty()
+        } else if (buildings.none { it.id == state.enteredBuildingId }) {
+            state.enteredBuildingId = buildings.firstOrNull()?.id.orEmpty()
+            state.isInsideBuilding = false
+        }
+        return buildings.firstOrNull { it.id == state.enteredBuildingId } ?: buildings.firstOrNull()
+    }
+
+    private fun buildSimpleMenuRow(
+        ctx: Context,
+        icon: String,
+        iconBgHex: String,
+        iconBorderHex: String,
+        title: String,
+        rightBadgeText: String = "",
+        rightBadgeBgHex: String = "#1E293B",
+        rightBadgeFgHex: String = "#CBD5E1",
+        rowBgHex: String = "#111C2E",
+        rowPressedHex: String = "#1A2C47",
+        rowBorderHex: String = "#273B59",
+        minHeightDp: Int = 52,
+        bottomMarginDp: Int = 7,
+        onClick: () -> Unit
+    ): View {
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            minimumHeight = dp(ctx, minHeightDp)
+            background = StyledChoiceDialog.buildSelectableCardDrawable(
+                ctx,
+                rowBgHex,
+                rowPressedHex,
+                rowBorderHex,
+                cornerDp = 12,
+                strokeWidthDp = 1
+            )
+            setPadding(dp(ctx, 12), dp(ctx, 9), dp(ctx, 11), dp(ctx, 9))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                if (bottomMarginDp > 0) bottomMargin = dp(ctx, bottomMarginDp)
+            }
+            setOnClickListener { onClick() }
+        }
+
+        val badgeSize = dp(ctx, 34)
+        row.addView(TextView(ctx).apply {
+            text = icon
+            textSize = 15f
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dpF(ctx, 9f)
+                setColor(Color.parseColor(iconBgHex))
+                setStroke(dp(ctx, 1), Color.parseColor(iconBorderHex))
+            }
+            layoutParams = LinearLayout.LayoutParams(badgeSize, badgeSize).apply {
+                marginEnd = dp(ctx, 11)
+            }
+        })
+
+        row.addView(TextView(ctx).apply {
+            text = title
+            textSize = 13.8f
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.END
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#F8FAFC"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+
+        if (rightBadgeText.isNotBlank()) {
+            row.addView(TextView(ctx).apply {
+                text = rightBadgeText
+                textSize = 10.2f
+                isSingleLine = true
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(rightBadgeFgHex))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dpF(ctx, 99f)
+                    setColor(Color.parseColor(rightBadgeBgHex))
+                }
+                setPadding(dp(ctx, 8), dp(ctx, 3), dp(ctx, 8), dp(ctx, 3))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginStart = dp(ctx, 8) }
+            })
+        }
+
+        row.addView(TextView(ctx).apply {
+            text = "›"
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#7DD3FC"))
+            setPadding(dp(ctx, 7), 0, dp(ctx, 1), 0)
+        })
+
+        return row
+    }
+
     // =========================================================================
-    // SUB-TAB 0: 🏛 現在地の施設一覧（現代的RPGカードレイアウト）
+    // SUB-TAB 0: 🏛 施設（2ステップのシンプルな場所選択メニュー ⇔ 施設内シンプルメニュー）
     // =========================================================================
     private fun renderFacilitiesSection(
         ctx: Context,
@@ -496,47 +626,190 @@ object TownHubUiHelper {
         val party = CharacterRepository.loadPartyMembers(ctx)
         val townLayout = TownMapAndBuildingEngine.buildTownLayout(db, region)
         val buildings = townLayout.buildings
+        val activeBuilding = ensureValidBuildingSelection(region, buildings, state)
 
-        if (state.enteredBuildingRegionId != region.id || buildings.none { it.id == state.enteredBuildingId }) {
-            state.enteredBuildingRegionId = region.id
-            state.enteredBuildingId = (
-                buildings.firstOrNull { it.category == TownMapAndBuildingEngine.BuildingCategory.GUILD }
-                    ?: buildings.firstOrNull { it.category == TownMapAndBuildingEngine.BuildingCategory.TRANSIT_PORT }
-                    ?: buildings.firstOrNull()
-                )?.id.orEmpty()
+        // ステップ2：施設に入館している時はその建物内のシンプルな機能・会話メニューだけを表示
+        if (state.isInsideBuilding && activeBuilding != null) {
+            container.addView(
+                buildActiveBuildingInteriorPanel(
+                    ctx = ctx,
+                    db = db,
+                    region = region,
+                    building = activeBuilding,
+                    isHere = isHere,
+                    party = party,
+                    state = state,
+                    onRefresh = onRefresh,
+                    onSwitchToTravel = onSwitchToTravel
+                )
+            )
+            return
         }
-        val activeBuilding = buildings.firstOrNull { it.id == state.enteredBuildingId } ?: buildings.firstOrNull()
 
-        // 1. 神聖魔法・勢力圏コンパクトバナー（プリースト同行時のみ）
+        // ステップ1：街の場所・施設シンプルリスト（世界樹の迷宮風の明快な1行メニューをスマホ縦画面向けに最適化）
         val spheres = RaxiaWorldRepository.evaluatePartyDivineSpheres(ctx, region, macro)
         if (spheres.isNotEmpty()) {
             val anyPenalty = spheres.any { it.effectiveExtraMp > 0 }
-            val spCard = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
+            val summary = spheres.joinToString(" / ") { "${it.pcName}:${if (it.effectiveExtraMp > 0) "+${it.effectiveExtraMp}MP" else "通常"}" }
+            container.addView(TextView(ctx).apply {
+                text = "⛪ 神聖魔法勢力圏: $summary"
+                textSize = 10.6f
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.END
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(if (anyPenalty) "#FDE68A" else "#86EFAC"))
                 setBackgroundResource(R.drawable.bg_rpg_tile_card)
-                setPadding(dp(ctx, 11), dp(ctx, 8), dp(ctx, 11), dp(ctx, 8))
+                setPadding(dp(ctx, 11), dp(ctx, 7), dp(ctx, 11), dp(ctx, 7))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { bottomMargin = dp(ctx, 8) }
-            }
-            spCard.addView(TextView(ctx).apply {
-                text = if (anyPenalty) "⛪ 神聖魔法の勢力圏（圏外MP増加あり）" else "⛪ 神聖魔法の勢力圏（全員MP増加なし）"
-                textSize = 11.3f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.parseColor(if (anyPenalty) "#FBBF24" else "#4ADE80"))
             })
-            spheres.forEach { s ->
-                spCard.addView(TextView(ctx).apply {
-                    text = "・${s.pcName}［${s.godName}(${s.godRank})］: ${s.explanation}"
-                    textSize = 10.4f
-                    setTextColor(Color.parseColor(if (s.effectiveExtraMp > 0) "#FDE68A" else "#94A3B8"))
-                })
-            }
-            container.addView(spCard)
         }
 
-        // 2. 街固有のインタラクティブ2Dタウンマップカード（どこにどの建物があるか一目で把握＆タップ入館）
+        // 見出し行 ＋ 隣の『🗺 街図』タブへのワンタップ導線
+        val headerRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(ctx, 8) }
+        }
+        headerRow.addView(TextView(ctx).apply {
+            text = if (isHere) "🏛 訪れる場所・施設を選択" else "🔭 ${region.name.substringBefore("（")} の施設一覧"
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        headerRow.addView(TextView(ctx).apply {
+            text = "🗺 街図で見る ›"
+            textSize = 11.2f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#38BDF8"))
+            setBackgroundResource(R.drawable.bg_rpg_resource_pill)
+            setPadding(dp(ctx, 11), dp(ctx, 5), dp(ctx, 11), dp(ctx, 5))
+            setOnClickListener {
+                state.subTabIndex = SUBTAB_TOWN_MAP
+                onRefresh()
+            }
+        })
+        container.addView(headerRow)
+
+        // 各場所・施設のシンプルな1行選択ボタン（52dp高・余計な多段説明を排して一目で選べるデザイン）
+        for (bld in buildings) {
+            val hasVip = bld.importantNpcs.isNotEmpty()
+            val badgeText = if (hasVip) "★${bld.importantNpcs.size}名" else bld.category.label
+            val badgeBg = if (hasVip) "#422006" else "#1E293B"
+            val badgeFg = if (hasVip) "#FDE047" else "#94A3B8"
+            container.addView(
+                buildSimpleMenuRow(
+                    ctx = ctx,
+                    icon = bld.icon,
+                    iconBgHex = bld.category.pinBgHex,
+                    iconBorderHex = bld.category.pinBorderHex,
+                    title = bld.simpleMenuTitle,
+                    rightBadgeText = badgeText,
+                    rightBadgeBgHex = badgeBg,
+                    rightBadgeFgHex = badgeFg,
+                    minHeightDp = 52,
+                    bottomMarginDp = 7
+                ) {
+                    state.enteredBuildingRegionId = region.id
+                    state.enteredBuildingId = bld.id
+                    state.isInsideBuilding = true
+                    onRefresh()
+                }
+            )
+        }
+
+        // この街で進行可能な公式シナリオがある場合はシンプルな1行エントリとして下部に配置
+        val regionalScenarios = ScenarioSaveRepository.listScenariosForRegion(db, region.id)
+        if (regionalScenarios.isNotEmpty()) {
+            container.addView(TextView(ctx).apply {
+                text = "🎭 この街の物語・キャンペーン"
+                textSize = 11.8f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#FDE68A"))
+                setPadding(dp(ctx, 2), dp(ctx, 6), dp(ctx, 2), dp(ctx, 6))
+            })
+            for (entry in regionalScenarios) {
+                val stBadge = when {
+                    !ScenarioSaveRepository.hasSavedProgress(ctx, entry.scenarioId) -> "未開始"
+                    ScenarioSaveRepository.loadState(ctx, entry.scenarioId).isCompleted -> "完結"
+                    else -> "進行中"
+                }
+                container.addView(
+                    buildSimpleMenuRow(
+                        ctx = ctx,
+                        icon = "🎭",
+                        iconBgHex = "#78350F",
+                        iconBorderHex = "#F59E0B",
+                        title = entry.title,
+                        rightBadgeText = if (isHere) stBadge else "要移動",
+                        rightBadgeBgHex = "#451A03",
+                        rightBadgeFgHex = "#FDE68A",
+                        rowBgHex = "#1C160C",
+                        rowPressedHex = "#2E2310",
+                        rowBorderHex = "#B45309",
+                        minHeightDp = 50,
+                        bottomMarginDp = 7
+                    ) {
+                        if (isHere) {
+                            ctx.startActivity(
+                                Intent(ctx, GmScenarioActivity::class.java)
+                                    .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, entry.scenarioId)
+                            )
+                        } else {
+                            onSwitchToTravel()
+                        }
+                    }
+                )
+            }
+        }
+
+        if (!isHere) {
+            container.addView(
+                buildSimpleMenuRow(
+                    ctx = ctx,
+                    icon = "🚂",
+                    iconBgHex = "#075985",
+                    iconBorderHex = "#38BDF8",
+                    title = "この街への移動ルートを選ぶ",
+                    rightBadgeText = "移動タブ",
+                    rightBadgeBgHex = "#0C4A6E",
+                    rightBadgeFgHex = "#BAE6FD",
+                    rowBgHex = "#0F2942",
+                    rowPressedHex = "#163B5E",
+                    rowBorderHex = "#38BDF8",
+                    minHeightDp = 50,
+                    bottomMarginDp = 4
+                ) {
+                    onSwitchToTravel()
+                }
+            )
+        }
+    }
+
+    // =========================================================================
+    // SUB-TAB 1: 🗺 街図（普段は格納・開くと全幅の重ならない街区マップ＋番号順クイック入館）
+    // =========================================================================
+    private fun renderTownMapSection(
+        ctx: Context,
+        db: Sw25Database,
+        container: LinearLayout,
+        region: WorldRegion,
+        currentPartyRegion: WorldRegion,
+        state: State,
+        onRefresh: () -> Unit,
+        onSwitchToTravel: () -> Unit
+    ) {
+        val isHere = region.id == currentPartyRegion.id
+        val townLayout = TownMapAndBuildingEngine.buildTownLayout(db, region)
+        val buildings = townLayout.buildings
+        val selectedBuilding = ensureValidBuildingSelection(region, buildings, state)
+
         val mapCard = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundResource(R.drawable.bg_rpg_tile_card)
@@ -546,265 +819,215 @@ object TownHubUiHelper {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(ctx, 10) }
         }
-        val mapHead = LinearLayout(ctx).apply {
+
+        val headRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val mapTitleCol = LinearLayout(ctx).apply {
+        val titleCol = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        mapTitleCol.addView(TextView(ctx).apply {
-            text = "🗺 ${region.name.substringBefore("（")} 街区・建物マップ"
+        titleCol.addView(TextView(ctx).apply {
+            text = "🗺 ${region.name.substringBefore("（")} 街区マップ（全${buildings.size}施設）"
             textSize = 13.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
         })
-        mapTitleCol.addView(TextView(ctx).apply {
+        titleCol.addView(TextView(ctx).apply {
             text = townLayout.mapSubtitle
-            textSize = 10.2f
+            textSize = 10.3f
             setTextColor(Color.parseColor("#93C5FD"))
         })
-        mapHead.addView(mapTitleCol)
+        headRow.addView(titleCol)
 
-        if (state.isTownMapVisible) {
-            mapHead.addView(TextView(ctx).apply {
-                text = if (state.isTownMapExpanded) "🔽標準" else "🔍拡大"
-                textSize = 10.2f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.parseColor("#BAE6FD"))
-                setBackgroundResource(R.drawable.bg_rpg_resource_pill)
-                setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = dp(ctx, 5) }
-                setOnClickListener {
-                    state.isTownMapExpanded = !state.isTownMapExpanded
-                    onRefresh()
-                }
-            })
-        }
-        mapHead.addView(TextView(ctx).apply {
-            text = if (state.isTownMapVisible) "▼ 隠す" else "▲ 街図表示"
-            textSize = 10.2f
+        headRow.addView(TextView(ctx).apply {
+            text = if (state.isTownMapExpanded) "🔽 標準サイズ" else "🔍 さらに拡大"
+            textSize = 10.5f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#38BDF8"))
+            setTextColor(Color.parseColor("#BAE6FD"))
             setBackgroundResource(R.drawable.bg_rpg_resource_pill)
-            setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4))
+            setPadding(dp(ctx, 10), dp(ctx, 5), dp(ctx, 10), dp(ctx, 5))
             setOnClickListener {
-                state.isTownMapVisible = !state.isTownMapVisible
+                state.isTownMapExpanded = !state.isTownMapExpanded
                 onRefresh()
             }
         })
-        mapCard.addView(mapHead)
+        mapCard.addView(headRow)
 
-        if (state.isTownMapVisible) {
-            val mapH = dp(ctx, if (state.isTownMapExpanded) 305 else 210)
-            val townMapView = TownLocalMapView(ctx).apply {
-                layoutSpec = townLayout
-                selectedBuildingId = activeBuilding?.id.orEmpty()
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, mapH).apply {
-                    topMargin = dp(ctx, 8)
-                }
-                onBuildingTapped = { tapped ->
-                    state.enteredBuildingRegionId = region.id
-                    state.enteredBuildingId = tapped.id
-                    onRefresh()
-                }
+        val baseHeightDp = TownLocalMapView.recommendedHeightDp(buildings.size)
+        val mapHeightPx = dp(ctx, baseHeightDp + if (state.isTownMapExpanded) 84 else 0)
+        val townMapView = TownLocalMapView(ctx).apply {
+            layoutSpec = townLayout
+            selectedBuildingId = selectedBuilding?.id.orEmpty()
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, mapHeightPx).apply {
+                topMargin = dp(ctx, 8)
             }
-            mapCard.addView(townMapView)
-
-            mapCard.addView(TextView(ctx).apply {
-                text = "💡 建物ピン（★＝重要NPC滞在）をタップして入館 → 該当建物内でのみ会話・施設利用が行えます"
-                textSize = 10f
-                setTextColor(Color.parseColor("#94A3B8"))
-                setPadding(0, dp(ctx, 6), 0, 0)
-            })
+            onBuildingTapped = { tapped ->
+                state.enteredBuildingRegionId = region.id
+                state.enteredBuildingId = tapped.id
+                onRefresh()
+            }
         }
-        container.addView(mapCard)
+        mapCard.addView(townMapView)
 
-        // 3. 【現在入っている建物（館内・店内ビュー）】：施設機能 ＆ 重要NPC会話 ＆ 働く住民会話
-        if (activeBuilding != null) {
-            container.addView(
-                buildActiveBuildingInteriorPanel(
-                    ctx = ctx,
-                    db = db,
-                    region = region,
-                    building = activeBuilding,
-                    isHere = isHere,
-                    party = party,
-                    onRefresh = onRefresh,
-                    onSwitchToTravel = onSwitchToTravel
-                )
-            )
-        }
-
-        // 4. この街で発生する公式シナリオ進行カード（現在地到着時）
-        renderRegionalStoryAndSpecialServicesCard(ctx, db, container, region, isHere, party, onRefresh, onSwitchToTravel)
-
-        // 5. 街の建物・商店・施設一覧（タップで別の建物へ入館）
-        container.addView(TextView(ctx).apply {
-            text = "🏘 ${region.name.substringBefore("（")} の建物・施設一覧（全${buildings.size}箇所 ｜ 入館する建物を選択）"
-            textSize = 12.2f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
-            setPadding(dp(ctx, 2), dp(ctx, 4), dp(ctx, 2), dp(ctx, 6))
-        })
-
-        val catFilterRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(ctx, 8) }
-        }
-        val shopSet = setOf(
-            TownMapAndBuildingEngine.BuildingCategory.GUILD,
-            TownMapAndBuildingEngine.BuildingCategory.SHOP,
-            TownMapAndBuildingEngine.BuildingCategory.FORGE,
-            TownMapAndBuildingEngine.BuildingCategory.INN
-        )
-        val civicSet = setOf(
-            TownMapAndBuildingEngine.BuildingCategory.PALACE_HALL,
-            TownMapAndBuildingEngine.BuildingCategory.ACADEMY_LAB,
-            TownMapAndBuildingEngine.BuildingCategory.TEMPLE,
-            TownMapAndBuildingEngine.BuildingCategory.ARENA_DOJO
-        )
-        val streetSet = setOf(
-            TownMapAndBuildingEngine.BuildingCategory.TRANSIT_PORT,
-            TownMapAndBuildingEngine.BuildingCategory.PLAZA_RESIDENTIAL,
-            TownMapAndBuildingEngine.BuildingCategory.BACK_ALLEY_WATCH
-        )
-        val fLabels = listOf(
-            "すべて(${buildings.size})",
-            "🛒商店/宿(${buildings.count { it.category in shopSet }})",
-            "🏰公邸/道場(${buildings.count { it.category in civicSet }})",
-            "🏘広場/港駅(${buildings.count { it.category in streetSet }})"
-        )
-        fLabels.forEachIndexed { fIdx, fText ->
-            val sel = state.buildingCategoryFilter == fIdx
-            catFilterRow.addView(TextView(ctx).apply {
-                text = fText
-                textSize = 10.2f
-                gravity = Gravity.CENTER
-                isSingleLine = true
-                setTypeface(null, if (sel) Typeface.BOLD else Typeface.NORMAL)
-                setTextColor(Color.parseColor(if (sel) "#FFFFFF" else "#94A3B8"))
-                setBackgroundResource(if (sel) R.drawable.bg_tab_active else R.drawable.bg_stat_cell)
-                setPadding(dp(ctx, 4), dp(ctx, 6), dp(ctx, 4), dp(ctx, 6))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    if (fIdx < fLabels.lastIndex) marginEnd = dp(ctx, 4)
-                }
-                setOnClickListener {
-                    state.buildingCategoryFilter = fIdx
-                    onRefresh()
-                }
-            })
-        }
-        container.addView(catFilterRow)
-
-        val visibleBuildings = when (state.buildingCategoryFilter) {
-            1 -> buildings.filter { it.category in shopSet }
-            2 -> buildings.filter { it.category in civicSet }
-            3 -> buildings.filter { it.category in streetSet }
-            else -> buildings
-        }
-
-        for (bld in visibleBuildings) {
-            val isEntered = bld.id == activeBuilding?.id
-            val bCard = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
+        // 選択中の建物バー ＋ ワンタップ入館ボタン
+        if (selectedBuilding != null) {
+            val selBar = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = dpF(ctx, 12f)
-                    setColor(Color.parseColor(if (isEntered) "#12243D" else "#111827"))
-                    setStroke(dp(ctx, if (isEntered) 2 else 1), Color.parseColor(if (isEntered) "#38BDF8" else "#26354D"))
+                    cornerRadius = dpF(ctx, 11f)
+                    setColor(Color.parseColor("#0D223B"))
+                    setStroke(dp(ctx, 1), Color.parseColor("#38BDF8"))
                 }
-                setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
+                setPadding(dp(ctx, 11), dp(ctx, 9), dp(ctx, 10), dp(ctx, 9))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(ctx, 7) }
-                setOnClickListener {
-                    state.enteredBuildingRegionId = region.id
-                    state.enteredBuildingId = bld.id
-                    onRefresh()
+                ).apply { topMargin = dp(ctx, 9) }
+            }
+            val selCol = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(ctx, 8)
                 }
             }
-
-            val hRow = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            hRow.addView(buildIconBadge(ctx, bld.icon, bld.category.pinBgHex, bld.category.pinBorderHex))
-
-            val tCol = LinearLayout(ctx).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            }
-            val pRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-            pRow.addView(makePillBadge(ctx, "📍${bld.districtName}", "#1E293B", "#BAE6FD"))
-            pRow.addView(makePillBadge(ctx, bld.category.label, bld.category.pinBgHex, "#F8FAFC"))
-            if (isEntered) {
-                pRow.addView(makePillBadge(ctx, if (isHere) "🚪現在入館中" else "👁選択中", "#065F46", "#A7F3D0", marginEndDp = 0))
-            }
-            tCol.addView(pRow)
-
-            tCol.addView(TextView(ctx).apply {
-                text = bld.name
+            selCol.addView(TextView(ctx).apply {
+                val vipNote = if (selectedBuilding.importantNpcs.isNotEmpty()) " ｜ ★重要人物${selectedBuilding.importantNpcs.size}名" else ""
+                text = "[${selectedBuilding.pinNumber}] 📍${selectedBuilding.districtName}$vipNote"
+                textSize = 10.2f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#7DD3FC"))
+            })
+            selCol.addView(TextView(ctx).apply {
+                text = "${selectedBuilding.icon} ${selectedBuilding.simpleMenuTitle}"
                 textSize = 13.5f
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.END
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.WHITE)
-                setPadding(0, dp(ctx, 2), 0, 0)
             })
+            selBar.addView(selCol)
 
-            val vipSummary = if (bld.importantNpcs.isNotEmpty()) {
-                "🌟 重要人物: " + bld.importantNpcs.joinToString("、") { it.name }
-            } else {
-                "🌟 重要人物: なし"
+            selBar.addView(Button(ctx).apply {
+                minHeight = dp(ctx, 44)
+                minimumHeight = dp(ctx, 44)
+                isAllCaps = false
+                text = if (isHere) "🚪 入る ›" else "👁 詳細 ›"
+                textSize = 12.2f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0284C7"))
+                setPadding(dp(ctx, 14), 0, dp(ctx, 14), 0)
+                setOnClickListener {
+                    state.enteredBuildingRegionId = region.id
+                    state.enteredBuildingId = selectedBuilding.id
+                    state.isInsideBuilding = true
+                    state.subTabIndex = SUBTAB_FACILITIES
+                    onRefresh()
+                }
+            })
+            mapCard.addView(selBar)
+        }
+
+        container.addView(mapCard)
+
+        // マップ番号順・2列クイック入館ボタン（ピン番号と完全連動・押しやすい46dp高）
+        container.addView(TextView(ctx).apply {
+            text = "🔢 地図番号から直接入る（タップで施設内へ）"
+            textSize = 11.8f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setPadding(dp(ctx, 2), 0, dp(ctx, 2), dp(ctx, 6))
+        })
+
+        var idx = 0
+        while (idx < buildings.size) {
+            val pairRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(ctx, 6) }
             }
-            val resSummary = "👥 住民・職人: " + bld.residents.joinToString("、") { it.jobTitle }
-            tCol.addView(TextView(ctx).apply {
-                text = "$vipSummary\n$resSummary"
-                textSize = 10.6f
-                setLineSpacing(dpF(ctx, 1.5f), 1f)
-                setTextColor(Color.parseColor(if (bld.importantNpcs.isNotEmpty()) "#FDE68A" else "#94A3B8"))
-                setPadding(0, dp(ctx, 3), 0, 0)
-            })
-            hRow.addView(tCol)
-            bCard.addView(hRow)
-
-            if (!isEntered) {
-                bCard.addView(Button(ctx).apply {
-                    minHeight = dp(ctx, 36)
-                    minimumHeight = dp(ctx, 36)
-                    isAllCaps = false
-                    text = if (isHere) "🚪 この建物に入る（施設利用・館内会話）" else "👁 この建物の内部情報を表示"
-                    textSize = 11.2f
-                    setTypeface(null, Typeface.BOLD)
-                    setTextColor(Color.WHITE)
-                    backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0284C7"))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = dp(ctx, 7) }
-                    setOnClickListener {
-                        state.enteredBuildingRegionId = region.id
-                        state.enteredBuildingId = bld.id
-                        onRefresh()
+            for (col in 0..1) {
+                val bld = buildings.getOrNull(idx + col)
+                if (bld != null) {
+                    val isSel = bld.id == selectedBuilding?.id
+                    val cell = LinearLayout(ctx).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        isClickable = true
+                        isFocusable = true
+                        minimumHeight = dp(ctx, 46)
+                        background = StyledChoiceDialog.buildSelectableCardDrawable(
+                            ctx,
+                            if (isSel) "#123052" else "#111C2E",
+                            "#1B3B63",
+                            if (isSel) "#38BDF8" else "#273B59",
+                            cornerDp = 10,
+                            strokeWidthDp = 1
+                        )
+                        setPadding(dp(ctx, 9), dp(ctx, 7), dp(ctx, 8), dp(ctx, 7))
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            if (col == 0) marginEnd = dp(ctx, 6)
+                        }
+                        setOnClickListener {
+                            state.enteredBuildingRegionId = region.id
+                            state.enteredBuildingId = bld.id
+                            state.isInsideBuilding = true
+                            state.subTabIndex = SUBTAB_FACILITIES
+                            onRefresh()
+                        }
                     }
-                })
+                    cell.addView(TextView(ctx).apply {
+                        text = "${bld.pinNumber}"
+                        textSize = 10.5f
+                        gravity = Gravity.CENTER
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.parseColor("#0F172A"))
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(Color.parseColor(if (bld.importantNpcs.isNotEmpty()) "#FBBF24" else "#7DD3FC"))
+                        }
+                        val numSz = dp(ctx, 20)
+                        layoutParams = LinearLayout.LayoutParams(numSz, numSz).apply {
+                            marginEnd = dp(ctx, 7)
+                        }
+                    })
+                    cell.addView(TextView(ctx).apply {
+                        text = "${bld.icon} ${bld.simpleMenuTitle}"
+                        textSize = 11.6f
+                        isSingleLine = true
+                        ellipsize = TextUtils.TruncateAt.END
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.WHITE)
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    })
+                    pairRow.addView(cell)
+                } else {
+                    pairRow.addView(View(ctx).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, 1, 1f)
+                    })
+                }
             }
-            container.addView(bCard)
+            container.addView(pairRow)
+            idx += 2
+        }
+
+        if (!isHere) {
+            container.addView(makeSpecialServiceButton(ctx, "🚂 移動タブでこの街へ向かう", "#0284C7") {
+                onSwitchToTravel()
+            })
         }
     }
 
     /**
-     * 現在入っている建物の「店内・館内ビュー」
-     * - 商店・宿屋・ギルド・鍛冶・神殿・闘技場・流派道場の施設アクション
-     * - この建物内にいる重要NPC（WorldNpc）との会話・人脈締結（現在地入館時のみ会話成立！）
-     * - この建物内で働く多様な職業の住民（TownResident）との会話（現在地入館時のみ会話成立！）
+     * ステップ2：選択した施設・建物の「館内シンプルメニュー」
+     * - 上部の『← 街の場所・施設一覧へ戻る』でいつでも1タップ帰還
+     * - 施設サービスも館内人物との会話も、余計な装飾を削ぎ落とした50〜54dpの押しやすい行ボタンで統一
      */
     private fun buildActiveBuildingInteriorPanel(
         ctx: Context,
@@ -813,25 +1036,94 @@ object TownHubUiHelper {
         building: TownMapAndBuildingEngine.TownBuilding,
         isHere: Boolean,
         party: List<CharacterSheet>,
+        state: State,
         onRefresh: () -> Unit,
         onSwitchToTravel: () -> Unit
     ): View {
-        val panel = LinearLayout(ctx).apply {
+        val wrapper = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        // 1. 戻るナビゲーション行（46dp高・片手で押しやすいサイズ）
+        val navRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(ctx, 8) }
+        }
+        val backBtn = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            minimumHeight = dp(ctx, 44)
+            background = StyledChoiceDialog.buildSelectableCardDrawable(
+                ctx, "#17253B", "#223656", "#38BDF8", cornerDp = 11, strokeWidthDp = 1
+            )
+            setPadding(dp(ctx, 13), dp(ctx, 8), dp(ctx, 14), dp(ctx, 8))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(ctx, 8)
+            }
+            setOnClickListener {
+                state.isInsideBuilding = false
+                onRefresh()
+            }
+        }
+        backBtn.addView(TextView(ctx).apply {
+            text = "← 街の場所・施設一覧へ戻る"
+            textSize = 12.8f
+            isSingleLine = true
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#BAE6FD"))
+        })
+        navRow.addView(backBtn)
+
+        val mapJumpBtn = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            minimumHeight = dp(ctx, 44)
+            background = StyledChoiceDialog.buildSelectableCardDrawable(
+                ctx, "#111C2E", "#1D2F4D", "#475569", cornerDp = 11, strokeWidthDp = 1
+            )
+            setPadding(dp(ctx, 12), dp(ctx, 8), dp(ctx, 12), dp(ctx, 8))
+            setOnClickListener {
+                state.subTabIndex = SUBTAB_TOWN_MAP
+                onRefresh()
+            }
+        }
+        mapJumpBtn.addView(TextView(ctx).apply {
+            text = "🗺 街図[${building.pinNumber}]"
+            textSize = 11.8f
+            isSingleLine = true
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#7DD3FC"))
+        })
+        navRow.addView(mapJumpBtn)
+        wrapper.addView(navRow)
+
+        // 2. 簡潔な施設ヘッダー
+        val headCard = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
-                cornerRadius = dpF(ctx, 14f)
+                cornerRadius = dpF(ctx, 13f)
                 setColor(Color.parseColor("#0D1B30"))
-                setStroke(dp(ctx, 2), Color.parseColor("#38BDF8"))
+                setStroke(dp(ctx, 1), Color.parseColor("#38BDF8"))
             }
-            setPadding(dp(ctx, 13), dp(ctx, 12), dp(ctx, 13), dp(ctx, 12))
+            setPadding(dp(ctx, 13), dp(ctx, 11), dp(ctx, 13), dp(ctx, 11))
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(ctx, 10) }
         }
-
-        // ヘッダー
         val hRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -841,18 +1133,13 @@ object TownHubUiHelper {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
-        val bRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        bRow.addView(
-            makePillBadge(
-                ctx,
-                if (isHere) "🚪 現在入館中" else "🔭 建物プレビュー（未到着）",
-                if (isHere) "#065F46" else "#3B2506",
-                if (isHere) "#6EE7B7" else "#FDE68A"
-            )
-        )
-        bRow.addView(makePillBadge(ctx, "📍${building.districtName}", "#1E293B", "#BAE6FD", marginEndDp = 0))
-        tCol.addView(bRow)
-
+        tCol.addView(TextView(ctx).apply {
+            val statusStr = if (isHere) "📍${building.districtName}" else "🔭未到着（${building.districtName}）"
+            text = "$statusStr ｜ ${building.category.label}"
+            textSize = 10.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#7DD3FC"))
+        })
         tCol.addView(TextView(ctx).apply {
             text = building.name
             textSize = 15f
@@ -861,351 +1148,373 @@ object TownHubUiHelper {
             setPadding(0, dp(ctx, 2), 0, 0)
         })
         hRow.addView(tCol)
-        panel.addView(hRow)
+        headCard.addView(hRow)
 
-        panel.addView(TextView(ctx).apply {
-            text = building.description
-            textSize = 11.2f
-            setLineSpacing(dpF(ctx, 2f), 1f)
-            setTextColor(Color.parseColor("#CBD5E1"))
-            setPadding(0, dp(ctx, 6), 0, dp(ctx, 8))
-        })
+        if (building.description.isNotBlank()) {
+            headCard.addView(TextView(ctx).apply {
+                text = building.description
+                textSize = 11.2f
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                setLineSpacing(dpF(ctx, 1.5f), 1f)
+                setTextColor(Color.parseColor("#CBD5E1"))
+                setPadding(0, dp(ctx, 6), 0, 0)
+            })
+        }
+        wrapper.addView(headCard)
 
-        // A. 建物の施設・店舗・道場サービス機能
+        // 3. 施設コマンド（シンプルな1行メニューボタン）
         val fac = building.linkedFacility
-        if (fac != null) {
-            if (fac.facilityType == "shop") {
-                val buyPct = (fac.priceRate * 100).roundToInt()
-                val sellPct = (fac.sellRate * 100).roundToInt()
-                val sRow = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    setPadding(0, 0, 0, dp(ctx, 6))
-                }
-                sRow.addView(makePillBadge(ctx, "販売${buyPct}% / 買取${sellPct}%", "#1E293B", "#E2E8F0"))
-                sRow.addView(makePillBadge(ctx, "上限:${fac.maxRank}", "#1E293B", "#FDE68A"))
-                if (fac.specialItemIds.isNotEmpty()) {
-                    sRow.addView(makePillBadge(ctx, "🌟特産${fac.specialItemIds.size}種", "#422006", "#FDE047", marginEndDp = 0))
-                }
-                panel.addView(sRow)
-            }
-            val (actionLabel, btnHex) = when (fac.facilityType) {
-                "shop" -> (if (isHere) "🛒 この店で買い物・売却する" else "🛒 店頭ラインナップを見る") to "#10B981"
-                "inn" -> "🛏 宿泊・名物料理・休憩サービス" to "#2563EB"
-                "guild" -> "⚔ 依頼ボード・剣のかけら奉納・昇格" to "#D97706"
-                "temple" -> "⛪ 神殿参拝・勢力圏・ほこら建立" to "#0284C7"
-                "forge", "abyss_forge" -> "🔨 武具鍛冶・アビス強化を依頼する" to "#EA580C"
-                "arena" -> "🏟 闘技場ランク戦・興行受付を開く" to "#E11D48"
-                else -> "🏛 施設機能を利用する" to "#3B82F6"
-            }
-            panel.addView(Button(ctx).apply {
-                minHeight = dp(ctx, 40)
-                minimumHeight = dp(ctx, 40)
-                isAllCaps = false
-                text = actionLabel
+        val hasAnyService = fac != null || (building.hasMartialDojo && isHere) || (isHere && building.specialServiceKey.isNotBlank())
+        if (hasAnyService) {
+            wrapper.addView(TextView(ctx).apply {
+                text = "🏛 施設メニュー"
                 textSize = 11.8f
                 setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                backgroundTintList = ColorStateList.valueOf(Color.parseColor(btnHex))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = dp(ctx, 6) }
-                setOnClickListener {
-                    handleFacilityClick(ctx, region, fac, isHere, party, onRefresh, onSwitchToTravel)
-                }
+                setTextColor(Color.parseColor("#CBD5E1"))
+                setPadding(dp(ctx, 2), 0, dp(ctx, 2), dp(ctx, 6))
             })
         }
 
+        if (fac != null) {
+            val (svcIcon, svcTitle, svcBadge, svcHex) = when (fac.facilityType) {
+                "shop" -> {
+                    val buyPct = (fac.priceRate * 100).roundToInt()
+                    val sellPct = (fac.sellRate * 100).roundToInt()
+                    listOf("🛒", if (isHere) "買い物・売却をする" else "店頭の品揃えを見る", "販売${buyPct}%/買取${sellPct}%", "#059669")
+                }
+                "inn" -> listOf("🛏", "宿泊・食事・休憩をとる", "HP/MP回復", "#2563EB")
+                "guild" -> listOf("⚔", "依頼ボード・かけら奉納・昇格", "ギルド業務", "#D97706")
+                "temple" -> listOf("⛪", "神殿参拝・ほこら建立", "勢力圏", "#0284C7")
+                "forge", "abyss_forge" -> listOf("🔨", "武具鍛冶・アビス強化", "工房", "#EA580C")
+                "arena" -> listOf("🏟", "闘技場ランク戦・興行受付", "闘技場", "#E11D48")
+                else -> listOf("🏛", "施設サービスを利用する", "", "#3B82F6")
+            }
+            wrapper.addView(
+                buildSimpleMenuRow(
+                    ctx = ctx,
+                    icon = svcIcon,
+                    iconBgHex = svcHex,
+                    iconBorderHex = "#BAE6FD",
+                    title = svcTitle,
+                    rightBadgeText = svcBadge,
+                    rightBadgeBgHex = "#0F172A",
+                    rightBadgeFgHex = "#FDE68A",
+                    rowBgHex = "#102840",
+                    rowPressedHex = "#173A5C",
+                    rowBorderHex = "#38BDF8",
+                    minHeightDp = 52,
+                    bottomMarginDp = 7
+                ) {
+                    handleFacilityClick(ctx, region, fac, isHere, party, onRefresh, onSwitchToTravel)
+                }
+            )
+        }
+
         if (building.hasMartialDojo && isHere) {
-            panel.addView(makeSpecialServiceButton(ctx, "🥋 この道場で流派入門・秘伝を学ぶ", "#7C3AED") {
-                val candidates = party.ifEmpty { CharacterRepository.loadAll(ctx) }
-                if (candidates.isEmpty()) {
-                    Toast.makeText(ctx, "先に冒険者を作成またはスカウトしてください", Toast.LENGTH_SHORT).show()
-                } else if (candidates.size == 1) {
-                    MartialSchoolCatalog.showMartialSchoolWorkshopDialog(ctx, db, candidates.first()) { onRefresh() }
-                } else {
-                    StyledChoiceDialog.show(
-                        ctx = ctx,
-                        icon = "🥋",
-                        title = "流派・秘伝道場を訪ねる冒険者を選択",
-                        items = candidates.map { "${it.characterName}（Lv.${it.adventurerLevel()} ${it.race} ｜ 残名誉:${it.remainingHonorPoints()}点）" }.toTypedArray()
-                    ) { idx ->
-                        val picked = candidates.getOrNull(idx) ?: return@show
-                        MartialSchoolCatalog.showMartialSchoolWorkshopDialog(ctx, db, picked) { onRefresh() }
+            wrapper.addView(
+                buildSimpleMenuRow(
+                    ctx = ctx,
+                    icon = "🥋",
+                    iconBgHex = "#5B21B6",
+                    iconBorderHex = "#C4B5FD",
+                    title = "流派入門・秘伝を学ぶ",
+                    rightBadgeText = "道場",
+                    rightBadgeBgHex = "#2E1065",
+                    rightBadgeFgHex = "#DDD6FE",
+                    minHeightDp = 50,
+                    bottomMarginDp = 7
+                ) {
+                    val candidates = party.ifEmpty { CharacterRepository.loadAll(ctx) }
+                    if (candidates.isEmpty()) {
+                        Toast.makeText(ctx, "先に冒険者を作成またはスカウトしてください", Toast.LENGTH_SHORT).show()
+                    } else if (candidates.size == 1) {
+                        MartialSchoolCatalog.showMartialSchoolWorkshopDialog(ctx, db, candidates.first()) { onRefresh() }
+                    } else {
+                        StyledChoiceDialog.show(
+                            ctx = ctx,
+                            icon = "🥋",
+                            title = "流派・秘伝道場を訪ねる冒険者を選択",
+                            items = candidates.map { "${it.characterName}（Lv.${it.adventurerLevel()} ${it.race} ｜ 残名誉:${it.remainingHonorPoints()}点）" }.toTypedArray()
+                        ) { idx ->
+                            val picked = candidates.getOrNull(idx) ?: return@show
+                            MartialSchoolCatalog.showMartialSchoolWorkshopDialog(ctx, db, picked) { onRefresh() }
+                        }
                     }
                 }
-            })
+            )
         }
 
         if (isHere && building.specialServiceKey.isNotBlank()) {
             when (building.specialServiceKey) {
-                "kingsfall_rail" -> panel.addView(makeSpecialServiceButton(ctx, "🚃 環城線＆首都東西線・乗車／1日パス購入", "#059669") {
-                    WorldFacilityDialogs.showKingsfallTransitDialog(ctx) { onRefresh() }
-                })
-                "cyrekode_fly" -> panel.addView(makeSpecialServiceButton(ctx, "🪽 空遊ギルド：飛行騎獣レンタル／契約", "#059669") {
-                    CyrekodeScenarioEngine.showFlyingMountRentalDialog(ctx) { _, _ -> onRefresh() }
-                })
-                "yushiz_doll" -> panel.addView(makeSpecialServiceButton(ctx, "🧪 『七色のマナ』ボトルドール工房＆特別魔法学", "#7C3AED") {
-                    val leader = party.firstOrNull() ?: CharacterRepository.loadAll(ctx).firstOrNull()
-                    if (leader != null) MartialSchoolCatalog.showMaAndOpbAdvancedRulesDialog(ctx, leader) { onRefresh() }
-                })
-                "griffon_platoon" -> panel.addView(makeSpecialServiceButton(ctx, "🦅 プラトーン編成 ＆ 黄金呪刻工房メニュー", "#D97706") {
-                    val st = ScenarioSaveRepository.loadState(ctx, GriffonRoadCampaignEngine.SCENARIO_ID)
-                    StyledChoiceDialog.show(
-                        ctx = ctx,
-                        icon = "🦅",
-                        title = "黄金のキャラバン＆黄金呪刻メニュー",
-                        items = arrayOf(
-                            "🦅 プラトーン編成・人材雇用・専用装備",
-                            "✨ 黄金呪刻鍛冶工房（新規呪刻・〈紅金〉強化）",
-                            "📘 バトルギミック全25種図鑑"
-                        )
-                    ) { pick ->
-                        when (pick) {
-                            0 -> GriffonRoadCampaignEngine.showPlatoonManagerDialog(ctx, GriffonRoadCampaignEngine.currentEpisode(st).coerceAtLeast(1)) { onRefresh() }
-                            1 -> GriffonRoadCampaignEngine.showGoldEnchantmentForgeDialog(ctx) { onRefresh() }
-                            else -> GriffonRoadCampaignEngine.showBattleGimmickCodexDialog(ctx)
-                        }
+                "kingsfall_rail" -> wrapper.addView(
+                    buildSimpleMenuRow(
+                        ctx = ctx, icon = "🚃", iconBgHex = "#065F46", iconBorderHex = "#6EE7B7",
+                        title = "環城線・東西線に乗車／1日パス購入", rightBadgeText = "鉄道駅",
+                        minHeightDp = 50, bottomMarginDp = 7
+                    ) {
+                        WorldFacilityDialogs.showKingsfallTransitDialog(ctx) { onRefresh() }
                     }
-                })
-            }
-        }
-
-        // B. この建物内にいる重要NPC一覧（現在地のこの建物内でのみ会話が成立！）
-        if (building.importantNpcs.isNotEmpty()) {
-            panel.addView(TextView(ctx).apply {
-                text = "🌟 この建物にいる重要人物（${building.importantNpcs.size}名）"
-                textSize = 12f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.parseColor("#FDE68A"))
-                setPadding(0, dp(ctx, 6), 0, dp(ctx, 5))
-            })
-
-            for (npc in building.importantNpcs) {
-                val accessEval = NpcConversationEngine.evaluateAccess(ctx, db, npc, party)
-                val extObj = try { JSONObject(npc.extJson) } catch (_: Exception) { JSONObject() }
-                val scenarioTriggerId = extObj.optString("scenario_trigger_id", "")
-                val altScenarioId = extObj.optString("alt_scenario_id", "")
-                val viceFocusTarget = extObj.optString("vice_focus_target", "")
-
-                val npcBox = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setBackgroundResource(R.drawable.bg_rpg_speech_bubble)
-                    setPadding(dp(ctx, 10), dp(ctx, 9), dp(ctx, 10), dp(ctx, 9))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { bottomMargin = dp(ctx, 7) }
-                }
-
-                val rHead = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                }
-                val spriteId = PixelArtIconRenderer.resolveForWorldNpc(npc)
-                val demo = listOf(npc.roleTitle, npc.race, npc.gender, npc.age).filter { it.isNotBlank() }.joinToString(" · ")
-                rHead.addView(
-                    PixelArtIconRenderer.createAvatarImageView(
-                        ctx, spriteId, sizeDp = 48, bgHex = "#090E1A",
-                        borderHex = if (npc.alignment == "hostile") "#FB7185" else "#38BDF8"
-                    ).apply {
-                        (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(ctx, 9)
-                        setOnClickListener {
-                            PixelArtIconRenderer.showPortraitPreviewDialog(ctx, spriteId, npc.fullDisplayName, demo)
+                )
+                "cyrekode_fly" -> wrapper.addView(
+                    buildSimpleMenuRow(
+                        ctx = ctx, icon = "🪽", iconBgHex = "#065F46", iconBorderHex = "#6EE7B7",
+                        title = "飛行騎獣レンタル・契約", rightBadgeText = "空遊ギルド",
+                        minHeightDp = 50, bottomMarginDp = 7
+                    ) {
+                        CyrekodeScenarioEngine.showFlyingMountRentalDialog(ctx) { _, _ -> onRefresh() }
+                    }
+                )
+                "yushiz_doll" -> wrapper.addView(
+                    buildSimpleMenuRow(
+                        ctx = ctx, icon = "🧪", iconBgHex = "#5B21B6", iconBorderHex = "#C4B5FD",
+                        title = "ボトルドール工房・特別魔法学", rightBadgeText = "学園工房",
+                        minHeightDp = 50, bottomMarginDp = 7
+                    ) {
+                        val leader = party.firstOrNull() ?: CharacterRepository.loadAll(ctx).firstOrNull()
+                        if (leader != null) MartialSchoolCatalog.showMaAndOpbAdvancedRulesDialog(ctx, leader) { onRefresh() }
+                    }
+                )
+                "griffon_platoon" -> wrapper.addView(
+                    buildSimpleMenuRow(
+                        ctx = ctx, icon = "🦅", iconBgHex = "#92400E", iconBorderHex = "#FBBF24",
+                        title = "プラトーン編成・黄金呪刻工房", rightBadgeText = "キャラバン",
+                        minHeightDp = 50, bottomMarginDp = 7
+                    ) {
+                        val st = ScenarioSaveRepository.loadState(ctx, GriffonRoadCampaignEngine.SCENARIO_ID)
+                        StyledChoiceDialog.show(
+                            ctx = ctx,
+                            icon = "🦅",
+                            title = "黄金のキャラバン＆黄金呪刻メニュー",
+                            items = arrayOf(
+                                "🦅 プラトーン編成・人材雇用・専用装備",
+                                "✨ 黄金呪刻鍛冶工房（新規呪刻・〈紅金〉強化）",
+                                "📘 バトルギミック全25種図鑑"
+                            )
+                        ) { pick ->
+                            when (pick) {
+                                0 -> GriffonRoadCampaignEngine.showPlatoonManagerDialog(ctx, GriffonRoadCampaignEngine.currentEpisode(st).coerceAtLeast(1)) { onRefresh() }
+                                1 -> GriffonRoadCampaignEngine.showGoldEnchantmentForgeDialog(ctx) { onRefresh() }
+                                else -> GriffonRoadCampaignEngine.showBattleGimmickCodexDialog(ctx)
+                            }
                         }
                     }
                 )
-                val nCol = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                }
-                val pRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-                pRow.addView(makePillBadge(ctx, accessEval.badgeLabel, accessEval.status.badgeBgHex, accessEval.status.badgeFgHex))
-                if (accessEval.status.isConversable) {
-                    val mTag = if (accessEval.sufficiency == NpcConversationEngine.ProfileSufficiency.SUFFICIENT_VERIFIED) "🎭個別対話" else "📖実務応対"
-                    pRow.addView(makePillBadge(ctx, mTag, accessEval.sufficiency.badgeBgHex, accessEval.sufficiency.badgeFgHex, marginEndDp = 0))
-                }
-                nCol.addView(pRow)
-
-                nCol.addView(TextView(ctx).apply {
-                    text = npc.fullDisplayName
-                    textSize = 13.5f
-                    setTypeface(null, Typeface.BOLD)
-                    setTextColor(Color.WHITE)
-                })
-                if (demo.isNotBlank()) {
-                    nCol.addView(TextView(ctx).apply {
-                        text = demo
-                        textSize = 10.3f
-                        setTextColor(Color.parseColor("#7DD3FC"))
-                    })
-                }
-                rHead.addView(nCol)
-                npcBox.addView(rHead)
-
-                npcBox.addView(TextView(ctx).apply {
-                    text = accessEval.statusSummary
-                    textSize = 10.4f
-                    setTextColor(Color.parseColor(if (accessEval.status.isConversable) "#86EFAC" else "#FDE68A"))
-                    setPadding(0, dp(ctx, 5), 0, dp(ctx, 5))
-                })
-
-                if (isHere) {
-                    npcBox.addView(
-                        StyledChoiceDialog.makeActionCardButton(
-                            context = ctx,
-                            title = accessEval.actionButtonTitle,
-                            subtitle = accessEval.actionButtonSubtitle,
-                            bgHex = accessEval.buttonBgHex,
-                            pressedHex = accessEval.buttonPressedHex,
-                            borderHex = accessEval.buttonBorderHex,
-                            minHeightDp = 42
-                        ) {
-                            launchNpcConversationInBuilding(
-                                ctx = ctx,
-                                npc = npc,
-                                building = building,
-                                scenarioTriggerId = scenarioTriggerId,
-                                altScenarioId = altScenarioId,
-                                viceFocusTarget = viceFocusTarget
-                            )
-                        }
-                    )
-                    if (npc.isConnectable) {
-                        val tiers = listOfNotNull(
-                            npc.honorAcquaintance?.let { "顔見知り" to it },
-                            npc.honorFriend?.let { "友人" to it },
-                            npc.honorCloseFriend?.let { "貴重な友人" to it }
-                        )
-                        if (tiers.isNotEmpty()) {
-                            val tierRow = LinearLayout(ctx).apply {
-                                orientation = LinearLayout.HORIZONTAL
-                                layoutParams = LinearLayout.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.WRAP_CONTENT
-                                ).apply { topMargin = dp(ctx, 6) }
-                            }
-                            tiers.forEachIndexed { tIdx, (tName, cost) ->
-                                tierRow.addView(
-                                    StyledChoiceDialog.makeTwoLineTierCard(
-                                        context = ctx,
-                                        topLabel = "🤝 $tName",
-                                        bottomBadge = "名誉 ${cost}点",
-                                        bgHex = "#151F33",
-                                        borderHex = "#F59E0B",
-                                        topColorHex = "#F8FAFC",
-                                        bottomColorHex = "#FBBF24"
-                                    ) {
-                                        promptAcquireNpcConnection(ctx, npc, tName, cost, onRefresh)
-                                    }.apply {
-                                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                                            if (tIdx < tiers.lastIndex) marginEnd = dp(ctx, 5)
-                                        }
-                                    }
-                                )
-                            }
-                            npcBox.addView(tierRow)
-                        }
-                    }
-                } else {
-                    npcBox.addView(TextView(ctx).apply {
-                        text = "🔒 現在パーティは別地域にいます。この街へ移動して『${building.shortMapLabel}』に入館すると会話できます。"
-                        textSize = 10.4f
-                        setTextColor(Color.parseColor("#94A3B8"))
-                    })
-                }
-                panel.addView(npcBox)
             }
         }
 
-        // C. この建物内で働く・暮らす多様な職業の住民（TownResident）一覧
-        if (building.residents.isNotEmpty()) {
-            panel.addView(TextView(ctx).apply {
-                text = "👥 館内にいる街の住民・職人（${building.residents.size}名）"
+        // 4. 館内にいる人物（重要NPC ＆ 働く住民）とのシンプルな会話選択リスト
+        val totalPeople = building.importantNpcs.size + building.residents.size
+        if (totalPeople > 0) {
+            wrapper.addView(TextView(ctx).apply {
+                text = "💬 話しかける人物を選択（${totalPeople}名）"
                 textSize = 11.8f
                 setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.parseColor("#BAE6FD"))
-                setPadding(0, dp(ctx, 6), 0, dp(ctx, 5))
+                setTextColor(Color.parseColor("#CBD5E1"))
+                setPadding(dp(ctx, 2), dp(ctx, 6), dp(ctx, 2), dp(ctx, 6))
             })
+        }
 
-            for (res in building.residents) {
-                val resRow = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setBackgroundResource(R.drawable.bg_rpg_tile_card)
-                    setPadding(dp(ctx, 9), dp(ctx, 8), dp(ctx, 9), dp(ctx, 8))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { bottomMargin = dp(ctx, 6) }
-                }
-                val rSprite = PixelArtIconRenderer.resolveForSpeaker(res.name, "${res.jobTitle} ${res.race} ${res.gender}")
-                resRow.addView(
-                    PixelArtIconRenderer.createAvatarImageView(
-                        ctx, rSprite, sizeDp = 42, bgHex = "#090E1A", borderHex = "#475569"
-                    ).apply {
-                        (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(ctx, 9)
-                    }
+        // 4-A. 重要NPC（54dp高のシンプル1行タッチカード＋必要時のみコンパクトな🤝人脈ピル）
+        for (npc in building.importantNpcs) {
+            val accessEval = NpcConversationEngine.evaluateAccess(ctx, db, npc, party)
+            val extObj = try { JSONObject(npc.extJson) } catch (_: Exception) { JSONObject() }
+            val scenarioTriggerId = extObj.optString("scenario_trigger_id", "")
+            val altScenarioId = extObj.optString("alt_scenario_id", "")
+            val viceFocusTarget = extObj.optString("vice_focus_target", "")
+
+            val npcRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                isFocusable = true
+                minimumHeight = dp(ctx, 56)
+                background = StyledChoiceDialog.buildSelectableCardDrawable(
+                    ctx,
+                    "#132238",
+                    "#1D3354",
+                    if (accessEval.status.isConversable) "#38BDF8" else "#F59E0B",
+                    cornerDp = 12,
+                    strokeWidthDp = 1
                 )
-                val infoCol = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(ctx, 7) }
+                setOnClickListener {
+                    if (isHere) {
+                        launchNpcConversationInBuilding(
+                            ctx = ctx,
+                            npc = npc,
+                            building = building,
+                            scenarioTriggerId = scenarioTriggerId,
+                            altScenarioId = altScenarioId,
+                            viceFocusTarget = viceFocusTarget
+                        )
+                    } else {
+                        Toast.makeText(ctx, "この街へ移動して入館すると『${npc.name}』と会話できます", Toast.LENGTH_SHORT).show()
+                    }
                 }
-                val jPills = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-                jPills.addView(makePillBadge(ctx, "🛠 ${res.jobTitle}", "#1E293B", "#93C5FD"))
-                jPills.addView(makePillBadge(ctx, "${res.race}・${res.ageLabel}", "#0F172A", "#CBD5E1", marginEndDp = 0))
-                infoCol.addView(jPills)
+            }
 
-                infoCol.addView(TextView(ctx).apply {
-                    text = res.name
-                    textSize = 12.5f
-                    setTypeface(null, Typeface.BOLD)
-                    setTextColor(Color.WHITE)
-                    setPadding(0, dp(ctx, 1), 0, 0)
-                })
-                infoCol.addView(TextView(ctx).apply {
-                    text = res.demeanor
-                    textSize = 10.2f
-                    setTextColor(Color.parseColor("#94A3B8"))
-                })
-                resRow.addView(infoCol)
+            val spriteId = PixelArtIconRenderer.resolveForWorldNpc(npc)
+            npcRow.addView(
+                PixelArtIconRenderer.createAvatarImageView(
+                    ctx, spriteId, sizeDp = 40, bgHex = "#090E1A",
+                    borderHex = if (npc.alignment == "hostile") "#FB7185" else "#FBBF24"
+                ).apply {
+                    (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(ctx, 10)
+                }
+            )
 
-                if (isHere) {
-                    resRow.addView(Button(ctx).apply {
-                        minHeight = dp(ctx, 34)
-                        minimumHeight = dp(ctx, 34)
-                        minWidth = 0
-                        minimumWidth = 0
-                        isAllCaps = false
-                        text = "💬 話す"
-                        textSize = 11f
+            val nCol = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            nCol.addView(TextView(ctx).apply {
+                text = "★ ${npc.fullDisplayName}"
+                textSize = 13.4f
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.END
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+            })
+            nCol.addView(TextView(ctx).apply {
+                val roleShort = npc.roleTitle.ifBlank { npc.race }.ifBlank { "重要人物" }
+                text = "$roleShort ｜ ${accessEval.badgeLabel}"
+                textSize = 10.6f
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(Color.parseColor(if (accessEval.status.isConversable) "#86EFAC" else "#FDE68A"))
+            })
+            npcRow.addView(nCol)
+
+            if (isHere && npc.isConnectable) {
+                val tiers = listOfNotNull(
+                    npc.honorAcquaintance?.let { "顔見知り" to it },
+                    npc.honorFriend?.let { "友人" to it },
+                    npc.honorCloseFriend?.let { "貴重な友人" to it }
+                )
+                if (tiers.isNotEmpty()) {
+                    npcRow.addView(TextView(ctx).apply {
+                        text = "🤝人脈"
+                        textSize = 10.5f
                         setTypeface(null, Typeface.BOLD)
-                        setTextColor(Color.WHITE)
-                        backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0284C7"))
-                        setPadding(dp(ctx, 10), 0, dp(ctx, 10), 0)
+                        setTextColor(Color.parseColor("#FDE68A"))
+                        background = GradientDrawable().apply {
+                            shape = GradientDrawable.RECTANGLE
+                            cornerRadius = dpF(ctx, 8f)
+                            setColor(Color.parseColor("#422006"))
+                            setStroke(dp(ctx, 1), Color.parseColor("#F59E0B"))
+                        }
+                        setPadding(dp(ctx, 8), dp(ctx, 6), dp(ctx, 8), dp(ctx, 6))
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.WRAP_CONTENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply { marginStart = dp(ctx, 6) }
                         setOnClickListener {
-                            ctx.startActivity(
-                                Intent(ctx, GmScenarioActivity::class.java)
-                                    .putExtra(GmScenarioActivity.EXTRA_RESIDENT_JSON, res.toJson().toString())
-                                    .putExtra(GmScenarioActivity.EXTRA_BUILDING_ID, building.id)
-                                    .putExtra(GmScenarioActivity.EXTRA_BUILDING_NAME, building.name)
-                            )
+                            val labels = tiers.map { "${it.first}（名誉点 ${it.second}点）" }.toTypedArray()
+                            StyledChoiceDialog.Builder(ctx)
+                                .setTitle("🤝 ${npc.name} と結ぶコネクション")
+                                .setItems(labels) { _, which ->
+                                    val (tName, cost) = tiers[which]
+                                    promptAcquireNpcConnection(ctx, npc, tName, cost, onRefresh)
+                                }
+                                .setNegativeButton("キャンセル", null)
+                                .show()
                         }
                     })
-                } else {
-                    resRow.addView(makePillBadge(ctx, "🔒現地入館", "#1E293B", "#64748B", marginEndDp = 0))
                 }
-                panel.addView(resRow)
             }
+
+            npcRow.addView(TextView(ctx).apply {
+                text = if (isHere) "💬 ›" else "🔒"
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(if (isHere) "#7DD3FC" else "#64748B"))
+                setPadding(dp(ctx, 8), 0, dp(ctx, 2), 0)
+            })
+            wrapper.addView(npcRow)
+        }
+
+        // 4-B. 館内で働く多様な職業の住民（52dp高のシンプル1行タッチカード）
+        for (res in building.residents) {
+            val resRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                isFocusable = true
+                minimumHeight = dp(ctx, 52)
+                background = StyledChoiceDialog.buildSelectableCardDrawable(
+                    ctx, "#111C2E", "#1A2C47", "#273B59", cornerDp = 12, strokeWidthDp = 1
+                )
+                setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(ctx, 7) }
+                setOnClickListener {
+                    if (isHere) {
+                        ctx.startActivity(
+                            Intent(ctx, GmScenarioActivity::class.java)
+                                .putExtra(GmScenarioActivity.EXTRA_RESIDENT_JSON, res.toJson().toString())
+                                .putExtra(GmScenarioActivity.EXTRA_BUILDING_ID, building.id)
+                                .putExtra(GmScenarioActivity.EXTRA_BUILDING_NAME, building.name)
+                        )
+                    } else {
+                        Toast.makeText(ctx, "現地に到着して施設に入ると住民と会話できます", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+
+            val rSprite = PixelArtIconRenderer.resolveForSpeaker(res.name, "${res.jobTitle} ${res.race} ${res.gender}")
+            resRow.addView(
+                PixelArtIconRenderer.createAvatarImageView(
+                    ctx, rSprite, sizeDp = 38, bgHex = "#090E1A", borderHex = "#475569"
+                ).apply {
+                    (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(ctx, 10)
+                }
+            )
+
+            val rCol = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            rCol.addView(TextView(ctx).apply {
+                text = res.name
+                textSize = 13.0f
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.END
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+            })
+            rCol.addView(TextView(ctx).apply {
+                text = "🛠 ${res.jobTitle}（${res.race}・${res.ageLabel}）"
+                textSize = 10.5f
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(Color.parseColor("#93C5FD"))
+            })
+            resRow.addView(rCol)
+
+            resRow.addView(TextView(ctx).apply {
+                text = if (isHere) "話す ›" else "🔒"
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(if (isHere) "#7DD3FC" else "#64748B"))
+                setPadding(dp(ctx, 8), 0, dp(ctx, 2), 0)
+            })
+            wrapper.addView(resRow)
         }
 
         if (!isHere) {
-            panel.addView(makeSpecialServiceButton(ctx, "🚂 移動タブを開いてこの街へ向かう", "#0284C7") {
+            wrapper.addView(makeSpecialServiceButton(ctx, "🚂 移動タブを開いてこの街へ向かう", "#0284C7") {
                 onSwitchToTravel()
             })
         }
 
-        return panel
+        return wrapper
     }
 
     private fun buildIconBadge(ctx: Context, emoji: String, bgHex: String, strokeHex: String): TextView {
@@ -2376,7 +2685,7 @@ object TownHubUiHelper {
         if (allScopedNpcs.isEmpty() || filteredPairs.isEmpty()) {
             container.addView(TextView(ctx).apply {
                 text = if (allScopedNpcs.isEmpty()) {
-                    "この街固有の登録重要NPCはいません（各建物内の街の住民とは『🏘 街・建物』タブから会話できます）。"
+                    "この街固有の登録重要NPCはいません（各施設内の住民とは『🏛 施設』タブから施設に入ると会話できます）。"
                 } else {
                     "選択中のフィルタに該当する人物はいません。"
                 }
@@ -2527,8 +2836,8 @@ object TownHubUiHelper {
                     if (isAtNpcRegion && assignedBld != null) {
                         state.enteredBuildingRegionId = npc.regionId
                         state.enteredBuildingId = assignedBld.id
-                        state.buildingCategoryFilter = 0
-                        state.subTabIndex = 0
+                        state.isInsideBuilding = true
+                        state.subTabIndex = SUBTAB_FACILITIES
                         onRefresh()
                     } else if (npcReg != null) {
                         onSwitchToTravelForRegion(npcReg)

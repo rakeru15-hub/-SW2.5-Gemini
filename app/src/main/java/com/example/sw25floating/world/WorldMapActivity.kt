@@ -134,7 +134,7 @@ class WorldMapActivity : AppCompatActivity() {
         bindViews()
         setupTopControls()
 
-        activeTabIndex = intent.getIntExtra(EXTRA_INITIAL_TAB, 0).coerceIn(0, 3)
+        activeTabIndex = intent.getIntExtra(EXTRA_INITIAL_TAB, 0).coerceIn(0, 4)
         isMapCanvasVisible = intent.getBooleanExtra(EXTRA_OPEN_MAP_CANVAS, false)
         reloadWorldData()
 
@@ -163,7 +163,7 @@ class WorldMapActivity : AppCompatActivity() {
         if (victory != null) {
             when (victory.sourceKind) {
                 "abyss_guardian", "northern_abyss" -> {
-                    activeTabIndex = 3
+                    activeTabIndex = TownHubUiHelper.SUBTAB_ABYSS
                     selectedRegionId = victory.regionId.ifBlank { currentPartyRegionId }
                     Toast.makeText(this, "🏆 守護魔神を撃破！〈奈落の核〉を破壊してアビスシャードを回収できます！", Toast.LENGTH_LONG).show()
                 }
@@ -196,6 +196,7 @@ class WorldMapActivity : AppCompatActivity() {
         layoutRemoteQuickActions = findViewById(R.id.layout_remote_quick_actions)
         tabs = listOf(
             findViewById(R.id.tab_world_town),
+            findViewById(R.id.tab_world_town_map),
             findViewById(R.id.tab_world_travel),
             findViewById(R.id.tab_world_npcs),
             findViewById(R.id.tab_world_abyss)
@@ -240,7 +241,7 @@ class WorldMapActivity : AppCompatActivity() {
         }
 
         findViewById<Button>(R.id.btn_go_travel_tab).setOnClickListener {
-            activeTabIndex = 1
+            activeTabIndex = TownHubUiHelper.SUBTAB_TRAVEL
             refreshAllUi()
         }
         findViewById<Button>(R.id.btn_gm_instant_jump).setOnClickListener {
@@ -467,7 +468,7 @@ class WorldMapActivity : AppCompatActivity() {
             },
             onSwitchToTravelForRegion = { destReg ->
                 selectedRegionId = destReg.id
-                activeTabIndex = 1
+                activeTabIndex = TownHubUiHelper.SUBTAB_TRAVEL
                 refreshAllUi()
             },
             onFocusRegionInBrowser = { spotId ->
@@ -779,7 +780,7 @@ class WorldMapActivity : AppCompatActivity() {
                 backgroundTintList = ColorStateList.valueOf(colBlue)
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 setOnClickListener {
-                    activeTabIndex = 1
+                    activeTabIndex = TownHubUiHelper.SUBTAB_TRAVEL
                     refreshAllUi()
                 }
             })
@@ -939,7 +940,7 @@ class WorldMapActivity : AppCompatActivity() {
                 .setTitle("現在地から離れています")
                 .setMessage("現在パーティは「${currentRegion()?.name}」にいます。\n「${region.name}」の施設を利用するには、移動タブから旅をするか、GM裁量で現在地を切り替えて利用してください。")
                 .setPositiveButton("🚂 移動タブを開く") { _, _ ->
-                    activeTabIndex = 1
+                    activeTabIndex = TownHubUiHelper.SUBTAB_TRAVEL
                     refreshAllUi()
                 }
                 .setNeutralButton("⚡ 即時移動して利用") { _, _ ->
@@ -1439,7 +1440,7 @@ class WorldMapActivity : AppCompatActivity() {
                 .setMessage("「${destRegion.fullTitle}」へ無事到着しました！（${newCal.formatDisplay()}）\n$payMsg$rationNote\n\n到着直前、空に“奈落の魔域”の前兆である妖しい光が揺らめくのを目撃しました。「🕳 アビス」タブから調査できます（${ab.title}）。")
                 .setPositiveButton("街の様子を見る", null)
                 .setNeutralButton("🕳 アビス調査へ") { _, _ ->
-                    activeTabIndex = 3
+                    activeTabIndex = TownHubUiHelper.SUBTAB_ABYSS
                     refreshAllUi()
                 }
                 .show()
@@ -1759,7 +1760,7 @@ class WorldMapActivity : AppCompatActivity() {
                         mapView.selectedRegionId = targetReg.id
                         mapView.focusOnRegionId(targetReg.id, 1.9f)
                     }
-                    activeTabIndex = 1
+                    activeTabIndex = TownHubUiHelper.SUBTAB_TRAVEL
                     refreshAllUi()
                 }
                 .setNeutralButton("⚡ 現地へ直行して話しかける") { _, _ ->

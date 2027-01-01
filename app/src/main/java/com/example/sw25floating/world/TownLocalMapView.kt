@@ -16,13 +16,20 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
- * 各街固有の地形・街路・河川・城壁・環状線・浮遊島・聖樹と建物ピンを描画するインタラクティブ2DタウンマップView（v16）
- * - 建物ピンをタップするとその建物へ入館（施設サービス＆内部にいる重要NPC・住民との会話が解禁）
+ * 重なりゼロの3列×N行空間スロット配置による各街固有2DタウンマップView（v17）
+ * - 建物数に応じて十分な縦幅を自動確保し、番号付きピン（①〜）と簡潔ラベルで押しやすさと視認性を両立
  */
 class TownLocalMapView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
 ) : View(context, attrs) {
+
+    companion object {
+        fun recommendedHeightDp(buildingCount: Int): Int {
+            val rows = ((buildingCount.coerceAtLeast(1) + 2) / 3).coerceAtLeast(3)
+            return (rows * 76 + 26).coerceIn(290, 440)
+        }
+    }
 
     var layoutSpec: TownMapAndBuildingEngine.TownLayoutSpec? = null
         set(value) {
@@ -95,12 +102,10 @@ class TownLocalMapView @JvmOverloads constructor(
         val spec = layoutSpec
         val theme = spec?.theme ?: TownMapAndBuildingEngine.UrbanMapTheme.STEPPE_RIVER_CROSSROAD
 
-        // 1. ベース地面と微細グリッド
         bgPaint.color = Color.parseColor(theme.groundHex)
-        val fullRect = RectF(0f, 0f, w, h)
-        canvas.drawRoundRect(fullRect, dp(12f), dp(12f), bgPaint)
+        canvas.drawRoundRect(RectF(0f, 0f, w, h), dp(12f), dp(12f), bgPaint)
 
-        val step = dp(28f)
+        val step = dp(32f)
         var gx = step
         while (gx < w) {
             canvas.drawLine(gx, 0f, gx, h, gridPaint)
@@ -112,25 +117,22 @@ class TownLocalMapView @JvmOverloads constructor(
             gy += step
         }
 
-        // 2. 街固有の地形・都市構造（河川・港湾・環状鉄道・城壁・大迷宮門・浮遊群星・円形闘技場・聖樹等）
         if (spec != null) {
             drawUniqueUrbanGeography(canvas, w, h, spec)
         }
 
-        // 3. 街区名ウォーターマーク
-        districtTextPaint.textSize = sp(9.5f)
-        districtTextPaint.color = Color.parseColor("#6693C5FD")
+        districtTextPaint.textSize = sp(9.2f)
+        districtTextPaint.color = Color.parseColor("#4D93C5FD")
         spec?.districtLabels?.forEach { dl ->
             canvas.drawText(dl.name, dl.x * w, dl.y * h, districtTextPaint)
         }
 
-        // 4. 建物間を結ぶ街路・空路・水路橋ネットワーク
         val buildings = spec?.buildings.orEmpty()
-        roadOuterPaint.color = Color.parseColor("#660F172A")
-        roadOuterPaint.strokeWidth = dp(5.5f)
+        roadOuterPaint.color = Color.parseColor("#770F172A")
+        roadOuterPaint.strokeWidth = dp(5f)
         roadInnerPaint.color = Color.parseColor(theme.accentRoadHex)
-        roadInnerPaint.alpha = 145
-        roadInnerPaint.strokeWidth = dp(2.4f)
+        roadInnerPaint.alpha = 135
+        roadInnerPaint.strokeWidth = dp(2.2f)
         roadInnerPaint.pathEffect = if (theme == TownMapAndBuildingEngine.UrbanMapTheme.FLOATING_CONSTELLATION) {
             DashPathEffect(floatArrayOf(dp(6f), dp(4f)), 0f)
         } else null
@@ -144,19 +146,17 @@ class TownLocalMapView @JvmOverloads constructor(
             }
         }
 
-        // 5. 方位マーク（右上 N）
         badgeTextPaint.textSize = sp(9.5f)
         badgeTextPaint.color = Color.parseColor("#94A3B8")
-        canvas.drawText("▲N", w - dp(18f), dp(16f), badgeTextPaint)
+        canvas.drawText("▲N", w - dp(18f), dp(15f), badgeTextPaint)
 
-        // 6. 建物ピン＆人数バッジ描画（選択中の建物は最前面に発光リング表示）
         hitTargets.clear()
+        val maxPillWidth = (w / 3.15f) - dp(6f)
         val ordered = buildings.sortedBy { it.id == selectedBuildingId }
         for (bld in ordered) {
-            drawBuildingNode(canvas, w, h, bld, isSelected = bld.id == selectedBuildingId)
+            drawBuildingNode(canvas, w, h, bld, maxPillWidth, isSelected = bld.id == selectedBuildingId)
         }
 
-        // 外枠
         canvas.drawRoundRect(RectF(dp(0.6f), dp(0.6f), w - dp(0.6f), h - dp(0.6f)), dp(12f), dp(12f), borderPaint)
     }
 
@@ -172,79 +172,59 @@ class TownLocalMapView @JvmOverloads constructor(
 
         when (theme) {
             TownMapAndBuildingEngine.UrbanMapTheme.RING_RAIL_METROPOLIS -> {
-                // キングスフォール：八角城壁＋環城線ループ軌道＋東西貫通本線
                 terrainPaint.style = Paint.Style.STROKE
                 terrainPaint.strokeWidth = dp(4f)
                 terrainPaint.color = Color.parseColor("#2E3B4E")
-                canvas.drawOval(RectF(w * 0.11f, h * 0.13f, w * 0.89f, h * 0.87f), terrainPaint)
-
+                canvas.drawOval(RectF(w * 0.08f, h * 0.08f, w * 0.92f, h * 0.90f), terrainPaint)
                 terrainPaint.strokeWidth = dp(2.2f)
                 terrainPaint.color = waterCol
-                terrainPaint.alpha = 180
+                terrainPaint.alpha = 170
                 terrainPaint.pathEffect = DashPathEffect(floatArrayOf(dp(7f), dp(4f)), 0f)
-                canvas.drawOval(RectF(w * 0.15f, h * 0.17f, w * 0.85f, h * 0.83f), terrainPaint)
-                canvas.drawLine(0f, h * 0.52f, w, h * 0.52f, terrainPaint)
+                canvas.drawOval(RectF(w * 0.13f, h * 0.13f, w * 0.87f, h * 0.85f), terrainPaint)
+                canvas.drawLine(0f, h * 0.50f, w, h * 0.50f, terrainPaint)
                 terrainPaint.pathEffect = null
-
-                // 南部グロッソ港海面
                 terrainPaint.style = Paint.Style.FILL
-                terrainPaint.color = Color.parseColor("#440284C7")
-                canvas.drawRect(0f, h * 0.89f, w, h, terrainPaint)
+                terrainPaint.color = Color.parseColor("#400284C7")
+                canvas.drawRect(0f, h * 0.91f, w, h, terrainPaint)
             }
             TownMapAndBuildingEngine.UrbanMapTheme.LABYRINTH_GATE_CAPITAL -> {
-                // グランゼール：北中央の大迷宮クレーター陣＆城壁＋東西港湾
                 terrainPaint.style = Paint.Style.FILL
-                terrainPaint.color = Color.parseColor("#336D28D9")
-                canvas.drawCircle(w * 0.50f, h * 0.22f, dp(34f), terrainPaint)
+                terrainPaint.color = Color.parseColor("#2E6D28D9")
+                canvas.drawCircle(w * 0.50f, h * 0.16f, dp(36f), terrainPaint)
                 terrainPaint.style = Paint.Style.STROKE
                 terrainPaint.strokeWidth = dp(2f)
-                terrainPaint.color = Color.parseColor("#88A78BFA")
-                canvas.drawCircle(w * 0.50f, h * 0.22f, dp(34f), terrainPaint)
-                canvas.drawRoundRect(RectF(w * 0.10f, h * 0.10f, w * 0.90f, h * 0.88f), dp(22f), dp(22f), terrainPaint)
-
-                terrainPaint.style = Paint.Style.FILL
-                terrainPaint.color = Color.parseColor("#380284C7")
-                canvas.drawOval(RectF(-w * 0.08f, h * 0.55f, w * 0.18f, h * 0.95f), terrainPaint)
-                canvas.drawOval(RectF(w * 0.84f, h * 0.25f, w * 1.08f, h * 0.70f), terrainPaint)
+                terrainPaint.color = Color.parseColor("#77A78BFA")
+                canvas.drawRoundRect(RectF(w * 0.07f, h * 0.06f, w * 0.93f, h * 0.92f), dp(22f), dp(22f), terrainPaint)
             }
             TownMapAndBuildingEngine.UrbanMapTheme.RIVER_DIVIDED_VICE -> {
-                // ヴァイスシティ：西岸ビスクーネ大河＋新旧市街を分かつ運河水路
                 val riverPath = Path().apply {
                     moveTo(w * 0.08f, 0f)
-                    cubicTo(w * 0.22f, h * 0.35f, w * 0.06f, h * 0.65f, w * 0.18f, h)
+                    cubicTo(w * 0.20f, h * 0.35f, w * 0.06f, h * 0.65f, w * 0.16f, h)
                 }
                 terrainPaint.style = Paint.Style.STROKE
-                terrainPaint.strokeWidth = dp(18f)
-                terrainPaint.color = Color.parseColor("#550284C7")
+                terrainPaint.strokeWidth = dp(16f)
+                terrainPaint.color = Color.parseColor("#4D0284C7")
                 canvas.drawPath(riverPath, terrainPaint)
-
-                val canalPath = Path().apply {
-                    moveTo(w * 0.14f, h * 0.45f)
-                    quadTo(w * 0.55f, h * 0.38f, w, h * 0.54f)
-                }
-                terrainPaint.strokeWidth = dp(7f)
-                canvas.drawPath(canalPath, terrainPaint)
+                terrainPaint.strokeWidth = dp(6f)
+                canvas.drawLine(w * 0.14f, h * 0.48f, w, h * 0.52f, terrainPaint)
             }
             TownMapAndBuildingEngine.UrbanMapTheme.FLOATING_CONSTELLATION -> {
-                // サイレックオード等：各建物の足元に浮遊岩盤シルエット＋下層地上雲海
                 terrainPaint.style = Paint.Style.FILL
-                terrainPaint.color = Color.parseColor("#2638BDF8")
+                terrainPaint.color = Color.parseColor("#2238BDF8")
                 spec.buildings.forEach { b ->
-                    val rx = dp(28f)
-                    val ry = dp(17f)
-                    canvas.drawOval(RectF(b.mapX * w - rx, b.mapY * h - ry, b.mapX * w + rx, b.mapY * h + ry), terrainPaint)
+                    canvas.drawOval(
+                        RectF(b.mapX * w - dp(32f), b.mapY * h - dp(18f), b.mapX * w + dp(32f), b.mapY * h + dp(20f)),
+                        terrainPaint
+                    )
                 }
-                terrainPaint.color = Color.parseColor("#331E293B")
-                canvas.drawRect(0f, h * 0.80f, w, h, terrainPaint)
             }
             TownMapAndBuildingEngine.UrbanMapTheme.ACADEMY_PENTAGON -> {
-                // ユーシズ／ハールーン：五角魔導陣環状大通り＋北の学園キャンパス苑地
                 terrainPaint.style = Paint.Style.STROKE
-                terrainPaint.strokeWidth = dp(2.2f)
-                terrainPaint.color = Color.parseColor("#55818CF8")
+                terrainPaint.strokeWidth = dp(2f)
+                terrainPaint.color = Color.parseColor("#4D818CF8")
                 val cx = w * 0.50f
-                val cy = h * 0.53f
-                val r = kotlin.math.min(w, h) * 0.35f
+                val cy = h * 0.52f
+                val r = kotlin.math.min(w, h) * 0.38f
                 val poly = Path()
                 for (k in 0..4) {
                     val ang = -Math.PI / 2 + k * (2 * Math.PI / 5)
@@ -254,89 +234,46 @@ class TownLocalMapView @JvmOverloads constructor(
                 }
                 poly.close()
                 canvas.drawPath(poly, terrainPaint)
-                terrainPaint.style = Paint.Style.FILL
-                terrainPaint.color = Color.parseColor("#226366F1")
-                canvas.drawOval(RectF(w * 0.24f, h * 0.08f, w * 0.76f, h * 0.32f), terrainPaint)
             }
             TownMapAndBuildingEngine.UrbanMapTheme.HARBOR_CANAL_CITY -> {
-                // ハーヴェス・港町：南部湾岸海面＋桟橋＋市街を縦横に走る運河
                 terrainPaint.style = Paint.Style.FILL
-                terrainPaint.color = Color.parseColor("#4D0284C7")
-                val bayPath = Path().apply {
-                    moveTo(0f, h * 0.77f)
-                    quadTo(w * 0.50f, h * 0.69f, w, h * 0.79f)
-                    lineTo(w, h)
-                    lineTo(0f, h)
-                    close()
-                }
-                canvas.drawPath(bayPath, terrainPaint)
+                terrainPaint.color = Color.parseColor("#440284C7")
+                canvas.drawRect(0f, h * 0.82f, w, h, terrainPaint)
                 terrainPaint.style = Paint.Style.STROKE
-                terrainPaint.strokeWidth = dp(7f)
-                val cX = w * (0.35f + (seed % 5) * 0.06f)
-                canvas.drawLine(cX, 0f, w * 0.48f, h * 0.76f, terrainPaint)
-                canvas.drawLine(w * 0.12f, h * 0.46f, w * 0.88f, h * 0.46f, terrainPaint)
+                terrainPaint.strokeWidth = dp(6f)
+                val cX = w * (0.36f + (seed % 4) * 0.07f)
+                canvas.drawLine(cX, 0f, w * 0.50f, h * 0.82f, terrainPaint)
+                canvas.drawLine(w * 0.10f, h * 0.48f, w * 0.90f, h * 0.48f, terrainPaint)
             }
             TownMapAndBuildingEngine.UrbanMapTheme.COLOSSEUM_RING -> {
-                // ジニアスタ／マカジャハット：同心円コロッセオ外輪と中央アリーナ砂地
                 val cx = w * 0.50f
-                val cy = h * 0.47f
-                terrainPaint.style = Paint.Style.FILL
-                terrainPaint.color = Color.parseColor("#2E9F1239")
-                canvas.drawCircle(cx, cy, kotlin.math.min(w, h) * 0.26f, terrainPaint)
+                val cy = h * 0.48f
                 terrainPaint.style = Paint.Style.STROKE
-                terrainPaint.strokeWidth = dp(2.5f)
-                terrainPaint.color = Color.parseColor("#77F59E0B")
-                canvas.drawCircle(cx, cy, kotlin.math.min(w, h) * 0.26f, terrainPaint)
-                canvas.drawCircle(cx, cy, kotlin.math.min(w, h) * 0.39f, terrainPaint)
-            }
-            TownMapAndBuildingEngine.UrbanMapTheme.DESERT_OASIS_CITADEL -> {
-                // 砂漠城塞・隊商宿営：オアシス泉＋城塞壁／天幕環
-                terrainPaint.style = Paint.Style.FILL
-                terrainPaint.color = Color.parseColor("#4414B8A6")
-                val ox = w * (0.38f + (seed % 4) * 0.07f)
-                canvas.drawOval(RectF(ox - dp(32f), h * 0.44f, ox + dp(32f), h * 0.62f), terrainPaint)
-                terrainPaint.style = Paint.Style.STROKE
-                terrainPaint.strokeWidth = dp(2.5f)
-                terrainPaint.color = Color.parseColor("#66D97706")
-                canvas.drawRoundRect(RectF(w * 0.09f, h * 0.11f, w * 0.91f, h * 0.88f), dp(18f), dp(18f), terrainPaint)
-            }
-            TownMapAndBuildingEngine.UrbanMapTheme.FOREST_CANOPY_SANCTUARY -> {
-                // 聖樹・森林都市：複数の大樹樹冠サークルと清流
-                terrainPaint.style = Paint.Style.FILL
-                terrainPaint.color = Color.parseColor("#2B22C55E")
-                canvas.drawCircle(w * 0.50f, h * 0.24f, dp(42f), terrainPaint)
-                canvas.drawCircle(w * 0.24f, h * 0.56f, dp(30f), terrainPaint)
-                canvas.drawCircle(w * 0.77f, h * 0.58f, dp(32f), terrainPaint)
-                terrainPaint.style = Paint.Style.STROKE
-                terrainPaint.strokeWidth = dp(5f)
-                terrainPaint.color = Color.parseColor("#442DD4BF")
-                canvas.drawLine(w * 0.15f, h * 0.18f, w * 0.85f, h * 0.86f, terrainPaint)
+                terrainPaint.strokeWidth = dp(2.4f)
+                terrainPaint.color = Color.parseColor("#66F59E0B")
+                canvas.drawCircle(cx, cy, kotlin.math.min(w, h) * 0.25f, terrainPaint)
+                canvas.drawCircle(cx, cy, kotlin.math.min(w, h) * 0.40f, terrainPaint)
             }
             TownMapAndBuildingEngine.UrbanMapTheme.FORTRESS_FRONTIER_WALL -> {
-                // 北壁要塞・城塞：北端の重厚な防衛城壁＋稜堡
                 terrainPaint.style = Paint.Style.FILL
-                terrainPaint.color = Color.parseColor("#55334155")
-                canvas.drawRect(0f, 0f, w, h * 0.14f, terrainPaint)
+                terrainPaint.color = Color.parseColor("#4D334155")
+                canvas.drawRect(0f, 0f, w, h * 0.10f, terrainPaint)
                 terrainPaint.style = Paint.Style.STROKE
-                terrainPaint.strokeWidth = dp(3f)
-                terrainPaint.color = Color.parseColor("#99EF4444")
-                canvas.drawLine(0f, h * 0.14f, w, h * 0.14f, terrainPaint)
+                terrainPaint.strokeWidth = dp(2.5f)
+                terrainPaint.color = Color.parseColor("#88EF4444")
+                canvas.drawLine(0f, h * 0.10f, w, h * 0.10f, terrainPaint)
             }
             else -> {
-                // 固有シードによる河川／湖／雪嶺稜線＋中央広場サークル
                 terrainPaint.style = Paint.Style.STROKE
-                terrainPaint.strokeWidth = dp(8f)
-                terrainPaint.color = Color.parseColor("#3D38BDF8")
-                val yStart = h * (0.20f + (seed % 5) * 0.11f)
-                val yEnd = h * (0.75f - (seed % 4) * 0.10f)
+                terrainPaint.strokeWidth = dp(7f)
+                terrainPaint.color = Color.parseColor("#3338BDF8")
+                val yStart = h * (0.22f + (seed % 4) * 0.12f)
+                val yEnd = h * (0.76f - (seed % 3) * 0.12f)
                 val p = Path().apply {
                     moveTo(0f, yStart)
-                    quadTo(w * 0.52f, h * 0.50f, w, yEnd)
+                    quadTo(w * 0.50f, h * 0.50f, w, yEnd)
                 }
                 canvas.drawPath(p, terrainPaint)
-                terrainPaint.strokeWidth = dp(1.8f)
-                terrainPaint.color = Color.parseColor("#4494A3B8")
-                canvas.drawCircle(w * 0.50f, h * 0.50f, dp(34f), terrainPaint)
             }
         }
     }
@@ -346,27 +283,28 @@ class TownLocalMapView @JvmOverloads constructor(
         w: Float,
         h: Float,
         bld: TownMapAndBuildingEngine.TownBuilding,
+        maxPillWidth: Float,
         isSelected: Boolean
     ) {
         val cx = bld.mapX * w
         val cy = bld.mapY * h
-        val r = if (isSelected) dp(16.5f) else dp(13.8f)
+        val r = if (isSelected) dp(16.5f) else dp(14.8f)
 
         if (isSelected) {
             pinPaint.style = Paint.Style.FILL
             pinPaint.color = Color.parseColor("#4438BDF8")
-            canvas.drawCircle(cx, cy, r + dp(6.5f), pinPaint)
-            pinStrokePaint.strokeWidth = dp(2.2f)
+            canvas.drawCircle(cx, cy, r + dp(6f), pinPaint)
+            pinStrokePaint.strokeWidth = dp(2f)
             pinStrokePaint.color = Color.parseColor("#38BDF8")
-            canvas.drawCircle(cx, cy, r + dp(4f), pinStrokePaint)
+            canvas.drawCircle(cx, cy, r + dp(3.5f), pinStrokePaint)
         }
 
-        // ピン本体
+        // ピン円本体
         pinPaint.style = Paint.Style.FILL
         pinPaint.color = Color.parseColor(bld.category.pinBgHex)
         canvas.drawCircle(cx, cy, r, pinPaint)
 
-        pinStrokePaint.strokeWidth = dp(if (isSelected) 2.2f else 1.4f)
+        pinStrokePaint.strokeWidth = dp(if (isSelected) 2.2f else 1.5f)
         pinStrokePaint.color = Color.parseColor(
             when {
                 isSelected -> "#FDE047"
@@ -376,59 +314,68 @@ class TownLocalMapView @JvmOverloads constructor(
         )
         canvas.drawCircle(cx, cy, r, pinStrokePaint)
 
-        // 建物絵文字
-        iconTextPaint.textSize = sp(if (isSelected) 12.5f else 11f)
+        // アイコン
+        iconTextPaint.textSize = sp(12f)
         iconTextPaint.color = Color.WHITE
         val iconY = cy - (iconTextPaint.descent() + iconTextPaint.ascent()) / 2f
         canvas.drawText(bld.icon, cx, iconY, iconTextPaint)
 
-        // 右上の滞在人数バッジ（重要NPCがいる場合は金色★付き）
-        val totalPeople = bld.importantNpcs.size + bld.residents.size
-        if (totalPeople > 0) {
-            val hasVip = bld.importantNpcs.isNotEmpty()
-            val badgeStr = if (hasVip) "★$totalPeople" else "$totalPeople"
-            badgeTextPaint.textSize = sp(8.2f)
-            val bw = badgeTextPaint.measureText(badgeStr) + dp(7f)
-            val bh = dp(13f)
-            val bx = cx + r * 0.55f
-            val by = cy - r - dp(2f)
-            val bRect = RectF(bx, by, bx + bw, by + bh)
-            pinPaint.color = Color.parseColor(if (hasVip) "#78350F" else "#1E293B")
-            canvas.drawRoundRect(bRect, dp(6f), dp(6f), pinPaint)
-            pinStrokePaint.strokeWidth = dp(0.9f)
-            pinStrokePaint.color = Color.parseColor(if (hasVip) "#FBBF24" else "#64748B")
-            canvas.drawRoundRect(bRect, dp(6f), dp(6f), pinStrokePaint)
-            badgeTextPaint.color = Color.parseColor(if (hasVip) "#FEF08A" else "#E2E8F0")
-            val byText = bRect.centerY() - (badgeTextPaint.descent() + badgeTextPaint.ascent()) / 2f
-            canvas.drawText(badgeStr, bRect.centerX(), byText, badgeTextPaint)
+        // 左上番号バッジ（1〜N）＋ 右上★VIPドット
+        val numStr = "${bld.pinNumber}"
+        badgeTextPaint.textSize = sp(8.5f)
+        val nr = dp(8.2f)
+        val ncx = cx - r * 0.72f
+        val ncy = cy - r * 0.72f
+        pinPaint.color = Color.parseColor(if (isSelected) "#0284C7" else "#0F172A")
+        canvas.drawCircle(ncx, ncy, nr, pinPaint)
+        pinStrokePaint.strokeWidth = dp(1f)
+        pinStrokePaint.color = Color.parseColor("#93C5FD")
+        canvas.drawCircle(ncx, ncy, nr, pinStrokePaint)
+        badgeTextPaint.color = Color.WHITE
+        val nyText = ncy - (badgeTextPaint.descent() + badgeTextPaint.ascent()) / 2f
+        canvas.drawText(numStr, ncx, nyText, badgeTextPaint)
+
+        if (bld.importantNpcs.isNotEmpty()) {
+            val scx = cx + r * 0.72f
+            val scy = cy - r * 0.72f
+            pinPaint.color = Color.parseColor("#78350F")
+            canvas.drawCircle(scx, scy, dp(7.5f), pinPaint)
+            pinStrokePaint.color = Color.parseColor("#FBBF24")
+            canvas.drawCircle(scx, scy, dp(7.5f), pinStrokePaint)
+            badgeTextPaint.color = Color.parseColor("#FEF08A")
+            val syText = scy - (badgeTextPaint.descent() + badgeTextPaint.ascent()) / 2f
+            canvas.drawText("★", scx, syText, badgeTextPaint)
         }
 
-        // 下部建物ラベルピル
-        labelTextPaint.textSize = sp(if (isSelected) 9.6f else 8.8f)
-        val lbl = if (isSelected) "🚪${bld.shortMapLabel}" else bld.shortMapLabel
-        val tw = labelTextPaint.measureText(lbl) + dp(9f)
-        val th = dp(14.5f)
-        val lx = (cx - tw / 2f).coerceIn(dp(3f), w - tw - dp(3f))
-        val ly = (cy + r + dp(2.5f)).coerceAtMost(h - th - dp(3f))
+        // 下部ラベルピル（列幅上限 maxPillWidth 内に厳密クランプして隣列との重なりを完全防止）
+        labelTextPaint.textSize = sp(9.0f)
+        var lbl = bld.shortMapLabel
+        while (lbl.length > 3 && labelTextPaint.measureText(lbl) + dp(10f) > maxPillWidth) {
+            lbl = lbl.dropLast(2) + "…"
+        }
+        val tw = (labelTextPaint.measureText(lbl) + dp(10f)).coerceAtMost(maxPillWidth)
+        val th = dp(15.5f)
+        val lx = (cx - tw / 2f).coerceIn(dp(4f), w - tw - dp(4f))
+        val ly = (cy + r + dp(3f)).coerceAtMost(h - th - dp(3f))
         val lRect = RectF(lx, ly, lx + tw, ly + th)
 
-        pinPaint.color = Color.parseColor(if (isSelected) "#E60C4A6E" else "#CC0F172A")
+        pinPaint.color = Color.parseColor(if (isSelected) "#F20C4A6E" else "#D90F172A")
         canvas.drawRoundRect(lRect, dp(5f), dp(5f), pinPaint)
-        if (isSelected) {
-            pinStrokePaint.strokeWidth = dp(1f)
-            pinStrokePaint.color = Color.parseColor("#38BDF8")
-            canvas.drawRoundRect(lRect, dp(5f), dp(5f), pinStrokePaint)
-        }
+        pinStrokePaint.strokeWidth = dp(if (isSelected) 1.3f else 0.8f)
+        pinStrokePaint.color = Color.parseColor(if (isSelected) "#38BDF8" else "#334155")
+        canvas.drawRoundRect(lRect, dp(5f), dp(5f), pinStrokePaint)
+
         labelTextPaint.color = Color.parseColor(if (isSelected) "#FEF08A" else "#F1F5F9")
         val lyText = lRect.centerY() - (labelTextPaint.descent() + labelTextPaint.ascent()) / 2f
         canvas.drawText(lbl, lRect.centerX(), lyText, labelTextPaint)
 
-        // タップ判定領域（ピン＋ラベル全体）
+        // セル全体の広い非重複タップ領域
+        val halfCellW = maxPillWidth / 2f
         val hitRect = RectF(
-            minOf(cx - r - dp(8f), lRect.left),
+            cx - halfCellW,
             cy - r - dp(8f),
-            maxOf(cx + r + dp(12f), lRect.right),
-            lRect.bottom + dp(4f)
+            cx + halfCellW,
+            lRect.bottom + dp(6f)
         )
         hitTargets.add(hitRect to bld)
     }
@@ -441,7 +388,6 @@ class TownLocalMapView @JvmOverloads constructor(
         if (event.action == MotionEvent.ACTION_UP) {
             val tx = event.x
             val ty = event.y
-            // ピン中心との距離が最も近いタップ対象を優先選択
             val matched = hitTargets
                 .filter { it.first.contains(tx, ty) }
                 .minByOrNull { (_, b) ->
@@ -457,7 +403,5 @@ class TownLocalMapView @JvmOverloads constructor(
         return super.onTouchEvent(event)
     }
 
-    override fun performClick(): Boolean {
-        return super.performClick()
-    }
+    override fun performClick(): Boolean = super.performClick()
 }

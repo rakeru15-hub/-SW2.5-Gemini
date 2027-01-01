@@ -123,7 +123,9 @@ object TownMapAndBuildingEngine {
     data class TownBuilding(
         val id: String,
         val regionId: String,
+        val pinNumber: Int,
         val name: String,
+        val simpleMenuTitle: String,
         val shortMapLabel: String,
         val districtName: String,
         val category: BuildingCategory,
@@ -243,7 +245,7 @@ object TownMapAndBuildingEngine {
             targetDraft.npcs.add(npc)
         }
 
-        // 4. 都市テーマと建物カテゴリ・街区に基づいて固有マップ座標 (mapX, mapY) を重複なく配置
+        // 4. 都市テーマと建物カテゴリ・街区に基づいて固有マップ座標 (mapX, mapY) を重複ゼロの3列×N行グリッドスロットへ配置
         val districts = buildDistrictLabels(region, theme)
         assignMapCoordinates(region, theme, rawBuildings)
 
@@ -253,7 +255,9 @@ object TownMapAndBuildingEngine {
             TownBuilding(
                 id = d.id,
                 regionId = region.id,
+                pinNumber = idx + 1,
                 name = d.name,
+                simpleMenuTitle = buildSimpleMenuTitle(d.name, d.category),
                 shortMapLabel = d.shortLabel,
                 districtName = d.district,
                 category = d.category,
@@ -302,17 +306,35 @@ object TownMapAndBuildingEngine {
     }
 
     private fun shortenBuildingName(raw: String): String {
-        val bracketMatch = Regex("〈([^〉]{2,9})〉|「([^」]{2,9})」|『([^』]{2,9})』").find(raw)
+        val bracketMatch = Regex("〈([^〉]{2,8})〉|「([^」]{2,8})」|『([^』]{2,8})』").find(raw)
         if (bracketMatch != null) {
             val inner = bracketMatch.groupValues.drop(1).firstOrNull { it.isNotBlank() }
-            if (!inner.isNullOrBlank()) return inner
+            if (!inner.isNullOrBlank()) return if (inner.length > 7) inner.take(6) + "…" else inner
         }
         val cleaned = raw
             .substringAfter("・", raw)
+            .substringAfter("：", raw)
             .substringBefore("（")
             .substringBefore("＆")
             .trim()
-        return if (cleaned.length > 9) cleaned.take(8) + "…" else cleaned.ifBlank { raw.take(8) }
+        return if (cleaned.length > 7) cleaned.take(6) + "…" else cleaned.ifBlank { raw.take(6) }
+    }
+
+    private fun buildSimpleMenuTitle(raw: String, cat: BuildingCategory): String {
+        // 『世界樹の迷宮』等の街メニューのように一目で分かる簡潔な1行施設名を抽出
+        val bracketMatch = Regex("([^・＆（\\s]{0,6}[〈「『][^〉」』]{2,12}[〉」』])").find(raw)
+        if (bracketMatch != null) {
+            val hit = bracketMatch.groupValues[1].trim()
+            if (hit.length in 3..16) return hit
+        }
+        val primary = raw
+            .substringBefore("（")
+            .substringBefore("＆")
+            .let { s ->
+                if (s.contains("・") && s.substringBefore("・").length <= 8) s.substringAfter("・") else s
+            }
+            .trim()
+        return if (primary.length > 16) primary.take(15) + "…" else primary.ifBlank { cat.label }
     }
 
     private fun inferDistrictFromText(region: WorldRegion, text: String, cat: BuildingCategory): String {
@@ -800,72 +822,78 @@ object TownMapAndBuildingEngine {
         }
     }
 
+    private fun categoryNorthSouthBand(cat: BuildingCategory): Int = when (cat) {
+        BuildingCategory.PALACE_HALL -> 0
+        BuildingCategory.ACADEMY_LAB -> 1
+        BuildingCategory.TEMPLE -> 1
+        BuildingCategory.ARENA_DOJO -> 2
+        BuildingCategory.GUILD -> 2
+        BuildingCategory.PLAZA_RESIDENTIAL -> 3
+        BuildingCategory.SHOP -> 3
+        BuildingCategory.FORGE -> 3
+        BuildingCategory.INN -> 4
+        BuildingCategory.BACK_ALLEY_WATCH -> 4
+        BuildingCategory.TRANSIT_PORT -> 5
+    }
+
+    private fun categoryWestEastBias(cat: BuildingCategory, idx: Int): Float = when (cat) {
+        BuildingCategory.ACADEMY_LAB, BuildingCategory.INN -> 0.22f
+        BuildingCategory.PALACE_HALL, BuildingCategory.GUILD, BuildingCategory.PLAZA_RESIDENTIAL, BuildingCategory.TRANSIT_PORT -> 0.50f
+        BuildingCategory.TEMPLE, BuildingCategory.FORGE, BuildingCategory.BACK_ALLEY_WATCH, BuildingCategory.ARENA_DOJO -> 0.78f
+        BuildingCategory.SHOP -> if (idx % 2 == 0) 0.25f else 0.75f
+    }
+
+    /**
+     * スマホ縦画面で絶対にピンや建物ラベルが重ならない「地理順3列×N行スロット配置」
+     * - 北（王城・学府・聖堂）→ 中央（ギルド・闘技場・広場）→ 市街（商店・鍛冶・宿・裏通り）→ 南（港・駅・城門）の順に整列
+     * - 各行の3スロット内で西→中央→東の希望位置（preferredX）順に割り当てるため、街ごとの地理関係と100%非重複タップ性を両立
+     */
     private fun assignMapCoordinates(
         region: WorldRegion,
         theme: UrbanMapTheme,
-        buildings: List<MutableBuildingDraft>
+        buildings: MutableList<MutableBuildingDraft>
     ) {
+        if (buildings.isEmpty()) return
         val seed = abs(region.id.hashCode())
-        val placed = mutableListOf<Pair<Float, Float>>()
 
-        buildings.forEachIndexed { idx, b ->
-            var tx = b.preferredX ?: defaultCategoryX(b.category, theme, idx, buildings.size, seed)
-            var ty = b.preferredY ?: defaultCategoryY(b.category, theme, idx, buildings.size, seed)
-
-            // 既存のピンと重ならないようスパイラル微調整（最小距離 0.155f を確保してスマホ縦画面でタップしやすくする）
-            var attempt = 0
-            while (attempt < 28 && placed.any { (px, py) ->
-                    val dx = px - tx
-                    val dy = py - ty
-                    (dx * dx + dy * dy) < (0.152f * 0.152f)
-                }
-            ) {
-                attempt++
-                val angle = (attempt * 1.15 + (seed % 17) * 0.37)
-                val radius = 0.09f + (attempt / 6) * 0.065f
-                tx = ((b.preferredX ?: tx) + (kotlin.math.cos(angle) * radius).toFloat()).coerceIn(0.13f, 0.87f)
-                ty = ((b.preferredY ?: ty) + (kotlin.math.sin(angle) * radius).toFloat()).coerceIn(0.16f, 0.84f)
+        // 地理的な南北順でソートし、各行（最大3棟）の中で東西順に並べる
+        val northSorted = buildings.withIndex().sortedWith(
+            compareBy<IndexedValue<MutableBuildingDraft>> { (_, b) ->
+                b.preferredY ?: (0.14f + categoryNorthSouthBand(b.category) * 0.14f)
+            }.thenBy { (idx, b) ->
+                b.preferredX ?: categoryWestEastBias(b.category, idx)
             }
-            b.x = tx.coerceIn(0.12f, 0.88f)
-            b.y = ty.coerceIn(0.15f, 0.85f)
-            placed.add(b.x to b.y)
-        }
-    }
+        ).map { it.value }
 
-    private fun defaultCategoryX(cat: BuildingCategory, theme: UrbanMapTheme, idx: Int, total: Int, seed: Int): Float {
-        val jitter = (((seed + idx * 31) % 19) - 9) * 0.012f
-        val base = when (cat) {
-            BuildingCategory.PALACE_HALL -> 0.50f
-            BuildingCategory.ACADEMY_LAB -> 0.30f
-            BuildingCategory.TEMPLE -> 0.72f
-            BuildingCategory.GUILD -> 0.42f
-            BuildingCategory.SHOP -> if (idx % 2 == 0) 0.26f else 0.66f
-            BuildingCategory.FORGE -> 0.78f
-            BuildingCategory.INN -> 0.34f
-            BuildingCategory.ARENA_DOJO -> if (theme == UrbanMapTheme.COLOSSEUM_RING) 0.50f else 0.76f
-            BuildingCategory.PLAZA_RESIDENTIAL -> 0.52f
-            BuildingCategory.TRANSIT_PORT -> if (theme == UrbanMapTheme.HARBOR_CANAL_CITY) 0.48f else 0.22f
-            BuildingCategory.BACK_ALLEY_WATCH -> 0.80f
-        }
-        return (base + jitter + ((idx % 3) - 1) * 0.04f).coerceIn(0.14f, 0.86f)
-    }
+        val cols = 3
+        val rows = ((northSorted.size + cols - 1) / cols).coerceAtLeast(1)
+        val colCenters = floatArrayOf(0.185f, 0.500f, 0.815f)
+        val topMargin = 0.13f
+        val bottomMargin = 0.84f
+        val rowStep = if (rows <= 1) 0f else (bottomMargin - topMargin) / (rows - 1).toFloat()
 
-    private fun defaultCategoryY(cat: BuildingCategory, theme: UrbanMapTheme, idx: Int, total: Int, seed: Int): Float {
-        val jitter = (((seed / 7 + idx * 23) % 17) - 8) * 0.012f
-        val base = when (cat) {
-            BuildingCategory.PALACE_HALL -> if (theme == UrbanMapTheme.HARBOR_CANAL_CITY) 0.20f else 0.20f
-            BuildingCategory.ACADEMY_LAB -> 0.26f
-            BuildingCategory.TEMPLE -> 0.28f
-            BuildingCategory.ARENA_DOJO -> if (theme == UrbanMapTheme.COLOSSEUM_RING) 0.46f else 0.42f
-            BuildingCategory.GUILD -> 0.46f
-            BuildingCategory.PLAZA_RESIDENTIAL -> 0.54f
-            BuildingCategory.SHOP -> 0.56f
-            BuildingCategory.FORGE -> 0.50f
-            BuildingCategory.INN -> 0.66f
-            BuildingCategory.BACK_ALLEY_WATCH -> 0.72f
-            BuildingCategory.TRANSIT_PORT -> if (theme == UrbanMapTheme.HARBOR_CANAL_CITY) 0.80f else 0.78f
+        val reordered = mutableListOf<MutableBuildingDraft>()
+        for (r in 0 until rows) {
+            val slice = northSorted.drop(r * cols).take(cols)
+                .sortedBy { b -> b.preferredX ?: categoryWestEastBias(b.category, r) }
+            val slotCols = when (slice.size) {
+                1 -> intArrayOf(1) // 中央列
+                2 -> intArrayOf(0, 2) // 西列・東列で広々配置
+                else -> intArrayOf(0, 1, 2)
+            }
+            slice.forEachIndexed { cIdx, b ->
+                val colSlot = slotCols[cIdx]
+                // スロット安全境界内のごく微小な有機オフセットのみ付与（隣セルとの間隔を常に確保）
+                val jx = (((seed + r * 13 + cIdx * 7) % 7) - 3) * 0.006f
+                val jy = (((seed / 5 + r * 11 + cIdx * 17) % 5) - 2) * 0.005f
+                val baseY = if (rows == 1) 0.48f else (topMargin + r * rowStep)
+                b.x = (colCenters[colSlot] + jx).coerceIn(0.16f, 0.84f)
+                b.y = (baseY + jy).coerceIn(0.11f, 0.86f)
+                reordered.add(b)
+            }
         }
-        return (base + jitter).coerceIn(0.16f, 0.84f)
+        buildings.clear()
+        buildings.addAll(reordered)
     }
 
     private fun buildRoadNetworkEdges(buildings: List<TownBuilding>, theme: UrbanMapTheme): List<Pair<Int, Int>> {

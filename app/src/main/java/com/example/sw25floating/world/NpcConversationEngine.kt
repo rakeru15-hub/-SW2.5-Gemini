@@ -1923,7 +1923,7 @@ object NpcConversationEngine {
         if (!eval.status.isConversable) {
             out.add(
                 ScenarioChoiceOption(
-                    "ft_blocked_detail", "📋", "なぜ今会話できないのか・解禁条件を詳しく確認する",
+                    "ft_blocked_detail", "📋", "面会・解禁条件を確認する",
                     "", "現在のパーティ状況（Lv${snap.maxLevel} / 最高名誉${snap.maxTotalHonor}点）との照合", "primary"
                 )
             )
@@ -1931,7 +1931,7 @@ object NpcConversationEngine {
                 val cost = eval.immediateHonorUnlockCost
                 out.add(
                     ScenarioChoiceOption(
-                        "ft_make_connection", "🎖", "冒険者の武勲（名誉点${cost}点）を示して『顔見知り』の取次ぎを得る",
+                        "ft_make_connection", "🎖", "武勲（名誉${cost}点）で取次ぎを得る",
                         "「これまでの冒険の証と名声をお確かめください。正式な面会をお願いいたします！」",
                         "その場でコネクション取得 ＆ 即座に直接対話を解禁！", "warn"
                     )
@@ -1940,7 +1940,7 @@ object NpcConversationEngine {
             if (eval.canUnlockByWaitingNight) {
                 out.add(
                     ScenarioChoiceOption(
-                        "ft_wait_until_night", "🌙", "夜（20:00）まで時間を進めて裏通りを再訪する",
+                        "ft_wait_until_night", "🌙", "夜（20:00）まで待って再訪する",
                         "（日が落ちるのを待ってから、人目を避けて再び足を運ぼう……）",
                         "ワールド時刻を夜間へ進めて密談条件を満たす", "sub"
                     )
@@ -1949,7 +1949,7 @@ object NpcConversationEngine {
             if (eval.canUnlockByStreetCheck) {
                 out.add(
                     ScenarioChoiceOption(
-                        "ft_street_pass_check", "🎲", "裏通りの合言葉・取次ぎルートを探る［聞き込み判定］",
+                        "ft_street_pass_check", "🎲", "裏通りの取次ぎを探る",
                         "「この界隈の流儀に詳しい仲介人から、話を通す筋を探ってみよう」",
                         "成功で昼間でも裏窓口との接触を解禁", "check"
                     )
@@ -1958,7 +1958,7 @@ object NpcConversationEngine {
             if (eval.status == NpcAccessStatus.BLOCKED_HOSTILE_FACTION) {
                 out.add(
                     ScenarioChoiceOption(
-                        "ft_hostile_rumor_check", "🎲", "『${npc.name}』の動向と周辺の異変を調査する［聞き込み判定］",
+                        "ft_hostile_rumor_check", "🎲", "動向と周辺の異変を聞き込む",
                         "「衛兵や情報屋から、奴の最近の動きと近隣の魔域情報を集めよう」",
                         "接触せずに手配情報と近隣シャロウアビスを調査", "check"
                     )
@@ -1983,7 +1983,7 @@ object NpcConversationEngine {
                 )
             }
             out.add(
-                ScenarioChoiceOption("ft_leave", "🗺", "この場を離れて街へ戻る", "", "", "move")
+                ScenarioChoiceOption("ft_leave", "🗺", "この場を離れる", "", "", "move")
             )
             return out
         }
@@ -1992,14 +1992,14 @@ object NpcConversationEngine {
         if (eval.sufficiency == ProfileSufficiency.INSUFFICIENT_GROUNDED) {
             out.add(
                 ScenarioChoiceOption(
-                    "ft_grounded_profile", "📖", "『${npc.name}』の立場・業務と街での評判を確認する",
+                    "ft_grounded_profile", "📖", "立場・仕事と評判を聞く",
                     "「こちらの業務や、街での関わりについて伺えますか？」",
                     npc.roleTitle.ifBlank { "記録された人物背景を確認" }, "primary"
                 )
             )
             out.add(
                 ScenarioChoiceOption(
-                    "ft_ask_region", "🏛", "この街（${region?.name?.substringBefore("（") ?: "現地"}）の統治・風土・治安を尋ねる",
+                    "ft_ask_region", "🏛", "街の情勢・治安を聞く",
                     "「この街の最近の情勢や旅人向けの注意点を教えてください」",
                     region?.defenseSwordLabel() ?: "", "sub"
                 )
@@ -2007,7 +2007,7 @@ object NpcConversationEngine {
             if (npc.specialtyBenefit.isNotBlank()) {
                 out.add(
                     ScenarioChoiceOption(
-                        "ft_ask_specialty", "✨", "頼れる専門分野・人脈の便宜について確認する",
+                        "ft_ask_specialty", "✨", "頼れる専門分野を聞く",
                         "「冒険者として力を借りられる分野について伺いたいです」",
                         npc.specialtyBenefit, "sub"
                     )
@@ -2015,7 +2015,7 @@ object NpcConversationEngine {
             }
             out.add(
                 ScenarioChoiceOption(
-                    "ft_ask_abyss_rumor", "🎲", "近隣の“奈落の魔域”や事件の噂を聞き込む［聞き込み判定］",
+                    "ft_ask_abyss_rumor", "🎲", "魔域と事件の噂を聞き込む",
                     "「この周辺で“奈落の魔域”や人手の要る噂はありませんか？」",
                     "シャロウアビス鑑定 ＆ 地域情報収集", "check"
                 )
@@ -2025,17 +2025,17 @@ object NpcConversationEngine {
             val topicTurn = state.count("ft_philosophy_turn_${npc.id}", 0)
             val regionLabel = when (eval.archetype) {
                 RoleArchetype.MONARCH_SOVEREIGN, RoleArchetype.NOBLE_STATESMAN ->
-                    "国政・都市統治の展望と〈守りの剣〉について伺う"
+                    "国政・統治の展望を伺う"
                 RoleArchetype.KNIGHT_COMMANDER ->
-                    "防衛戦線の治安・警備態勢と魔神の脅威について尋ねる"
+                    "防衛戦線と治安を聞く"
                 RoleArchetype.SCHOLAR_ARCHMAGE ->
-                    "この地の歴史・魔導研究・遺跡の成り立ちを尋ねる"
+                    "歴史・魔導研究を聞く"
                 RoleArchetype.UNDERWORLD_BROKER ->
-                    "表に出ない街の勢力図と裏通りの実情を探る"
+                    "街の裏情勢を探る"
                 RoleArchetype.NON_HUMAN_MYTHIC ->
                     if (npc.id == "npc_gr_bwana_pesa") "大空とキャラバンの風向きを感じ取る" else "悠久の視点から見たこの大地の姿を問う"
                 else ->
-                    "『${region?.name?.substringBefore("（") ?: "この街"}』の暮らし・風土・情勢を聞く"
+                    "街の暮らし・情勢を聞く"
             }
             out.add(
                 ScenarioChoiceOption(
@@ -2048,7 +2048,7 @@ object NpcConversationEngine {
 
             val philTitle = when {
                 npc.id == "npc_gr_bwana_pesa" -> "黄金の翼に触れ、長老鷲獅子との絆を確かめる（変化 ${topicTurn + 1}）"
-                else -> "『${npc.name}』自身の信条・経歴・日頃の想いについて話す（話題 ${topicTurn + 1}）"
+                else -> "自身の信条・近況を聞く（話題${topicTurn + 1}）"
             }
             out.add(
                 ScenarioChoiceOption(
@@ -2061,7 +2061,7 @@ object NpcConversationEngine {
 
             out.add(
                 ScenarioChoiceOption(
-                    "ft_ask_party_impression", "👥", "こちらのパーティ編成・同行者への見解を聞く",
+                    "ft_ask_party_impression", "👥", "パーティの印象を聞く",
                     if (npc.id == "npc_gr_bwana_pesa") "（同行する仲間たちを順番に紹介し、ブワナ・ペサの反応を見る）"
                     else "「今の私たちの顔ぶれや鍛え方を見て、率直にどう思われますか？」",
                     "パーティの種族・技能・信仰・流派・名誉点に応じた個別反応", "sub"
@@ -2071,7 +2071,7 @@ object NpcConversationEngine {
             if (npc.specialtyBenefit.isNotBlank() || npc.description.isNotBlank()) {
                 out.add(
                     ScenarioChoiceOption(
-                        "ft_ask_specialty", "✨", "専門職能・人脈の恩恵について具体的に相談する",
+                        "ft_ask_specialty", "✨", "専門分野の相談をする",
                         if (npc.id == "npc_gr_bwana_pesa") "（〈時の卵〉と黄金のキャラバンの導きについて問いかける）"
                         else "「あなたの専門分野や、私たちが今後頼れる事柄について助言をいただけますか？」",
                         npc.specialtyBenefit.ifBlank { npc.roleTitle }, "sub"
@@ -2081,13 +2081,13 @@ object NpcConversationEngine {
 
             val (checkIcon, checkTitle, checkKindDesc) = when (eval.archetype) {
                 RoleArchetype.SCHOLAR_ARCHMAGE ->
-                    Triple("📚", "学術討議と近隣“奈落の魔域”の解析を行う［見識判定］", "セージ／アルケミスト等の知識で魔域を解析")
+                    Triple("📚", "学術討議と魔域解析", "セージ／アルケミスト等の知識で魔域を解析")
                 RoleArchetype.KNIGHT_COMMANDER, RoleArchetype.MARTIAL_ARENA ->
-                    Triple("⚔", "戦術議論と近隣“奈落の魔域”の脅威分析を行う［冒険者Lv＋知力］", "実戦経験と知略で脅威度を見抜く")
+                    Triple("⚔", "戦術議論と魔域脅威分析", "実戦経験と知略で脅威度を見抜く")
                 RoleArchetype.NON_HUMAN_MYTHIC ->
-                    Triple("🌿", "自然界の歪みと“奈落の魔域”の気配を読み取る［危険感知判定］", "レンジャー／スカウト等の感覚で魔域を察知")
+                    Triple("🌿", "自然の歪みと魔域察知", "レンジャー／スカウト等の感覚で魔域を察知")
                 else ->
-                    Triple("🎲", "近隣の“奈落の魔域”や掘り出し情報を聞き込む［聞き込み判定］", "代表者またはパーティ全体で情報収集")
+                    Triple("🎲", "魔域と街の噂を聞き込む", "代表者またはパーティ全体で情報収集")
             }
             out.add(
                 ScenarioChoiceOption(
@@ -2130,7 +2130,7 @@ object NpcConversationEngine {
             val curLabel = if (snap.directConnectionTier != ConnectionTier.NONE) "［現在:${snap.directConnectionTier.label}］" else ""
             out.add(
                 ScenarioChoiceOption(
-                    "ft_make_connection", "🤝", "名誉点で『${npc.name}』とコネクションを結ぶ・深める$curLabel",
+                    "ft_make_connection", "🤝", "コネクションを結ぶ$curLabel",
                     if (npc.id == "npc_gr_bwana_pesa") "（黄金の鷲獅子に誓いの礼を捧げ、確かな絆を結ぶ）"
                     else "「今後とも末永く良き誼（よしみ）を結ばせてください！」",
                     costInfo, "warn"
@@ -2140,7 +2140,7 @@ object NpcConversationEngine {
 
         out.add(
             ScenarioChoiceOption(
-                "ft_leave", "🗺", "会話を終えて街へ戻る",
+                "ft_leave", "🗺", "会話を終える",
                 if (npc.id == "npc_gr_bwana_pesa") "（ブワナ・ペサに一礼し、その場を後にする）"
                 else "「貴重なお時間をありがとうございました。それではまた！」",
                 "", "move"

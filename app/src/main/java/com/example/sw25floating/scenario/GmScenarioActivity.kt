@@ -19,6 +19,8 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.example.sw25floating.R
 import com.example.sw25floating.calc.RatingCalculator
 import com.example.sw25floating.character.CharacterActivity
@@ -90,6 +92,7 @@ class GmScenarioActivity : AppCompatActivity() {
     private var currentChoices: List<ScenarioChoiceOption> = emptyList()
     private var lastRenderedChatCount: Int = 0
     private var inlineChoiceSectionView: View? = null
+    private var activeChoiceSheetDialog: BottomSheetDialog? = null
 
     private val scenarioBattleLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -189,6 +192,12 @@ class GmScenarioActivity : AppCompatActivity() {
             state.syncPartySheets(party)
             renderAll(scrollToBottom = false)
         }
+    }
+
+    override fun onDestroy() {
+        activeChoiceSheetDialog?.dismiss()
+        activeChoiceSheetDialog = null
+        super.onDestroy()
     }
 
     private fun dp(v: Int): Int =
@@ -439,27 +448,27 @@ class GmScenarioActivity : AppCompatActivity() {
 
     private fun buildResidentChoices(res: TownMapAndBuildingEngine.TownResident): List<ScenarioChoiceOption> = listOf(
         ScenarioChoiceOption(
-            "res_work", "🛠", "仕事の内容・この施設について聞く",
+            "res_work", "🛠", "仕事と施設について聞く",
             "「お仕事中すみません、こちらでは普段どんな業務をされているのですか？」",
             res.jobTitle, "primary"
         ),
         ScenarioChoiceOption(
-            "res_town", "🏘", "『${res.regionName}』の暮らし・街の様子を聞く",
+            "res_town", "🏘", "街の暮らし・様子を聞く",
             "「この街の最近の暮らしぶりや、旅人が知っておくべきことを教えてください」",
             "", "sub"
         ),
         ScenarioChoiceOption(
-            "res_vip_rumor", "🗣", "この建物や街にいる重要人物の噂を聞く",
+            "res_vip_rumor", "🗣", "建物や街の人物の噂を聞く",
             "「この施設や街の中で、頼りになる方や気をつけるべき人物の噂はありますか？」",
             "", "sub"
         ),
         ScenarioChoiceOption(
-            "res_abyss_check", "🎲", "近隣の“奈落の魔域”や事件の噂を聞き込む",
+            "res_abyss_check", "🎲", "魔域と街の噂を聞き込む",
             "「最近この周辺で“奈落の魔域”や困り事の噂を耳にしませんでしたか？」",
-            "聞き込み判定", "check"
+            "判定", "check"
         ),
         ScenarioChoiceOption(
-            "res_leave", "🚪", "会話を終えて『${TownMapAndBuildingEngine.run { res.buildingName.take(12) }}』館内へ戻る",
+            "res_leave", "🚪", "会話を終える",
             "「お仕事の合間にありがとうございました！」",
             "", "move"
         )
@@ -1180,17 +1189,315 @@ class GmScenarioActivity : AppCompatActivity() {
         }
     }
 
+    private fun isQuickLeaveChoice(opt: ScenarioChoiceOption): Boolean {
+        return opt.id in setOf("ft_leave", "res_leave") ||
+            opt.label == "会話を終える" ||
+            opt.label.startsWith("会話を終えて")
+    }
+
+    private fun buildTouchChoiceButtonRow(
+        opt: ScenarioChoiceOption,
+        minHeightDp: Int,
+        bottomMarginDp: Int,
+        textSp: Float,
+        onClick: () -> Unit
+    ): View {
+        val (bgHex, pressedHex, strokeHex, tagBgHex) = when (opt.accentStyle) {
+            "combat" -> listOf("#35131B", "#541E28", "#EF4444", "#7F1D1D")
+            "check" -> listOf("#122B4A", "#1C3F6B", "#38BDF8", "#0C4A6E")
+            "move" -> listOf("#172234", "#24344E", "#64748B", "#334155")
+            "warn" -> listOf("#30200E", "#4A3114", "#F59E0B", "#78350F")
+            "sub" -> listOf("#152033", "#22324F", "#475B82", "#1E293B")
+            else -> listOf("#102C47", "#194168", "#38BDF8", "#075985")
+        }
+
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            isClickable = true
+            isFocusable = true
+            minimumHeight = dp(minHeightDp)
+            background = StyledChoiceDialog.buildSelectableCardDrawable(
+                this@GmScenarioActivity,
+                bgHex,
+                pressedHex,
+                strokeHex,
+                cornerDp = 11,
+                strokeWidthDp = 1
+            )
+            setPadding(dp(13), dp(10), dp(11), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                if (bottomMarginDp > 0) bottomMargin = dp(bottomMarginDp)
+            }
+            setOnClickListener { onClick() }
+        }
+
+        row.addView(TextView(this).apply {
+            text = opt.categoryIcon.ifBlank { "•" }
+            textSize = 15f
+            setPadding(0, 0, dp(10), 0)
+        })
+
+        row.addView(TextView(this).apply {
+            text = opt.label
+            textSize = textSp
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#F8FAFC"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+
+        val shortTag = shortChoiceBadge(opt)
+        if (shortTag.isNotBlank()) {
+            row.addView(TextView(this).apply {
+                text = shortTag
+                textSize = 10.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#E2E8F0"))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dp(7).toFloat()
+                    setColor(Color.parseColor(tagBgHex))
+                }
+                setPadding(dp(7), dp(3), dp(7), dp(3))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginStart = dp(8) }
+            })
+        }
+
+        row.addView(TextView(this).apply {
+            text = "›"
+            textSize = 16f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#7DD3FC"))
+            setPadding(dp(7), 0, dp(2), 0)
+        })
+
+        return row
+    }
+
+    private fun showChoiceBottomSheetDialog() {
+        if (isFinishing || isDestroyed || currentChoices.isEmpty()) return
+        activeChoiceSheetDialog?.dismiss()
+
+        val dialog = BottomSheetDialog(this)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadii = floatArrayOf(
+                    dp(20).toFloat(), dp(20).toFloat(),
+                    dp(20).toFloat(), dp(20).toFloat(),
+                    0f, 0f, 0f, 0f
+                )
+                setColor(Color.parseColor("#0B1324"))
+                setStroke(dp(1), Color.parseColor("#2A4365"))
+            }
+            setPadding(dp(14), dp(10), dp(14), dp(18))
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        // ドラッグハンドルバー
+        root.addView(View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(99).toFloat()
+                setColor(Color.parseColor("#475569"))
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(4)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = dp(10)
+            }
+        })
+
+        // シートヘッダー（件数＋閉じるピルボタン）
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+        }
+        headerRow.addView(TextView(this).apply {
+            text = "💬 返答・行動を選択（全${currentChoices.size}件）"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        headerRow.addView(TextView(this).apply {
+            text = "✕ 閉じる"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#BAE6FD"))
+            setBackgroundResource(R.drawable.bg_rpg_resource_pill)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setOnClickListener { dialog.dismiss() }
+        })
+        root.addView(headerRow)
+
+        val maxSheetScrollHeight = (resources.displayMetrics.heightPixels * 0.72f).toInt()
+        val listScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+        val listBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        currentChoices.forEachIndexed { idx, opt ->
+            listBox.addView(
+                buildTouchChoiceButtonRow(
+                    opt = opt,
+                    minHeightDp = 52,
+                    bottomMarginDp = if (idx < currentChoices.lastIndex) 8 else 2,
+                    textSp = 13.6f
+                ) {
+                    dialog.dismiss()
+                    onPlayerChoiceSelected(opt)
+                }
+            )
+        }
+        listScroll.addView(listBox)
+        root.addView(listScroll)
+
+        dialog.setContentView(root)
+        dialog.setOnShowListener {
+            val bottomSheet = dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+            bottomSheet?.setBackgroundColor(Color.TRANSPARENT)
+            if (bottomSheet != null) {
+                val behavior = BottomSheetBehavior.from(bottomSheet)
+                behavior.peekHeight = maxSheetScrollHeight
+                behavior.skipCollapsed = true
+                behavior.state = BottomSheetBehavior.STATE_EXPANDED
+            }
+        }
+        dialog.setOnDismissListener {
+            if (activeChoiceSheetDialog === dialog) {
+                activeChoiceSheetDialog = null
+            }
+        }
+        activeChoiceSheetDialog = dialog
+        dialog.show()
+    }
+
     private fun renderChoiceDock() {
         containerChoices.removeAllViews()
         inlineChoiceSectionView = null
 
         if (currentChoices.isEmpty()) {
+            rowChoiceDockHeader.visibility = View.VISIBLE
             tvChoicePrompt.text = "💬 選択可能な行動はありません"
             tvChoiceDockToggle.visibility = View.GONE
             scrollChoices.visibility = View.GONE
             return
         }
 
+        // 選択肢が4件以上ある場合：画面占有率を極小に保ちつつ誤タップをゼロにするため、
+        // 下部には押しやすい50dpトリガーバー（＋退出ショートカット）のみを表示し、タップでゆったりしたボトムシートを開く
+        if (currentChoices.size >= 4) {
+            rowChoiceDockHeader.visibility = View.GONE
+            scrollChoices.visibility = View.VISIBLE
+            val lp = scrollChoices.layoutParams
+            lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
+            scrollChoices.layoutParams = lp
+
+            val barRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = dp(2)
+                    bottomMargin = dp(2)
+                }
+            }
+
+            val openSheetBtn = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                isClickable = true
+                isFocusable = true
+                minimumHeight = dp(50)
+                background = StyledChoiceDialog.buildSelectableCardDrawable(
+                    this@GmScenarioActivity,
+                    "#0369A1",
+                    "#075985",
+                    "#38BDF8",
+                    cornerDp = 12,
+                    strokeWidthDp = 1
+                )
+                setPadding(dp(14), dp(10), dp(14), dp(10))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener { showChoiceBottomSheetDialog() }
+            }
+            openSheetBtn.addView(TextView(this).apply {
+                text = "💬 返答・行動を選ぶ（全${currentChoices.size}件） ▲"
+                textSize = 13.5f
+                isSingleLine = true
+                ellipsize = TextUtils.TruncateAt.END
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+            })
+            barRow.addView(openSheetBtn)
+
+            val quickLeave = currentChoices.lastOrNull { isQuickLeaveChoice(it) }
+            if (quickLeave != null) {
+                val leaveBtn = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER
+                    isClickable = true
+                    isFocusable = true
+                    minimumHeight = dp(50)
+                    background = StyledChoiceDialog.buildSelectableCardDrawable(
+                        this@GmScenarioActivity,
+                        "#1E293B",
+                        "#334155",
+                        "#64748B",
+                        cornerDp = 12,
+                        strokeWidthDp = 1
+                    )
+                    setPadding(dp(13), dp(10), dp(13), dp(10))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginStart = dp(8) }
+                    setOnClickListener { onPlayerChoiceSelected(quickLeave) }
+                }
+                leaveBtn.addView(TextView(this).apply {
+                    text = "🚪 終える"
+                    textSize = 12.5f
+                    isSingleLine = true
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#E2E8F0"))
+                })
+                barRow.addView(leaveBtn)
+            }
+
+            containerChoices.addView(barRow)
+            return
+        }
+
+        // 選択肢が1〜3件の場合：直接48dpの押しやすいボタンとして表示（折りたたみも可能）
+        rowChoiceDockHeader.visibility = View.VISIBLE
         tvChoiceDockToggle.visibility = View.VISIBLE
         if (isChoiceDockCollapsed) {
             tvChoicePrompt.text = "💬 返答・行動を選択（${currentChoices.size}件 ｜ タップして開く）"
@@ -1199,96 +1506,25 @@ class GmScenarioActivity : AppCompatActivity() {
             return
         }
 
-        tvChoicePrompt.text = "💬 返答・行動（${currentChoices.size}件）"
+        tvChoicePrompt.text = "💬 返答・行動を選択（${currentChoices.size}件）"
         tvChoiceDockToggle.text = "▼ 隠す"
         scrollChoices.visibility = View.VISIBLE
 
-        // 画面占有率を最大約20%（148dp）までに制限し、上の会話ログが常時広く読めるようにする
         val lp = scrollChoices.layoutParams
-        lp.height = if (currentChoices.size >= 4) dp(148) else ViewGroup.LayoutParams.WRAP_CONTENT
+        lp.height = ViewGroup.LayoutParams.WRAP_CONTENT
         scrollChoices.layoutParams = lp
 
         currentChoices.forEachIndexed { idx, opt ->
-            val (bgHex, pressedHex, strokeHex, tagBgHex) = when (opt.accentStyle) {
-                "combat" -> listOf("#2E1219", "#4C1D24", "#EF4444", "#7F1D1D")
-                "check" -> listOf("#122742", "#1B385E", "#38BDF8", "#0C4A6E")
-                "move" -> listOf("#172030", "#233047", "#475569", "#334155")
-                "warn" -> listOf("#2B1D0E", "#422C13", "#F59E0B", "#78350F")
-                "sub" -> listOf("#151E30", "#202D46", "#3B4C6B", "#1E293B")
-                else -> listOf("#102942", "#173B5E", "#38BDF8", "#075985")
-            }
-
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                isClickable = true
-                isFocusable = true
-                minimumHeight = dp(34)
-                background = StyledChoiceDialog.buildSelectableCardDrawable(
-                    this@GmScenarioActivity,
-                    bgHex,
-                    pressedHex,
-                    strokeHex,
-                    cornerDp = 8,
-                    strokeWidthDp = 1
-                )
-                setPadding(dp(9), dp(5), dp(8), dp(5))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply {
-                    if (idx < currentChoices.lastIndex) bottomMargin = dp(4)
-                }
-                setOnClickListener {
+            containerChoices.addView(
+                buildTouchChoiceButtonRow(
+                    opt = opt,
+                    minHeightDp = 48,
+                    bottomMarginDp = if (idx < currentChoices.lastIndex) 7 else 0,
+                    textSp = 13.0f
+                ) {
                     onPlayerChoiceSelected(opt)
                 }
-            }
-
-            row.addView(TextView(this).apply {
-                text = opt.categoryIcon.ifBlank { "•" }
-                textSize = 12f
-                setPadding(0, 0, dp(7), 0)
-            })
-
-            row.addView(TextView(this).apply {
-                text = opt.label
-                textSize = 11.8f
-                maxLines = 2
-                ellipsize = TextUtils.TruncateAt.END
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.parseColor("#F8FAFC"))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-
-            val shortTag = shortChoiceBadge(opt)
-            if (shortTag.isNotBlank()) {
-                row.addView(TextView(this).apply {
-                    text = shortTag
-                    textSize = 9.5f
-                    setTypeface(null, Typeface.BOLD)
-                    setTextColor(Color.parseColor("#E2E8F0"))
-                    background = GradientDrawable().apply {
-                        shape = GradientDrawable.RECTANGLE
-                        cornerRadius = dp(6).toFloat()
-                        setColor(Color.parseColor(tagBgHex))
-                    }
-                    setPadding(dp(6), dp(2), dp(6), dp(2))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { marginStart = dp(6) }
-                })
-            }
-
-            row.addView(TextView(this).apply {
-                text = "›"
-                textSize = 14f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.parseColor("#7DD3FC"))
-                setPadding(dp(5), 0, dp(1), 0)
-            })
-
-            containerChoices.addView(row)
+            )
         }
     }
 
