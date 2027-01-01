@@ -626,7 +626,7 @@ object CombatResolutionUiHelper {
         val zones = listOf(
             Triple(BasicArea.ENEMY_BACK, "🏰 敵軍後方エリア", "#3B131D"),
             Triple(BasicArea.FRONTLINE, "⚔ 前線エリア（乱戦・接敵）", "#2C2010"),
-            Triple(BasicArea.ALLY_BACK, "🛡 味方後方エリア", "#10233A")
+            Triple(BasicArea.ALLY_BACK, "🛡 自軍後方エリア", "#10233A")
         )
 
         var renderedAnyZone = false

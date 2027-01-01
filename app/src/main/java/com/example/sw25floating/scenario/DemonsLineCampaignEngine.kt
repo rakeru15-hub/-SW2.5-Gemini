@@ -192,7 +192,7 @@ object DemonsLineCampaignEngine {
                     )
                 }
             }
-            RaxiaWorldRepository.advanceWorldHours(context, 12)
+            RaxiaWorldRepository.advanceWorldHours(context, 12, RaxiaWorldRepository.LivingExpenseMode.TRAVELING)
         }
     }
 

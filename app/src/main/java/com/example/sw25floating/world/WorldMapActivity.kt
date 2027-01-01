@@ -1005,8 +1005,9 @@ class WorldMapActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(8) }
         }
         statusBox.addView(TextView(this).apply {
-            text = "💰 パーティ資金計: ${fmtNum(totalGold)} G（${pSize}名）\n🍖 携行保存食: 延べ${rationDays}日分 ／ ルーンフォーク栄養カプセル: ${capsules}粒"
-            textSize = 11.5f
+            val livingInfo = RaxiaWorldRepository.estimatePartyDailyLivingSummary(this@WorldMapActivity, cur)
+            text = "💰 パーティ資金計: ${fmtNum(totalGold)} G（${pSize}名）\n🍖 携行保存食: 延べ${rationDays}日分 ／ ルーンフォーク栄養カプセル: ${capsules}粒\n$livingInfo"
+            textSize = 11.2f
             setTextColor(colPrimary)
         })
         val ctrlRow = LinearLayout(this).apply {
@@ -1393,15 +1394,13 @@ class WorldMapActivity : AppCompatActivity() {
             return
         }
 
-        // 野営を伴う長距離移動では保存食（1日分）があれば自動消費
-        var rationNote = ""
-        if (needsRations) {
-            val days = (totalHours / 24).coerceAtLeast(1)
-            val consumed1d = RaxiaWorldRepository.consumePartyItem(this, "gear_dx_rations_1d", "保存食（1日分）", days)
-            rationNote = if (consumed1d) "\n（野営中に携行していた保存食 ${days}日分を消費しました）" else ""
-        }
-
-        val newCal = RaxiaWorldRepository.advanceWorldHours(this, totalHours)
+        val newCal = RaxiaWorldRepository.advanceWorldHours(
+            this,
+            totalHours,
+            RaxiaWorldRepository.LivingExpenseMode.TRAVELING
+        )
+        val livingSettlement = RaxiaWorldRepository.lastLivingExpenseSettlement
+        val rationNote = livingSettlement?.let { "\n" + it.summaryLine }.orEmpty()
         RaxiaWorldRepository.setPartyRegion(this, destRegion.id)
         currentPartyRegionId = destRegion.id
         selectedRegionId = destRegion.id
@@ -1435,9 +1434,10 @@ class WorldMapActivity : AppCompatActivity() {
                 .show()
         } else {
             if (!onPartyArrivedAtRegion(destRegion)) {
+                val livingSuffix = livingSettlement?.let { " / ${it.summaryLine}" }.orEmpty()
                 Toast.makeText(
                     this,
-                    "「${destRegion.fullTitle}」へ到着しました！（${newCal.formatDisplay()} / $payMsg）",
+                    "「${destRegion.fullTitle}」へ到着しました！（${newCal.formatDisplay()} / $payMsg$livingSuffix）",
                     Toast.LENGTH_LONG
                 ).show()
             }
@@ -1490,7 +1490,7 @@ class WorldMapActivity : AppCompatActivity() {
                 if (ach >= targetDc && !(d1 == 1 && d2 == 1)) {
                     Toast.makeText(this, "🎲 回避成功！（達成値 $ach >= $targetDc）巧みに迂回して無事「${destRegion.name}」へ到着！", Toast.LENGTH_LONG).show()
                 } else {
-                    RaxiaWorldRepository.advanceWorldHours(this, 3)
+                    RaxiaWorldRepository.advanceWorldHours(this, 3, RaxiaWorldRepository.LivingExpenseMode.TRAVELING)
                     refreshAllUi()
                     Toast.makeText(this, "🎲 回避失敗（達成値 $ach < $targetDc）…強行突破で3時間余計にかかりましたが「${destRegion.name}」へ到着しました。", Toast.LENGTH_LONG).show()
                 }

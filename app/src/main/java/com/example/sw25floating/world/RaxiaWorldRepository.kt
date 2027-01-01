@@ -57,13 +57,293 @@ object RaxiaWorldRepository {
         return RaxiaCalendarState.fromJson(raw)
     }
 
+    enum class LivingExpenseMode {
+        /** 町・拠点滞在中（日常を過ごす、工房鍛冶・待機・施設利用・都市シナリオ等） */
+        TOWN_STAY,
+        /** 移動中（拠点間ルート移動、乗継旅、街道キャラバン・都市間行軍・道中迂回等） */
+        TRAVELING,
+        /** 宿屋での有料宿泊プラン（1泊プラン・1週間滞在パック等）で宿泊・生活費を決済済み */
+        COVERED_BY_INN
+    }
+
+    data class LivingExpenseSettlement(
+        val daysElapsed: Int,
+        val mode: LivingExpenseMode,
+        val contextLabel: String,
+        val totalGoldRequested: Int,
+        val totalGoldPaid: Int,
+        val unpaidShortfallGold: Int,
+        val rationsConsumedDays: Int,
+        val capsulesConsumed: Int,
+        val summaryLine: String
+    )
+
+    @Volatile
+    var lastLivingExpenseSettlement: LivingExpenseSettlement? = null
+
+    fun isUrbanSettlement(region: WorldRegion?): Boolean {
+        val rt = region?.regionType ?: "town"
+        return rt !in setOf("ruin", "labyrinth", "wilderness", "abyss", "dungeon")
+    }
+
+    fun isMajorMetropolis(region: WorldRegion?): Boolean {
+        val rt = region?.regionType ?: "town"
+        return rt in setOf("capital", "city", "floating", "arena")
+    }
+
+    /**
+     * 町滞在時の1人1日あたり生活費（宿・食事・都市滞在雑費）
+     * - 大都市・首都（capital / city / floating / arena）: 一般PC 20G/日、ルーンフォーク 12G/日
+     * - 一般の町・砦・開拓地（town / fort / frontier）: 一般PC 15G/日、ルーンフォーク 9G/日
+     */
+    fun dailyTownLivingCostPerPc(pc: CharacterSheet, region: WorldRegion?): Int {
+        val isRf = pc.race.contains("ルーンフォーク")
+        return if (isMajorMetropolis(region)) {
+            if (isRf) 12 else 20
+        } else {
+            if (isRf) 9 else 15
+        }
+    }
+
+    /**
+     * 現在のパーティに対する「町滞在時の生活費（1日）」と「移動中の生活費（1日）」の比較サマリー文字列
+     */
+    fun estimatePartyDailyLivingSummary(context: Context, region: WorldRegion?): String {
+        val all = CharacterRepository.loadAll(context)
+        val party = all.filter { it.inParty }.ifEmpty { all.take(1) }
+        if (party.isEmpty()) return "🏠 町滞在: 15〜20G/日 ｜ ⛺ 移動中: 保存食+3G/日（食料なし10G/日）"
+
+        val urban = isUrbanSettlement(region)
+        val townTierLabel = when {
+            !urban -> "現地野営"
+            isMajorMetropolis(region) -> "大都市"
+            else -> "町・砦"
+        }
+        val townDailyTotal: Int = if (urban) {
+            party.sumOf { pc -> dailyTownLivingCostPerPc(pc, region) }
+        } else {
+            party.sumOf { pc -> val c: Int = if (pc.race.contains("ルーンフォーク")) 10 else 8; c }
+        }
+
+        val travelWithRationsTotal: Int = party.sumOf { pc -> val c: Int = if (pc.race.contains("ルーンフォーク")) 2 else 3; c }
+        val travelNoRationsTotal = party.size * 10
+        return "🏠 滞在生活費(${townTierLabel}): 計${townDailyTotal}G/日 ｜ ⛺ 移動中生活費: 計${travelWithRationsTotal}G/日+携行食（食料なし時 計${travelNoRationsTotal}G/日）"
+    }
+
+    /**
+     * 移動中・野営滞在時の1人1日分の携行食（保存食1日分、または保存食1週間分の開封、ルーンフォークは栄養カプセル）を消費する
+     */
+    private fun consumeOneDayProvisionForPc(context: Context, isRunefolk: Boolean): Boolean {
+        if (isRunefolk) {
+            return consumePartyItem(context, "gear_dx_nutrition_capsule", "栄養カプセル", 1)
+        }
+        if (consumePartyItem(context, "gear_dx_rations_1d", "保存食（1日分）", 1)) {
+            return true
+        }
+        // 保存食（1週間分）があれば1個開封して1日分を消費し、残り6日分を保存食（1日分）として所持品に戻す
+        val all = CharacterRepository.loadAll(context)
+        val party = all.filter { it.inParty }.ifEmpty { all.take(1) }
+        for (pc in party) {
+            val idx = pc.ownedInventory.indexOfFirst {
+                (it.itemId == "gear_dx_rations_1w" || it.name == "保存食（1週間分）" || it.name == "〈保存食（1週間分）〉") && it.quantity > 0
+            }
+            if (idx >= 0) {
+                val mutableInv = pc.ownedInventory.toMutableList()
+                val cur = mutableInv[idx]
+                if (cur.quantity <= 1) {
+                    mutableInv.removeAt(idx)
+                } else {
+                    mutableInv[idx] = cur.copy(quantity = cur.quantity - 1)
+                }
+                addInventoryItem(
+                    list = mutableInv,
+                    itemId = "gear_dx_rations_1d",
+                    name = "保存食（1日分）",
+                    kind = "gear",
+                    subCat = "野営・生活道具",
+                    unitPrice = 7,
+                    addQty = 6
+                )
+                CharacterRepository.upsert(context, pc.copy(ownedInventory = mutableInv))
+                return true
+            }
+        }
+        return false
+    }
+
+    private fun settleElapsedDaysLivingExpense(
+        context: Context,
+        daysElapsed: Int,
+        mode: LivingExpenseMode
+    ): LivingExpenseSettlement? {
+        if (daysElapsed <= 0 || mode == LivingExpenseMode.COVERED_BY_INN) {
+            lastLivingExpenseSettlement = null
+            return null
+        }
+        val allInitial = CharacterRepository.loadAll(context)
+        val initialParty = allInitial.filter { it.inParty }.ifEmpty { allInitial.take(1) }
+        if (initialParty.isEmpty()) {
+            lastLivingExpenseSettlement = null
+            return null
+        }
+
+        val db = Sw25Database.getInstance(context)
+        val curRegId = getCurrentPartyRegionId(context)
+        val curReg = db.loadWorldRegions().firstOrNull { it.id == curRegId }
+        val regShort = curReg?.name?.substringBefore("（") ?: "現在地"
+
+        val urbanStay = mode == LivingExpenseMode.TOWN_STAY && isUrbanSettlement(curReg)
+        val perPcRequired = IntArray(initialParty.size)
+        var rationsUsed = 0
+        var capsulesUsed = 0
+
+        val contextLabel: String
+        val assetSourceTag: String
+        val logBadgeTag: String
+
+        if (urbanStay) {
+            val tier = if (isMajorMetropolis(curReg)) "大都市" else "町・砦"
+            contextLabel = "${regShort}滞在($tier)"
+            assetSourceTag = "自動/生活費(町)"
+            logBadgeTag = "生活費(町)"
+            for (i in initialParty.indices) {
+                perPcRequired[i] = dailyTownLivingCostPerPc(initialParty[i], curReg) * daysElapsed
+            }
+        } else if (mode == LivingExpenseMode.TRAVELING) {
+            contextLabel = "移動中(道中・野営)"
+            assetSourceTag = "自動/生活費(移動中)"
+            logBadgeTag = "生活費(移動中)"
+            for (day in 1..daysElapsed) {
+                for (i in initialParty.indices) {
+                    val isRf = initialParty[i].race.contains("ルーンフォーク")
+                    val usedProv = consumeOneDayProvisionForPc(context, isRf)
+                    if (usedProv) {
+                        if (isRf) capsulesUsed++ else rationsUsed++
+                        perPcRequired[i] += if (isRf) 2 else 3
+                    } else {
+                        perPcRequired[i] += 10
+                    }
+                }
+            }
+        } else {
+            // 野外・遺跡・迷宮エリアでの現地滞在（町ではないため野営生活費を適用）
+            contextLabel = "${regShort}(現地野営)"
+            assetSourceTag = "自動/生活費(野営)"
+            logBadgeTag = "生活費(野営)"
+            for (day in 1..daysElapsed) {
+                for (i in initialParty.indices) {
+                    val isRf = initialParty[i].race.contains("ルーンフォーク")
+                    val usedProv = consumeOneDayProvisionForPc(context, isRf)
+                    if (usedProv) {
+                        if (isRf) capsulesUsed++ else rationsUsed++
+                        perPcRequired[i] += 2
+                    } else {
+                        perPcRequired[i] += if (isRf) 10 else 8
+                    }
+                }
+            }
+        }
+
+        // 携行食消費後の最新シートを再取得して所持金を精算（不足分は仲間が自動立て替え、パーティ全体でも不足なら0G下限で安全精算）
+        val refreshedAll = CharacterRepository.loadAll(context)
+        val party = initialParty.map { oldPc -> refreshedAll.firstOrNull { it.id == oldPc.id } ?: oldPc }
+        val totalRequested = perPcRequired.sum()
+        val deductions = IntArray(party.size) { i -> minOf(perPcRequired[i], party[i].money.coerceAtLeast(0)) }
+        var remainingNeed = totalRequested - deductions.sum()
+        if (remainingNeed > 0 && party.size > 1) {
+            for (i in party.indices) {
+                val room = (party[i].money - deductions[i]).coerceAtLeast(0)
+                if (room > 0) {
+                    val cover = minOf(room, remainingNeed)
+                    deductions[i] += cover
+                    remainingNeed -= cover
+                    if (remainingNeed == 0) break
+                }
+            }
+        }
+
+        val totalPaid = deductions.sum()
+        val shortfall = (totalRequested - totalPaid).coerceAtLeast(0)
+        val provParts = mutableListOf<String>()
+        if (rationsUsed > 0) provParts.add("保存食${rationsUsed}食消費")
+        if (capsulesUsed > 0) provParts.add("栄養カプセル${capsulesUsed}粒消費")
+        val provSuffix = if (provParts.isNotEmpty()) "・${provParts.joinToString("/")}" else ""
+        val shortSuffix = if (shortfall > 0) "（資金不足により${shortfall}G切り詰め）" else ""
+
+        val ts = CharacterRepository.nowTimestamp()
+        for (i in party.indices) {
+            val cost = deductions[i]
+            if (cost > 0) {
+                val pc = party[i]
+                val coveredOther = cost > perPcRequired[i]
+                val shareNote = if (coveredOther) "（仲間立替含む）" else ""
+                val updated = pc.withAppendedAssetLog(
+                    timestamp = ts,
+                    source = assetSourceTag,
+                    moneyDelta = -cost,
+                    reason = "${contextLabel} ${daysElapsed}日分の生活費${provSuffix}${shareNote}",
+                    newMoney = (pc.money - cost).coerceAtLeast(0)
+                )
+                CharacterRepository.upsert(context, updated)
+                PresetRepository.onCharacterSaved(context, updated)
+            }
+        }
+
+        val summary = "💸 ${logBadgeTag}（${daysElapsed}日経過・${contextLabel}）: 計 -${totalPaid}G${provSuffix}${shortSuffix}"
+        appendTravelLog(
+            context,
+            "【${logBadgeTag}】${contextLabel} ${daysElapsed}日経過に伴い生活費を精算（-${totalPaid}G${provSuffix}${shortSuffix}）。"
+        )
+
+        val result = LivingExpenseSettlement(
+            daysElapsed = daysElapsed,
+            mode = mode,
+            contextLabel = contextLabel,
+            totalGoldRequested = totalRequested,
+            totalGoldPaid = totalPaid,
+            unpaidShortfallGold = shortfall,
+            rationsConsumedDays = rationsUsed,
+            capsulesConsumed = capsulesUsed,
+            summaryLine = summary
+        )
+        lastLivingExpenseSettlement = result
+        return result
+    }
+
     fun saveCalendar(context: Context, state: RaxiaCalendarState) {
         Sw25Database.getInstance(context).setKv(KV_CALENDAR, state.toJson().toString())
     }
 
-    fun advanceWorldHours(context: Context, hours: Int): RaxiaCalendarState {
-        val updated = loadCalendar(context).advanceHours(hours)
+    fun advanceWorldHours(
+        context: Context,
+        hours: Int,
+        expenseMode: LivingExpenseMode = LivingExpenseMode.TOWN_STAY
+    ): RaxiaCalendarState {
+        val before = loadCalendar(context)
+        val updated = before.advanceHours(hours)
         saveCalendar(context, updated)
+        val crossedDays = before.countMorning6AmBoundariesCrossedTo(updated)
+        if (crossedDays > 0) {
+            settleElapsedDaysLivingExpense(context, crossedDays, expenseMode)
+        } else {
+            lastLivingExpenseSettlement = null
+        }
+        return updated
+    }
+
+    fun restUntilMorning6Am(
+        context: Context,
+        expenseMode: LivingExpenseMode = LivingExpenseMode.TOWN_STAY
+    ): RaxiaCalendarState {
+        val before = loadCalendar(context)
+        val (updated, _) = before.restUntilMorning6Am()
+        saveCalendar(context, updated)
+        val crossedDays = before.countMorning6AmBoundariesCrossedTo(updated)
+        if (crossedDays > 0) {
+            settleElapsedDaysLivingExpense(context, crossedDays, expenseMode)
+        } else {
+            lastLivingExpenseSettlement = null
+        }
         return updated
     }
 

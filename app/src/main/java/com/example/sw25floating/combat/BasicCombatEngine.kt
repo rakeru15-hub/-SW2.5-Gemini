@@ -1164,7 +1164,7 @@ class BasicCombatEngine(
             isAlly = true,
             name = sheet.characterName,
             level = sheet.adventurerLevel(),
-            area = if (mainW.attackKind == "melee") BasicArea.FRONTLINE else BasicArea.ALLY_BACK,
+            area = BasicArea.ALLY_BACK,
             initiativeBase = bestInit,
             knowledgeBase = sheet.monsterKnowledge(),
             canReadWeakness = canWeak,
@@ -1753,10 +1753,9 @@ class BasicCombatEngine(
         } else if (!allyFirst) {
             autoDeployEnemies(isFirstSide = true, opponentFrontCount = 0)
             phase = CombatPhase.DEPLOY_SECOND
-            val reqFront = requiredSecondSideFrontCount(enemies().count { it.area == BasicArea.FRONTLINE })
-            log("【1.5 初期配置】敵前線 ${enemies().count { it.area == BasicArea.FRONTLINE }}体。後攻PC陣営は最低 $reqFront 名を前線へ配置してください。")
+            log("【1.5 初期配置】敵前線 ${enemies().count { it.area == BasicArea.FRONTLINE }}体。自軍は自軍後方エリアに初期配置されています（前線へ前進させる味方がいればカードタップまたは「前線／後方 切替」で変更可・全員自軍後方のまま開始も可）。")
         } else {
-            log("【1.5 初期配置】先攻PC陣営は前線・後方を自由に決定してください（前線0名も可）。")
+            log("【1.5 初期配置】先攻PC陣営は自軍後方エリアに初期配置されています（前線へ前進させる味方がいればカードタップまたは「前線／後方 切替」で変更可・全員自軍後方のまま開始も可）。")
         }
     }
 
@@ -1811,13 +1810,10 @@ class BasicCombatEngine(
             return null
         }
         val allyFront = combatantAllies().count { it.area == BasicArea.FRONTLINE }
-        if (!allyFirst) {
-            val req = requiredSecondSideFrontCount(enemies().count { it.area == BasicArea.FRONTLINE })
-            if (allyFront < req) return "後攻側は最低 $req 名を前線エリアに配置する必要があります（現在 $allyFront 名）。"
-        } else {
+        if (allyFirst) {
             autoDeployEnemies(isFirstSide = false, opponentFrontCount = allyFront)
         }
-        log("PC陣営の初期配置完了（前線:${allyFront}名 / 後方:${allies().count { it.area == BasicArea.ALLY_BACK }}名）")
+        log("PC陣営の初期配置完了（前線:${allyFront}名 / 自軍後方:${allies().count { it.area == BasicArea.ALLY_BACK }}名）")
         beginRound(1)
         return null
     }
@@ -7937,7 +7933,7 @@ class BasicCombatEngine(
             isAlly = true,
             name = "🗿${computedG.displayName}(${masterUnit.name})",
             level = gMon.level,
-            area = if (phase == CombatPhase.SETUP) BasicArea.FRONTLINE else masterUnit.area,
+            area = if (phase == CombatPhase.SETUP) BasicArea.ALLY_BACK else masterUnit.area,
             initiativeBase = gMon.initiative ?: 9,
             knowledgeBase = 0,
             canReadWeakness = false,
@@ -8082,9 +8078,7 @@ class BasicCombatEngine(
             isAlly = true,
             name = "💀$displayName(${masterUnit.name})",
             level = uMon.level,
-            area = if (phase == CombatPhase.SETUP) {
-                if (isArcher) BasicArea.ALLY_BACK else BasicArea.FRONTLINE
-            } else masterUnit.area,
+            area = if (phase == CombatPhase.SETUP) BasicArea.ALLY_BACK else masterUnit.area,
             initiativeBase = uMon.initiative ?: 8,
             knowledgeBase = 0,
             canReadWeakness = false,
@@ -8122,7 +8116,7 @@ class BasicCombatEngine(
             isAlly = true,
             name = "🤝${fellow.name}",
             level = fellow.level,
-            area = if (fellow.preferFrontline) BasicArea.FRONTLINE else BasicArea.ALLY_BACK,
+            area = BasicArea.ALLY_BACK,
             initiativeBase = 0,
             knowledgeBase = 0,
             canReadWeakness = false,

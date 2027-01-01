@@ -772,7 +772,7 @@ object GriffonRoadCampaignEngine {
         val party = ScenarioPartyHelper.loadActiveParty(context)
         state.setCount("gr_sleep_day", curDay)
         state.setCount("gr_sleep_blocks_used", usedBlocksToday + blocks)
-        RaxiaWorldRepository.advanceWorldHours(context, blocks * 3)
+        RaxiaWorldRepository.advanceWorldHours(context, blocks * 3, RaxiaWorldRepository.LivingExpenseMode.TRAVELING)
         val details = mutableListOf<String>()
         for (pc in party) {
             val heal = pc.adventurerLevel().coerceAtLeast(1) * blocks

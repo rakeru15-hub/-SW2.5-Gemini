@@ -255,6 +255,10 @@ class CombatActivity : AppCompatActivity() {
                 engine.log("🗺 【熟練戦闘ヘクスマップ(${engine.battlefieldTheme.title})】へ切り替えました（遭遇距離:${engine.expertEncounterDistanceM}m）。")
             } else {
                 srpgBoardView.overlayPreview = null
+                if (engine.phase == CombatPhase.SETUP) {
+                    engine.allies().forEach { it.area = BasicArea.ALLY_BACK }
+                    engine.rebalanceEnemyZonesForSetup()
+                }
                 engine.log("📋 【基本戦闘モード(3エリア制)】へ切り替えました。")
             }
             refreshUi()
@@ -2295,13 +2299,30 @@ class CombatActivity : AppCompatActivity() {
                 selectedUnitId = srpgBoardView.selectedUnitId
             ) { tappedUnit ->
                 srpgBoardView.selectedUnitId = tappedUnit.id
-                val core = tappedUnit.primaryPart()
-                val effDef = (core.defPoint + tappedUnit.totalDefMod()).coerceAtLeast(0)
-                Toast.makeText(
-                    this,
-                    "${tappedUnit.name} (Lv.${tappedUnit.level}) HP:${core.currentHp}/${core.maxHp} MP:${core.currentMp}/${core.maxMp} 防護:$effDef",
-                    Toast.LENGTH_SHORT
-                ).show()
+                val isDeployPhase = engine.phase in setOf(
+                    CombatPhase.CHECK_KNOWLEDGE_INIT,
+                    CombatPhase.DEPLOY_FIRST,
+                    CombatPhase.DEPLOY_SECOND
+                )
+                if (isDeployPhase && tappedUnit.isAlly && tappedUnit.companionType != "fellow") {
+                    val nextArea = if (tappedUnit.area == BasicArea.FRONTLINE) BasicArea.ALLY_BACK else BasicArea.FRONTLINE
+                    tappedUnit.area = nextArea
+                    if (tappedUnit.isMounted) {
+                        engine.units.filter { it.companionType == "mount" && it.ownerUnitId == tappedUnit.id }
+                            .forEach { it.area = nextArea }
+                    } else if (tappedUnit.companionType == "mount") {
+                        engine.units.find { it.id == tappedUnit.ownerUnitId && it.isMounted }?.let { it.area = nextArea }
+                    }
+                    Toast.makeText(this, "📍 ${tappedUnit.name} を【${nextArea.label}】へ変更しました", Toast.LENGTH_SHORT).show()
+                } else {
+                    val core = tappedUnit.primaryPart()
+                    val effDef = (core.defPoint + tappedUnit.totalDefMod()).coerceAtLeast(0)
+                    Toast.makeText(
+                        this,
+                        "${tappedUnit.name} [${tappedUnit.area.label}] (Lv.${tappedUnit.level}) HP:${core.currentHp}/${core.maxHp} MP:${core.currentMp}/${core.maxMp} 防護:$effDef",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
                 refreshUi()
             }
         }
@@ -2358,9 +2379,9 @@ class CombatActivity : AppCompatActivity() {
                 tvTurnPrompt.text = if (expert) {
                     "初期2D配置（遭遇距離${engine.expertEncounterDistanceM}m）：盤面タップで味方座標を調整できます"
                 } else if (engine.allyFirst) {
-                    "初期配置（PC先攻）：自由に前線／後方を決定"
+                    "初期配置（PC先攻）：自軍後方配置済｜味方カードタップで前線進出可"
                 } else {
-                    "初期配置（PC後攻）：規定数以上を前線に配置"
+                    "初期配置（PC後攻）：自軍後方配置済｜味方カードタップで前線進出可"
                 }
             }
             CombatPhase.SECOND_PREP -> {

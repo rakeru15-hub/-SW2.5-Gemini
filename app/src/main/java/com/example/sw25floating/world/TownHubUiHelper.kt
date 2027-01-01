@@ -1895,6 +1895,18 @@ object TownHubUiHelper {
         metricsRow.addView(makeMetricCell(ctx, "💊 栄養カプセル", "${capsules}粒", "#38BDF8", marginEndDp = 0))
         walletCard.addView(metricsRow)
 
+        walletCard.addView(TextView(ctx).apply {
+            text = RaxiaWorldRepository.estimatePartyDailyLivingSummary(ctx, currentPartyRegion)
+            textSize = 10.5f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setBackgroundResource(R.drawable.bg_stat_cell)
+            setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(ctx, 7) }
+        })
+
         val btnRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
@@ -2439,18 +2451,18 @@ object TownHubUiHelper {
             return
         }
 
-        var rationNote = ""
-        if (needsRations) {
-            val days = (totalHours / 24).coerceAtLeast(1)
-            val consumed = RaxiaWorldRepository.consumePartyItem(ctx, "gear_dx_rations_1d", "保存食（1日分）", days)
-            if (consumed) rationNote = "\n（野営中に携行していた保存食 ${days}日分を消費しました）"
-        }
+        val newCal = RaxiaWorldRepository.advanceWorldHours(
+            ctx,
+            totalHours,
+            RaxiaWorldRepository.LivingExpenseMode.TRAVELING
+        )
+        val livingSettlement = RaxiaWorldRepository.lastLivingExpenseSettlement
+        val rationNote = livingSettlement?.let { "\n" + it.summaryLine }.orEmpty()
 
-        val newCal = RaxiaWorldRepository.advanceWorldHours(ctx, totalHours)
         RaxiaWorldRepository.setPartyRegion(ctx, destRegion.id)
         RaxiaWorldRepository.appendTravelLog(
             ctx,
-            "【移動】$routeTitle にて「${destRegion.fullTitle}」へ到着（${totalHours}時間 / 計${totalPartyCost}G）。"
+            "【移動】$routeTitle にて「${destRegion.fullTitle}」へ到着（${totalHours}時間 / 運賃計${totalPartyCost}G）。"
         )
 
         // 到着後は遠方ターゲットをクリアして新しい街の「🏛 施設」タブへ遷移！
@@ -2479,7 +2491,8 @@ object TownHubUiHelper {
                 .setNegativeButton("先に街の施設を見る", null)
                 .show()
         } else {
-            Toast.makeText(ctx, "📍 「${destRegion.fullTitle}」に到着しました！（${newCal.formatDisplay()}）", Toast.LENGTH_LONG).show()
+            val livingToastSuffix = livingSettlement?.let { " / ${it.summaryLine}" }.orEmpty()
+            Toast.makeText(ctx, "📍 「${destRegion.fullTitle}」に到着！（${newCal.formatDisplay()}$livingToastSuffix）", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -2537,7 +2550,7 @@ object TownHubUiHelper {
                 if (ach >= targetDc && !(d1 == 1 && d2 == 1)) {
                     Toast.makeText(ctx, "🎲 回避成功！（達成値 $ach >= $targetDc）無事「${destRegion.name}」へ到着！", Toast.LENGTH_LONG).show()
                 } else {
-                    RaxiaWorldRepository.advanceWorldHours(ctx, 3)
+                    RaxiaWorldRepository.advanceWorldHours(ctx, 3, RaxiaWorldRepository.LivingExpenseMode.TRAVELING)
                     onRefresh()
                     Toast.makeText(ctx, "🎲 回避失敗（達成値 $ach < $targetDc）…3時間迂回して「${destRegion.name}」へ到着しました。", Toast.LENGTH_LONG).show()
                 }

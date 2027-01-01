@@ -111,6 +111,7 @@ object ModernLogAndDailyLifeUiHelper {
         var useKingsfallTable = isKingsfall
         var selectedHours = 24 // 12h / 24h / 72h
         var latestResults: List<IndividualDailyCheckResult> = emptyList()
+        var latestLivingSettlement: RaxiaWorldRepository.LivingExpenseSettlement? = null
 
         val dialog = BottomSheetDialog(activity)
         val root = LinearLayout(activity).apply {
@@ -289,7 +290,26 @@ object ModernLogAndDailyLifeUiHelper {
                 bodyCol.addView(kfRow)
             }
 
-            // 2. 経過時間ピル選択
+            // 2. 現在地の生活費（町滞在 vs 移動中）案内バー ＆ 経過時間ピル選択
+            bodyCol.addView(TextView(activity).apply {
+                text = RaxiaWorldRepository.estimatePartyDailyLivingSummary(activity, curRegion) +
+                    "\n※午前6:00をまたぐ日数経過ごとに滞在生活費が自動精算されます"
+                textSize = 10.3f
+                setLineSpacing(dpF(activity, 1.5f), 1f)
+                setTextColor(Color.parseColor("#FDE68A"))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dpF(activity, 8f)
+                    setColor(Color.parseColor("#1E293B"))
+                    setStroke(dp(activity, 1), Color.parseColor("#334155"))
+                }
+                setPadding(dp(activity, 10), dp(activity, 6), dp(activity, 10), dp(activity, 6))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(activity, 7) }
+            })
+
             val durRow = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -358,6 +378,7 @@ object ModernLogAndDailyLifeUiHelper {
                         useKingsfallTable = useKingsfallTable,
                         advanceHours = selectedHours
                     )
+                    latestLivingSettlement = RaxiaWorldRepository.lastLivingExpenseSettlement
                     onCompleted()
                     rebuildSheetContent()
                 }
@@ -369,9 +390,12 @@ object ModernLogAndDailyLifeUiHelper {
                 val sumExp = latestResults.sumOf { it.fumbleExpGained }
                 val sumSuccess = latestResults.count { it.checkSuccess }
                 val summaryText = buildString {
-                    append("📋 今回の結果：成功 $sumSuccess/${latestResults.size}名")
-                    if (sumGold != 0) append(" ｜ 合計収支 ${if (sumGold > 0) "+${fmtNum(sumGold)}" else fmtNum(sumGold)} G")
+                    append("📋 判定結果：成功 $sumSuccess/${latestResults.size}名")
+                    if (sumGold != 0) append(" ｜ 日常収支 ${if (sumGold > 0) "+${fmtNum(sumGold)}" else fmtNum(sumGold)} G")
                     if (sumExp > 0) append(" ｜ 1ゾロ経験点 +${sumExp} EXP")
+                    latestLivingSettlement?.let { lv ->
+                        append("\n").append(lv.summaryLine)
+                    }
                 }
                 bodyCol.addView(TextView(activity).apply {
                     text = summaryText
@@ -942,6 +966,8 @@ object ModernLogAndDailyLifeUiHelper {
         }
 
         val (icon, accent, badgeBg, bucket) = when {
+            rawTag.contains("生活費(移動") -> listOf("⛺", "#34D399", "#064E3B", "travel")
+            rawTag.contains("生活費") -> listOf("🏠", "#FDBA74", "#431407", "daily")
             rawTag.contains("日常") -> listOf("☀️", "#FBBF24", "#422006", "daily")
             rawTag.contains("宿泊") || rawTag.contains("酒場") || rawTag.contains("入浴") || rawTag.contains("休息") ->
                 listOf("🛏", "#60A5FA", "#172554", "daily")

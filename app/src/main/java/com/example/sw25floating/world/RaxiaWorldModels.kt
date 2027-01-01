@@ -52,6 +52,18 @@ data class RaxiaCalendarState(
 
     fun dayStampKey(): String = "${year}_${month}_${day}"
 
+    fun absoluteHours(): Long =
+        ((((year - 1).toLong() * 360L) + ((month - 1).toLong() * 30L) + (day - 1).toLong()) * 24L) + hour.toLong()
+
+    /**
+     * SW2.5 ラクシア暦の1日の境界（午前6:00：DX p.308）を何回またいだかを算出する
+     */
+    fun countMorning6AmBoundariesCrossedTo(after: RaxiaCalendarState): Int {
+        val beforeDayIdx = Math.floorDiv(this.absoluteHours() - 6L, 24L)
+        val afterDayIdx = Math.floorDiv(after.absoluteHours() - 6L, 24L)
+        return (afterDayIdx - beforeDayIdx).coerceAtLeast(0L).toInt()
+    }
+
     fun toJson(): JSONObject = JSONObject().apply {
         put("year", year)
         put("month", month)

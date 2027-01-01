@@ -474,13 +474,13 @@ class MainActivity : AppCompatActivity() {
             }
         } else {
             val calAfter = RaxiaWorldRepository.advanceWorldHours(this, 6)
+            val livingMsg = RaxiaWorldRepository.lastLivingExpenseSettlement?.let { " ｜ ${it.summaryLine}" }.orEmpty()
             RaxiaWorldRepository.appendTravelLog(
                 this,
                 "【休息】「${curReg.name.substringBefore("（")}」で野営・小休止をとり態勢を整えた（+6時間経過）。"
             )
-            updateTopHudBar()
-            renderHomeLobbySection()
-            Toast.makeText(this, "⛺ 野営で6時間休息しました（${calAfter.formatDisplay()}）", Toast.LENGTH_SHORT).show()
+            reloadCharactersAndPresets()
+            Toast.makeText(this, "⛺ 野営で6時間休息しました（${calAfter.formatDisplay()}$livingMsg）", Toast.LENGTH_LONG).show()
         }
     }
 

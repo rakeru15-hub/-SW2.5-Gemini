@@ -173,10 +173,16 @@ object WorldFacilityDialogs {
                         return@setOnClickListener
                     }
                     if (idx == 4) {
-                        RaxiaWorldRepository.advanceWorldHours(ctx, 24 * 7)
+                        RaxiaWorldRepository.advanceWorldHours(
+                            ctx,
+                            24 * 7,
+                            RaxiaWorldRepository.LivingExpenseMode.COVERED_BY_INN
+                        )
                     } else {
-                        val (nextCal, _) = RaxiaWorldRepository.loadCalendar(ctx).restUntilMorning6Am()
-                        RaxiaWorldRepository.saveCalendar(ctx, nextCal)
+                        RaxiaWorldRepository.restUntilMorning6Am(
+                            ctx,
+                            RaxiaWorldRepository.LivingExpenseMode.COVERED_BY_INN
+                        )
                     }
                     if (idx >= 2 || hasBath) {
                         // スタンダード以上または浴場付き宿で剣の恩寵が有効なPCを再チャージ
