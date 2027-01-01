@@ -1270,54 +1270,97 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="戦闘特技・練技等（レベル連動枠＋DB検索ピッカー）"
+                        android:text="⚡ 戦闘特技・技芸の習得"
                         android:textColor="@color/text_primary"
-                        android:textSize="13sp"
+                        android:textSize="13.5sp"
                         android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:text="各枠をタップすると適性おすすめ＆カテゴリ検索シートが開きます"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="10.5sp" />
 
                     <CheckBox
                         android:id="@+id/cb_show_unmet_level"
-                        android:layout_width="match_parent"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:minHeight="30dp"
-                        android:text="習得レベルの足りない項目（特技／練技・呪歌など）も表示する"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="11sp" />
+                        android:visibility="gone" />
+                    <CheckBox
+                        android:id="@+id/cb_allow_vagrant"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:visibility="gone" />
+                    <CheckBox
+                        android:id="@+id/cb_show_all_feat_levels"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:visibility="gone" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
+                        android:layout_marginTop="7dp"
+                        android:gravity="center_vertical"
                         android:orientation="horizontal">
 
-                        <CheckBox
-                            android:id="@+id/cb_allow_vagrant"
+                        <TextView
+                            android:id="@+id/pill_toggle_unmet_level"
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
+                            android:layout_marginEnd="5dp"
                             android:layout_weight="1"
-                            android:minHeight="30dp"
-                            android:text="ヴァグランツ特技を追加"
+                            android:background="@drawable/bg_tab_inactive"
+                            android:gravity="center"
+                            android:paddingHorizontal="6dp"
+                            android:paddingVertical="6dp"
+                            android:singleLine="true"
+                            android:text="🔒条件未達表示"
                             android:textColor="@color/text_secondary"
-                            android:textSize="10.5sp" />
+                            android:textSize="10.5sp"
+                            android:textStyle="bold" />
 
-                        <CheckBox
-                            android:id="@+id/cb_show_all_feat_levels"
+                        <TextView
+                            android:id="@+id/pill_toggle_allow_vagrant"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="5dp"
+                            android:layout_weight="1"
+                            android:background="@drawable/bg_tab_inactive"
+                            android:gravity="center"
+                            android:paddingHorizontal="6dp"
+                            android:paddingVertical="6dp"
+                            android:singleLine="true"
+                            android:text="🦅ヴァグランツ"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="10.5sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/pill_toggle_all_feat_levels"
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:minHeight="30dp"
-                            android:text="Lv15までの全枠を表示"
+                            android:background="@drawable/bg_tab_inactive"
+                            android:gravity="center"
+                            android:paddingHorizontal="6dp"
+                            android:paddingVertical="6dp"
+                            android:singleLine="true"
+                            android:text="📋Lv15全枠"
                             android:textColor="@color/text_secondary"
-                            android:textSize="10.5sp" />
+                            android:textSize="10.5sp"
+                            android:textStyle="bold" />
                     </LinearLayout>
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:text="選択習得枠（タップでDB特技ピッカー）"
+                        android:layout_marginTop="8dp"
+                        android:text="選択習得枠（タップで特技を選択・変更）"
                         android:textColor="@color/accent_blue"
-                        android:textSize="11sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
 
                     <LinearLayout
@@ -1600,7 +1643,7 @@
                 android:orientation="vertical"
                 android:visibility="gone">
 
-                <!-- 装備・@補正サマリバー -->
+                <!-- 装備ステータスKPIダッシュボード（折り返し崩れゼロの4タイル＋ルール適合＋ショップ導線） -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -1612,47 +1655,68 @@
                         android:id="@+id/tv_equip_live_preview"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:fontFamily="monospace"
-                        android:text="現在の筋力: 14 | メイン命中: 0 | 回避: 0 / 防護点: 0"
-                        android:textColor="@color/accent_green"
-                        android:textSize="11.5sp"
-                        android:textStyle="bold" />
+                        android:visibility="gone" />
+                    <CheckBox
+                        android:id="@+id/cb_phys_fang"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:visibility="gone" />
+                    <CheckBox
+                        android:id="@+id/cb_phys_tail"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:visibility="gone" />
+
+                    <LinearLayout
+                        android:id="@+id/container_equip_kpi_dashboard"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical" />
 
                     <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
+                        android:layout_marginTop="7dp"
                         android:gravity="center_vertical"
                         android:orientation="horizontal">
 
-                        <CheckBox
-                            android:id="@+id/cb_phys_fang"
+                        <TextView
+                            android:id="@+id/pill_toggle_phys_fang"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginEnd="8dp"
-                            android:minWidth="0dp"
-                            android:minHeight="28dp"
-                            android:text="身体的特徴:牙"
-                            android:textColor="@color/text_primary"
-                            android:textSize="10.5sp" />
+                            android:layout_marginEnd="6dp"
+                            android:background="@drawable/bg_tab_inactive"
+                            android:gravity="center"
+                            android:paddingHorizontal="9dp"
+                            android:paddingVertical="5dp"
+                            android:singleLine="true"
+                            android:text="🦷特徴:牙"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="10.5sp"
+                            android:textStyle="bold" />
 
-                        <CheckBox
-                            android:id="@+id/cb_phys_tail"
+                        <TextView
+                            android:id="@+id/pill_toggle_phys_tail"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginEnd="8dp"
-                            android:minWidth="0dp"
-                            android:minHeight="28dp"
-                            android:text="身体的特徴:尻尾"
-                            android:textColor="@color/text_primary"
-                            android:textSize="10.5sp" />
+                            android:layout_marginEnd="6dp"
+                            android:background="@drawable/bg_tab_inactive"
+                            android:gravity="center"
+                            android:paddingHorizontal="9dp"
+                            android:paddingVertical="5dp"
+                            android:singleLine="true"
+                            android:text="🦎特徴:尻尾"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="10.5sp"
+                            android:textStyle="bold" />
 
                         <TextView
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
                             android:gravity="end"
-                            android:text="フェンサー必筋:筋力÷2(切上げ)"
+                            android:singleLine="true"
+                            android:text="🤺軽戦士必筋=筋力÷2切上"
                             android:textColor="@color/text_secondary"
                             android:textSize="10sp" />
                     </LinearLayout>
@@ -1661,41 +1725,59 @@
                         android:id="@+id/tv_equip_rule_audit"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
+                        android:layout_marginTop="6dp"
                         android:background="@drawable/bg_stat_cell"
-                        android:padding="6dp"
+                        android:paddingHorizontal="8dp"
+                        android:paddingVertical="6dp"
                         android:text="✓ 装備ルール適合"
                         android:textColor="@color/accent_green"
                         android:textSize="10.5sp" />
 
-                    <Button
-                        android:id="@+id/btn_open_shop_equip"
+                    <LinearLayout
                         android:layout_width="match_parent"
-                        android:layout_height="36dp"
+                        android:layout_height="wrap_content"
                         android:layout_marginTop="8dp"
-                        android:backgroundTint="@color/accent_green"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
-                        android:text="ショップで装備・アイテムを購入／売却（購入済のみ装備可）"
-                        android:textColor="#FFFFFF"
-                        android:textSize="11.5sp"
-                        android:textStyle="bold" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
 
-                    <Button
-                        android:id="@+id/btn_open_opb_equip_pack"
-                        android:layout_width="match_parent"
-                        android:layout_height="34dp"
-                        android:layout_marginTop="5dp"
-                        android:backgroundTint="@color/surface_input"
-                        android:insetTop="0dp"
-                        android:insetBottom="0dp"
-                        android:text="🎒 OPBタイプ別装備品表・特定技能パックから一括購入"
-                        android:textColor="@color/accent_amber"
-                        android:textSize="11sp"
-                        android:textStyle="bold" />
+                        <Button
+                            android:id="@+id/btn_open_shop_equip"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="6dp"
+                            android:layout_weight="1.15"
+                            android:backgroundTint="@color/accent_green"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minHeight="38dp"
+                            android:paddingHorizontal="8dp"
+                            android:paddingVertical="7dp"
+                            android:singleLine="true"
+                            android:text="🛒 ショップで武具購入・売却"
+                            android:textColor="#FFFFFF"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <Button
+                            android:id="@+id/btn_open_opb_equip_pack"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="0.95"
+                            android:backgroundTint="@color/surface_input"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minHeight="38dp"
+                            android:paddingHorizontal="8dp"
+                            android:paddingVertical="7dp"
+                            android:singleLine="true"
+                            android:text="🎒 OPB装備パック購入"
+                            android:textColor="@color/accent_amber"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
 
-                <!-- 1. 武器リスト（追加・複製・削除・専用・プリセット転送・#行補正） -->
+                <!-- 1. 武器リスト（不自然な改行をなくした現代的RPGカード） -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -1710,28 +1792,45 @@
                         android:gravity="center_vertical"
                         android:orientation="horizontal">
 
-                        <TextView
+                        <LinearLayout
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="武器（カテゴリ選択→ランク・名前順／電卓転送）"
-                            android:textColor="@color/text_primary"
-                            android:textSize="13sp"
-                            android:textStyle="bold" />
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:singleLine="true"
+                                android:text="⚔ 装備武器"
+                                android:textColor="@color/text_primary"
+                                android:textSize="13.5sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:singleLine="true"
+                                android:text="所持武器からワンタップ装備・技能切替・電卓転送"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="10sp" />
+                        </LinearLayout>
 
                         <Button
                             android:id="@+id/btn_add_weapon"
                             android:layout_width="wrap_content"
-                            android:layout_height="30dp"
+                            android:layout_height="32dp"
                             android:backgroundTint="@color/accent_blue"
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
                             android:minWidth="0dp"
                             android:minHeight="0dp"
-                            android:paddingHorizontal="10dp"
-                            android:text="＋ 武器追加"
+                            android:paddingHorizontal="12dp"
+                            android:singleLine="true"
+                            android:text="＋ 武器枠追加"
                             android:textColor="#FFFFFF"
-                            android:textSize="11sp" />
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -1745,12 +1844,12 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
-                        android:text="※備考に @防護点+1（常時）や #器用度+2 / #筋力15 / #筋力+2/15 / [巨人化] / 〈レッサー・アームスフィア〉（その行のみ）を記述すると自動計算されます。"
+                        android:text="💡 「📝備考・補正」から @防護点+1（常時）や #器用度+2 / #筋力15 / [巨人化]（その武器のみ）を設定できます。"
                         android:textColor="@color/text_secondary"
                         android:textSize="10sp" />
                 </LinearLayout>
 
-                <!-- 2. 防具 ＆ チェック合算行（UIイメージ p.6 & p.8 準拠） -->
+                <!-- 2. 防具 ＆ 合計パターン（鎧・盾カードUI） -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -1765,28 +1864,45 @@
                         android:gravity="center_vertical"
                         android:orientation="horizontal">
 
-                        <TextView
+                        <LinearLayout
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="防具（鎧・盾・他 枠分離／ランク・名前順）"
-                            android:textColor="@color/text_primary"
-                            android:textSize="13sp"
-                            android:textStyle="bold" />
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:singleLine="true"
+                                android:text="🛡 鎧・盾"
+                                android:textColor="@color/text_primary"
+                                android:textSize="13.5sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:singleLine="true"
+                                android:text="非金属鎧・金属鎧・盾を所持品からワンタップ装備"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="10sp" />
+                        </LinearLayout>
 
                         <Button
                             android:id="@+id/btn_add_armor"
                             android:layout_width="wrap_content"
-                            android:layout_height="30dp"
+                            android:layout_height="32dp"
                             android:backgroundTint="@color/accent_blue"
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
                             android:minWidth="0dp"
                             android:minHeight="0dp"
-                            android:paddingHorizontal="10dp"
-                            android:text="＋ 防具追加"
+                            android:paddingHorizontal="12dp"
+                            android:singleLine="true"
+                            android:text="＋ 防具枠追加"
                             android:textColor="#FFFFFF"
-                            android:textSize="11sp" />
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
                     </LinearLayout>
 
                     <LinearLayout
@@ -1807,7 +1923,8 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="チェックを入れた防具の数値で合算"
+                            android:singleLine="true"
+                            android:text="🛡 防具の合計（回避力・防護点）"
                             android:textColor="@color/accent_green"
                             android:textSize="12sp"
                             android:textStyle="bold" />
@@ -1821,8 +1938,9 @@
                             android:insetBottom="0dp"
                             android:minWidth="0dp"
                             android:minHeight="0dp"
-                            android:paddingHorizontal="8dp"
-                            android:text="＋ 合計パターン"
+                            android:paddingHorizontal="10dp"
+                            android:singleLine="true"
+                            android:text="＋ パターン追加"
                             android:textColor="@color/accent_blue"
                             android:textSize="10.5sp" />
                     </LinearLayout>
@@ -1835,7 +1953,7 @@
                         android:orientation="vertical" />
                 </LinearLayout>
 
-                <!-- 3. 装飾品スロット（10部位＋サブ枠追加チェック＋専用HP/MP＋DB検索 — UIイメージ p.9〜10 準拠） -->
+                <!-- 3. 装飾品スロット（部位別モダンカード） -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -1850,35 +1968,52 @@
                         android:gravity="center_vertical"
                         android:orientation="horizontal">
 
-                        <TextView
+                        <LinearLayout
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="装飾品（部位一致フィルタ／名前順・専用HP/MP+2）"
-                            android:textColor="@color/text_primary"
-                            android:textSize="13sp"
-                            android:textStyle="bold" />
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:singleLine="true"
+                                android:text="💍 装飾品スロット"
+                                android:textColor="@color/text_primary"
+                                android:textSize="13.5sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:singleLine="true"
+                                android:text="部位別装備・サブ枠追加・専用HP/MP+2切替"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="10sp" />
+                        </LinearLayout>
 
                         <Button
                             android:id="@+id/btn_add_extra_other_acc"
                             android:layout_width="wrap_content"
-                            android:layout_height="28dp"
+                            android:layout_height="30dp"
                             android:backgroundTint="@color/surface_input"
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
                             android:minWidth="0dp"
                             android:minHeight="0dp"
-                            android:paddingHorizontal="8dp"
+                            android:paddingHorizontal="10dp"
+                            android:singleLine="true"
                             android:text="＋ 他枠追加"
                             android:textColor="@color/accent_blue"
-                            android:textSize="10.5sp" />
+                            android:textSize="10.5sp"
+                            android:textStyle="bold" />
                     </LinearLayout>
 
                     <TextView
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="3dp"
-                        android:text="※左チェックONで各部位のサブ枠を追加。効果欄に @器用度+1 @防護点+1 @筋力増強+2(最大値採用) 等を記述すると自動集計されます。"
+                        android:layout_marginTop="4dp"
+                        android:text="💡 「＋サブ」で同部位サブ枠を追加。「専用」ピルタップで通常→専用HP+2→専用MP+2を切り替えられます。"
                         android:textColor="@color/text_secondary"
                         android:textSize="10sp" />
 

@@ -555,7 +555,9 @@ object CharacterGrowthEngine {
         onApplyUpdatedSheet: (CharacterSheet) -> Unit,
         onOpenGainExp: () -> Unit,
         onJumpToFeatsTab: () -> Unit,
-        onOpenManualCreationEditor: () -> Unit
+        onOpenManualCreationEditor: () -> Unit,
+        onJumpToSkillsTab: (() -> Unit)? = null,
+        onJumpToEquipTab: (() -> Unit)? = null
     ) {
         container.removeAllViews()
 
@@ -860,6 +862,21 @@ object CharacterGrowthEngine {
         container.addView(vitalsCard)
 
         // ---------------------------------------------------------------------
+        // Card 2.5: ⚔ 戦闘力（威力・追加D）・習得技能・特技・技芸 総覧カード
+        // ---------------------------------------------------------------------
+        container.addView(
+            buildHolisticCapabilitiesOverviewCard(
+                ctx = ctx,
+                sheet = sheet,
+                eva = eva,
+                def = def,
+                onJumpToSkillsTab = onJumpToSkillsTab,
+                onJumpToFeatsTab = onJumpToFeatsTab,
+                onJumpToEquipTab = onJumpToEquipTab
+            )
+        )
+
+        // ---------------------------------------------------------------------
         // Card 3: 🌟 キャラクター成長センター（能力値成長 ＆ 技能Lvアップ）
         // ---------------------------------------------------------------------
         val hasAnyGrowthNow = availGrow > 0 || levelableCount > 0
@@ -913,31 +930,32 @@ object CharacterGrowthEngine {
             setPadding(0, dp(ctx, 5), 0, dp(ctx, 8))
         })
 
-        val gBtnRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        gBtnRow.addView(Button(ctx).apply {
+        val gBtnRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        gBtnRow.addView(TextView(ctx).apply {
             text = if (availGrow > 0) "🎲 能力値を成長 (${availGrow}回)" else "🎲 能力値の成長・診断"
             textSize = 11.5f
-            isAllCaps = false
+            gravity = Gravity.CENTER
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            backgroundTintList = ColorStateList.valueOf(Color.parseColor(if (availGrow > 0) "#D97706" else "#334155"))
-            minHeight = 0
-            setPadding(dp(ctx, 8), 0, dp(ctx, 8), 0)
-            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 40), 1f).apply { marginEnd = dp(ctx, 6) }
+            background = makeRoundedBg(if (availGrow > 0) "#D97706" else "#334155", if (availGrow > 0) "#F59E0B" else "#475569", 10, 1, ctx)
+            setPadding(dp(ctx, 8), dp(ctx, 10), dp(ctx, 8), dp(ctx, 10))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 6) }
             setOnClickListener {
                 showAbilityGrowthBottomSheet(ctx, sheet, onApplyUpdatedSheet, onOpenGainExp)
             }
         })
-        gBtnRow.addView(Button(ctx).apply {
+        gBtnRow.addView(TextView(ctx).apply {
             text = if (levelableCount > 0) "⬆️ 技能Lvアップ (${levelableCount}種可)" else "⬆️ 技能の成長・習得"
             textSize = 11.5f
-            isAllCaps = false
+            gravity = Gravity.CENTER
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            backgroundTintList = ColorStateList.valueOf(Color.parseColor(if (levelableCount > 0) "#059669" else "#0284C7"))
-            minHeight = 0
-            setPadding(dp(ctx, 8), 0, dp(ctx, 8), 0)
-            layoutParams = LinearLayout.LayoutParams(0, dp(ctx, 40), 1f)
+            background = makeRoundedBg(if (levelableCount > 0) "#059669" else "#0284C7", if (levelableCount > 0) "#34D399" else "#38BDF8", 10, 1, ctx)
+            setPadding(dp(ctx, 8), dp(ctx, 10), dp(ctx, 8), dp(ctx, 10))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             setOnClickListener {
                 showSkillGrowthBottomSheet(ctx, sheet, onApplyUpdatedSheet, onOpenGainExp, onJumpToFeatsTab)
             }
@@ -1426,22 +1444,39 @@ object CharacterGrowthEngine {
 
                 val hasRolled = ledger.rolledD1 in 1..6 && ledger.rolledD2 in 1..6
                 if (!hasRolled) {
-                    rollPanel.addView(Button(ctx).apply {
-                        text = if (avail > 0) "🎲 成長ダイス（2d6）を振る！" else "🔒 成長可能回数がありません（EXP獲得または＋成長追加で実行可）"
+                    rollPanel.addView(TextView(ctx).apply {
+                        text = if (avail > 0) {
+                            "🎲 成長ダイス（2d6）を振る！（残り ${avail} 回）"
+                        } else {
+                            "🔒 現在、成長可能回数は 0 回です\n（経験点1,000点獲得ごと、または右上「＋成長1回追加」で実行できます）"
+                        }
                         isEnabled = avail > 0
-                        isAllCaps = false
-                        textSize = 13f
+                        gravity = Gravity.CENTER
+                        textSize = if (avail > 0) 13.5f else 11.5f
+                        setLineSpacing(dp(ctx, 2).toFloat(), 1f)
                         setTypeface(null, Typeface.BOLD)
-                        setTextColor(Color.WHITE)
-                        backgroundTintList = ColorStateList.valueOf(Color.parseColor(if (avail > 0) "#D97706" else "#334155"))
-                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 46)).apply {
+                        setTextColor(Color.parseColor(if (avail > 0) "#FFFFFF" else "#CBD5E1"))
+                        background = makeRoundedBg(
+                            if (avail > 0) "#D97706" else "#1E293B",
+                            if (avail > 0) "#FBBF24" else "#475569",
+                            10,
+                            1,
+                            ctx
+                        )
+                        setPadding(dp(ctx, 12), dp(ctx, 11), dp(ctx, 12), dp(ctx, 11))
+                        layoutParams = LinearLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        ).apply {
                             topMargin = dp(ctx, 8)
                         }
-                        setOnClickListener {
-                            val d1 = Random.nextInt(1, 7)
-                            val d2 = Random.nextInt(1, 7)
-                            saveRolledDicePair(ctx, workingSheet, d1, d2)
-                            rebuildContent()
+                        if (avail > 0) {
+                            setOnClickListener {
+                                val d1 = Random.nextInt(1, 7)
+                                val d2 = Random.nextInt(1, 7)
+                                saveRolledDicePair(ctx, workingSheet, d1, d2)
+                                rebuildContent()
+                            }
                         }
                     })
                 } else {
@@ -1657,28 +1692,33 @@ object CharacterGrowthEngine {
         }
 
         if (buttonLabel != null && onSelect != null) {
-            card.addView(Button(ctx).apply {
+            val fillHex = when {
+                !canApply -> "#1E293B"
+                adv.reachesBonusUpNow -> "#D97706"
+                isTopPick -> "#059669"
+                else -> "#0284C7"
+            }
+            val borderHex = when {
+                !canApply -> "#475569"
+                adv.reachesBonusUpNow -> "#FBBF24"
+                isTopPick -> "#34D399"
+                else -> "#38BDF8"
+            }
+            card.addView(TextView(ctx).apply {
                 text = buttonLabel
                 isEnabled = canApply
-                isAllCaps = false
+                gravity = Gravity.CENTER
                 textSize = 12f
                 setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                backgroundTintList = ColorStateList.valueOf(
-                    Color.parseColor(
-                        when {
-                            !canApply -> "#334155"
-                            adv.reachesBonusUpNow -> "#D97706"
-                            isTopPick -> "#059669"
-                            else -> "#0284C7"
-                        }
-                    )
-                )
-                minHeight = 0
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 38)).apply {
+                setTextColor(Color.parseColor(if (canApply) "#FFFFFF" else "#94A3B8"))
+                background = makeRoundedBg(fillHex, borderHex, 9, 1, ctx)
+                setPadding(dp(ctx, 10), dp(ctx, 9), dp(ctx, 10), dp(ctx, 9))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     topMargin = dp(ctx, 7)
                 }
-                setOnClickListener { onSelect() }
+                if (canApply) {
+                    setOnClickListener { onSelect() }
+                }
             })
         }
         return card
@@ -1865,15 +1905,15 @@ object CharacterGrowthEngine {
                     setTextColor(Color.parseColor("#ECFDF5"))
                 })
                 if (onJumpToFeatsTab != null) {
-                    noticeCard.addView(Button(ctx).apply {
+                    noticeCard.addView(TextView(ctx).apply {
                         text = "⚡ 「特技・判定」タブを開いて新しい特技・技芸を選択する"
-                        isAllCaps = false
+                        gravity = Gravity.CENTER
                         textSize = 11.5f
                         setTypeface(null, Typeface.BOLD)
                         setTextColor(Color.WHITE)
-                        backgroundTintList = ColorStateList.valueOf(Color.parseColor("#059669"))
-                        minHeight = 0
-                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(ctx, 36)).apply {
+                        background = makeRoundedBg("#059669", "#6EE7B7", 8, 1, ctx)
+                        setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                             topMargin = dp(ctx, 6)
                         }
                         setOnClickListener {
@@ -1974,19 +2014,19 @@ object CharacterGrowthEngine {
                         }
                     })
                     if (nextDiff != null) {
-                        r1.addView(Button(ctx).apply {
+                        r1.addView(TextView(ctx).apply {
                             text = if (canUp) "Lv.${curLv + 1}へ (${fmtNum(nextDiff)}点)" else "あと${fmtNum(nextDiff - remExp)}点"
                             isEnabled = canUp
-                            isAllCaps = false
+                            gravity = Gravity.CENTER
                             textSize = 11f
                             setTypeface(null, Typeface.BOLD)
-                            setTextColor(Color.WHITE)
-                            backgroundTintList = ColorStateList.valueOf(Color.parseColor(if (canUp) "#059669" else "#334155"))
-                            minWidth = 0
-                            minHeight = 0
-                            setPadding(dp(ctx, 10), 0, dp(ctx, 10), 0)
-                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 34))
-                            setOnClickListener { executeSkillStep(def, curLv + 1, nextDiff) }
+                            setTextColor(Color.parseColor(if (canUp) "#FFFFFF" else "#94A3B8"))
+                            background = makeRoundedBg(if (canUp) "#059669" else "#1E293B", if (canUp) "#34D399" else "#475569", 8, 1, ctx)
+                            setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6))
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                            if (canUp) {
+                                setOnClickListener { executeSkillStep(def, curLv + 1, nextDiff) }
+                            }
                         })
                     }
                     sCard.addView(r1)
@@ -2059,19 +2099,21 @@ object CharacterGrowthEngine {
                             })
                         }
                         row.addView(col)
-                        row.addView(Button(ctx).apply {
+                        row.addView(TextView(ctx).apply {
                             text = if (canLearn) "Lv.1習得 (${fmtNum(lv1Cost)}点)" else "不足"
                             isEnabled = canLearn
-                            isAllCaps = false
+                            gravity = Gravity.CENTER
                             textSize = 10.5f
                             setTypeface(null, Typeface.BOLD)
-                            setTextColor(Color.WHITE)
-                            backgroundTintList = ColorStateList.valueOf(Color.parseColor(if (canLearn) "#0284C7" else "#334155"))
-                            minWidth = 0
-                            minHeight = 0
-                            setPadding(dp(ctx, 9), 0, dp(ctx, 9), 0)
-                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(ctx, 32))
-                            setOnClickListener { executeSkillStep(def, 1, lv1Cost) }
+                            setTextColor(Color.parseColor(if (canLearn) "#FFFFFF" else "#94A3B8"))
+                            background = makeRoundedBg(if (canLearn) "#0284C7" else "#1E293B", if (canLearn) "#38BDF8" else "#475569", 8, 1, ctx)
+                            setPadding(dp(ctx, 9), dp(ctx, 6), dp(ctx, 9), dp(ctx, 6))
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                marginStart = dp(ctx, 6)
+                            }
+                            if (canLearn) {
+                                setOnClickListener { executeSkillStep(def, 1, lv1Cost) }
+                            }
                         })
                         root.addView(row)
                     }
@@ -2090,5 +2132,433 @@ object CharacterGrowthEngine {
             }
         }
         dialog.show()
+    }
+
+    // =========================================================================
+    // 2.5 登録済み「基本・能力」タブ用：攻撃威力・追加D・習得技能・特技・技芸の全体総覧カード
+    // =========================================================================
+    private var cachedMasterFeatMap: Map<String, com.example.sw25floating.data.MasterFeat>? = null
+    private var cachedMasterArtMap: Map<String, com.example.sw25floating.data.MasterArt>? = null
+
+    private fun ensureMasterMaps(ctx: Context) {
+        if (cachedMasterFeatMap == null || cachedMasterArtMap == null) {
+            val db = Sw25Database.getInstance(ctx)
+            cachedMasterFeatMap = db.searchFeats("").associateBy {
+                it.name.removePrefix("《").removeSuffix("》").trim()
+            }
+            cachedMasterArtMap = db.searchArts("").associateBy {
+                it.name.removePrefix("【").removeSuffix("】").trim()
+            }
+        }
+    }
+
+    private fun buildHolisticCapabilitiesOverviewCard(
+        ctx: Context,
+        sheet: CharacterSheet,
+        eva: Int,
+        def: Int,
+        onJumpToSkillsTab: (() -> Unit)?,
+        onJumpToFeatsTab: (() -> Unit)?,
+        onJumpToEquipTab: (() -> Unit)?
+    ): LinearLayout {
+        ensureMasterMaps(ctx)
+        val featMap = cachedMasterFeatMap.orEmpty()
+        val artMap = cachedMasterArtMap.orEmpty()
+
+        val card = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBg("#111827", "#334155", 14, 1, ctx)
+            setPadding(dp(ctx, 11), dp(ctx, 10), dp(ctx, 11), dp(ctx, 11))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(ctx, 8)
+            }
+        }
+
+        fun makeJumpPill(label: String, onClick: (() -> Unit)?): TextView = TextView(ctx).apply {
+            text = label
+            textSize = 10f
+            isSingleLine = true
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#BAE6FD"))
+            background = makeRoundedBg("#1E293B", "#38BDF8", 999, 1, ctx)
+            setPadding(dp(ctx, 8), dp(ctx, 3), dp(ctx, 8), dp(ctx, 3))
+            if (onClick != null) setOnClickListener { onClick() }
+        }
+
+        fun addSubHeader(title: String, accentHex: String, topMarginDp: Int, pillLabel: String? = null, onPill: (() -> Unit)? = null) {
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = dp(ctx, topMarginDp)
+                    bottomMargin = dp(ctx, 4)
+                }
+            }
+            row.addView(TextView(ctx).apply {
+                text = title
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(accentHex))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            if (pillLabel != null && onPill != null) {
+                row.addView(makeJumpPill(pillLabel, onPill))
+            }
+            card.addView(row)
+        }
+
+        val titleRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        titleRow.addView(TextView(ctx).apply {
+            text = "📋 戦闘力・習得技能・特技 総合サマリー"
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#F8FAFC"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        card.addView(titleRow)
+
+        // Section A: 攻撃威力・命中・追加D ＆ 魔法魔力・装備防具
+        addSubHeader("⚔ 攻撃威力・ダメージボーナス ＆ 魔力・防具", "#FCD34D", topMarginDp = 6, pillLabel = "装備へ ▸", onPill = onJumpToEquipTab)
+
+        val activeWeapons = sheet.weapons.filter { it.name.isNotBlank() }.ifEmpty { sheet.weapons.take(1) }
+        activeWeapons.forEachIndexed { wIdx, w ->
+            val hit = sheet.calcWeaponHit(w)
+            val effK = sheet.calcWeaponEffectiveK(w)
+            val effC = sheet.calcWeaponEffectiveCrit(w)
+            val db = sheet.calcWeaponDb(w)
+            val hitSign = if (hit >= 0) "+$hit" else "$hit"
+            val dbSign = if (db >= 0) "+$db" else "$db"
+            val skName = if (w.category == "ガン") {
+                "シューターLv.${sheet.skillLevel("lvSho")}"
+            } else {
+                val nm = CharacterSheet.SKILL_DEF_MAP[w.skillKey]?.name ?: "技能"
+                "$nm Lv.${sheet.skillLevel(w.skillKey)}"
+            }
+            val wBox = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeRoundedBg("#1E293B", "#334155", 9, 1, ctx)
+                setPadding(dp(ctx, 9), dp(ctx, 6), dp(ctx, 9), dp(ctx, 6))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(ctx, 4)
+                }
+            }
+            val wr1 = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            val dedMark = if (w.isDedicated) " [専用]" else ""
+            wr1.addView(TextView(ctx).apply {
+                text = "⚔ 武器${wIdx + 1}：${w.name.ifBlank { "未装備" }}$dedMark"
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#F8FAFC"))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            wr1.addView(TextView(ctx).apply {
+                text = "${w.category}｜用法:${w.usage}｜必筋:${w.reqStr}"
+                textSize = 10f
+                setTextColor(Color.parseColor("#94A3B8"))
+            })
+            wBox.addView(wr1)
+
+            val wr2 = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(ctx, 3), 0, 0)
+            }
+            fun addStatChip(lbl: String, v: String, fgHex: String) {
+                wr2.addView(TextView(ctx).apply {
+                    text = if (lbl.isEmpty()) v else "$lbl $v"
+                    textSize = 11f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor(fgHex))
+                    background = makeRoundedBg("#0F172A", null, 6, 0, ctx)
+                    setPadding(dp(ctx, 6), dp(ctx, 2), dp(ctx, 6), dp(ctx, 2))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(ctx, 5)
+                    }
+                })
+            }
+            addStatChip("", skName, "#93C5FD")
+            addStatChip("命中", hitSign, "#E2E8F0")
+            addStatChip("威力", "k$effK @$effC", "#FCD34D")
+            addStatChip("追加D", dbSign, "#34D399")
+            wBox.addView(wr2)
+            card.addView(wBox)
+        }
+
+        val learnedMagicDefs = CharacterSheet.SKILL_DEFS.filter {
+            it.key in CharacterSheet.MAGIC_SKILL_KEYS && sheet.skillLevel(it.key) > 0
+        }
+        if (learnedMagicDefs.isNotEmpty()) {
+            val magBox = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeRoundedBg("#172554", "#1E40AF", 9, 1, ctx)
+                setPadding(dp(ctx, 9), dp(ctx, 6), dp(ctx, 9), dp(ctx, 6))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(ctx, 4)
+                }
+            }
+            val lines = learnedMagicDefs.map { def ->
+                val lv = sheet.skillLevel(def.key)
+                val pwr = sheet.magicPower(def.key)
+                "✦ ${def.name} Lv.$lv  ▶  行使判定・魔力（魔法DB） +$pwr"
+            }.toMutableList()
+            val sorLv = sheet.skillLevel("lvSor")
+            val conLv = sheet.skillLevel("lvCon")
+            if (sorLv >= 1 && conLv >= 1) {
+                val deepLv = minOf(sorLv, conLv)
+                val deepPwr = maxOf(sorLv, conLv) + sheet.intB() + sheet.raceMagicPowerBonus() + sheet.globalAtMods().magicPowerMod
+                lines.add("✦ 深智魔法（ウィザード Lv.$deepLv まで） ▶  魔力 +$deepPwr")
+            }
+            magBox.addView(TextView(ctx).apply {
+                text = lines.joinToString("\n")
+                textSize = 11.2f
+                setLineSpacing(dp(ctx, 2).toFloat(), 1f)
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#BAE6FD"))
+            })
+            card.addView(magBox)
+        }
+
+        val equippedArmorNames = sheet.armors.filter { it.name.isNotBlank() }.map { a ->
+            val ded = if (a.isDedicated) "[専用]" else ""
+            "${a.name}$ded(防+${a.defPoint}/回${if (a.evaMod >= 0) "+${a.evaMod}" else "${a.evaMod}"})"
+        }
+        val equippedAccNames = sheet.accessories.filter { it.name.isNotBlank() }.map { acc ->
+            val ded = if (acc.dedicatedType.isNotBlank()) "[専用${acc.dedicatedType}]" else ""
+            "${acc.slot}:${acc.name}$ded"
+        }
+        val companionParts = mutableListOf<String>()
+        if (sheet.mountConfig.enabled && sheet.mountConfig.mountId.isNotBlank()) {
+            companionParts.add("🐎騎獣:${sheet.mountConfig.customName.ifBlank { sheet.mountConfig.mountId }}")
+        }
+        if (sheet.golemConfig.enabled && sheet.golemConfig.golemMonsterId.isNotBlank()) {
+            companionParts.add("🤖ゴーレム:${sheet.golemConfig.customName.ifBlank { "使役中" }}")
+        }
+        if (sheet.familiarConfig.enabled && sheet.familiarConfig.familiarMonsterId.isNotBlank()) {
+            companionParts.add("🐾ファミリア:${sheet.familiarConfig.customName.ifBlank { sheet.familiarConfig.animalKind }}")
+        }
+        if (sheet.undeadConfig.enabled && sheet.undeadConfig.undeadMonsterId.isNotBlank()) {
+            companionParts.add("💀アンデッド従者")
+        }
+        if (sheet.doorImpConfig.enabled) {
+            companionParts.add("👿ドアインプ:${sheet.doorImpConfig.customName.ifBlank { "契約中" }}")
+        }
+        if (sheet.bottleDollConfig.owned) {
+            companionParts.add("🧪ボトルドール:${sheet.bottleDollConfig.name}(Lv.${sheet.bottleDollConfig.level})")
+        }
+
+        val gearSummaryLines = mutableListOf<String>()
+        gearSummaryLines.add(
+            "🛡 防具: " + (if (equippedArmorNames.isNotEmpty()) equippedArmorNames.joinToString(" ／ ") else "未装備") +
+                "  （合計 防護点 $def ／ 回避力 $eva）"
+        )
+        if (equippedAccNames.isNotEmpty()) {
+            gearSummaryLines.add("💍 装飾品: ${equippedAccNames.joinToString(" ／ ")}")
+        }
+        if (companionParts.isNotEmpty()) {
+            gearSummaryLines.add("🤝 騎獣・従者: ${companionParts.joinToString(" ／ ")}")
+        }
+        card.addView(TextView(ctx).apply {
+            text = gearSummaryLines.joinToString("\n")
+            textSize = 10.8f
+            setLineSpacing(dp(ctx, 2).toFloat(), 1f)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            background = makeRoundedBg("#0F172A", "#1E293B", 8, 1, ctx)
+            setPadding(dp(ctx, 9), dp(ctx, 6), dp(ctx, 9), dp(ctx, 6))
+        })
+
+        // Section B: 取得している技能・主要判定値
+        addSubHeader("📘 取得している技能・主要判定値", "#38BDF8", topMarginDp = 10, pillLabel = "技能へ ▸", onPill = onJumpToSkillsTab)
+
+        val learnedSkills = CharacterSheet.SKILL_DEFS.filter { sheet.skillLevel(it.key) > 0 }
+            .sortedByDescending { sheet.skillLevel(it.key) }
+
+        val skillBox = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBg("#0F172A", "#1E293B", 9, 1, ctx)
+            setPadding(dp(ctx, 9), dp(ctx, 7), dp(ctx, 9), dp(ctx, 7))
+        }
+        if (learnedSkills.isEmpty()) {
+            skillBox.addView(TextView(ctx).apply {
+                text = "習得している冒険者技能はありません"
+                textSize = 11f
+                setTextColor(Color.parseColor("#94A3B8"))
+            })
+        } else {
+            learnedSkills.chunked(3).forEachIndexed { rIdx, rowDefs ->
+                val pillRow = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        if (rIdx > 0) topMargin = dp(ctx, 4)
+                    }
+                }
+                rowDefs.forEach { def ->
+                    val lv = sheet.skillLevel(def.key)
+                    val (bgHex, borderHex, fgHex) = when (def.category) {
+                        CharacterSheet.CAT_WARRIOR -> Triple("#3B1D0A", "#F59E0B", "#FDE68A")
+                        CharacterSheet.CAT_MAGIC -> Triple("#0C2D48", "#38BDF8", "#BAE6FD")
+                        else -> Triple("#063729", "#10B981", "#A7F3D0")
+                    }
+                    val magSuffix = if (def.key in CharacterSheet.MAGIC_SKILL_KEYS) " (魔${sheet.magicPower(def.key)})" else ""
+                    pillRow.addView(TextView(ctx).apply {
+                        text = "${def.name} Lv.$lv$magSuffix"
+                        textSize = 10.8f
+                        isSingleLine = true
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.parseColor(fgHex))
+                        background = makeRoundedBg(bgHex, borderHex, 8, 1, ctx)
+                        setPadding(dp(ctx, 8), dp(ctx, 4), dp(ctx, 8), dp(ctx, 4))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            marginEnd = dp(ctx, 5)
+                        }
+                    })
+                }
+                skillBox.addView(pillRow)
+            }
+        }
+
+        val activeCommon = sheet.commonSkills.filter { it.name.isNotBlank() && it.level > 0 }
+        if (activeCommon.isNotEmpty()) {
+            skillBox.addView(TextView(ctx).apply {
+                text = "🛠 一般技能: " + activeCommon.joinToString(" ／ ") { "${it.name} Lv.${it.level}" }
+                textSize = 10.5f
+                setTextColor(Color.parseColor("#CBD5E1"))
+                setPadding(0, dp(ctx, 5), 0, 0)
+            })
+        }
+
+        val sco = sheet.skillLevel("lvSco")
+        val ran = sheet.skillLevel("lvRan")
+        val sag = sheet.skillLevel("lvSag")
+        val bestTec = maxOf(sco, ran).let { if (it > 0) "+${it + sheet.dexB() + sheet.packTecAdd}" else "平目" }
+        val bestAgi = maxOf(sco, ran).let { if (it > 0) "+${it + sheet.agiB() + sheet.packAgiAdd}" else "平目" }
+        val bestObs = maxOf(sco, ran, sag).let { if (it > 0) "+${it + sheet.intB() + sheet.packObsAdd}" else "平目" }
+        val bestKno = if (sag > 0) "+${sag + sheet.intB() + sheet.packKnoAdd}" else "平目"
+        skillBox.addView(TextView(ctx).apply {
+            text = "🎲 先制 +${sheet.initiative()} ｜ 魔物知識 +${sheet.monsterKnowledge()} ｜ 技巧 $bestTec・運動 $bestAgi・観察 $bestObs・知識 $bestKno"
+            textSize = 10.3f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, dp(ctx, 5), 0, 0)
+        })
+        card.addView(skillBox)
+
+        // Section C: 習得している戦闘特技・技芸・秘伝
+        addSubHeader("⚡ 習得している戦闘特技・技芸・秘伝", "#34D399", topMarginDp = 10, pillLabel = "特技・判定へ ▸", onPill = onJumpToFeatsTab)
+
+        val featBox = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeRoundedBg("#0F172A", "#1E293B", 9, 1, ctx)
+            setPadding(dp(ctx, 9), dp(ctx, 7), dp(ctx, 9), dp(ctx, 7))
+        }
+
+        val autoNameMap = sheet.autoAcquiredFeats().associate {
+            it.first.removePrefix("《").removeSuffix("》").trim() to it.second
+        }
+        val allActiveFeats = sheet.effectiveCombatFeats()
+
+        if (allActiveFeats.isEmpty()) {
+            featBox.addView(TextView(ctx).apply {
+                text = "習得している戦闘特技はありません（「特技・判定」タブから選択できます）"
+                textSize = 11f
+                setTextColor(Color.parseColor("#94A3B8"))
+            })
+        } else {
+            allActiveFeats.forEachIndexed { fIdx, rawFeat ->
+                val clean = rawFeat.removePrefix("《").removeSuffix("》").trim()
+                val autoSrc = autoNameMap[clean]
+                val mf = featMap[clean]
+                    ?: featMap.entries.firstOrNull { clean.startsWith(it.key.substringBefore("*").substringBefore("＊")) && it.key.contains("*") }?.value
+                val isDecl = mf?.featType == "declaration"
+                val (tagLabel, tagBg, tagFg) = when {
+                    autoSrc != null -> Triple("★自動", "#064E3B", "#6EE7B7")
+                    isDecl -> Triple("⚡宣言", "#451A03", "#FCD34D")
+                    else -> Triple("🛡常時", "#0C4A6E", "#7DD3FC")
+                }
+                val fRow = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    if (fIdx > 0) setPadding(0, dp(ctx, 4), 0, 0)
+                }
+                fRow.addView(TextView(ctx).apply {
+                    text = tagLabel
+                    textSize = 9.5f
+                    isSingleLine = true
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor(tagFg))
+                    background = makeRoundedBg(tagBg, null, 6, 0, ctx)
+                    setPadding(dp(ctx, 6), dp(ctx, 2), dp(ctx, 6), dp(ctx, 2))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(ctx, 6)
+                    }
+                })
+                val summaryShort = mf?.description?.lineSequence()?.firstOrNull()?.trim().orEmpty()
+                    .let { if (it.length > 34) it.take(34) + "…" else it }
+                val suffix = when {
+                    summaryShort.isNotBlank() -> "  — $summaryShort"
+                    autoSrc != null -> " （$autoSrc）"
+                    else -> ""
+                }
+                fRow.addView(TextView(ctx).apply {
+                    text = "《$clean》$suffix"
+                    textSize = 11f
+                    setTextColor(Color.parseColor("#E2E8F0"))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                featBox.addView(fRow)
+            }
+        }
+
+        val artGroups = listOf(
+            "練技" to "🔥練技",
+            "呪歌" to "🎵呪歌/終律",
+            "騎芸" to "🐎騎芸",
+            "賦術" to "🧪賦術",
+            "鼓咆" to "🚩鼓咆/陣率",
+            "相域" to "🧭相域"
+        )
+        val artLines = mutableListOf<String>()
+        for ((artKey, label) in artGroups) {
+            val learnedArts = sheet.effectiveLearnedArts(artKey)
+            if (learnedArts.isNotEmpty()) {
+                val formatted = learnedArts.joinToString("・") { aName ->
+                    val lv = artMap[aName]?.level
+                    if (lv != null && lv > 1) "【$aName(Lv$lv)】" else "【$aName】"
+                }
+                artLines.add("$label: $formatted")
+            }
+        }
+        if (artLines.isNotEmpty()) {
+            featBox.addView(TextView(ctx).apply {
+                text = artLines.joinToString("\n")
+                textSize = 10.8f
+                setLineSpacing(dp(ctx, 2).toFloat(), 1f)
+                setTextColor(Color.parseColor("#93C5FD"))
+                setPadding(0, dp(ctx, 6), 0, 0)
+            })
+        }
+
+        val mysticClean = sheet.mysticArtsText.lines().map { it.trim() }.filter { it.isNotBlank() }
+        if (mysticClean.isNotEmpty()) {
+            featBox.addView(TextView(ctx).apply {
+                text = "🥋 流派・秘伝: " + mysticClean.joinToString(" ／ ")
+                textSize = 10.8f
+                setTextColor(Color.parseColor("#FDE68A"))
+                setPadding(0, dp(ctx, 5), 0, 0)
+            })
+        }
+
+        card.addView(featBox)
+        return card
     }
 }

@@ -33,6 +33,8 @@ import com.example.sw25floating.R
 import com.example.sw25floating.calc.PresetRepository
 import com.example.sw25floating.data.MasterAccessory
 import com.example.sw25floating.data.MasterArmor
+import com.example.sw25floating.data.MasterArt
+import com.example.sw25floating.data.MasterFeat
 import com.example.sw25floating.data.MasterRace
 import com.example.sw25floating.data.MasterWeapon
 import com.example.sw25floating.data.Sw25Database
@@ -111,6 +113,10 @@ class CharacterActivity : AppCompatActivity() {
         var skillKey: String = "lvFig",
         var note: String = "",
         var isDedicated: Boolean = false,
+        var tvSkillValue: TextView? = null,
+        var tvHitValue: TextView? = null,
+        var tvPowerValue: TextView? = null,
+        var tvDbValue: TextView? = null,
         var tvLiveSummary: TextView? = null
     ) {
         fun toEntry(): WeaponEntry = WeaponEntry(
@@ -367,6 +373,11 @@ class CharacterActivity : AppCompatActivity() {
     private lateinit var cbShowUnmetLevel: CheckBox
     private lateinit var cbAllowVagrant: CheckBox
     private lateinit var cbShowAllFeatLevels: CheckBox
+    private lateinit var pillToggleUnmetLevel: TextView
+    private lateinit var pillToggleAllowVagrant: TextView
+    private lateinit var pillToggleAllFeatLevels: TextView
+    private var cachedMasterFeatsByName: Map<String, MasterFeat> = emptyMap()
+    private var cachedMasterArtsByName: Map<String, MasterArt> = emptyMap()
     private lateinit var containerFeatSlots: LinearLayout
     private lateinit var tvAutoFeatsBox: TextView
     private lateinit var containerArtSlots: LinearLayout
@@ -400,8 +411,11 @@ class CharacterActivity : AppCompatActivity() {
 
     // Tab 3
     private lateinit var tvEquipLivePreview: TextView
+    private lateinit var containerEquipKpiDashboard: LinearLayout
     private lateinit var cbPhysFang: CheckBox
     private lateinit var cbPhysTail: CheckBox
+    private lateinit var pillTogglePhysFang: TextView
+    private lateinit var pillTogglePhysTail: TextView
     private lateinit var tvEquipRuleAudit: TextView
     private lateinit var containerWeapons: LinearLayout
     private lateinit var containerArmors: LinearLayout
@@ -565,6 +579,8 @@ class CharacterActivity : AppCompatActivity() {
         allMasterWeapons = db.searchWeapons(limit = 600)
         allMasterArmors = db.searchArmors(limit = 300)
         allMasterAccessories = db.loadAccessories()
+        cachedMasterFeatsByName = db.searchFeats("").associateBy { it.name.removePrefix("《").removeSuffix("》").trim() }
+        cachedMasterArtsByName = db.searchArts("").associateBy { it.name.removePrefix("【").removeSuffix("】").trim() }
         val reloaded = CharacterRepository.loadAll(this)
         if (reloaded.isNotEmpty()) {
             characters = reloaded
@@ -807,6 +823,11 @@ class CharacterActivity : AppCompatActivity() {
         cbShowUnmetLevel = findViewById(R.id.cb_show_unmet_level)
         cbAllowVagrant = findViewById(R.id.cb_allow_vagrant)
         cbShowAllFeatLevels = findViewById(R.id.cb_show_all_feat_levels)
+        pillToggleUnmetLevel = findViewById(R.id.pill_toggle_unmet_level)
+        pillToggleAllowVagrant = findViewById(R.id.pill_toggle_allow_vagrant)
+        pillToggleAllFeatLevels = findViewById(R.id.pill_toggle_all_feat_levels)
+        cachedMasterFeatsByName = db.searchFeats("").associateBy { it.name.removePrefix("《").removeSuffix("》").trim() }
+        cachedMasterArtsByName = db.searchArts("").associateBy { it.name.removePrefix("【").removeSuffix("】").trim() }
         containerFeatSlots = findViewById(R.id.container_feat_slots)
         tvAutoFeatsBox = findViewById(R.id.tv_auto_feats_box)
         containerArtSlots = findViewById(R.id.container_art_slots)
@@ -839,8 +860,11 @@ class CharacterActivity : AppCompatActivity() {
         cbDisableAutoLang = findViewById(R.id.cb_disable_auto_lang)
 
         tvEquipLivePreview = findViewById(R.id.tv_equip_live_preview)
+        containerEquipKpiDashboard = findViewById(R.id.container_equip_kpi_dashboard)
         cbPhysFang = findViewById(R.id.cb_phys_fang)
         cbPhysTail = findViewById(R.id.cb_phys_tail)
+        pillTogglePhysFang = findViewById(R.id.pill_toggle_phys_fang)
+        pillTogglePhysTail = findViewById(R.id.pill_toggle_phys_tail)
         tvEquipRuleAudit = findViewById(R.id.tv_equip_rule_audit)
         containerWeapons = findViewById(R.id.container_weapons)
         containerArmors = findViewById(R.id.container_armors)
@@ -1379,18 +1403,116 @@ class CharacterActivity : AppCompatActivity() {
         )
     }
 
+    private fun makeModernCardBg(fillHex: String, strokeHex: String? = null, radiusDp: Int = 11, strokeDp: Int = 1): android.graphics.drawable.GradientDrawable =
+        android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+            cornerRadius = dp(radiusDp).toFloat()
+            setColor(Color.parseColor(fillHex))
+            if (strokeHex != null) {
+                setStroke(dp(strokeDp).coerceAtLeast(1), Color.parseColor(strokeHex))
+            }
+        }
+
+    private fun refreshModernTogglePillsUi() {
+        fun styleTogglePill(tv: TextView, active: Boolean, activeBg: String, activeStroke: String, activeFg: String, baseLabel: String) {
+            tv.text = if (active) "✓ $baseLabel" else baseLabel
+            tv.setTextColor(Color.parseColor(if (active) activeFg else "#94A3B8"))
+            tv.background = makeModernCardBg(
+                fillHex = if (active) activeBg else "#1E293B",
+                strokeHex = if (active) activeStroke else "#334155",
+                radiusDp = 999,
+                strokeDp = 1
+            )
+        }
+        styleTogglePill(pillToggleUnmetLevel, cbShowUnmetLevel.isChecked, "#451A03", "#F59E0B", "#FDE68A", "🔒条件未達表示")
+        styleTogglePill(pillToggleAllowVagrant, cbAllowVagrant.isChecked, "#064E3B", "#10B981", "#A7F3D0", "🦅ヴァグランツ")
+        styleTogglePill(pillToggleAllFeatLevels, cbShowAllFeatLevels.isChecked, "#0C4A6E", "#38BDF8", "#BAE6FD", "📋Lv15全枠")
+        styleTogglePill(pillTogglePhysFang, cbPhysFang.isChecked, "#3B1D0A", "#F59E0B", "#FDE68A", "🦷特徴:牙")
+        styleTogglePill(pillTogglePhysTail, cbPhysTail.isChecked, "#064E3B", "#10B981", "#A7F3D0", "🦎特徴:尻尾")
+    }
+
+    private fun showModernNoteEditorDialog(
+        title: String,
+        initialValue: String,
+        hintText: String,
+        quickPresets: List<String>,
+        onSaved: (String) -> Unit
+    ) {
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(10), dp(16), dp(6))
+        }
+        val input = EditText(this).apply {
+            setText(initialValue)
+            hint = hintText
+            textSize = 13f
+            setSingleLine(true)
+            setTextColor(ContextCompat.getColor(this@CharacterActivity, R.color.text_primary))
+            setHintTextColor(ContextCompat.getColor(this@CharacterActivity, R.color.text_secondary))
+            setBackgroundResource(R.drawable.bg_input_box)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+        }
+        wrap.addView(input)
+
+        if (quickPresets.isNotEmpty()) {
+            wrap.addView(TextView(this).apply {
+                text = "ワンタップ追記タグ:"
+                textSize = 10.5f
+                setTextColor(ContextCompat.getColor(this@CharacterActivity, R.color.text_secondary))
+                setPadding(0, dp(8), 0, dp(4))
+            })
+            quickPresets.chunked(3).forEach { chunk ->
+                val pRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(4)
+                    }
+                }
+                chunk.forEach { tag ->
+                    pRow.addView(TextView(this).apply {
+                        text = "＋$tag"
+                        textSize = 10.5f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.parseColor("#BAE6FD"))
+                        background = makeModernCardBg("#1E293B", "#38BDF8", 999, 1)
+                        setPadding(dp(8), dp(4), dp(8), dp(4))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            marginEnd = dp(5)
+                        }
+                        setOnClickListener {
+                            val cur = input.text?.toString()?.trim().orEmpty()
+                            val next = if (cur.isEmpty()) tag else if (cur.contains(tag)) cur else "$cur $tag"
+                            input.setText(next)
+                            input.setSelection(next.length)
+                        }
+                    })
+                }
+                wrap.addView(pRow)
+            }
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setView(wrap)
+            .setPositiveButton("反映") { _, _ ->
+                onSaved(input.text?.toString()?.trim().orEmpty())
+            }
+            .setNeutralButton("クリア") { _, _ ->
+                onSaved("")
+            }
+            .setNegativeButton("キャンセル", null)
+            .show()
+    }
+
     // =========================================================================
-    // Tab 2: 戦闘特技枠ピッカー・練技等ピッカー・言語チェック行
+    // Tab 2: 戦闘特技枠ピッカー・練技等ピッカー・言語チェック行（v23現代的カードUI）
     // =========================================================================
     private fun renderFeatAndArtSlotsSection() {
         containerFeatSlots.removeAllViews()
         containerArtSlots.removeAllViews()
+        refreshModernTogglePillsUi()
 
-        val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
         val colorSecondary = ContextCompat.getColor(this, R.color.text_secondary)
-        val colorBlue = ContextCompat.getColor(this, R.color.accent_blue)
-        val colorAmber = ContextCompat.getColor(this, R.color.accent_amber)
-
         val advLv = skillLevels.values.maxOrNull() ?: 0
         val showAll = cbShowAllFeatLevels.isChecked
         val maxTargetLv = if (showAll) maxOf(15, advLv) else advLv
@@ -1406,76 +1528,162 @@ class CharacterActivity : AppCompatActivity() {
             activeFeatSlots.add(Triple("bat", "舞闘追加(宣言)", true))
         }
 
+        if (activeFeatSlots.isEmpty()) {
+            containerFeatSlots.addView(TextView(this).apply {
+                text = "冒険者技能を Lv.1 以上習得すると戦闘特技の習得枠が出現します"
+                textSize = 11f
+                setTextColor(colorSecondary)
+                setPadding(dp(4), dp(6), dp(4), dp(6))
+            })
+        }
+
         activeFeatSlots.forEach { (slotKey, slotLabel, onlyDecl) ->
             val rawCurrentFeat = featSlotValues[slotKey] ?: ""
-            val currentFeat = if (slotKey == "bat" && rawCurrentFeat.isNotBlank()) {
+            val upgradedDisplay = if (slotKey == "bat" && rawCurrentFeat.isNotBlank()) {
                 val upg = Sw25Calc.upgradeBattleDancerExtraFeat(rawCurrentFeat, advLv)
                 if (upg != rawCurrentFeat) "$upg（基礎:$rawCurrentFeat）" else upg
             } else rawCurrentFeat
+
             val slotReqLv = slotKey.toIntOrNull() ?: maxOf(1, advLv)
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setBackgroundResource(R.drawable.bg_stat_cell)
-                setPadding(dp(8), dp(5), dp(8), dp(5))
+            val isFuturePlan = slotKey.toIntOrNull()?.let { it > advLv } == true
+            val hasFeat = rawCurrentFeat.isNotBlank()
+            val cleanLookupName = rawCurrentFeat.removePrefix("《").removeSuffix("》").trim()
+            val matchedMf = if (hasFeat) {
+                cachedMasterFeatsByName[cleanLookupName]
+                    ?: cachedMasterFeatsByName.entries.firstOrNull {
+                        it.key.contains("*") && cleanLookupName.startsWith(it.key.substringBefore("*").substringBefore("＊"))
+                    }?.value
+            } else null
+
+            val openPicker = {
+                val snap = buildSheetFromUi()
+                val otherPicked = activeFeatSlots
+                    .filter { it.first != slotKey }
+                    .mapNotNull { featSlotValues[it.first]?.takeIf { s -> s.isNotBlank() } }
+                    .toSet()
+                CharacterPickers.showFeatSlotPicker(
+                    context = this@CharacterActivity,
+                    db = db,
+                    sheet = snap,
+                    slotTitle = slotLabel,
+                    currentValue = featSlotValues[slotKey] ?: "",
+                    onlyDeclaration = onlyDecl,
+                    slotLevel = slotReqLv,
+                    alreadyPickedFeats = otherPicked,
+                    isBattleDancerExtraSlot = (slotKey == "bat")
+                ) { picked ->
+                    if (picked.isBlank()) featSlotValues.remove(slotKey) else featSlotValues[slotKey] = picked
+                    setDirty(true)
+                    renderFeatAndArtSlotsSection()
+                    recalculateAll()
+                }
+            }
+
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeModernCardBg(
+                    fillHex = if (hasFeat) "#1E293B" else "#111827",
+                    strokeHex = when {
+                        hasFeat && (onlyDecl || matchedMf?.featType == "declaration") -> "#D97706"
+                        hasFeat -> "#0284C7"
+                        isFuturePlan -> "#334155"
+                        else -> "#38BDF8"
+                    },
+                    radiusDp = 11,
+                    strokeDp = 1
+                )
+                setPadding(dp(10), dp(8), dp(10), dp(8))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(3) }
+                ).apply { topMargin = dp(5) }
+                setOnClickListener { openPicker() }
             }
-            val lbl = TextView(this).apply {
-                text = slotLabel
-                textSize = 11.5f
+
+            val r1 = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+
+            val slotShortBadge = when {
+                slotKey == "bat" -> "舞闘枠"
+                isFuturePlan -> "Lv.$slotKey 予定"
+                else -> "Lv.$slotKey"
+            }
+            r1.addView(TextView(this).apply {
+                text = slotShortBadge
+                textSize = 10.5f
+                isSingleLine = true
                 setTypeface(null, Typeface.BOLD)
-                setTextColor(if (onlyDecl) colorAmber else colorSecondary)
-                layoutParams = LinearLayout.LayoutParams(dp(92), ViewGroup.LayoutParams.WRAP_CONTENT)
-            }
-            val valBox = TextView(this).apply {
-                text = currentFeat.ifBlank { "（タップしてDBから戦闘特技を選択）" }
-                textSize = 12.5f
-                setTextColor(if (currentFeat.isBlank()) colorSecondary else colorPrimary)
-                if (currentFeat.isNotBlank()) setTypeface(null, Typeface.BOLD)
-                setBackgroundResource(R.drawable.bg_input_box)
-                setPadding(dp(10), dp(6), dp(10), dp(6))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                setOnClickListener {
-                    val snap = buildSheetFromUi()
-                    val otherPicked = activeFeatSlots
-                        .filter { it.first != slotKey }
-                        .mapNotNull { featSlotValues[it.first]?.takeIf { s -> s.isNotBlank() } }
-                        .toSet()
-                    CharacterPickers.showFeatSlotPicker(
-                        context = this@CharacterActivity,
-                        db = db,
-                        sheet = snap,
-                        slotTitle = slotLabel,
-                        currentValue = featSlotValues[slotKey] ?: "",
-                        onlyDeclaration = onlyDecl,
-                        slotLevel = slotReqLv,
-                        alreadyPickedFeats = otherPicked,
-                        isBattleDancerExtraSlot = (slotKey == "bat")
-                    ) { picked ->
-                        if (picked.isBlank()) featSlotValues.remove(slotKey) else featSlotValues[slotKey] = picked
-                        setDirty(true)
-                        renderFeatAndArtSlotsSection()
-                        recalculateAll()
-                    }
+                setTextColor(Color.parseColor(if (onlyDecl) "#FDE68A" else if (isFuturePlan) "#94A3B8" else "#E0F2FE"))
+                background = makeModernCardBg(if (onlyDecl) "#78350F" else if (isFuturePlan) "#1E293B" else "#0369A1", null, 7, 0)
+                setPadding(dp(8), dp(3), dp(8), dp(3))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(6)
                 }
+            })
+
+            if (hasFeat) {
+                val isDecl = matchedMf?.featType == "declaration" || onlyDecl
+                r1.addView(TextView(this).apply {
+                    text = if (isDecl) "⚡宣言" else "🛡常時"
+                    textSize = 9.5f
+                    isSingleLine = true
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor(if (isDecl) "#FCD34D" else "#6EE7B7"))
+                    background = makeModernCardBg(if (isDecl) "#451A03" else "#064E3B", null, 999, 0)
+                    setPadding(dp(7), dp(2), dp(7), dp(2))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(6)
+                    }
+                })
             }
-            row.addView(lbl)
-            row.addView(valBox)
-            containerFeatSlots.addView(row)
+
+            r1.addView(TextView(this).apply {
+                text = if (hasFeat) {
+                    if (upgradedDisplay.startsWith("《")) upgradedDisplay else "《$upgradedDisplay》"
+                } else {
+                    if (onlyDecl) "＋ タップして宣言特技を習得" else "＋ タップして戦闘特技を習得"
+                }
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(if (hasFeat) "#F8FAFC" else "#38BDF8"))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+
+            r1.addView(TextView(this).apply {
+                text = if (hasFeat) "変更 ▸" else "選択 ▸"
+                textSize = 10.5f
+                isSingleLine = true
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(if (hasFeat) "#CBD5E1" else "#BAE6FD"))
+                background = makeModernCardBg("#0F172A", "#475569", 999, 1)
+                setPadding(dp(8), dp(3), dp(8), dp(3))
+            })
+            card.addView(r1)
+
+            val summaryLine = matchedMf?.description?.lineSequence()?.firstOrNull()?.trim().orEmpty()
+            if (hasFeat && summaryLine.isNotBlank()) {
+                card.addView(TextView(this).apply {
+                    text = summaryLine
+                    textSize = 11f
+                    maxLines = 2
+                    setTextColor(Color.parseColor("#CBD5E1"))
+                    setPadding(dp(2), dp(4), dp(2), 0)
+                })
+            }
+            containerFeatSlots.addView(card)
         }
 
-        // 練技・呪歌/終律・騎芸・賦術・鼓咆/陣率・相域 スロット（1技能レベルにつき厳密1枠＋追加系特技枠のみ）
-        data class ArtSkillRule(val artKey: String, val skillKey: String, val displayTitle: String)
+        // 練技・呪歌/終律・騎芸・賦術・鼓咆/陣率・相域 スロット（現代的カードUI）
+        data class ArtSkillRule(val artKey: String, val skillKey: String, val displayTitle: String, val icon: String)
         val artRules = listOf(
-            ArtSkillRule("練技", "lvEnh", "練技（エンハンサー）"),
-            ArtSkillRule("呪歌", "lvBar", "呪歌／終律（バード）"),
-            ArtSkillRule("騎芸", "lvRid", "騎芸（ライダー）"),
-            ArtSkillRule("賦術", "lvAlc", "賦術（アルケミスト）"),
-            ArtSkillRule("鼓咆", "lvWar", "鼓咆／陣率（ウォーリーダー）"),
-            ArtSkillRule("相域", "lvGeo", "相域（ジオマンサー）")
+            ArtSkillRule("練技", "lvEnh", "練技（エンハンサー）", "🔥"),
+            ArtSkillRule("呪歌", "lvBar", "呪歌／終律（バード）", "🎵"),
+            ArtSkillRule("騎芸", "lvRid", "騎芸（ライダー）", "🐎"),
+            ArtSkillRule("賦術", "lvAlc", "賦術（アルケミスト）", "🧪"),
+            ArtSkillRule("鼓咆", "lvWar", "鼓咆／陣率（ウォーリーダー）", "🚩"),
+            ArtSkillRule("相域", "lvGeo", "相域（ジオマンサー）", "🧭")
         )
 
         val activeFeatTextNow = activeFeatSlots.mapNotNull { featSlotValues[it.first] }.joinToString("\n")
@@ -1507,82 +1715,134 @@ class CharacterActivity : AppCompatActivity() {
             val slotCount = skLv + bonusSlots
             val savedList = artSlotValues.getOrPut(rule.artKey) { mutableListOf() }
             while (savedList.size < slotCount) savedList.add("")
-            if (savedList.size > slotCount) {
-                // 技能レベルを下げた場合は上限超過分の習得を自動的に切り詰めて複数習得バグを防止
-                while (savedList.size > slotCount) savedList.removeAt(savedList.lastIndex)
-            }
+            while (savedList.size > slotCount) savedList.removeAt(savedList.lastIndex)
 
             anyArtRendered = true
-            val bonusNote = if (bonusSlots > 0) " [基本${skLv}+特技追加${bonusSlots}]" else ""
+            val bonusNote = if (bonusSlots > 0) "［基本${skLv}+追加${bonusSlots}］" else ""
             containerArtSlots.addView(TextView(this).apply {
-                text = "■ ${rule.displayTitle} (Lv.$skLv / 習得上限 ${slotCount}枠$bonusNote)"
-                textSize = 11.5f
+                text = "${rule.icon} ${rule.displayTitle}  （Lv.$skLv ／ 全${slotCount}枠$bonusNote）"
+                textSize = 11.8f
                 setTypeface(null, Typeface.BOLD)
-                setTextColor(colorBlue)
-                setPadding(dp(2), dp(6), dp(2), dp(2))
+                setTextColor(Color.parseColor("#7DD3FC"))
+                setPadding(dp(2), dp(8), dp(2), dp(3))
             })
 
             for (idx in 0 until slotCount) {
                 val curArt = savedList.getOrNull(idx) ?: ""
                 val unlockLv = if (idx < skLv) (idx + 1) else skLv
-                val slotTitle = if (idx < skLv) "Lv.${idx + 1}習得枠" else "追加枠#${idx - skLv + 1}"
-                val row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setBackgroundResource(R.drawable.bg_stat_cell)
-                    setPadding(dp(8), dp(4), dp(8), dp(4))
+                val slotTitle = if (idx < skLv) "Lv.${idx + 1}枠" else "追加#${idx - skLv + 1}"
+                val hasArt = curArt.isNotBlank()
+                val cleanArt = curArt.removePrefix("【").removeSuffix("】").trim()
+                val matchedMa = if (hasArt) cachedMasterArtsByName[cleanArt] else null
+
+                val openArtPicker = {
+                    val otherArts = savedList.withIndex()
+                        .filter { it.index != idx && it.value.isNotBlank() }
+                        .map { it.value }
+                        .toSet()
+                    CharacterPickers.showArtSlotPicker(
+                        context = this@CharacterActivity,
+                        db = db,
+                        artCategoryKey = rule.artKey,
+                        skillLv = skLv,
+                        showUnmet = cbShowUnmetLevel.isChecked,
+                        slotLabel = "${rule.artKey} $slotTitle",
+                        currentValue = savedList.getOrNull(idx) ?: "",
+                        slotAcquireLv = unlockLv,
+                        alreadyPickedNames = otherArts
+                    ) { picked ->
+                        val list = artSlotValues.getOrPut(rule.artKey) { mutableListOf() }
+                        while (list.size <= idx) list.add("")
+                        list[idx] = picked
+                        setDirty(true)
+                        renderFeatAndArtSlotsSection()
+                    }
+                }
+
+                val aCard = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = makeModernCardBg(
+                        fillHex = if (hasArt) "#1E293B" else "#111827",
+                        strokeHex = if (hasArt) "#059669" else "#334155",
+                        radiusDp = 10,
+                        strokeDp = 1
+                    )
+                    setPadding(dp(10), dp(7), dp(10), dp(7))
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = dp(2) }
+                    ).apply { topMargin = dp(4) }
+                    setOnClickListener { openArtPicker() }
                 }
-                val lbl = TextView(this).apply {
+                val ar1 = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                }
+                ar1.addView(TextView(this).apply {
                     text = slotTitle
-                    textSize = 11f
-                    setTextColor(if (unlockLv >= 5) colorAmber else colorSecondary)
-                    layoutParams = LinearLayout.LayoutParams(dp(82), ViewGroup.LayoutParams.WRAP_CONTENT)
-                }
-                val valTv = TextView(this).apply {
-                    text = curArt.ifBlank { "（タップして${rule.artKey}を選択 [Lv.${unlockLv}以下]）" }
-                    textSize = 12f
-                    setTextColor(if (curArt.isBlank()) colorSecondary else colorPrimary)
-                    if (curArt.isNotBlank()) setTypeface(null, Typeface.BOLD)
-                    setBackgroundResource(R.drawable.bg_input_box)
-                    setPadding(dp(10), dp(5), dp(10), dp(5))
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                    setOnClickListener {
-                        val otherArts = savedList.withIndex()
-                            .filter { it.index != idx && it.value.isNotBlank() }
-                            .map { it.value }
-                            .toSet()
-                        CharacterPickers.showArtSlotPicker(
-                            context = this@CharacterActivity,
-                            db = db,
-                            artCategoryKey = rule.artKey,
-                            skillLv = skLv,
-                            showUnmet = cbShowUnmetLevel.isChecked,
-                            slotLabel = "${rule.artKey} $slotTitle",
-                            currentValue = savedList.getOrNull(idx) ?: "",
-                            slotAcquireLv = unlockLv,
-                            alreadyPickedNames = otherArts
-                        ) { picked ->
-                            val list = artSlotValues.getOrPut(rule.artKey) { mutableListOf() }
-                            while (list.size <= idx) list.add("")
-                            list[idx] = picked
-                            setDirty(true)
-                            renderFeatAndArtSlotsSection()
-                        }
+                    textSize = 10f
+                    isSingleLine = true
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor(if (unlockLv >= 5) "#FDE68A" else "#BAE6FD"))
+                    background = makeModernCardBg(if (unlockLv >= 5) "#78350F" else "#0C4A6E", null, 6, 0)
+                    setPadding(dp(7), dp(2), dp(7), dp(2))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(6)
                     }
+                })
+                if (matchedMa != null) {
+                    ar1.addView(TextView(this).apply {
+                        text = "${matchedMa.artType}Lv.${matchedMa.level}"
+                        textSize = 9.5f
+                        isSingleLine = true
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.parseColor("#6EE7B7"))
+                        background = makeModernCardBg("#064E3B", null, 999, 0)
+                        setPadding(dp(6), dp(2), dp(6), dp(2))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            marginEnd = dp(6)
+                        }
+                    })
                 }
-                row.addView(lbl)
-                row.addView(valTv)
-                containerArtSlots.addView(row)
+                ar1.addView(TextView(this).apply {
+                    text = if (hasArt) {
+                        if (curArt.startsWith("【")) curArt else "【$curArt】"
+                    } else {
+                        "＋ タップして${rule.artKey}を選択（Lv.${unlockLv}以下）"
+                    }
+                    textSize = 12.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor(if (hasArt) "#F8FAFC" else "#38BDF8"))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                ar1.addView(TextView(this).apply {
+                    text = if (hasArt) "変更 ▸" else "選択 ▸"
+                    textSize = 10f
+                    isSingleLine = true
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#CBD5E1"))
+                    background = makeModernCardBg("#0F172A", "#475569", 999, 1)
+                    setPadding(dp(8), dp(3), dp(8), dp(3))
+                })
+                aCard.addView(ar1)
+
+                val artSum = matchedMa?.summary?.trim().orEmpty()
+                if (hasArt && artSum.isNotBlank()) {
+                    aCard.addView(TextView(this).apply {
+                        text = artSum
+                        textSize = 10.8f
+                        maxLines = 2
+                        setTextColor(Color.parseColor("#CBD5E1"))
+                        setPadding(dp(2), dp(3), dp(2), 0)
+                    })
+                }
+                containerArtSlots.addView(aCard)
             }
         }
 
         if (!anyArtRendered) {
             containerArtSlots.addView(TextView(this).apply {
-                text = "該当技能（エンハンサー／バード／ライダー／アルケミスト／ウォーリーダー／ジオマンサー）を習得すると選択枠が自動出現します"
+                text = "エンハンサー・バード・ライダー・アルケミスト・ウォーリーダー・ジオマンサーを習得すると枠が出現します"
                 textSize = 10.5f
                 setTextColor(colorSecondary)
                 setPadding(dp(4), dp(4), dp(4), dp(4))
@@ -1874,161 +2134,20 @@ class CharacterActivity : AppCompatActivity() {
                 wItem.category = allMasterWeapons.firstOrNull { it.name == wItem.name }?.displayCategory ?: "ソード"
             }
 
+            val hasW = wItem.name.isNotBlank()
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setBackgroundResource(R.drawable.bg_stat_cell)
-                setPadding(dp(8), dp(8), dp(8), dp(8))
+                background = makeModernCardBg(
+                    fillHex = if (hasW) "#162032" else "#111827",
+                    strokeHex = if (wItem.isDedicated) "#D97706" else if (hasW) "#334155" else "#38BDF8",
+                    radiusDp = 12,
+                    strokeDp = 1
+                )
+                setPadding(dp(10), dp(9), dp(10), dp(9))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(6) }
-            }
-
-            // 1段目: #番号 + 専用 + 用法切替(複数モード武器時) + 電卓転送 + 削除
-            val headerRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            headerRow.addView(TextView(this).apply {
-                text = "武器 #${idx + 1}"
-                textSize = 12f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(colorBlue)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-
-            val cbDedicated = CheckBox(this).apply {
-                text = "専用(器+2)"
-                textSize = 10.5f
-                setTextColor(colorPrimary)
-                isChecked = wItem.isDedicated
-                setOnCheckedChangeListener { _, checked ->
-                    wItem.isDedicated = checked
-                    if (!isBindingUi) {
-                        setDirty(true)
-                        recalculateAll()
-                    }
-                }
-            }
-            headerRow.addView(cbDedicated)
-
-            // 1H両/2H や 振/突 など別用法を持つ所持武器ならワンタップで用法切替可能
-            val siblingModes = if (wItem.name.isNotBlank()) {
-                allMasterWeapons.filter { it.name == wItem.name && it.displayCategory == wItem.category }
-            } else {
-                emptyList()
-            }
-            if (siblingModes.size >= 2) {
-                headerRow.addView(TextView(this).apply {
-                    text = "用法切替"
-                    textSize = 10.5f
-                    setTextColor(colorAmber)
-                    setBackgroundResource(R.drawable.bg_stepper_btn)
-                    setPadding(dp(8), dp(4), dp(8), dp(4))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { marginStart = dp(4) }
-                    setOnClickListener {
-                        val snap = buildSheetFromUi()
-                        val curIdx = siblingModes.indexOfFirst { it.usage == wItem.usage }.coerceAtLeast(0)
-                        var pickedMode: MasterWeapon? = null
-                        var pickedEval: Sw25EquipRules.WeaponCheckResult? = null
-                        var firstRejectReason: String? = null
-                        for (step in 1 until siblingModes.size) {
-                            val cand = siblingModes[(curIdx + step) % siblingModes.size]
-                            val ev = Sw25EquipRules.evaluateWeaponEligibility(
-                                sheet = snap,
-                                mw = cand,
-                                weaponSlotIndex = idx,
-                                preferredSkillKey = wItem.skillKey
-                            )
-                            if (ev.canEquip) {
-                                pickedMode = cand
-                                pickedEval = ev
-                                break
-                            } else if (firstRejectReason == null) {
-                                firstRejectReason = "用法[${cand.usage}]: ${ev.reason}"
-                            }
-                        }
-                        if (pickedMode == null || pickedEval == null) {
-                            Toast.makeText(
-                                this@CharacterActivity,
-                                "別用法へ切り替えられません（${firstRejectReason ?: "条件未達"}）",
-                                Toast.LENGTH_LONG
-                            ).show()
-                            return@setOnClickListener
-                        }
-                        wItem.usage = pickedMode.usage
-                        wItem.reqStr = pickedMode.reqStr
-                        wItem.hitMod = pickedMode.hit
-                        wItem.k = pickedMode.k
-                        wItem.critical = pickedMode.c
-                        wItem.extraDb = pickedMode.db
-                        wItem.skillKey = pickedEval.recommendedSkillKey
-                        setDirty(true)
-                        renderWeaponsSection()
-                        recalculateAll()
-                    }
-                })
-            }
-
-            headerRow.addView(TextView(this).apply {
-                text = "電卓転送"
-                textSize = 10.5f
-                setTextColor(colorGreen)
-                setBackgroundResource(R.drawable.bg_stepper_btn)
-                setPadding(dp(8), dp(4), dp(8), dp(4))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginStart = dp(4) }
-                setOnClickListener {
-                    if (wItem.name.isBlank()) {
-                        Toast.makeText(this@CharacterActivity, "先に所持武器を選択してください", Toast.LENGTH_SHORT).show()
-                        return@setOnClickListener
-                    }
-                    val sheet = buildSheetFromUi()
-                    CharacterPickers.showPresetTransferDialog(this@CharacterActivity, sheet, wItem.toEntry(), weaponIndex = idx)
-                }
-            })
-
-            if (weaponItems.size > 1) {
-                headerRow.addView(TextView(this).apply {
-                    text = "✕"
-                    textSize = 12f
-                    setTextColor(colorRed)
-                    setBackgroundResource(R.drawable.bg_input_box)
-                    setPadding(dp(7), dp(4), dp(7), dp(4))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { marginStart = dp(4) }
-                    setOnClickListener {
-                        weaponItems.removeAt(idx)
-                        setDirty(true)
-                        renderWeaponsSection()
-                        recalculateAll()
-                    }
-                })
-            }
-            card.addView(headerRow)
-
-            // 2段目: カテゴリ選択 Spinner ＋ 購入済み武器選択ボタン
-            val weaponCategories = if (wItem.category in Sw25EquipSort.WEAPON_CATEGORIES) {
-                Sw25EquipSort.WEAPON_CATEGORIES
-            } else {
-                Sw25EquipSort.WEAPON_CATEGORIES + wItem.category
-            }
-
-            val spSkill = Spinner(this).apply {
-                adapter = ArrayAdapter(
-                    this@CharacterActivity,
-                    android.R.layout.simple_spinner_dropdown_item,
-                    weaponSkillOptions.map { it.second }
-                )
-                val skIdx = weaponSkillOptions.indexOfFirst { it.first == wItem.skillKey }
-                if (skIdx >= 0) setSelection(skIdx)
+                ).apply { topMargin = dp(7) }
             }
 
             fun openOwnedWeaponDialog() {
@@ -2041,7 +2160,8 @@ class CharacterActivity : AppCompatActivity() {
                     candidatesInCategory = weaponsForCategory(wItem.category),
                     currentName = wItem.name,
                     preferredSkillKey = wItem.skillKey,
-                    onOpenShop = { openShopForCurrentCharacter("weapon") }
+                    onOpenShop = { openShopForCurrentCharacter("weapon") },
+                    allMasterWeaponsPool = allMasterWeapons
                 ) { picked ->
                     if (picked == null) {
                         wItem.name = ""
@@ -2077,193 +2197,324 @@ class CharacterActivity : AppCompatActivity() {
                 }
             }
 
-            val catRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(5) }
-            }
-            catRow.addView(TextView(this).apply {
-                text = "カテゴリ:"
-                textSize = 11f
-                setTextColor(colorSecondary)
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = dp(4) }
-            })
-
-            val spWeaponCat = Spinner(this).apply {
-                adapter = ArrayAdapter(
-                    this@CharacterActivity,
-                    android.R.layout.simple_spinner_dropdown_item,
-                    weaponCategories
-                )
-                val cIdx = weaponCategories.indexOf(wItem.category)
-                if (cIdx >= 0) setSelection(cIdx)
-                setBackgroundResource(R.drawable.bg_input_box)
-                layoutParams = LinearLayout.LayoutParams(0, dp(34), 1f).apply { marginEnd = dp(6) }
-                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                    override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                        val newCat = weaponCategories.getOrNull(pos) ?: "ソード"
-                        if (wItem.category != newCat) {
-                            wItem.category = newCat
-                            val inNewCat = wItem.name.isNotBlank() &&
-                                allMasterWeapons.any { it.name == wItem.name && it.displayCategory == newCat }
-                            if (!inNewCat) {
-                                if (newCat == "格闘") {
-                                    wItem.name = "パンチ"
-                                    wItem.usage = "1H拳"
-                                    wItem.reqStr = 0
-                                    wItem.hitMod = 0
-                                    wItem.k = 0
-                                    wItem.critical = 12
-                                    wItem.extraDb = 0
-                                } else {
-                                    wItem.name = ""
-                                    wItem.usage = "-"
-                                    wItem.reqStr = 0
-                                    wItem.hitMod = 0
-                                    wItem.k = 0
-                                    wItem.critical = 12
-                                    wItem.extraDb = 0
-                                }
-                            }
-                            if (newCat == "ガン" || newCat == "ボウ" || newCat == "クロスボウ") {
-                                wItem.skillKey = "lvSho"
-                            } else if (newCat == "格闘" && (skillLevels["lvGra"] ?: 0) > 0) {
-                                wItem.skillKey = "lvGra"
-                            } else {
-                                wItem.skillKey = listOf("lvFig", "lvBat", "lvFen", "lvGra", "lvSho")
-                                    .filter { (skillLevels[it] ?: 0) > 0 }
-                                    .maxByOrNull { skillLevels[it] ?: 0 } ?: "lvFig"
-                            }
-
-                            if (!isBindingUi) {
-                                setDirty(true)
-                                renderWeaponsSection()
-                                recalculateAll()
-                            }
-                        }
-                    }
-
-                    override fun onNothingSelected(parent: AdapterView<*>?) {}
-                }
-            }
-            catRow.addView(spWeaponCat)
-
-            catRow.addView(TextView(this).apply {
-                text = "所持武器選択▼"
-                textSize = 11.5f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(colorBlue)
-                gravity = Gravity.CENTER
-                setBackgroundResource(R.drawable.bg_stepper_btn)
-                setPadding(dp(10), dp(6), dp(10), dp(6))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34))
-                setOnClickListener { openOwnedWeaponDialog() }
-            })
-            card.addView(catRow)
-
-            // 3段目: 選択中の購入済み武器表示ボックス（未購入品の自由手入力を防止）
-            val tvWeaponBox = TextView(this).apply {
-                val hasW = wItem.name.isNotBlank()
-                val hitS = if (wItem.hitMod >= 0) "+${wItem.hitMod}" else "${wItem.hitMod}"
-                val dbS = if (wItem.extraDb >= 0) "+${wItem.extraDb}" else "${wItem.extraDb}"
-                text = if (hasW) {
-                    "${wItem.name} （用法:${wItem.usage} ／ 必筋:${wItem.reqStr} ／ 命中修:$hitS ／ k${wItem.k}@${wItem.critical} ／ 追加D:$dbS）"
-                } else {
-                    "（未装備 — タップして所持〈${wItem.category}〉から選択／ショップで購入）"
-                }
-                textSize = 12f
-                if (hasW) setTypeface(null, Typeface.BOLD)
-                setTextColor(if (hasW) colorPrimary else colorAmber)
-                setBackgroundResource(R.drawable.bg_input_box)
+            val weaponHeaderBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeModernCardBg("#0F172A", "#1E293B", 10, 1)
                 setPadding(dp(10), dp(7), dp(10), dp(7))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(4) }
                 setOnClickListener { openOwnedWeaponDialog() }
             }
-            card.addView(tvWeaponBox)
 
-            spSkill.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                    if (isBindingUi) return
-                    val newKey = weaponSkillOptions.getOrNull(pos)?.first ?: "lvFig"
-                    if (wItem.skillKey != newKey) {
-                        if (wItem.name.isNotBlank()) {
-                            val snap = buildSheetFromUi()
-                            val mw = allMasterWeapons.firstOrNull { it.name == wItem.name && it.usage == wItem.usage }
-                                ?: allMasterWeapons.firstOrNull { it.name == wItem.name }
-                            val err = Sw25EquipRules.checkSkillCanUseWeapon(
-                                sheet = snap,
-                                skillKey = newKey,
-                                categoryJa = wItem.category,
-                                usage = wItem.usage,
-                                name = wItem.name,
-                                description = mw?.description ?: "",
-                                reqStr = wItem.reqStr,
-                                rowNote = wItem.note
-                            )
-                            if (err != null) {
-                                Toast.makeText(this@CharacterActivity, "その技能では扱えません: $err", Toast.LENGTH_LONG).show()
-                                val prevIdx = weaponSkillOptions.indexOfFirst { it.first == wItem.skillKey }.coerceAtLeast(0)
-                                spSkill.setSelection(prevIdx)
-                                return
-                            }
-                        }
-                        wItem.skillKey = newKey
-                        setDirty(true)
-                        recalculateAll()
-                    }
-                }
-
-                override fun onNothingSelected(parent: AdapterView<*>?) {}
-            }
-
-            val midRow1 = LinearLayout(this).apply {
+            val titleRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(4) }
             }
-            midRow1.addView(makeLabeledCol("使用技能", 1.2f, spSkill))
-
-            val etNote = EditText(this).apply {
-                setText(wItem.note)
-                hint = "備考（例: @防護点+1 / #器用度+2 / #筋力15）"
-                textSize = 11.5f
-                setSingleLine(true)
-                setTextColor(colorPrimary)
-                setHintTextColor(colorSecondary)
-                setBackgroundResource(R.drawable.bg_input_box)
-                setPadding(dp(8), dp(2), dp(8), dp(2))
-                addTextChangedListener(object : TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                    override fun afterTextChanged(s: Editable?) {
-                        wItem.note = s?.toString()?.trim() ?: ""
-                        if (!isBindingUi) {
-                            setDirty(true)
-                            recalculateAll()
-                        }
+            titleRow.addView(TextView(this).apply {
+                text = "⚔ #${idx + 1}"
+                textSize = 10.5f
+                isSingleLine = true
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#BAE6FD"))
+                background = makeModernCardBg("#0369A1", null, 7, 0)
+                setPadding(dp(7), dp(2), dp(7), dp(2))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(7)
+                }
+            })
+            titleRow.addView(TextView(this).apply {
+                text = if (hasW) wItem.name else "＋ タップして所持武器から選択"
+                textSize = 14f
+                isSingleLine = true
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(if (hasW) "#F8FAFC" else "#38BDF8"))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            titleRow.addView(TextView(this).apply {
+                text = if (hasW) "武器変更 ▸" else "選択 ▸"
+                textSize = 10.5f
+                isSingleLine = true
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#7DD3FC"))
+                background = makeModernCardBg("#1E293B", "#38BDF8", 999, 1)
+                setPadding(dp(9), dp(3), dp(9), dp(3))
+            })
+            if (weaponItems.size > 1) {
+                titleRow.addView(TextView(this).apply {
+                    text = "✕"
+                    textSize = 11.5f
+                    gravity = Gravity.CENTER
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(colorRed)
+                    background = makeModernCardBg("#1E293B", "#7F1D1D", 8, 1)
+                    layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginStart = dp(6) }
+                    setOnClickListener {
+                        weaponItems.removeAt(idx)
+                        setDirty(true)
+                        renderWeaponsSection()
+                        recalculateAll()
                     }
                 })
             }
-            midRow1.addView(makeLabeledCol("備考（@常時 / #行補正）", 1.8f, etNote))
-            card.addView(midRow1)
+            weaponHeaderBox.addView(titleRow)
+
+            if (hasW) {
+                val hitModS = if (wItem.hitMod >= 0) "+${wItem.hitMod}" else "${wItem.hitMod}"
+                val dbModS = if (wItem.extraDb >= 0) "+${wItem.extraDb}" else "${wItem.extraDb}"
+                weaponHeaderBox.addView(TextView(this).apply {
+                    text = "カテゴリ:${wItem.category}  ｜  用法:${wItem.usage}  ｜  必筋:${wItem.reqStr}  ｜  武器修正(命中$hitModS / 追加D$dbModS)"
+                    textSize = 10.2f
+                    isSingleLine = true
+                    setTextColor(Color.parseColor("#94A3B8"))
+                    setPadding(0, dp(4), 0, 0)
+                })
+            }
+            card.addView(weaponHeaderBox)
+
+            val statBar = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(7) }
+            }
+
+            fun makeWeaponStatTile(
+                caption: String,
+                initialVal: String,
+                weight: Float,
+                valHex: String,
+                isInteractive: Boolean = false,
+                marginEndDp: Int = 5
+            ): Pair<LinearLayout, TextView> {
+                lateinit var valTv: TextView
+                val tile = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = makeModernCardBg(
+                        fillHex = if (isInteractive) "#1E293B" else "#0F172A",
+                        strokeHex = if (isInteractive) "#38BDF8" else "#1E293B",
+                        radiusDp = 9,
+                        strokeDp = 1
+                    )
+                    setPadding(dp(7), dp(5), dp(7), dp(5))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, weight).apply {
+                        marginEnd = dp(marginEndDp)
+                    }
+                    addView(TextView(this@CharacterActivity).apply {
+                        text = caption
+                        textSize = 9.5f
+                        isSingleLine = true
+                        setTextColor(Color.parseColor(if (isInteractive) "#7DD3FC" else "#94A3B8"))
+                    })
+                    valTv = TextView(this@CharacterActivity).apply {
+                        text = initialVal
+                        textSize = if (isInteractive) 11.2f else 13f
+                        isSingleLine = true
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.parseColor(valHex))
+                        setPadding(0, dp(1), 0, 0)
+                    }
+                    addView(valTv)
+                }
+                return tile to valTv
+            }
+
+            val curSkName = weaponSkillOptions.firstOrNull { it.first == wItem.skillKey }?.second ?: "ファイター"
+            val (skillTile, tvSkVal) = makeWeaponStatTile("使用技能 ▾", curSkName, 1.48f, "#E0F2FE", isInteractive = true)
+            skillTile.setOnClickListener {
+                val snap = buildSheetFromUi()
+                val mw = allMasterWeapons.firstOrNull { it.name == wItem.name && it.usage == wItem.usage }
+                    ?: allMasterWeapons.firstOrNull { it.name == wItem.name }
+                val labels = weaponSkillOptions.map { (k, nm) ->
+                    val lv = snap.skillLevel(k)
+                    val mark = if (k == wItem.skillKey) "★ " else ""
+                    val err = if (wItem.name.isNotBlank()) {
+                        Sw25EquipRules.checkSkillCanUseWeapon(snap, k, wItem.category, wItem.usage, wItem.name, mw?.description ?: "", wItem.reqStr, wItem.note)
+                    } else null
+                    val suffix = if (err != null) "  [不可: $err]" else ""
+                    "$mark$nm (Lv.$lv)$suffix"
+                }
+                StyledChoiceDialog.show(
+                    context = this@CharacterActivity,
+                    title = "⚔ 武器 #${idx + 1} の使用技能を選択",
+                    options = labels
+                ) { pos ->
+                    val newKey = weaponSkillOptions.getOrNull(pos)?.first ?: return@show
+                    if (wItem.name.isNotBlank()) {
+                        val err = Sw25EquipRules.checkSkillCanUseWeapon(
+                            sheet = snap,
+                            skillKey = newKey,
+                            categoryJa = wItem.category,
+                            usage = wItem.usage,
+                            name = wItem.name,
+                            description = mw?.description ?: "",
+                            reqStr = wItem.reqStr,
+                            rowNote = wItem.note
+                        )
+                        if (err != null) {
+                            Toast.makeText(this@CharacterActivity, "その技能では扱えません: $err", Toast.LENGTH_LONG).show()
+                            return@show
+                        }
+                    }
+                    wItem.skillKey = newKey
+                    setDirty(true)
+                    renderWeaponsSection()
+                    recalculateAll()
+                }
+            }
+            val (hitTile, tvHitVal) = makeWeaponStatTile("命中力", "0", 0.78f, "#F8FAFC")
+            val (pwrTile, tvPwrVal) = makeWeaponStatTile("威力 / C値", "k${wItem.k} @${wItem.critical}", 1.1f, "#FCD34D")
+            val (dbTile, tvDbVal) = makeWeaponStatTile("追加D", "+0", 0.78f, "#34D399", marginEndDp = 0)
+
+            wItem.tvSkillValue = tvSkVal
+            wItem.tvHitValue = tvHitVal
+            wItem.tvPowerValue = tvPwrVal
+            wItem.tvDbValue = tvDbVal
+
+            statBar.addView(skillTile)
+            statBar.addView(hitTile)
+            statBar.addView(pwrTile)
+            statBar.addView(dbTile)
+            card.addView(statBar)
+
+            val actionRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(7) }
+            }
+
+            actionRow.addView(TextView(this).apply {
+                text = if (wItem.isDedicated) "✦ 専用(器+2) ON" else "✦ 専用(器+2)"
+                textSize = 10.5f
+                isSingleLine = true
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(if (wItem.isDedicated) "#FDE68A" else "#94A3B8"))
+                background = makeModernCardBg(
+                    if (wItem.isDedicated) "#78350F" else "#1E293B",
+                    if (wItem.isDedicated) "#F59E0B" else "#334155",
+                    999,
+                    1
+                )
+                setPadding(dp(9), dp(5), dp(9), dp(5))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(5)
+                }
+                setOnClickListener {
+                    wItem.isDedicated = !wItem.isDedicated
+                    setDirty(true)
+                    renderWeaponsSection()
+                    recalculateAll()
+                }
+            })
+
+            val siblingModes = if (wItem.name.isNotBlank()) {
+                allMasterWeapons.filter { it.name == wItem.name && it.displayCategory == wItem.category }
+            } else emptyList()
+            if (siblingModes.size >= 2) {
+                actionRow.addView(TextView(this).apply {
+                    text = "🔄 用法(${wItem.usage})"
+                    textSize = 10.5f
+                    isSingleLine = true
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#FDE68A"))
+                    background = makeModernCardBg("#1E293B", "#D97706", 999, 1)
+                    setPadding(dp(9), dp(5), dp(9), dp(5))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(5)
+                    }
+                    setOnClickListener {
+                        val snap = buildSheetFromUi()
+                        val curIdx = siblingModes.indexOfFirst { it.usage == wItem.usage }.coerceAtLeast(0)
+                        var pickedMode: MasterWeapon? = null
+                        var pickedEval: Sw25EquipRules.WeaponCheckResult? = null
+                        var firstRejectReason: String? = null
+                        for (step in 1 until siblingModes.size) {
+                            val cand = siblingModes[(curIdx + step) % siblingModes.size]
+                            val ev = Sw25EquipRules.evaluateWeaponEligibility(snap, cand, idx, wItem.skillKey)
+                            if (ev.canEquip) {
+                                pickedMode = cand
+                                pickedEval = ev
+                                break
+                            } else if (firstRejectReason == null) {
+                                firstRejectReason = "用法[${cand.usage}]: ${ev.reason}"
+                            }
+                        }
+                        if (pickedMode == null || pickedEval == null) {
+                            Toast.makeText(this@CharacterActivity, "別用法へ切り替えられません（${firstRejectReason ?: "条件未達"}）", Toast.LENGTH_LONG).show()
+                            return@setOnClickListener
+                        }
+                        wItem.usage = pickedMode.usage
+                        wItem.reqStr = pickedMode.reqStr
+                        wItem.hitMod = pickedMode.hit
+                        wItem.k = pickedMode.k
+                        wItem.critical = pickedMode.c
+                        wItem.extraDb = pickedMode.db
+                        wItem.skillKey = pickedEval.recommendedSkillKey
+                        setDirty(true)
+                        renderWeaponsSection()
+                        recalculateAll()
+                    }
+                })
+            }
+
+            val hasNote = wItem.note.isNotBlank()
+            actionRow.addView(TextView(this).apply {
+                text = if (hasNote) "📝 ${wItem.note}" else "📝 備考・補正"
+                textSize = 10.5f
+                isSingleLine = true
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(if (hasNote) "#6EE7B7" else "#CBD5E1"))
+                background = makeModernCardBg(
+                    if (hasNote) "#064E3B" else "#1E293B",
+                    if (hasNote) "#10B981" else "#334155",
+                    999,
+                    1
+                )
+                setPadding(dp(9), dp(5), dp(9), dp(5))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(5)
+                }
+                setOnClickListener {
+                    showModernNoteEditorDialog(
+                        title = "📝 武器 #${idx + 1} の備考・補正タグ",
+                        initialValue = wItem.note,
+                        hintText = "例: @防護点+1 / #器用度+2 / #筋力15",
+                        quickPresets = listOf("@防護点+1", "#命中+1", "#追加D+1", "#器用度+2", "#C値-1", "[巨人化]")
+                    ) { updatedNote ->
+                        wItem.note = updatedNote
+                        setDirty(true)
+                        renderWeaponsSection()
+                        recalculateAll()
+                    }
+                }
+            })
+
+            actionRow.addView(TextView(this).apply {
+                text = "🧮 電卓へ"
+                textSize = 10.5f
+                isSingleLine = true
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#A7F3D0"))
+                background = makeModernCardBg("#065F46", "#34D399", 999, 1)
+                setPadding(dp(9), dp(5), dp(9), dp(5))
+                setOnClickListener {
+                    if (wItem.name.isBlank()) {
+                        Toast.makeText(this@CharacterActivity, "先に所持武器を選択してください", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    val sheet = buildSheetFromUi()
+                    CharacterPickers.showPresetTransferDialog(this@CharacterActivity, sheet, wItem.toEntry(), weaponIndex = idx)
+                }
+            })
+            card.addView(actionRow)
 
             val tvSummary = TextView(this).apply {
-                textSize = 11.5f
+                textSize = 11f
                 setTypeface(null, Typeface.BOLD)
-                setTextColor(colorGreen)
-                setPadding(dp(4), dp(4), dp(4), 0)
+                setTextColor(colorRed)
+                setPadding(dp(4), dp(5), dp(4), 0)
+                visibility = View.GONE
             }
             wItem.tvLiveSummary = tvSummary
             card.addView(tvSummary)
@@ -2274,10 +2525,6 @@ class CharacterActivity : AppCompatActivity() {
 
     private fun renderArmorsSection() {
         containerArmors.removeAllViews()
-        val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
-        val colorSecondary = ContextCompat.getColor(this, R.color.text_secondary)
-        val colorBlue = ContextCompat.getColor(this, R.color.accent_blue)
-        val colorAmber = ContextCompat.getColor(this, R.color.accent_amber)
         val colorRed = ContextCompat.getColor(this, R.color.accent_red)
 
         if (armorItems.isEmpty()) {
@@ -2288,26 +2535,28 @@ class CharacterActivity : AppCompatActivity() {
         armorItems.forEachIndexed { idx, aItem ->
             aItem.category = aItem.normalizedCategory()
             val slotLbl = armorSlotLabel(idx)
-            val allowedCategories = when (aItem.slotRole) {
-                "鎧" -> Sw25EquipSort.BODY_ARMOR_CATEGORIES
-                "盾" -> listOf("盾")
-                else -> listOf("その他")
-            }
+            val isShield = aItem.slotRole == "盾"
+            val hasA = aItem.name.isNotBlank() || aItem.defPoint != 0 || aItem.evaMod != 0
 
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setBackgroundResource(R.drawable.bg_stat_cell)
-                setPadding(dp(8), dp(6), dp(8), dp(6))
+                background = makeModernCardBg(
+                    fillHex = if (hasA) "#162032" else "#111827",
+                    strokeHex = if (aItem.isDedicated) "#D97706" else if (hasA) "#334155" else "#475569",
+                    radiusDp = 11,
+                    strokeDp = 1
+                )
+                setPadding(dp(10), dp(8), dp(10), dp(8))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(5) }
+                ).apply { topMargin = dp(6) }
             }
 
             fun openOwnedArmorDialog() {
                 if (aItem.slotRole != "鎧" && aItem.slotRole != "盾") return
                 val snap = buildSheetFromUi()
-                val shopKind = if (aItem.slotRole == "盾") "shield" else "armor"
+                val shopKind = if (isShield) "shield" else "armor"
                 CharacterPickers.showCategoryArmorPicker(
                     context = this@CharacterActivity,
                     sheet = snap,
@@ -2315,7 +2564,8 @@ class CharacterActivity : AppCompatActivity() {
                     category = aItem.category,
                     candidatesInCategory = armorsForCategory(aItem.category),
                     currentName = aItem.name,
-                    onOpenShop = { openShopForCurrentCharacter(shopKind) }
+                    onOpenShop = { openShopForCurrentCharacter(shopKind) },
+                    allMasterArmorsPool = allMasterArmors
                 ) { picked ->
                     if (picked == null) {
                         aItem.name = ""
@@ -2336,106 +2586,61 @@ class CharacterActivity : AppCompatActivity() {
                 }
             }
 
-            val topRow = LinearLayout(this).apply {
+            val topBox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeModernCardBg("#0F172A", "#1E293B", 9, 1)
+                setPadding(dp(9), dp(7), dp(9), dp(7))
+                setOnClickListener { openOwnedArmorDialog() }
+            }
+
+            val r1 = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
-            topRow.addView(TextView(this).apply {
-                text = slotLbl
-                textSize = 12f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(if (aItem.slotRole == "盾") colorAmber else colorBlue)
-                layoutParams = LinearLayout.LayoutParams(dp(36), ViewGroup.LayoutParams.WRAP_CONTENT)
-            })
-
-            if (aItem.slotRole == "鎧") {
-                val spCat = Spinner(this).apply {
-                    adapter = ArrayAdapter(
-                        this@CharacterActivity,
-                        android.R.layout.simple_spinner_dropdown_item,
-                        allowedCategories
-                    )
-                    val cPos = allowedCategories.indexOf(aItem.category)
-                    if (cPos >= 0) setSelection(cPos)
-                    setBackgroundResource(R.drawable.bg_input_box)
-                    layoutParams = LinearLayout.LayoutParams(0, dp(32), 1f).apply { marginEnd = dp(6) }
-                    onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                        override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                            val picked = allowedCategories.getOrNull(pos) ?: "非金属鎧"
-                            if (aItem.category != picked) {
-                                aItem.category = picked
-                                val inPickedCat = aItem.name.isNotBlank() &&
-                                    allMasterArmors.any { it.name == aItem.name && it.displayCategory == picked }
-                                if (!inPickedCat) {
-                                    aItem.name = ""
-                                    aItem.reqStr = 0
-                                    aItem.evaMod = 0
-                                    aItem.defPoint = 0
-                                }
-                                if (!isBindingUi) {
-                                    setDirty(true)
-                                    renderArmorsSection()
-                                    renderArmorCombosSection()
-                                    recalculateAll()
-                                }
-                            }
-                        }
-
-                        override fun onNothingSelected(parent: AdapterView<*>?) {}
-                    }
-                }
-                topRow.addView(spCat)
-            } else {
-                topRow.addView(TextView(this).apply {
-                    text = if (aItem.slotRole == "盾") "カテゴリ: 盾" else "カテゴリ: その他(読込)"
-                    textSize = 11.5f
-                    setTextColor(colorSecondary)
-                    gravity = Gravity.CENTER_VERTICAL
-                    setBackgroundResource(R.drawable.bg_input_box)
-                    setPadding(dp(10), dp(4), dp(10), dp(4))
-                    layoutParams = LinearLayout.LayoutParams(0, dp(32), 1f).apply { marginEnd = dp(6) }
-                })
-            }
-
-            val cbOwn = CheckBox(this).apply {
-                text = "専用(敏+2)"
+            r1.addView(TextView(this).apply {
+                text = if (isShield) "🔰 $slotLbl" else "🛡 $slotLbl"
                 textSize = 10.5f
-                setTextColor(colorPrimary)
-                isChecked = aItem.isDedicated
-                setOnCheckedChangeListener { _, checked ->
-                    aItem.isDedicated = checked
-                    if (!isBindingUi) {
-                        setDirty(true)
-                        recalculateAll()
-                    }
+                isSingleLine = true
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(if (isShield) "#FDE68A" else "#BAE6FD"))
+                background = makeModernCardBg(if (isShield) "#78350F" else "#0369A1", null, 7, 0)
+                setPadding(dp(7), dp(2), dp(7), dp(2))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(7)
                 }
-            }
-            topRow.addView(cbOwn)
-
+            })
+            r1.addView(TextView(this).apply {
+                text = when {
+                    hasA -> aItem.name.ifBlank { aItem.category }
+                    isShield -> "＋ タップして所持している盾を選択"
+                    else -> "＋ タップして所持している鎧を選択"
+                }
+                textSize = 13.5f
+                isSingleLine = true
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(if (hasA) "#F8FAFC" else "#38BDF8"))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            })
             if (aItem.slotRole == "鎧" || aItem.slotRole == "盾") {
-                topRow.addView(TextView(this).apply {
-                    text = if (aItem.slotRole == "盾") "所持盾▼" else "所持鎧▼"
-                    textSize = 11f
+                r1.addView(TextView(this).apply {
+                    text = if (hasA) "変更 ▸" else "選択 ▸"
+                    textSize = 10.5f
+                    isSingleLine = true
                     setTypeface(null, Typeface.BOLD)
-                    setTextColor(colorBlue)
-                    gravity = Gravity.CENTER
-                    setBackgroundResource(R.drawable.bg_stepper_btn)
-                    setPadding(dp(8), dp(5), dp(8), dp(5))
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)).apply {
-                        marginStart = dp(4)
-                    }
-                    setOnClickListener { openOwnedArmorDialog() }
+                    setTextColor(Color.parseColor("#7DD3FC"))
+                    background = makeModernCardBg("#1E293B", "#38BDF8", 999, 1)
+                    setPadding(dp(8), dp(3), dp(8), dp(3))
                 })
             }
-
             if (armorItems.size > 2) {
-                topRow.addView(TextView(this).apply {
+                r1.addView(TextView(this).apply {
                     text = "✕"
-                    textSize = 12f
-                    setTextColor(colorRed)
+                    textSize = 11.5f
                     gravity = Gravity.CENTER
-                    setBackgroundResource(R.drawable.bg_input_box)
-                    layoutParams = LinearLayout.LayoutParams(dp(28), dp(32)).apply { marginStart = dp(4) }
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(colorRed)
+                    background = makeModernCardBg("#1E293B", "#7F1D1D", 8, 1)
+                    layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginStart = dp(6) }
                     setOnClickListener {
                         armorItems.removeAt(idx)
                         armorComboItems.forEach { combo ->
@@ -2457,55 +2662,81 @@ class CharacterActivity : AppCompatActivity() {
                     }
                 })
             }
-            card.addView(topRow)
+            topBox.addView(r1)
 
-            val tvArmorBox = TextView(this).apply {
-                val hasA = aItem.name.isNotBlank() || aItem.defPoint != 0 || aItem.evaMod != 0
+            if (hasA) {
                 val evaS = if (aItem.evaMod >= 0) "+${aItem.evaMod}" else "${aItem.evaMod}"
-                text = if (hasA) {
-                    "${aItem.name.ifBlank { aItem.category }} （必筋:${aItem.reqStr} ／ 防護点:${aItem.defPoint} ／ 回避修正:$evaS）"
-                } else {
-                    "（未装備 — タップして所持〈${aItem.category}〉から選択／ショップで購入）"
-                }
-                textSize = 12f
-                if (hasA) setTypeface(null, Typeface.BOLD)
-                setTextColor(if (hasA) colorPrimary else colorAmber)
-                setBackgroundResource(R.drawable.bg_input_box)
-                setPadding(dp(10), dp(6), dp(10), dp(6))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(4) }
-                setOnClickListener { openOwnedArmorDialog() }
-            }
-            card.addView(tvArmorBox)
-
-            val etNote = EditText(this).apply {
-                setText(aItem.note)
-                hint = "防具備考（例: @精神抵抗力+2）"
-                textSize = 11.5f
-                setSingleLine(true)
-                setTextColor(colorPrimary)
-                setHintTextColor(colorSecondary)
-                setBackgroundResource(R.drawable.bg_input_box)
-                setPadding(dp(8), dp(2), dp(8), dp(2))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    dp(30)
-                ).apply { topMargin = dp(4) }
-                addTextChangedListener(object : TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                    override fun afterTextChanged(s: Editable?) {
-                        aItem.note = s?.toString()?.trim() ?: ""
-                        if (!isBindingUi) {
-                            setDirty(true)
-                            recalculateAll()
-                        }
-                    }
+                topBox.addView(TextView(this).apply {
+                    text = "種別:${aItem.category}  ｜  必筋:${aItem.reqStr}  ｜  防護点:+${aItem.defPoint}  ｜  回避修正:$evaS"
+                    textSize = 10.8f
+                    isSingleLine = true
+                    setTextColor(Color.parseColor("#CBD5E1"))
+                    setPadding(0, dp(4), 0, 0)
                 })
             }
-            card.addView(etNote)
+            card.addView(topBox)
+
+            val subRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    topMargin = dp(6)
+                }
+            }
+            subRow.addView(TextView(this).apply {
+                text = if (aItem.isDedicated) "✦ 専用(敏+2) ON" else "✦ 専用(敏+2)"
+                textSize = 10.5f
+                isSingleLine = true
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(if (aItem.isDedicated) "#FDE68A" else "#94A3B8"))
+                background = makeModernCardBg(
+                    if (aItem.isDedicated) "#78350F" else "#1E293B",
+                    if (aItem.isDedicated) "#F59E0B" else "#334155",
+                    999,
+                    1
+                )
+                setPadding(dp(9), dp(4), dp(9), dp(4))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(6)
+                }
+                setOnClickListener {
+                    aItem.isDedicated = !aItem.isDedicated
+                    setDirty(true)
+                    renderArmorsSection()
+                    recalculateAll()
+                }
+            })
+
+            val hasArmorNote = aItem.note.isNotBlank()
+            subRow.addView(TextView(this).apply {
+                text = if (hasArmorNote) "📝 ${aItem.note}" else "📝 防具備考（@補正など）"
+                textSize = 10.5f
+                isSingleLine = true
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(if (hasArmorNote) "#6EE7B7" else "#94A3B8"))
+                background = makeModernCardBg(
+                    if (hasArmorNote) "#064E3B" else "#1E293B",
+                    if (hasArmorNote) "#10B981" else "#334155",
+                    999,
+                    1
+                )
+                setPadding(dp(9), dp(4), dp(9), dp(4))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    showModernNoteEditorDialog(
+                        title = "📝 $slotLbl の備考・常時補正",
+                        initialValue = aItem.note,
+                        hintText = "例: @精神抵抗力+2 / @防護点+1",
+                        quickPresets = listOf("@防護点+1", "@回避力+1", "@生命抵抗力+1", "@精神抵抗力+2")
+                    ) { updated ->
+                        aItem.note = updated
+                        setDirty(true)
+                        renderArmorsSection()
+                        recalculateAll()
+                    }
+                }
+            })
+            card.addView(subRow)
 
             containerArmors.addView(card)
         }
@@ -2513,8 +2744,6 @@ class CharacterActivity : AppCompatActivity() {
 
     private fun renderArmorCombosSection() {
         containerArmorCombos.removeAllViews()
-        val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
-        val colorSecondary = ContextCompat.getColor(this, R.color.text_secondary)
         val colorGreen = ContextCompat.getColor(this, R.color.accent_green)
         val colorRed = ContextCompat.getColor(this, R.color.accent_red)
 
@@ -2529,12 +2758,12 @@ class CharacterActivity : AppCompatActivity() {
         armorComboItems.forEachIndexed { cIdx, combo ->
             val box = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setBackgroundResource(R.drawable.bg_stat_cell)
-                setPadding(dp(8), dp(6), dp(8), dp(6))
+                background = makeModernCardBg("#162032", "#334155", 11, 1)
+                setPadding(dp(10), dp(8), dp(10), dp(8))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(4) }
+                ).apply { topMargin = dp(5) }
             }
 
             val topRow = LinearLayout(this).apply {
@@ -2542,38 +2771,39 @@ class CharacterActivity : AppCompatActivity() {
                 gravity = Gravity.CENTER_VERTICAL
             }
 
-            val spEvaSkill = Spinner(this).apply {
-                adapter = ArrayAdapter(
-                    this@CharacterActivity,
-                    android.R.layout.simple_spinner_dropdown_item,
-                    evasionSkillOptions.map { it.second }
-                )
-                val pos = evasionSkillOptions.indexOfFirst { it.first == combo.skillKey }
-                if (pos >= 0) setSelection(pos)
-                layoutParams = LinearLayout.LayoutParams(dp(128), dp(32))
-                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                    override fun onItemSelected(parent: AdapterView<*>?, view: View?, p: Int, id: Long) {
-                        val sk = evasionSkillOptions[p].first
-                        if (combo.skillKey != sk) {
-                            combo.skillKey = sk
-                            if (!isBindingUi) {
-                                setDirty(true)
-                                recalculateAll()
-                            }
+            val curEvaSkLabel = evasionSkillOptions.firstOrNull { it.first == combo.skillKey }?.second ?: "自動(最高Lv)"
+            topRow.addView(TextView(this).apply {
+                text = "回避技能: $curEvaSkLabel ▾"
+                textSize = 11f
+                isSingleLine = true
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#E0F2FE"))
+                background = makeModernCardBg("#1E293B", "#38BDF8", 999, 1)
+                setPadding(dp(9), dp(5), dp(9), dp(5))
+                setOnClickListener {
+                    StyledChoiceDialog.show(
+                        context = this@CharacterActivity,
+                        title = "⚡ 回避力判定に用いる技能を選択",
+                        options = evasionSkillOptions.map { (k, lbl) ->
+                            val mark = if (k == combo.skillKey) "★ " else ""
+                            "$mark$lbl"
                         }
+                    ) { p ->
+                        combo.skillKey = evasionSkillOptions[p].first
+                        setDirty(true)
+                        renderArmorCombosSection()
+                        recalculateAll()
                     }
-
-                    override fun onNothingSelected(parent: AdapterView<*>?) {}
                 }
-            }
-            topRow.addView(spEvaSkill)
+            })
 
             val tvResult = TextView(this).apply {
-                text = "回避: 0  |  防護点: 0"
+                text = "回避力: 0  ｜  防護点: 0"
                 textSize = 13f
+                isSingleLine = true
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(colorGreen)
-                gravity = Gravity.CENTER_VERTICAL
+                gravity = Gravity.END or Gravity.CENTER_VERTICAL
                 setPadding(dp(8), 0, dp(4), 0)
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
@@ -2583,11 +2813,11 @@ class CharacterActivity : AppCompatActivity() {
             if (armorComboItems.size > 1) {
                 topRow.addView(TextView(this).apply {
                     text = "✕"
-                    textSize = 12f
+                    textSize = 11.5f
                     setTextColor(colorRed)
                     gravity = Gravity.CENTER
-                    setBackgroundResource(R.drawable.bg_input_box)
-                    layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+                    background = makeModernCardBg("#1E293B", "#7F1D1D", 8, 1)
+                    layoutParams = LinearLayout.LayoutParams(dp(26), dp(26)).apply { marginStart = dp(4) }
                     setOnClickListener {
                         armorComboItems.removeAt(cIdx)
                         setDirty(true)
@@ -2605,35 +2835,44 @@ class CharacterActivity : AppCompatActivity() {
                     layoutParams = LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = dp(2) }
+                    ).apply { topMargin = dp(6) }
                 }
                 indexChunk.forEach { aIdx ->
                     val ar = armorItems[aIdx]
                     val slotLbl = armorSlotLabel(aIdx)
-                    val shortLabel = slotLbl + if (ar.name.isNotBlank()) "(${ar.name.take(4)})" else "(未装備)"
-                    checksRow.addView(CheckBox(this).apply {
+                    val checked = aIdx in combo.checkedIndices
+                    val shortLabel = (if (checked) "✓ " else "") + slotLbl + ":" +
+                        (if (ar.name.isNotBlank()) ar.name.take(7) else "未装備")
+                    checksRow.addView(TextView(this).apply {
                         text = shortLabel
                         textSize = 10.5f
-                        setTextColor(colorPrimary)
-                        isChecked = aIdx in combo.checkedIndices
-                        setOnCheckedChangeListener { _, checked ->
-                            if (isBindingUi) return@setOnCheckedChangeListener
-                            var exclusivityTriggered = false
-                            if (checked) {
+                        isSingleLine = true
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.parseColor(if (checked) "#A7F3D0" else "#94A3B8"))
+                        background = makeModernCardBg(
+                            if (checked) "#064E3B" else "#1E293B",
+                            if (checked) "#10B981" else "#334155",
+                            999,
+                            1
+                        )
+                        setPadding(dp(9), dp(4), dp(9), dp(4))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            marginEnd = dp(5)
+                        }
+                        setOnClickListener {
+                            val nextChecked = aIdx !in combo.checkedIndices
+                            if (nextChecked) {
                                 if (ar.slotRole == "鎧" || ar.slotRole == "盾") {
-                                    val removed = combo.checkedIndices.removeAll { otherIdx ->
+                                    combo.checkedIndices.removeAll { otherIdx ->
                                         otherIdx != aIdx && armorItems.getOrNull(otherIdx)?.slotRole == ar.slotRole
                                     }
-                                    if (removed) exclusivityTriggered = true
                                 }
                                 combo.checkedIndices.add(aIdx)
                             } else {
                                 combo.checkedIndices.remove(aIdx)
                             }
                             setDirty(true)
-                            if (exclusivityTriggered) {
-                                renderArmorCombosSection()
-                            }
+                            renderArmorCombosSection()
                             recalculateAll()
                         }
                     })
@@ -2641,32 +2880,27 @@ class CharacterActivity : AppCompatActivity() {
                 box.addView(checksRow)
             }
 
-            val etComboNote = EditText(this).apply {
-                setText(combo.note)
-                hint = "合計行備考（例: #敏捷度+2 / #敏捷度15 / [巨人化]）"
-                textSize = 11f
-                setSingleLine(true)
-                setTextColor(colorPrimary)
-                setHintTextColor(colorSecondary)
-                setBackgroundResource(R.drawable.bg_input_box)
-                setPadding(dp(8), dp(2), dp(8), dp(2))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    dp(30)
-                ).apply { topMargin = dp(2) }
-                addTextChangedListener(object : TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                    override fun afterTextChanged(s: Editable?) {
-                        combo.note = s?.toString()?.trim() ?: ""
-                        if (!isBindingUi) {
-                            setDirty(true)
-                            recalculateAll()
-                        }
+            val hasComboNote = combo.note.isNotBlank()
+            box.addView(TextView(this).apply {
+                text = if (hasComboNote) "📝 パターン補正: ${combo.note}" else "📝 パターン補正タグ（#敏捷度+2 / [巨人化] 等）"
+                textSize = 10.2f
+                isSingleLine = true
+                setTextColor(Color.parseColor(if (hasComboNote) "#6EE7B7" else "#94A3B8"))
+                setPadding(dp(2), dp(6), dp(2), 0)
+                setOnClickListener {
+                    showModernNoteEditorDialog(
+                        title = "📝 防具合計パターンの補正タグ",
+                        initialValue = combo.note,
+                        hintText = "例: #敏捷度+2 / #回避+1 / #防護+1",
+                        quickPresets = listOf("#回避+1", "#防護+1", "#敏捷度+2", "[巨人化]")
+                    ) { updated ->
+                        combo.note = updated
+                        setDirty(true)
+                        renderArmorCombosSection()
+                        recalculateAll()
                     }
-                })
-            }
-            box.addView(etComboNote)
+                }
+            })
 
             containerArmorCombos.addView(box)
         }
@@ -2704,66 +2938,29 @@ class CharacterActivity : AppCompatActivity() {
         ensureBaseAccessoriesOrder()
         containerAccessories.removeAllViews()
 
-        val colorPrimary = ContextCompat.getColor(this, R.color.text_primary)
-        val colorSecondary = ContextCompat.getColor(this, R.color.text_secondary)
-        val colorBlue = ContextCompat.getColor(this, R.color.accent_blue)
         val colorRed = ContextCompat.getColor(this, R.color.accent_red)
 
         accessoryItems.forEachIndexed { idx, acc ->
             val hasSubBelow = !acc.isSubSlot && accessoryItems.any { it.slot == acc.slot && it.isSubSlot }
+            val hasAcc = acc.name.isNotBlank()
 
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setBackgroundResource(R.drawable.bg_stat_cell)
-                setPadding(dp(6), dp(5), dp(6), dp(5))
+                background = makeModernCardBg(
+                    fillHex = if (hasAcc) "#162032" else "#111827",
+                    strokeHex = if (acc.dedicatedType.isNotBlank()) "#D97706" else if (hasAcc) "#334155" else "#1E293B",
+                    radiusDp = 10,
+                    strokeDp = 1
+                )
+                setPadding(dp(9), dp(7), dp(9), dp(7))
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply {
-                    topMargin = dp(if (acc.isSubSlot) 2 else 5)
-                    if (acc.isSubSlot) marginStart = dp(14)
+                    topMargin = dp(if (acc.isSubSlot) 3 else 5)
+                    if (acc.isSubSlot) marginStart = dp(12)
                 }
             }
-
-            val row1 = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-
-            if (!acc.isSubSlot) {
-                val cbAddSub = CheckBox(this).apply {
-                    isChecked = hasSubBelow
-                    minWidth = 0
-                    minHeight = 0
-                    setOnCheckedChangeListener { _, checked ->
-                        if (isBindingUi) return@setOnCheckedChangeListener
-                        if (checked) {
-                            accessoryItems.add(idx + 1, MutableAccessory(slot = acc.slot, isSubSlot = true))
-                        } else {
-                            accessoryItems.removeAll { it.slot == acc.slot && it.isSubSlot }
-                        }
-                        setDirty(true)
-                        renderAccessoriesSection()
-                        recalculateAll()
-                    }
-                }
-                row1.addView(cbAddSub)
-            } else {
-                row1.addView(TextView(this).apply {
-                    text = "↳"
-                    textSize = 12f
-                    setTextColor(colorBlue)
-                    setPadding(dp(4), 0, dp(6), 0)
-                })
-            }
-
-            row1.addView(TextView(this).apply {
-                text = if (acc.isSubSlot) "${acc.slot}+" else acc.slot
-                textSize = 11.5f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(if (acc.isSubSlot) colorBlue else colorPrimary)
-                layoutParams = LinearLayout.LayoutParams(dp(40), ViewGroup.LayoutParams.WRAP_CONTENT)
-            })
 
             val candidates = accessoriesForSlot(acc.slot)
 
@@ -2794,69 +2991,93 @@ class CharacterActivity : AppCompatActivity() {
                 }
             }
 
-            val tvAccBox = TextView(this).apply {
-                val hasAcc = acc.name.isNotBlank()
-                text = if (hasAcc) acc.name else "（未装備 — 所持［${acc.slot}］から選択）"
-                textSize = 12f
-                setSingleLine(true)
-                if (hasAcc) setTypeface(null, Typeface.BOLD)
-                setTextColor(if (hasAcc) colorPrimary else colorSecondary)
+            val row1 = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setBackgroundResource(R.drawable.bg_input_box)
-                setPadding(dp(8), dp(2), dp(8), dp(2))
-                layoutParams = LinearLayout.LayoutParams(0, dp(32), 1f).apply { marginEnd = dp(3) }
-                setOnClickListener { openOwnedAccessoryDialog() }
             }
-            row1.addView(tvAccBox)
 
             row1.addView(TextView(this).apply {
-                text = "所持品▼"
+                text = if (acc.isSubSlot) "↳ ${acc.slot}+" else acc.slot
                 textSize = 10.5f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(colorBlue)
+                isSingleLine = true
                 gravity = Gravity.CENTER
-                setBackgroundResource(R.drawable.bg_stepper_btn)
-                setPadding(dp(6), dp(4), dp(6), dp(4))
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(32)).apply {
-                    marginEnd = dp(3)
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(if (acc.isSubSlot) "#BAE6FD" else "#E2E8F0"))
+                background = makeModernCardBg(if (acc.isSubSlot) "#0C4A6E" else "#1E293B", "#334155", 7, 1)
+                setPadding(dp(7), dp(3), dp(7), dp(3))
+                layoutParams = LinearLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(7)
+                }
+            })
+
+            row1.addView(TextView(this).apply {
+                text = if (hasAcc) acc.name else "＋ 所持［${acc.slot}］から選択"
+                textSize = 12.5f
+                isSingleLine = true
+                setTypeface(null, if (hasAcc) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(Color.parseColor(if (hasAcc) "#F8FAFC" else "#64748B"))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(5)
                 }
                 setOnClickListener { openOwnedAccessoryDialog() }
             })
 
-            val spDed = Spinner(this).apply {
-                adapter = ArrayAdapter(
-                    this@CharacterActivity,
-                    android.R.layout.simple_spinner_dropdown_item,
-                    accessoryDedicatedOptions.map { it.second }
-                )
-                val dIdx = accessoryDedicatedOptions.indexOfFirst { it.first == acc.dedicatedType }
-                if (dIdx >= 0) setSelection(dIdx)
-                layoutParams = LinearLayout.LayoutParams(dp(90), dp(32))
-                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-                    override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                        val picked = accessoryDedicatedOptions[pos].first
-                        if (acc.dedicatedType != picked) {
-                            acc.dedicatedType = picked
-                            if (!isBindingUi) {
-                                setDirty(true)
-                                recalculateAll()
-                            }
-                        }
-                    }
-
-                    override fun onNothingSelected(parent: AdapterView<*>?) {}
-                }
+            val (dedLabel, dedBg, dedFg) = when (acc.dedicatedType) {
+                "HP" -> Triple("❤️専用HP+2", "#7F1D1D", "#FECACA")
+                "MP" -> Triple("💧専用MP+2", "#1E3A8A", "#BFDBFE")
+                else -> Triple("専用:なし", "#1E293B", "#94A3B8")
             }
-            row1.addView(spDed)
+            row1.addView(TextView(this).apply {
+                text = dedLabel
+                textSize = 9.8f
+                isSingleLine = true
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(dedFg))
+                background = makeModernCardBg(dedBg, "#334155", 999, 1)
+                setPadding(dp(8), dp(3), dp(8), dp(3))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(4)
+                }
+                setOnClickListener {
+                    acc.dedicatedType = when (acc.dedicatedType) {
+                        "" -> "HP"
+                        "HP" -> "MP"
+                        else -> ""
+                    }
+                    setDirty(true)
+                    renderAccessoriesSection()
+                    recalculateAll()
+                }
+            })
 
-            if (acc.isSubSlot) {
+            if (!acc.isSubSlot) {
+                row1.addView(TextView(this).apply {
+                    text = if (hasSubBelow) "サブON" else "＋サブ"
+                    textSize = 9.8f
+                    isSingleLine = true
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor(if (hasSubBelow) "#7DD3FC" else "#94A3B8"))
+                    background = makeModernCardBg(if (hasSubBelow) "#0C4A6E" else "#1E293B", "#334155", 999, 1)
+                    setPadding(dp(7), dp(3), dp(7), dp(3))
+                    setOnClickListener {
+                        if (!hasSubBelow) {
+                            accessoryItems.add(idx + 1, MutableAccessory(slot = acc.slot, isSubSlot = true))
+                        } else {
+                            accessoryItems.removeAll { it.slot == acc.slot && it.isSubSlot }
+                        }
+                        setDirty(true)
+                        renderAccessoriesSection()
+                        recalculateAll()
+                    }
+                })
+            } else {
                 row1.addView(TextView(this).apply {
                     text = "✕"
-                    textSize = 11.5f
+                    textSize = 11f
                     setTextColor(colorRed)
                     gravity = Gravity.CENTER
-                    setBackgroundResource(R.drawable.bg_input_box)
-                    layoutParams = LinearLayout.LayoutParams(dp(26), dp(30)).apply { marginStart = dp(3) }
+                    background = makeModernCardBg("#1E293B", "#7F1D1D", 7, 1)
+                    layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
                     setOnClickListener {
                         accessoryItems.removeAt(idx)
                         setDirty(true)
@@ -2865,35 +3086,30 @@ class CharacterActivity : AppCompatActivity() {
                     }
                 })
             }
+            card.addView(row1)
 
-            val etNote = EditText(this).apply {
-                setText(acc.note)
-                hint = "効果・備考（例: @器用度増強+2 / @防護点+1）"
-                textSize = 11f
-                setSingleLine(true)
-                setTextColor(colorPrimary)
-                setHintTextColor(colorSecondary)
-                setBackgroundResource(R.drawable.bg_input_box)
-                setPadding(dp(8), dp(2), dp(8), dp(2))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    dp(30)
-                ).apply { topMargin = dp(3) }
-                addTextChangedListener(object : TextWatcher {
-                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                    override fun afterTextChanged(s: Editable?) {
-                        acc.note = s?.toString()?.trim() ?: ""
-                        if (!isBindingUi) {
+            if (hasAcc || acc.note.isNotBlank()) {
+                card.addView(TextView(this).apply {
+                    text = if (acc.note.isNotBlank()) "📝 ${acc.note}" else "📝 タップして効果・@補正タグを編集"
+                    textSize = 10.5f
+                    maxLines = 1
+                    setTextColor(Color.parseColor(if (acc.note.contains("@")) "#6EE7B7" else "#94A3B8"))
+                    setPadding(dp(2), dp(4), dp(2), 0)
+                    setOnClickListener {
+                        showModernNoteEditorDialog(
+                            title = "📝 ［${acc.slot}］${acc.name} の効果・@補正",
+                            initialValue = acc.note,
+                            hintText = "例: @器用度増強+1 / @防護点+1",
+                            quickPresets = listOf("@器用度増強+1", "@敏捷度増強+1", "@筋力増強+1", "@知力増強+1", "@防護点+1", "@移動力+2")
+                        ) { updated ->
+                            acc.note = updated
                             setDirty(true)
+                            renderAccessoriesSection()
                             recalculateAll()
                         }
                     }
                 })
             }
-
-            card.addView(row1)
-            card.addView(etNote)
             containerAccessories.addView(card)
         }
     }
@@ -3271,12 +3487,15 @@ class CharacterActivity : AppCompatActivity() {
         })
 
         cbShowUnmetLevel.setOnCheckedChangeListener { _, _ ->
+            refreshModernTogglePillsUi()
             if (!isBindingUi) setDirty(true)
         }
         cbAllowVagrant.setOnCheckedChangeListener { _, _ ->
+            refreshModernTogglePillsUi()
             if (!isBindingUi) setDirty(true)
         }
         cbShowAllFeatLevels.setOnCheckedChangeListener { _, _ ->
+            refreshModernTogglePillsUi()
             if (!isBindingUi) renderFeatAndArtSlotsSection()
         }
         cbDisableAutoLang.setOnCheckedChangeListener { _, _ ->
@@ -3286,17 +3505,24 @@ class CharacterActivity : AppCompatActivity() {
             }
         }
         cbPhysFang.setOnCheckedChangeListener { _, _ ->
+            refreshModernTogglePillsUi()
             if (!isBindingUi) {
                 setDirty(true)
                 recalculateAll()
             }
         }
         cbPhysTail.setOnCheckedChangeListener { _, _ ->
+            refreshModernTogglePillsUi()
             if (!isBindingUi) {
                 setDirty(true)
                 recalculateAll()
             }
         }
+        pillToggleUnmetLevel.setOnClickListener { cbShowUnmetLevel.isChecked = !cbShowUnmetLevel.isChecked }
+        pillToggleAllowVagrant.setOnClickListener { cbAllowVagrant.isChecked = !cbAllowVagrant.isChecked }
+        pillToggleAllFeatLevels.setOnClickListener { cbShowAllFeatLevels.isChecked = !cbShowAllFeatLevels.isChecked }
+        pillTogglePhysFang.setOnClickListener { cbPhysFang.isChecked = !cbPhysFang.isChecked }
+        pillTogglePhysTail.setOnClickListener { cbPhysTail.isChecked = !cbPhysTail.isChecked }
     }
 
     private fun setupButtonActions() {
@@ -4852,7 +5078,9 @@ class CharacterActivity : AppCompatActivity() {
                 onOpenManualCreationEditor = {
                     isCreationMode = true
                     recalculateAll()
-                }
+                },
+                onJumpToSkillsTab = { switchTab(1) },
+                onJumpToEquipTab = { switchTab(3) }
             )
         }
 
@@ -5035,10 +5263,15 @@ class CharacterActivity : AppCompatActivity() {
         // 5. 特技・自動習得・判定パッケージ・言語ヒント更新
         val autoFeats = s.autoAcquiredFeats()
         if (autoFeats.isEmpty()) {
-            tvAutoFeatsBox.text = "自動習得特技なし"
+            tvAutoFeatsBox.text = "自動習得特技なし（グラップラーLv1・スカウトLv5等で自動反映）"
             tvAutoFeatsBox.setTextColor(colorSecondary)
         } else {
-            tvAutoFeatsBox.text = autoFeats.joinToString("\n") { (name, src) -> "・$name （$src）" }
+            tvAutoFeatsBox.text = autoFeats.joinToString("\n") { (name, src) ->
+                val clean = name.removePrefix("《").removeSuffix("》").trim()
+                val sum = cachedMasterFeatsByName[clean]?.description?.lineSequence()?.firstOrNull()?.trim().orEmpty()
+                val sumSuffix = if (sum.isNotBlank()) " — $sum" else ""
+                "★ 《$clean》 ($src)$sumSuffix"
+            }
             tvAutoFeatsBox.setTextColor(colorGreen)
         }
 
@@ -5153,32 +5386,47 @@ class CharacterActivity : AppCompatActivity() {
                 )
             } else null
             val combinedErr = rankErr ?: traitErr ?: skillErr
-            val skName = if (entry.category == "ガン") "シューター+マギテック" else (CharacterSheet.SKILL_DEF_MAP[entry.skillKey]?.name ?: "技能")
-            val dedNote = if (entry.isDedicated) " [専用:器+2]" else ""
-            val errSuffix = if (combinedErr != null) "\n  ⛔ $combinedErr" else ""
+            val skDefName = CharacterSheet.SKILL_DEF_MAP[entry.skillKey]?.name ?: "ファイター"
+            val skLvNow = s.skillLevel(entry.skillKey)
+            val hitSign = if (hit >= 0) "+$hit" else "$hit"
+
+            wItem.tvSkillValue?.text = if (entry.category == "ガン") "射撃+魔動機(Lv.$skLvNow)" else "$skDefName Lv.$skLvNow"
+            wItem.tvHitValue?.text = hitSign
+            wItem.tvPowerValue?.text = "k$effK @$effC"
+            wItem.tvDbValue?.text = dbSign
 
             wItem.tvLiveSummary?.apply {
-                text = "→ [$skName$dedNote] 命中: $hit  |  k$effK @$effC  |  追加D: $dbSign$errSuffix"
-                setTextColor(if (combinedErr != null) colorRed else colorGreen)
+                if (combinedErr != null) {
+                    text = "⛔ $combinedErr"
+                    visibility = View.VISIBLE
+                } else {
+                    text = ""
+                    visibility = View.GONE
+                }
             }
         }
 
         armorComboItems.forEachIndexed { idx, comboItem ->
             val comboEntry = s.armorCombos.getOrNull(idx) ?: comboItem.toEntry((s.armors.size - 1).coerceAtLeast(0))
             val (eva, def) = s.calcArmorComboEvaAndDef(comboEntry)
-            comboItem.tvResult?.text = "回避力: $eva  |  防護点: $def"
+            comboItem.tvResult?.text = "回避力: $eva  ｜  防護点: $def"
         }
 
         val firstW = s.weapons.first()
         val (firstEva, firstDef) = s.armorCombos.firstOrNull()?.let { s.calcArmorComboEvaAndDef(it) } ?: (0 to 0)
+        val firstHit = s.calcWeaponHit(firstW)
+        val firstHitSign = if (firstHit >= 0) "+$firstHit" else "$firstHit"
         val firstDb = s.calcWeaponDb(firstW)
         val firstDbSign = if (firstDb >= 0) "+$firstDb" else "$firstDb"
         val atInfo = if (at.isEmpty()) "" else "\n@常時補正: ${at.toSummaryText()}"
         val firstWLabel = firstW.name.ifBlank { "未装備" }
         val invCount = s.ownedInventory.sumOf { it.quantity }
         tvEquipLivePreview.text =
-            "所持金: ${fmtNum(s.money)} G (所持品 ${invCount}点)  |  筋力: ${s.str()}  |  回避 $firstEva / 防護点 $firstDef\n" +
-                "武器1【$firstWLabel】 命中 ${s.calcWeaponHit(firstW)} / k${s.calcWeaponEffectiveK(firstW)} @${s.calcWeaponEffectiveCrit(firstW)} db$firstDbSign$atInfo"
+            "所持金: ${fmtNum(s.money)} G (所持品 ${invCount}点) | 筋力: ${s.str()} | 回避 $firstEva / 防護点 $firstDef\n" +
+                "武器1【$firstWLabel】 命中 $firstHitSign / k${s.calcWeaponEffectiveK(firstW)} @${s.calcWeaponEffectiveCrit(firstW)} db$firstDbSign$atInfo"
+
+        refreshModernTogglePillsUi()
+        renderModernEquipKpiDashboard(s, firstW, firstHitSign, firstDbSign, firstEva, firstDef, invCount, at)
 
         val ruleProfile = Sw25EquipRules.buildActiveRuleProfileSummary(s)
         val auditIssues = Sw25EquipRules.auditCharacterEquipment(s, allMasterWeapons, allMasterArmors)
@@ -5205,6 +5453,86 @@ class CharacterActivity : AppCompatActivity() {
         tvHonorSummary.text =
             "残名誉点: ${fmtNum(remHonor)} / 総獲得: ${fmtNum(s.honor)} （消費計: ${fmtNum(usedHonor)}点 [ランク$rankCost]）"
         tvHonorSummary.setTextColor(if (remHonor < 0) colorRed else colorGreen)
+    }
+
+    private fun renderModernEquipKpiDashboard(
+        s: CharacterSheet,
+        firstW: WeaponEntry,
+        firstHitSign: String,
+        firstDbSign: String,
+        firstEva: Int,
+        firstDef: Int,
+        invCount: Int,
+        at: GlobalAtModifiers
+    ) {
+        containerEquipKpiDashboard.removeAllViews()
+
+        val kpiRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+        }
+
+        fun makeKpiTile(label: String, mainVal: String, subVal: String, accentHex: String, marginEndDp: Int): LinearLayout =
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = makeModernCardBg("#162032", "#334155", 10, 1)
+                setPadding(dp(8), dp(6), dp(8), dp(6))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(marginEndDp)
+                }
+                addView(TextView(this@CharacterActivity).apply {
+                    text = label
+                    textSize = 9.5f
+                    isSingleLine = true
+                    setTextColor(Color.parseColor("#94A3B8"))
+                })
+                addView(TextView(this@CharacterActivity).apply {
+                    text = mainVal
+                    textSize = 15.5f
+                    isSingleLine = true
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor(accentHex))
+                    setPadding(0, dp(1), 0, 0)
+                })
+                addView(TextView(this@CharacterActivity).apply {
+                    text = subVal
+                    textSize = 9f
+                    isSingleLine = true
+                    setTextColor(Color.parseColor("#CBD5E1"))
+                })
+            }
+
+        val fencerCap = (s.str() + 1) / 2
+        kpiRow.addView(makeKpiTile("💰 所持金", "${fmtNum(s.money)} G", "所持品 ${invCount}点", "#FCD34D", 5))
+        kpiRow.addView(makeKpiTile("💪 筋力(必筋)", "${s.str()}", "軽戦士上限 $fencerCap", "#E2E8F0", 5))
+        kpiRow.addView(makeKpiTile("⚡ 回避力", "$firstEva", "敏捷B +${s.agiB()}", "#38BDF8", 5))
+        kpiRow.addView(makeKpiTile("🛡 防護点", "$firstDef", "種族/習熟込", "#34D399", 0))
+        containerEquipKpiDashboard.addView(kpiRow)
+
+        val summaryBar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = makeModernCardBg("#0F172A", "#1E293B", 9, 1)
+            setPadding(dp(9), dp(6), dp(9), dp(6))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(6)
+            }
+        }
+        val firstWLabel = firstW.name.ifBlank { "未装備" }
+        summaryBar.addView(TextView(this).apply {
+            text = "⚔ メイン武器【$firstWLabel】  命中 $firstHitSign  ｜  威力 k${s.calcWeaponEffectiveK(firstW)} @${s.calcWeaponEffectiveCrit(firstW)}  ｜  追加D $firstDbSign"
+            textSize = 11.2f
+            isSingleLine = true
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#E2E8F0"))
+        })
+        if (!at.isEmpty()) {
+            summaryBar.addView(TextView(this).apply {
+                text = "✦ 常時補正(@): ${at.toSummaryText()}"
+                textSize = 10.2f
+                setTextColor(Color.parseColor("#6EE7B7"))
+                setPadding(0, dp(2), 0, 0)
+            })
+        }
+        containerEquipKpiDashboard.addView(summaryBar)
     }
 
     private fun renderActionPackageTable(
