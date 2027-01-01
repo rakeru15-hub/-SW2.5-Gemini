@@ -340,7 +340,7 @@ class Sw25Database private constructor(private val appContext: Context) {
         val out = LinkedHashMap<String, String>()
         try {
             openMaster().rawQuery(
-                "SELECT w.name, COALESCE(m.range_m, '') FROM items w JOIN weapon_modes m ON w.id = m.item_id WHERE m.range_m IS NOT NULL AND TRIM(m.range_m) != ''",
+                "SELECT w.name, COALESCE(m.range_m, '') FROM weapons w JOIN weapon_modes m ON w.id = m.weapon_id WHERE m.range_m IS NOT NULL AND TRIM(m.range_m) != ''",
                 null
             ).use { c ->
                 while (c.moveToNext()) {
@@ -1341,7 +1341,7 @@ class Sw25Database private constructor(private val appContext: Context) {
             }
         }
 
-        openRuntimeReadable().let { db ->
+        try { openRuntimeReadable().let { db ->
             db.rawQuery(runtimeSql, arrayOf(like, like, catArg, minLv.toString(), maxLv.toString())).use { c ->
                 while (c.moveToNext()) {
                     val mId = c.getString(0)
@@ -1367,7 +1367,7 @@ class Sw25Database private constructor(private val appContext: Context) {
                     )
                 }
             }
-        }
+        } } catch (_: Exception) {}
         return byId.values.toList()
     }
 
@@ -1687,6 +1687,18 @@ class Sw25Database private constructor(private val appContext: Context) {
                 try { db.execSQL(sql) } catch (_: Exception) {}
             }
             tryAlter("ALTER TABLE data_packs ADD COLUMN priority INTEGER NOT NULL DEFAULT 50")
+            tryAlter("ALTER TABLE data_packs ADD COLUMN installed_at INTEGER NOT NULL DEFAULT 0")
+            tryAlter("ALTER TABLE items ADD COLUMN category_ja TEXT NOT NULL DEFAULT ''")
+            tryAlter("ALTER TABLE items ADD COLUMN is_for_sale INTEGER NOT NULL DEFAULT 1")
+            tryAlter("ALTER TABLE items ADD COLUMN at_modifier TEXT NOT NULL DEFAULT ''")
+            tryAlter("ALTER TABLE monsters ADD COLUMN intelligence TEXT")
+            tryAlter("ALTER TABLE monsters ADD COLUMN perception TEXT")
+            tryAlter("ALTER TABLE monsters ADD COLUMN reaction TEXT")
+            tryAlter("ALTER TABLE monsters ADD COLUMN core_part TEXT NOT NULL DEFAULT '本体'")
+            tryAlter("ALTER TABLE monsters ADD COLUMN ext_json TEXT NOT NULL DEFAULT '{}'")
+            tryAlter("ALTER TABLE monster_parts ADD COLUMN part_count INTEGER NOT NULL DEFAULT 1")
+            tryAlter("ALTER TABLE monster_parts ADD COLUMN hit_fixed INTEGER")
+            tryAlter("ALTER TABLE monster_parts ADD COLUMN eva_fixed INTEGER")
 
             tryAlter("ALTER TABLE world_regions ADD COLUMN priority INTEGER NOT NULL DEFAULT 50")
             tryAlter("ALTER TABLE world_regions ADD COLUMN macro_region_id TEXT NOT NULL DEFAULT 'bullight'")

@@ -59,6 +59,7 @@ import com.example.sw25floating.shop.ShopActivity
 import com.example.sw25floating.ui.PixelArtIconRenderer
 import com.example.sw25floating.ui.StyledChoiceDialog
 import com.example.sw25floating.world.RaxiaWorldRepository
+import com.example.sw25floating.world.TownHubUiHelper
 import com.example.sw25floating.world.WorldFacilityDialogs
 import com.example.sw25floating.world.WorldMapActivity
 import java.text.NumberFormat
@@ -78,6 +79,12 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val KV_HOME_SHOWCASE_CHAR_ID = "home_showcase_char_id"
+        private const val TAB_HOME = 0
+        private const val TAB_TOWN = 1
+        private const val TAB_PARTY = 2
+        private const val TAB_RECRUIT = 3
+        private const val TAB_QUEST = 4
+        private const val TAB_MENU = 5
     }
 
     private lateinit var db: Sw25Database
@@ -90,23 +97,28 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvHudCalendarAndParty: TextView
     private lateinit var scrollHomeBody: ScrollView
 
-    // 下部5タブ＆パネル
+    // 下部6タブ＆パネル（現在地タブ追加）
     private lateinit var navTabHome: LinearLayout
+    private lateinit var navTabTown: LinearLayout
     private lateinit var navTabParty: LinearLayout
     private lateinit var navTabRecruit: LinearLayout
     private lateinit var navTabQuest: LinearLayout
     private lateinit var navTabMenu: LinearLayout
     private lateinit var tvNavLabelHome: TextView
+    private lateinit var tvNavLabelTown: TextView
     private lateinit var tvNavLabelParty: TextView
     private lateinit var tvNavLabelRecruit: TextView
     private lateinit var tvNavLabelQuest: TextView
     private lateinit var tvNavLabelMenu: TextView
 
     private lateinit var panelTabHome: LinearLayout
+    private lateinit var panelTabTown: LinearLayout
     private lateinit var panelTabParty: LinearLayout
     private lateinit var panelTabRecruit: LinearLayout
     private lateinit var panelTabQuest: LinearLayout
     private lateinit var panelTabMenu: LinearLayout
+    private lateinit var containerCurrentTownHub: LinearLayout
+    private val townHubState = TownHubUiHelper.State()
 
     // Tab 0: ホーム
     private lateinit var containerHomeHeroStage: LinearLayout
@@ -221,11 +233,24 @@ class MainActivity : AppCompatActivity() {
         setupMenuAndFloatingToolsActions()
 
         reloadCharactersAndPresets()
-        switchBottomTab(0)
+        switchBottomTab(TAB_HOME)
     }
 
     override fun onResume() {
         super.onResume()
+        val victory = RaxiaWorldRepository.consumePendingCombatVictory(this)
+        if (victory != null) {
+            when (victory.sourceKind) {
+                "abyss_guardian", "northern_abyss" -> {
+                    townHubState.subTabIndex = 3
+                    Toast.makeText(this, "🏆 守護魔神を撃破！『現在地』の魔域タブから〈奈落の核〉を破壊してシャードを回収できます！", Toast.LENGTH_LONG).show()
+                }
+                "guild_quest" -> {
+                    townHubState.subTabIndex = 0
+                    Toast.makeText(this, "🏆 依頼標的を討伐！冒険者ギルドで達成報告を行えます！", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
         updatePermissionStatus()
         reloadCharactersAndPresets()
     }
@@ -243,21 +268,25 @@ class MainActivity : AppCompatActivity() {
         scrollHomeBody = findViewById(R.id.scroll_home_body)
 
         navTabHome = findViewById(R.id.nav_tab_home)
+        navTabTown = findViewById(R.id.nav_tab_town)
         navTabParty = findViewById(R.id.nav_tab_party)
         navTabRecruit = findViewById(R.id.nav_tab_recruit)
         navTabQuest = findViewById(R.id.nav_tab_quest)
         navTabMenu = findViewById(R.id.nav_tab_menu)
         tvNavLabelHome = findViewById(R.id.tv_nav_label_home)
+        tvNavLabelTown = findViewById(R.id.tv_nav_label_town)
         tvNavLabelParty = findViewById(R.id.tv_nav_label_party)
         tvNavLabelRecruit = findViewById(R.id.tv_nav_label_recruit)
         tvNavLabelQuest = findViewById(R.id.tv_nav_label_quest)
         tvNavLabelMenu = findViewById(R.id.tv_nav_label_menu)
 
         panelTabHome = findViewById(R.id.panel_tab_home)
+        panelTabTown = findViewById(R.id.panel_tab_town)
         panelTabParty = findViewById(R.id.panel_tab_party)
         panelTabRecruit = findViewById(R.id.panel_tab_recruit)
         panelTabQuest = findViewById(R.id.panel_tab_quest)
         panelTabMenu = findViewById(R.id.panel_tab_menu)
+        containerCurrentTownHub = findViewById(R.id.container_current_town_hub)
 
         containerHomeHeroStage = findViewById(R.id.container_home_hero_stage)
         tvHomeQuestEyebrow = findViewById(R.id.tv_home_quest_eyebrow)
@@ -318,16 +347,17 @@ class MainActivity : AppCompatActivity() {
     // 下部5タブ切替（ホーム ／ 編成 ／ 作成・募集［ガチャ枠］ ／ 出撃 ／ 拠点・設定）
     // =========================================================================
     private fun setupBottomNavigation() {
-        navTabHome.setOnClickListener { switchBottomTab(0) }
-        navTabParty.setOnClickListener { switchBottomTab(1) }
-        navTabRecruit.setOnClickListener { switchBottomTab(2) }
-        navTabQuest.setOnClickListener { switchBottomTab(3) }
-        navTabMenu.setOnClickListener { switchBottomTab(4) }
+        navTabHome.setOnClickListener { switchBottomTab(TAB_HOME) }
+        navTabTown.setOnClickListener { switchBottomTab(TAB_TOWN) }
+        navTabParty.setOnClickListener { switchBottomTab(TAB_PARTY) }
+        navTabRecruit.setOnClickListener { switchBottomTab(TAB_RECRUIT) }
+        navTabQuest.setOnClickListener { switchBottomTab(TAB_QUEST) }
+        navTabMenu.setOnClickListener { switchBottomTab(TAB_MENU) }
     }
 
     private fun switchBottomTab(index: Int) {
         activeBottomTab = index
-        val panels = listOf(panelTabHome, panelTabParty, panelTabRecruit, panelTabQuest, panelTabMenu)
+        val panels = listOf(panelTabHome, panelTabTown, panelTabParty, panelTabRecruit, panelTabQuest, panelTabMenu)
         panels.forEachIndexed { i, panel ->
             panel.visibility = if (i == index) View.VISIBLE else View.GONE
         }
@@ -336,10 +366,11 @@ class MainActivity : AppCompatActivity() {
         val colIdle = ContextCompat.getColor(this, R.color.text_secondary)
 
         val standardTabs = listOf(
-            0 to (navTabHome to tvNavLabelHome),
-            1 to (navTabParty to tvNavLabelParty),
-            3 to (navTabQuest to tvNavLabelQuest),
-            4 to (navTabMenu to tvNavLabelMenu)
+            TAB_HOME to (navTabHome to tvNavLabelHome),
+            TAB_TOWN to (navTabTown to tvNavLabelTown),
+            TAB_PARTY to (navTabParty to tvNavLabelParty),
+            TAB_QUEST to (navTabQuest to tvNavLabelQuest),
+            TAB_MENU to (navTabMenu to tvNavLabelMenu)
         )
         for ((tabIdx, pair) in standardTabs) {
             val (box, lbl) = pair
@@ -349,8 +380,8 @@ class MainActivity : AppCompatActivity() {
             lbl.setTypeface(null, if (isSel) Typeface.BOLD else Typeface.NORMAL)
         }
 
-        // 中央ガチャ枠［✨ 作成・募集］は専用グラデーションピル装飾
-        val isRecruit = index == 2
+        // ガチャ枠［✨ 作成・募集］は専用グラデーションピル装飾
+        val isRecruit = index == TAB_RECRUIT
         navTabRecruit.setBackgroundResource(
             if (isRecruit) R.drawable.bg_rpg_nav_center_active else R.drawable.bg_rpg_nav_center_idle
         )
@@ -358,11 +389,32 @@ class MainActivity : AppCompatActivity() {
 
         scrollHomeBody.post { scrollHomeBody.scrollTo(0, 0) }
         when (index) {
-            0 -> renderHomeLobbySection()
-            1 -> renderPartyFormationSection()
-            2 -> renderSampleCatalogSection()
-            3 -> renderCampaignQuestHubSection()
+            TAB_HOME -> renderHomeLobbySection()
+            TAB_TOWN -> renderCurrentTownTabSection()
+            TAB_PARTY -> renderPartyFormationSection()
+            TAB_RECRUIT -> renderSampleCatalogSection()
+            TAB_QUEST -> renderCampaignQuestHubSection()
         }
+    }
+
+    private fun renderCurrentTownTabSection() {
+        TownHubUiHelper.renderHomeCurrentTownTab(
+            ctx = this,
+            db = db,
+            container = containerCurrentTownHub,
+            state = townHubState,
+            onStateChanged = {
+                updateTopHudBar()
+                renderHomeLobbySection()
+                renderCurrentTownTabSection()
+            },
+            onOpenFullWorldMap = { openMapCanvas ->
+                startActivity(
+                    Intent(this, WorldMapActivity::class.java)
+                        .putExtra(WorldMapActivity.EXTRA_OPEN_MAP_CANVAS, openMapCanvas)
+                )
+            }
+        )
     }
 
     // =========================================================================
@@ -370,10 +422,10 @@ class MainActivity : AppCompatActivity() {
     // =========================================================================
     private fun setupHomeAndQuestActions() {
         findViewById<View>(R.id.layout_hud_region_chip).setOnClickListener {
-            startActivity(Intent(this, WorldMapActivity::class.java))
+            switchBottomTab(TAB_TOWN)
         }
         findViewById<View>(R.id.tile_home_world_map).setOnClickListener {
-            startActivity(Intent(this, WorldMapActivity::class.java))
+            switchBottomTab(TAB_TOWN)
         }
         findViewById<View>(R.id.tile_home_free_battle).setOnClickListener {
             startActivity(Intent(this, CombatActivity::class.java))
@@ -488,7 +540,7 @@ class MainActivity : AppCompatActivity() {
             val candidates = savedCharacters.filter { it.inParty }.ifEmpty { savedCharacters }
             if (candidates.isEmpty()) {
                 Toast.makeText(this, "先に『作成・募集』タブで冒険者を作成またはスカウトしてください", Toast.LENGTH_SHORT).show()
-                switchBottomTab(2)
+                switchBottomTab(TAB_RECRUIT)
                 return@setOnClickListener
             }
             if (candidates.size == 1) {
@@ -616,7 +668,7 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(Color.WHITE)
                 backgroundTintList = ColorStateList.valueOf(Color.parseColor("#7C3AED"))
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42))
-                setOnClickListener { switchBottomTab(2) }
+                setOnClickListener { switchBottomTab(TAB_RECRUIT) }
             })
         } else {
             val savedShowcaseId = db.getKv(KV_HOME_SHOWCASE_CHAR_ID, "")
@@ -747,7 +799,7 @@ class MainActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                     topMargin = dp(10)
                 }
-                setOnClickListener { switchBottomTab(1) }
+                setOnClickListener { switchBottomTab(TAB_PARTY) }
             }
             partyList.take(5).forEach { member ->
                 val isShown = member.id == leader.id
@@ -805,9 +857,9 @@ class MainActivity : AppCompatActivity() {
             tvHomeQuestTitle.text = "${curReg?.fullTitle ?: "ラクシアの世界"}を旅する"
             tvHomeQuestSub.text = curReg?.description?.takeIf { it.isNotBlank() }
                 ?: "世界地図から近隣都市への移動、ギルド依頼、奈落の魔域討伐、または全公式キャンペーンに挑戦できます。"
-            btnHomeQuestGo.text = "🗺 ワールドマップへ出撃"
+            btnHomeQuestGo.text = "📍 現在地の施設・移動を開く"
             btnHomeQuestGo.setOnClickListener {
-                startActivity(Intent(this, WorldMapActivity::class.java))
+                switchBottomTab(TAB_TOWN)
             }
         }
     }
@@ -879,7 +931,7 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(Color.WHITE)
                 backgroundTintList = ColorStateList.valueOf(colorBlue)
                 layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f).apply { marginEnd = dp(5) }
-                setOnClickListener { switchBottomTab(2) }
+                setOnClickListener { switchBottomTab(TAB_RECRUIT) }
             })
             rowBtns.addView(Button(this).apply {
                 text = "⚡ おすすめ4人即編成"
@@ -1320,7 +1372,7 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("一括加入して編成を確認") { _, _ ->
                 templates.forEach { t -> SampleCharacterCatalog.instantiateToParty(this, t) }
                 reloadCharactersAndPresets()
-                switchBottomTab(1)
+                switchBottomTab(TAB_PARTY)
                 Toast.makeText(this, "$partyTitle（4名）をパーティへ追加しました！", Toast.LENGTH_LONG).show()
             }
             .setNegativeButton("キャンセル", null)
@@ -1551,7 +1603,7 @@ class MainActivity : AppCompatActivity() {
                 val typed = etCustomName.text.toString().trim().takeIf { it.isNotEmpty() && it != tpl.title }
                 val created = SampleCharacterCatalog.instantiateToParty(this, tpl, typed)
                 reloadCharactersAndPresets()
-                switchBottomTab(1)
+                switchBottomTab(TAB_PARTY)
                 Toast.makeText(this, "「${created.characterName}」がパーティに参加しました！", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("キャンセル", null)
@@ -1750,7 +1802,7 @@ class MainActivity : AppCompatActivity() {
             val sheet = currentLinkedSheet()
             if (sheet == null) {
                 Toast.makeText(this, "先にキャラクターを作成またはスカウトしてください", Toast.LENGTH_SHORT).show()
-                switchBottomTab(2)
+                switchBottomTab(TAB_RECRUIT)
                 return@setOnClickListener
             }
             presets = PresetRepository.syncAllSlotsFromCharacter(this, sheet, notify = true)
@@ -1867,8 +1919,9 @@ class MainActivity : AppCompatActivity() {
         updateTopHudBar()
         renderHomeLobbySection()
         renderPartyFormationSection()
-        if (activeBottomTab == 2) renderSampleCatalogSection()
-        if (activeBottomTab == 3) renderCampaignQuestHubSection()
+        if (activeBottomTab == TAB_TOWN) renderCurrentTownTabSection()
+        if (activeBottomTab == TAB_RECRUIT) renderSampleCatalogSection()
+        if (activeBottomTab == TAB_QUEST) renderCampaignQuestHubSection()
     }
 
     private fun applyPresetToTestInputs(preset: CalcPreset?) {
@@ -1920,7 +1973,7 @@ class MainActivity : AppCompatActivity() {
             AlertDialog.Builder(this)
                 .setTitle("連動キャラクターが未作成です")
                 .setMessage("パーティにキャラクターを作成またはサンプル群から追加すると、装備武器や攻撃魔法がプリセットと自動連動します。")
-                .setPositiveButton("作成・募集を開く") { _, _ -> switchBottomTab(2) }
+                .setPositiveButton("作成・募集を開く") { _, _ -> switchBottomTab(TAB_RECRUIT) }
                 .setNeutralButton("手動数値を登録") { _, _ -> saveManualTestValuesToActiveSlot() }
                 .setNegativeButton("キャンセル", null)
                 .show()

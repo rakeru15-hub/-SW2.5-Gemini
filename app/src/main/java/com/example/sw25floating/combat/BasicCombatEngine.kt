@@ -191,284 +191,285 @@ data class UnitPart(
     val isDefeated: Boolean get() = currentHp <= 0
 }
 
-data class CombatUnit(
+class CombatUnit(
     val id: String,
     val sheetId: String = "",
     val isAlly: Boolean,
-    var fumbleExpEarnedInBattle: Int = 0,
     val name: String,
     val level: Int,
     var area: BasicArea,
-    var posX: Int = 0,
-    var posY: Int = 0,
-    var hexQ: Int = 0,
-    var hexR: Int = 0,
-    var displayHexQ: Int = 0,
-    var displayHexR: Int = 0,
-    var initialDeployHexQ: Int = 0,
-    var initialDeployHexR: Int = 0,
-    var turnStartHexQ: Int = 0,
-    var turnStartHexR: Int = 0,
-    var turnMovedHexPath: List<HexCoord> = emptyList(),
-    var lastMoveRound: Int = 0,
-    var lastMoveOriginQ: Int = 0,
-    var lastMoveOriginR: Int = 0,
-    var lastMovedMeters: Int = 0,
-    var lastMovedHexPath: List<HexCoord> = emptyList(),
-    val pixelIconId: String = "",
-    var expertX: Double = 0.0,
-    var expertY: Double = 0.0,
-    var moveSpeedMeters: Int = 15,
-    var skirmishAreaId: String? = null,
-    var actualMovedMetersThisTurn: Int = 0,
-    val hasMeasuringWandItem: Boolean = false,
-    val hasNoEscapeGlassesItem: Boolean = false,
-    val hasLuckyFeatherItem: Boolean = false,
-    val hasChickenBeltItem: Boolean = false,
-    val hasReflectorShieldItem: Boolean = false,
-    val hasTotalReflectorItem: Boolean = false,
-    val treasureEnhancements: MutableList<EpicTreasuryCatalog.MonsterTreasureEnhancement> = mutableListOf(),
-    val treasureUsedFlags: MutableSet<String> = mutableSetOf(),
-    val category: String = "人族",
-    val race: String = "人間",
-    val raceAbility: String = "",
-    val faith: String = "",
-    val intelligence: String = "人間並み",
-    val perception: String = "五感",
-    val skillLevels: Map<String, Int> = emptyMap(),
-    val dexB: Int = 0,
-    val agiB: Int = 0,
-    val strB: Int = 0,
-    val vitB: Int = 0,
-    val intB: Int = 0,
-    val mndB: Int = 0,
-    val raceMagicBonus: Int = 0,
-    val globalMagicMod: Int = 0,
     val initiativeBase: Int,
     val knowledgeBase: Int,
     val canReadWeakness: Boolean = true,
-    val hasWeaknessExploitFeat: Boolean = false,
-    val notoriety: Int = 0,
-    val weaknessVal: Int? = null,
-    val weaknessText: String = "",
     val vitResBase: Int = 0,
     val vitResFixed: Int = vitResBase + 7,
     val mndResBase: Int = 0,
     val mndResFixed: Int = mndResBase + 7,
-    val magicPower: Int = 0,
-    val magicSkillLv: Int = 0,
-    val weaponName: String = "武器",
-    val weaponCategory: String = "ソード",
-    val weaponK: Int = 10,
-    val weaponC: Int = 10,
-    val weaponDb: Int = 0,
-    val attackKind: String = "melee",
-    val weaponRange: Int = 0,
-    var weaponOptions: List<CombatWeaponOption> = emptyList(),
-    var selectedWeaponIndex: Int = 0,
-    val learnedFeats: Set<String> = emptySet(),
-    val learnedEnhancerArts: List<MasterArt> = emptyList(),
-    val learnedSongs: List<MasterArt> = emptyList(),
-    val learnedRidingArts: List<MasterArt> = emptyList(),
-    val learnedAlchemyArts: List<MasterArt> = emptyList(),
-    val learnedGeomancyArts: List<MasterArt> = emptyList(),
-    val learnedWarleaderArts: List<MasterArt> = emptyList(),
-    val hasTargeting: Boolean = false,
-    val hasHawkEye: Boolean = false,
-    val hasCoverFeat: Boolean = false,
-    val isFencer: Boolean = false,
-    val hasMetalArmor: Boolean = false,
-    val hasHeavyNonMetalArmor: Boolean = false,
-    val ignoresArmorCastPenalty: Boolean = false,
-    val hasHolySymbol: Boolean = true,
-    val magisphereMaxTier: Int = 3,
-    val hasMagicCatalyst: Boolean = true,
-    val fairyGemCount: Int = 6,
-    var fairyContractMode: String = "4系統", // "4系統" | "3系統" | "全系統"
-    val bottleDollLevel: Int = 0,
-    val bottleDollName: String = "",
-    var bottleDollGachaLeft: Int = 0,
-    val bottleDollConfig: com.example.sw25floating.character.MartialSchoolCatalog.CharacterBottleDollConfig = com.example.sw25floating.character.MartialSchoolCatalog.CharacterBottleDollConfig(),
-    var bottleDollPosX: Int = 0,
-    var bottleDollPosY: Int = 0,
-    var bottleDollMental: Int = 0,
-    var bottleDollBustCount: Int = 0,
-    var bottleDollDisabledThisBattle: Boolean = false,
-    var bottleDollAutoMentalGuard: Boolean = true,
-    val bottleDollUsedHealKeys: MutableSet<String> = mutableSetOf(),
-    var limitOverNextMagic: Boolean = false,
-    var burstMagicNextMagic: Boolean = false,
-    var streamMagicNextMagic: Boolean = false,
-    val hasEvenGloveItem: Boolean = false,
-    val hasVandorShieldItem: Boolean = false,
-    val hasLightningLureAmmo: Boolean = false,
-    var hasManaRecycrystal: Boolean = false,
-    var manaRecycrystalPoints: Int = 0,
-    var manaRecycrystalRechargePending: Boolean = false,
-    var mashouRensekiCount: Int = 0,
-    var instantScrollCount: Int = 0,
-    var quickChargeJellyCount: Int = 0,
-    var graceWaterCount: Int = 0,
-    var slipperySprayCount: Int = 0,
-    var meleeAttackedThisTurn: Boolean = false,
-    var magicCastThisTurn: Boolean = false,
-    val hasInstrument: Boolean = true,
-    val hasAlchemyKit: Boolean = true,
-    val geographName: String = "",
-    val geographCapTen: Int = 0,
-    val geographCapChi: Int = 0,
-    val geographCapJin: Int = 0,
-    var geographDeployed: Boolean = false,
-    var myakuTen: Int = 0,
-    var myakuChi: Int = 0,
-    var myakuJin: Int = 0,
-    val activeGeomancies: MutableList<ActiveGeomancy> = mutableListOf(),
-    var shunmyaku1Count: Int = 0,
-    var shunmyaku2Count: Int = 0,
-    var soukokuBeadCount: Int = 0,
-    var shunmyakuUsedThisTurn: Boolean = false,
-    val geoHealUsedTargets: MutableSet<String> = mutableSetOf(),
-    val geoMpUsedTargets: MutableSet<String> = mutableSetOf(),
-    val hasWarleaderEmblem: Boolean = false,
-    val hasFameEmblem: Boolean = false,
-    var fameEmblemUsedThisBattle: Boolean = false,
-    val hasGloryEmblem: Boolean = false,
-    var gloryEmblemUsedThisBattle: Boolean = false,
-    val hasWarBannerEmblem: Boolean = false,
-    val hasShieldEmblem: Boolean = false,
-    var shieldEmblemUsedThisBattle: Boolean = false,
-    var jinki: Int = 0,
-    var prevKohoRank: Int = 0,
-    var prevKohoSystem: String = "",
-    var kohoInspireMaxRankNext: Int = 0,
-    var kohoUsedThisRound: Boolean = false,
-    var jinritsuUsedThisRound: Boolean = false,
-    var jinritsuUsedCountThisRound: Int = 0,
-    var flexibleCommandRounds: Int = 0,
-    var usedKohoThisRoundRank: Int = 0,
-    var upbeat: Int = 0,
-    var calm: Int = 0,
-    var charm: Int = 0,
-    var activeSongName: String = "",
-    var usedFinaleLastTurn: Boolean = false,
-    val bardPets: List<String> = emptyList(),
-    var petActiveSongName: String = "",
-    var petActiveKind: String = "",
-    var petSongRemainingRounds: Int = 0,
-    var petSongsRemainingToday: Int = 3,
-    var isMounted: Boolean = false,
-    val manaCrystals: MutableList<Int> = mutableListOf(),
-    val materialCards: MutableMap<String, Int> = mutableMapOf(),
-    val combatPotions: MutableMap<String, Int> = mutableMapOf(),
-    var loadedBullet: LoadedBullet? = null,
-    val swordShards: Int = 0,
-    val spoils: List<MasterMonsterSpoil> = emptyList(),
     val parts: MutableList<UnitPart>,
-    val rawAbilities: List<MasterMonsterAbility> = emptyList(),
-    val obstacleRules: List<ObstacleRule> = emptyList(),
-    val onHitPoisons: List<OnHitPoisonRule> = emptyList(),
-    val flightBonus: Int = 0,
-    val standPenaltyPartKeys: Set<String> = emptySet(),
-    val immuneNormalWeapon: Boolean = false,
-    val immuneBladedCrit: Boolean = false,
-    val bladedExtraDef: Int = 0,
-    val slashImpactReduce: Int = 0,
-    val immuneElements: Set<String> = emptySet(),
-    val weakElements: Map<String, Int> = emptyMap(),
-    val immuneMindEffect: Boolean = false,
-    val immuneMindWeakOnly: Boolean = false,
-    val immunePoisonDisease: Boolean = false,
-    var fateFlipAvailable: Boolean = false,
-    val abilityCooldowns: MutableMap<String, Int> = mutableMapOf(),
-    val abilityUsesCount: MutableMap<String, Int> = mutableMapOf(),
-    val effects: MutableList<TimedEffect> = mutableListOf(),
-    val prepUsedKeys: MutableSet<String> = mutableSetOf(),
-    var knowledgeKnown: Boolean = false,
-    var weaknessRevealed: Boolean = false,
-    var weaknessDoubled: Boolean = false,
-    var hasActed: Boolean = false,
-    var remainingMainActions: Int = 1,
-    var selectedDeclFeat: String = "",
-    var movedThisTurn: MoveType = MoveType.NONE,
-    var fullMovePenalty: Boolean = false,
-    var withdrawPrepared: Boolean = false,
-    var fullAttackActive: Boolean = false,
-    var defenseStanceMode: String = "", // "" | "eva" | "def"
-    var magicStrikeActive: Boolean = false,
-    var enhancerUsedThisTurn: Boolean = false,
-    var recoveryArtUsedThisRound: Boolean = false,
-    var alchemyUsedThisTurn: Boolean = false,
-    var geomancyUsedThisTurn: Boolean = false,
-    var extraAttackUsedThisTurn: Boolean = false,
-    var coverTargetId: String? = null,
-    var coverMaxCount: Int = 1,
-    var coverUsedCountThisRound: Int = 0,
-    var isProne: Boolean = false,
-    var stoodUpPenalty: Boolean = false,
-    var bonusHit: Int = 0,
-    var bonusDmg: Int = 0,
-    var bonusDef: Int = 0,
-    var excludedFromField: Boolean = false,
     val companionType: String = "", // "" | "mount" | "golem" | "fellow"
-    val ownerUnitId: String = "",
-    var summonRemainingRounds: Int = 999,
-    val maxTurnActionsBase: Int = 1,
-    val use2dFlatDamage: Boolean = false,
-    val hasSnakeFamiliarPoison: Boolean = false,
-    val mountAutonomousWhenDismounted: Boolean = true,
-    val golemAllOutDmgBonus: Int = 0,
-    val golemChargeDmgBonus: Int = 0,
-    val golemTailSwing: Boolean = false,
-    val golemBreaths: List<GolemEnhanceSpec> = emptyList(),
-    val mountSpecialNames: List<String> = emptyList(),
-    val fellowProfile: FellowProfile? = null,
-    val equippedShieldReqStr: Int = -1,
-    val equippedShieldDef: Int = 0,
-    val equippedShieldPosEva: Int = 0,
-    val taint: Int = 0,
-    val pcRacialWeakness: String = "",
-    var pcWeaknessConcealed: Boolean = false,
-    var lastBasiliskGazeRound: Int = -99,
-    var rangekiUsedThisRound: Boolean = false,
-    var kasumetoriDeclared: Boolean = false,
-    var kasumetoriUsedThisRound: Boolean = false,
-    val robbedSpoilParts: MutableSet<String> = mutableSetOf(),
-    var swordGraceEnabled: Boolean = false,
-    var swordGraceAvailable: Boolean = false,
-    var swordGracePhrase: String = "",
-    var swordGraceSelfPreDeclared: Boolean = false,
-    var swordGraceAllySupportBonus: Int = 0,
-    var swordGraceMidRecoveries: Int = 0,
-    var shadowStepEvaRerollTier: Int = 0,
-    val castSpellCounts: MutableMap<String, Int> = mutableMapOf(),
-    val doorImpVesselKey: String = "emblem",
-    var activeSummonedDemon: MonstrousLoreCatalog.SummonableDemonSpec? = null,
-    var demonDirectMpSpent: Int = 0,
-    var demonActedThisRound: Boolean = false,
-    var demonReturnPenalty: Int = 0,
-    var demonPotentialMod: Int = 0,
-    var demonEvilContract: Boolean = false,
-    var demonMighty: Boolean = false,
-    var demonRecommandReady: Boolean = false,
-    var demonBranchReady: Boolean = false,
-    var demonDismissRetryCount: Int = 0,
-    val symbolicLoreAppliedGroups: MutableSet<String> = mutableSetOf(),
-    val hasDistortionMaskItem: Boolean = false,
-    val hasRiverweedCloakItem: Boolean = false,
-    var useGoldEnchantActive: Boolean = true,
-    var distortionMaskExtraSteps: Int = 0,
-    var giantSlayerCursePts: Int = 0,
-    var giantSlayerAppliedSteps: Int = 0,
-    var griffonBaseSheetMaxHp: Int = 0,
-    var griffonBaseSheetMaxMp: Int = 0,
-    val allOwnedAndEquippedItemNames: Set<String> = emptySet(),
-    val hasFlexGripShield: Boolean = false,
-    var setsugekkaPattern: Int = 0,
-    var vindFirstAttackHitThisTurn: Boolean = false,
-    var vindAttackCountThisTurn: Int = 0,
-    var bmRoarEarringUsed: Boolean = false,
-    var bmFlareStoneCount: Int = 0
+    val ownerUnitId: String = ""
 ) {
+    var fumbleExpEarnedInBattle: Int = 0
+    var posX: Int = 0
+    var posY: Int = 0
+    var hexQ: Int = 0
+    var hexR: Int = 0
+    var displayHexQ: Int = 0
+    var displayHexR: Int = 0
+    var initialDeployHexQ: Int = 0
+    var initialDeployHexR: Int = 0
+    var turnStartHexQ: Int = 0
+    var turnStartHexR: Int = 0
+    var turnMovedHexPath: List<HexCoord> = emptyList()
+    var lastMoveRound: Int = 0
+    var lastMoveOriginQ: Int = 0
+    var lastMoveOriginR: Int = 0
+    var lastMovedMeters: Int = 0
+    var lastMovedHexPath: List<HexCoord> = emptyList()
+    var pixelIconId: String = ""
+    var expertX: Double = 0.0
+    var expertY: Double = 0.0
+    var moveSpeedMeters: Int = 15
+    var skirmishAreaId: String? = null
+    var actualMovedMetersThisTurn: Int = 0
+    var hasMeasuringWandItem: Boolean = false
+    var hasNoEscapeGlassesItem: Boolean = false
+    var hasLuckyFeatherItem: Boolean = false
+    var hasChickenBeltItem: Boolean = false
+    var hasReflectorShieldItem: Boolean = false
+    var hasTotalReflectorItem: Boolean = false
+    var treasureEnhancements: MutableList<EpicTreasuryCatalog.MonsterTreasureEnhancement> = mutableListOf()
+    var treasureUsedFlags: MutableSet<String> = mutableSetOf()
+    var category: String = "人族"
+    var race: String = "人間"
+    var raceAbility: String = ""
+    var faith: String = ""
+    var intelligence: String = "人間並み"
+    var perception: String = "五感"
+    var skillLevels: Map<String, Int> = emptyMap()
+    var dexB: Int = 0
+    var agiB: Int = 0
+    var strB: Int = 0
+    var vitB: Int = 0
+    var intB: Int = 0
+    var mndB: Int = 0
+    var raceMagicBonus: Int = 0
+    var globalMagicMod: Int = 0
+    var hasWeaknessExploitFeat: Boolean = false
+    var notoriety: Int = 0
+    var weaknessVal: Int? = null
+    var weaknessText: String = ""
+    var magicPower: Int = 0
+    var magicSkillLv: Int = 0
+    var weaponName: String = "武器"
+    var weaponCategory: String = "ソード"
+    var weaponK: Int = 10
+    var weaponC: Int = 10
+    var weaponDb: Int = 0
+    var attackKind: String = "melee"
+    var weaponRange: Int = 0
+    var weaponOptions: List<CombatWeaponOption> = emptyList()
+    var selectedWeaponIndex: Int = 0
+    var learnedFeats: Set<String> = emptySet()
+    var learnedEnhancerArts: List<MasterArt> = emptyList()
+    var learnedSongs: List<MasterArt> = emptyList()
+    var learnedRidingArts: List<MasterArt> = emptyList()
+    var learnedAlchemyArts: List<MasterArt> = emptyList()
+    var learnedGeomancyArts: List<MasterArt> = emptyList()
+    var learnedWarleaderArts: List<MasterArt> = emptyList()
+    var hasTargeting: Boolean = false
+    var hasHawkEye: Boolean = false
+    var hasCoverFeat: Boolean = false
+    var isFencer: Boolean = false
+    var hasMetalArmor: Boolean = false
+    var hasHeavyNonMetalArmor: Boolean = false
+    var ignoresArmorCastPenalty: Boolean = false
+    var hasHolySymbol: Boolean = true
+    var magisphereMaxTier: Int = 3
+    var hasMagicCatalyst: Boolean = true
+    var fairyGemCount: Int = 6
+    var fairyContractMode: String = "4系統" // "4系統" | "3系統" | "全系統"
+    var bottleDollLevel: Int = 0
+    var bottleDollName: String = ""
+    var bottleDollGachaLeft: Int = 0
+    var bottleDollConfig: com.example.sw25floating.character.MartialSchoolCatalog.CharacterBottleDollConfig = com.example.sw25floating.character.MartialSchoolCatalog.CharacterBottleDollConfig()
+    var bottleDollPosX: Int = 0
+    var bottleDollPosY: Int = 0
+    var bottleDollMental: Int = 0
+    var bottleDollBustCount: Int = 0
+    var bottleDollDisabledThisBattle: Boolean = false
+    var bottleDollAutoMentalGuard: Boolean = true
+    var bottleDollUsedHealKeys: MutableSet<String> = mutableSetOf()
+    var limitOverNextMagic: Boolean = false
+    var burstMagicNextMagic: Boolean = false
+    var streamMagicNextMagic: Boolean = false
+    var hasEvenGloveItem: Boolean = false
+    var hasVandorShieldItem: Boolean = false
+    var hasLightningLureAmmo: Boolean = false
+    var hasManaRecycrystal: Boolean = false
+    var manaRecycrystalPoints: Int = 0
+    var manaRecycrystalRechargePending: Boolean = false
+    var mashouRensekiCount: Int = 0
+    var instantScrollCount: Int = 0
+    var quickChargeJellyCount: Int = 0
+    var graceWaterCount: Int = 0
+    var slipperySprayCount: Int = 0
+    var meleeAttackedThisTurn: Boolean = false
+    var magicCastThisTurn: Boolean = false
+    var hasInstrument: Boolean = true
+    var hasAlchemyKit: Boolean = true
+    var geographName: String = ""
+    var geographCapTen: Int = 0
+    var geographCapChi: Int = 0
+    var geographCapJin: Int = 0
+    var geographDeployed: Boolean = false
+    var myakuTen: Int = 0
+    var myakuChi: Int = 0
+    var myakuJin: Int = 0
+    var activeGeomancies: MutableList<ActiveGeomancy> = mutableListOf()
+    var shunmyaku1Count: Int = 0
+    var shunmyaku2Count: Int = 0
+    var soukokuBeadCount: Int = 0
+    var shunmyakuUsedThisTurn: Boolean = false
+    var geoHealUsedTargets: MutableSet<String> = mutableSetOf()
+    var geoMpUsedTargets: MutableSet<String> = mutableSetOf()
+    var hasWarleaderEmblem: Boolean = false
+    var hasFameEmblem: Boolean = false
+    var fameEmblemUsedThisBattle: Boolean = false
+    var hasGloryEmblem: Boolean = false
+    var gloryEmblemUsedThisBattle: Boolean = false
+    var hasWarBannerEmblem: Boolean = false
+    var hasShieldEmblem: Boolean = false
+    var shieldEmblemUsedThisBattle: Boolean = false
+    var jinki: Int = 0
+    var prevKohoRank: Int = 0
+    var prevKohoSystem: String = ""
+    var kohoInspireMaxRankNext: Int = 0
+    var kohoUsedThisRound: Boolean = false
+    var jinritsuUsedThisRound: Boolean = false
+    var jinritsuUsedCountThisRound: Int = 0
+    var flexibleCommandRounds: Int = 0
+    var usedKohoThisRoundRank: Int = 0
+    var upbeat: Int = 0
+    var calm: Int = 0
+    var charm: Int = 0
+    var activeSongName: String = ""
+    var usedFinaleLastTurn: Boolean = false
+    var bardPets: List<String> = emptyList()
+    var petActiveSongName: String = ""
+    var petActiveKind: String = ""
+    var petSongRemainingRounds: Int = 0
+    var petSongsRemainingToday: Int = 3
+    var isMounted: Boolean = false
+    var manaCrystals: MutableList<Int> = mutableListOf()
+    var materialCards: MutableMap<String, Int> = mutableMapOf()
+    var combatPotions: MutableMap<String, Int> = mutableMapOf()
+    var loadedBullet: LoadedBullet? = null
+    var swordShards: Int = 0
+    var spoils: List<MasterMonsterSpoil> = emptyList()
+    var rawAbilities: List<MasterMonsterAbility> = emptyList()
+    var obstacleRules: List<ObstacleRule> = emptyList()
+    var onHitPoisons: List<OnHitPoisonRule> = emptyList()
+    var flightBonus: Int = 0
+    var standPenaltyPartKeys: Set<String> = emptySet()
+    var immuneNormalWeapon: Boolean = false
+    var immuneBladedCrit: Boolean = false
+    var bladedExtraDef: Int = 0
+    var slashImpactReduce: Int = 0
+    var immuneElements: Set<String> = emptySet()
+    var weakElements: Map<String, Int> = emptyMap()
+    var immuneMindEffect: Boolean = false
+    var immuneMindWeakOnly: Boolean = false
+    var immunePoisonDisease: Boolean = false
+    var fateFlipAvailable: Boolean = false
+    var abilityCooldowns: MutableMap<String, Int> = mutableMapOf()
+    var abilityUsesCount: MutableMap<String, Int> = mutableMapOf()
+    var effects: MutableList<TimedEffect> = mutableListOf()
+    var prepUsedKeys: MutableSet<String> = mutableSetOf()
+    var knowledgeKnown: Boolean = false
+    var weaknessRevealed: Boolean = false
+    var weaknessDoubled: Boolean = false
+    var hasActed: Boolean = false
+    var remainingMainActions: Int = 1
+    var selectedDeclFeat: String = ""
+    var movedThisTurn: MoveType = MoveType.NONE
+    var fullMovePenalty: Boolean = false
+    var withdrawPrepared: Boolean = false
+    var fullAttackActive: Boolean = false
+    var defenseStanceMode: String = "" // "" | "eva" | "def"
+    var magicStrikeActive: Boolean = false
+    var enhancerUsedThisTurn: Boolean = false
+    var recoveryArtUsedThisRound: Boolean = false
+    var alchemyUsedThisTurn: Boolean = false
+    var geomancyUsedThisTurn: Boolean = false
+    var extraAttackUsedThisTurn: Boolean = false
+    var coverTargetId: String? = null
+    var coverMaxCount: Int = 1
+    var coverUsedCountThisRound: Int = 0
+    var isProne: Boolean = false
+    var stoodUpPenalty: Boolean = false
+    var bonusHit: Int = 0
+    var bonusDmg: Int = 0
+    var bonusDef: Int = 0
+    var excludedFromField: Boolean = false
+    var summonRemainingRounds: Int = 999
+    var maxTurnActionsBase: Int = 1
+    var use2dFlatDamage: Boolean = false
+    var hasSnakeFamiliarPoison: Boolean = false
+    var mountAutonomousWhenDismounted: Boolean = true
+    var golemAllOutDmgBonus: Int = 0
+    var golemChargeDmgBonus: Int = 0
+    var golemTailSwing: Boolean = false
+    var golemBreaths: List<GolemEnhanceSpec> = emptyList()
+    var mountSpecialNames: List<String> = emptyList()
+    var fellowProfile: FellowProfile? = null
+    var equippedShieldReqStr: Int = -1
+    var equippedShieldDef: Int = 0
+    var equippedShieldPosEva: Int = 0
+    var taint: Int = 0
+    var pcRacialWeakness: String = ""
+    var pcWeaknessConcealed: Boolean = false
+    var lastBasiliskGazeRound: Int = -99
+    var rangekiUsedThisRound: Boolean = false
+    var kasumetoriDeclared: Boolean = false
+    var kasumetoriUsedThisRound: Boolean = false
+    var robbedSpoilParts: MutableSet<String> = mutableSetOf()
+    var swordGraceEnabled: Boolean = false
+    var swordGraceAvailable: Boolean = false
+    var swordGracePhrase: String = ""
+    var swordGraceSelfPreDeclared: Boolean = false
+    var swordGraceAllySupportBonus: Int = 0
+    var swordGraceMidRecoveries: Int = 0
+    var shadowStepEvaRerollTier: Int = 0
+    var castSpellCounts: MutableMap<String, Int> = mutableMapOf()
+    var doorImpVesselKey: String = "emblem"
+    var activeSummonedDemon: MonstrousLoreCatalog.SummonableDemonSpec? = null
+    var demonDirectMpSpent: Int = 0
+    var demonActedThisRound: Boolean = false
+    var demonReturnPenalty: Int = 0
+    var demonPotentialMod: Int = 0
+    var demonEvilContract: Boolean = false
+    var demonMighty: Boolean = false
+    var demonRecommandReady: Boolean = false
+    var demonBranchReady: Boolean = false
+    var demonDismissRetryCount: Int = 0
+    var symbolicLoreAppliedGroups: MutableSet<String> = mutableSetOf()
+    var hasDistortionMaskItem: Boolean = false
+    var hasRiverweedCloakItem: Boolean = false
+    var useGoldEnchantActive: Boolean = true
+    var distortionMaskExtraSteps: Int = 0
+    var giantSlayerCursePts: Int = 0
+    var giantSlayerAppliedSteps: Int = 0
+    var griffonBaseSheetMaxHp: Int = 0
+    var griffonBaseSheetMaxMp: Int = 0
+    var allOwnedAndEquippedItemNames: Set<String> = emptySet()
+    var hasFlexGripShield: Boolean = false
+    var setsugekkaPattern: Int = 0
+    var vindFirstAttackHitThisTurn: Boolean = false
+    var vindAttackCountThisTurn: Int = 0
+    var bmRoarEarringUsed: Boolean = false
+    var bmFlareStoneCount: Int = 0
+
     fun hasBmItem(keyword: String): Boolean = allOwnedAndEquippedItemNames.any { it.contains(keyword) }
     fun skillLv(key: String): Int = skillLevels[key] ?: 0
 
@@ -1161,132 +1162,11 @@ class BasicCombatEngine(
             name = sheet.characterName,
             level = sheet.adventurerLevel(),
             area = if (mainW.attackKind == "melee") BasicArea.FRONTLINE else BasicArea.ALLY_BACK,
-            category = "人族",
-            race = sheet.race,
-            raceAbility = sheet.raceAbility,
-            faith = sheet.faith,
-            intelligence = "人間並み",
-            skillLevels = sheet.skills.filterValues { it > 0 },
-            dexB = sheet.dexB(),
-            agiB = sheet.agiB(),
-            strB = sheet.strB(),
-            vitB = sheet.vitB(),
-            intB = sheet.intB(),
-            mndB = sheet.mndB(),
-            raceMagicBonus = sheet.raceMagicPowerBonus(),
-            globalMagicMod = sheet.globalAtMods().magicPowerMod,
             initiativeBase = bestInit,
             knowledgeBase = sheet.monsterKnowledge(),
             canReadWeakness = canWeak,
-            hasWeaknessExploitFeat = hasWeakExploit,
             vitResBase = sheet.vitResist(),
             mndResBase = sheet.mndResist(),
-            magicPower = maxMagicPwr,
-            magicSkillLv = maxMagicLv,
-            weaponName = mainW.name,
-            pixelIconId = sheet.pixelIconId,
-            moveSpeedMeters = sheet.moveSpeed().coerceAtLeast(3),
-            hasMeasuringWandItem = allOwnedAndEquippedNames.any { it.contains("測量のワンド") },
-            hasNoEscapeGlassesItem = allOwnedAndEquippedNames.any { it.contains("逃さずの眼鏡") },
-            hasLuckyFeatherItem = allOwnedAndEquippedNames.any { it.contains("幸運の羽") },
-            hasChickenBeltItem = allOwnedAndEquippedNames.any { it.contains("チキンベルト") },
-            hasReflectorShieldItem = allOwnedAndEquippedNames.any { it.contains("リフレクターシールド") },
-            hasTotalReflectorItem = allOwnedAndEquippedNames.any { it.contains("トータルリフレクター") },
-            hasDistortionMaskItem = allOwnedAndEquippedNames.any { it.contains("歪みの仮面") },
-            hasRiverweedCloakItem = allOwnedAndEquippedNames.any { it.contains("川藻のマント") },
-            griffonBaseSheetMaxHp = sheet.maxHp(),
-            griffonBaseSheetMaxMp = sheet.maxMp(),
-            allOwnedAndEquippedItemNames = allOwnedAndEquippedNames.toSet(),
-            hasFlexGripShield = sheet.armors.any { it.equipped && it.category == "盾" && (it.note.contains("フレックス") || it.name.contains("フレックス")) },
-            setsugekkaPattern = when {
-                allOwnedAndEquippedNames.none { it.contains("雪月花の宝石飾り") } -> 0
-                sheet.statusEffectNote.contains("雪月花:2") -> 2
-                else -> 1
-            },
-            bmFlareStoneCount = sheet.ownedInventory.filter { it.quantity > 0 && it.name.contains("喝采の閃光石") }.sumOf { it.quantity },
-            weaponCategory = mainW.category,
-            weaponK = mainW.k,
-            weaponC = mainW.crit,
-            weaponDb = mainW.db,
-            attackKind = mainW.attackKind,
-            weaponRange = mainW.range,
-            weaponOptions = weaponOpts,
-            selectedWeaponIndex = 0,
-            learnedFeats = validFeats,
-            learnedEnhancerArts = enhancerArts,
-            learnedSongs = bardArts,
-            learnedRidingArts = ridingArts,
-            learnedAlchemyArts = alchemyArts,
-            learnedGeomancyArts = geomancyArts,
-            learnedWarleaderArts = warleaderArts,
-            hasTargeting = featsCombined.contains("ターゲッティング"),
-            hasHawkEye = featsCombined.contains("鷹の目"),
-            hasCoverFeat = featsCombined.contains("かばう"),
-            isFencer = mainW.skillKey == "lvFen",
-            hasMetalArmor = hasMetal,
-            hasHeavyNonMetalArmor = hasHeavyNonMetal,
-            ignoresArmorCastPenalty = ignoresArmorPen,
-            hasHolySymbol = hasHoly,
-            magisphereMaxTier = magTier,
-            hasMagicCatalyst = hasCatalyst,
-            fairyGemCount = if (hasGem) 8 else 0,
-            fairyContractMode = sheet.fairyContractPattern.ifBlank { "4系統" },
-            bottleDollLevel = if (sheet.bottleDollConfig.owned) sheet.bottleDollConfig.level else 0,
-            bottleDollName = sheet.bottleDollConfig.name,
-            bottleDollGachaLeft = if (sheet.bottleDollConfig.owned) sheet.bottleDollConfig.gachaTokens else 0,
-            bottleDollConfig = sheet.bottleDollConfig,
-            bottleDollPosX = sheet.bottleDollConfig.posX,
-            bottleDollPosY = sheet.bottleDollConfig.posY,
-            bottleDollMental = if (sheet.bottleDollConfig.owned) sheet.bottleDollConfig.mentalPoints else 0,
-            bottleDollBustCount = sheet.bottleDollConfig.bustCountInSession,
-            hasEvenGloveItem = sheet.hasEvenGloveEquipped(),
-            hasVandorShieldItem = equippedArmors.any { it.name.contains("ヴァンドルの方盾") } || allOwnedAndEquippedNames.any { it.contains("ヴァンドルの方盾") },
-            hasLightningLureAmmo = allOwnedAndEquippedNames.any { it.contains("誘雷の矢") || it.contains("誘雷の太矢") },
-            hasManaRecycrystal = allOwnedAndEquippedNames.any { it.contains("マナリサイクリスタル") },
-            manaRecycrystalPoints = if (allOwnedAndEquippedNames.any { it.contains("マナリサイクリスタル") }) 3 else 0,
-            mashouRensekiCount = sheet.ownedInventory.filter { it.quantity > 0 && it.name.contains("魔晶練石") }.sumOf { it.quantity },
-            instantScrollCount = sheet.ownedInventory.filter { it.quantity > 0 && it.name.contains("インスタントスクロール") }.sumOf { it.quantity },
-            quickChargeJellyCount = sheet.ownedInventory.filter { it.quantity > 0 && it.name.contains("マナクイックチャージゼリー") }.sumOf { it.quantity },
-            graceWaterCount = sheet.ownedInventory.filter { it.quantity > 0 && it.name.contains("恩寵の水") }.sumOf { it.quantity },
-            slipperySprayCount = sheet.ownedInventory.filter { it.quantity > 0 && it.name.contains("スリパリースプレー") }.sumOf { it.quantity },
-            hasInstrument = hasInst,
-            hasAlchemyKit = hasAlcKit,
-            geographName = foundGeo?.first ?: "",
-            geographCapTen = foundGeo?.second?.first ?: 0,
-            geographCapChi = foundGeo?.second?.second ?: 0,
-            geographCapJin = foundGeo?.second?.third ?: 0,
-            shunmyaku1Count = shun1Cnt,
-            shunmyaku2Count = shun2Cnt,
-            soukokuBeadCount = soukokuCnt,
-            hasWarleaderEmblem = hasEmblem,
-            hasFameEmblem = hasFameEmb,
-            hasGloryEmblem = hasGloryEmb,
-            hasWarBannerEmblem = hasBannerEmb,
-            hasShieldEmblem = hasShieldEmb,
-            bardPets = sheet.effectiveBardPets(),
-            isMounted = (sheet.mountConfig.enabled && sheet.mountConfig.defaultMounted && ridLv > 0) ||
-                (!sheet.mountConfig.enabled && ridLv > 0 && allOwnedAndEquippedNames.any { it.contains("ホース") || it.contains("バイク") || it.contains("騎獣") }),
-            hasSnakeFamiliarPoison = sheet.familiarConfig.enabled && sheet.familiarConfig.animalKind == "蛇",
-            manaCrystals = crystals,
-            materialCards = matCards,
-            combatPotions = potions,
-            fateFlipAvailable = sheet.raceAbility.contains("運命変転") || sheet.race.trim() == "人間",
-            equippedShieldReqStr = sheet.armors.firstOrNull { it.equipped && it.category == "盾" && it.name.isNotBlank() }?.reqStr ?: -1,
-            equippedShieldDef = sheet.armors.firstOrNull { it.equipped && it.category == "盾" && it.name.isNotBlank() }?.defPoint ?: 0,
-            equippedShieldPosEva = (sheet.armors.firstOrNull { it.equipped && it.category == "盾" && it.name.isNotBlank() }?.evaMod ?: 0).coerceAtLeast(0),
-            taint = sheet.sin,
-            pcRacialWeakness = ArcaneRelicRaceCatalog.findVariant(sheet.race, sheet.raceAbility)?.weaknessText.orEmpty(),
-            swordGraceEnabled = sheet.swordGraceEnabled,
-            swordGraceAvailable = sheet.swordGraceEnabled && sheet.swordGraceAvailable,
-            swordGracePhrase = sheet.swordGracePhrase,
-            doorImpVesselKey = when {
-                sheet.doorImpConfig.enabled -> sheet.doorImpConfig.vesselKey
-                allOwnedAndEquippedNames.any { it.contains("魔神の苗床") } -> "seedbed"
-                allOwnedAndEquippedNames.any { it.contains("魔神の大型容器") } -> "large_vessel"
-                allOwnedAndEquippedNames.any { it.contains("魔神の小型容器") } -> "small_vessel"
-                allOwnedAndEquippedNames.any { it.contains("召異の刺青") || it.contains("悪魔の印") } -> "tattoo"
-                else -> "emblem"
-            },
             parts = mutableListOf(
                 UnitPart(
                     name = "本体",
@@ -1304,7 +1184,129 @@ class BasicCombatEngine(
                     isCore = true
                 )
             )
-        )
+        ).also { _u ->
+            _u.category = "人族"
+            _u.race = sheet.race
+            _u.raceAbility = sheet.raceAbility
+            _u.faith = sheet.faith
+            _u.intelligence = "人間並み"
+            _u.skillLevels = sheet.skills.filterValues { it > 0 }
+            _u.dexB = sheet.dexB()
+            _u.agiB = sheet.agiB()
+            _u.strB = sheet.strB()
+            _u.vitB = sheet.vitB()
+            _u.intB = sheet.intB()
+            _u.mndB = sheet.mndB()
+            _u.raceMagicBonus = sheet.raceMagicPowerBonus()
+            _u.globalMagicMod = sheet.globalAtMods().magicPowerMod
+            _u.hasWeaknessExploitFeat = hasWeakExploit
+            _u.magicPower = maxMagicPwr
+            _u.magicSkillLv = maxMagicLv
+            _u.weaponName = mainW.name
+            _u.pixelIconId = sheet.pixelIconId
+            _u.moveSpeedMeters = sheet.moveSpeed().coerceAtLeast(3)
+            _u.hasMeasuringWandItem = allOwnedAndEquippedNames.any { it.contains("測量のワンド") }
+            _u.hasNoEscapeGlassesItem = allOwnedAndEquippedNames.any { it.contains("逃さずの眼鏡") }
+            _u.hasLuckyFeatherItem = allOwnedAndEquippedNames.any { it.contains("幸運の羽") }
+            _u.hasChickenBeltItem = allOwnedAndEquippedNames.any { it.contains("チキンベルト") }
+            _u.hasReflectorShieldItem = allOwnedAndEquippedNames.any { it.contains("リフレクターシールド") }
+            _u.hasTotalReflectorItem = allOwnedAndEquippedNames.any { it.contains("トータルリフレクター") }
+            _u.hasDistortionMaskItem = allOwnedAndEquippedNames.any { it.contains("歪みの仮面") }
+            _u.hasRiverweedCloakItem = allOwnedAndEquippedNames.any { it.contains("川藻のマント") }
+            _u.griffonBaseSheetMaxHp = sheet.maxHp()
+            _u.griffonBaseSheetMaxMp = sheet.maxMp()
+            _u.allOwnedAndEquippedItemNames = allOwnedAndEquippedNames.toSet()
+            _u.hasFlexGripShield = sheet.armors.any { it.equipped && it.category == "盾" && (it.note.contains("フレックス") || it.name.contains("フレックス")) }
+            _u.setsugekkaPattern = when {
+                allOwnedAndEquippedNames.none { it.contains("雪月花の宝石飾り") } -> 0
+                sheet.statusEffectNote.contains("雪月花:2") -> 2
+                else -> 1
+            }
+            _u.bmFlareStoneCount = sheet.ownedInventory.filter { it.quantity > 0 && it.name.contains("喝采の閃光石") }.sumOf { it.quantity }
+            _u.weaponCategory = mainW.category
+            _u.weaponK = mainW.k
+            _u.weaponC = mainW.crit
+            _u.weaponDb = mainW.db
+            _u.attackKind = mainW.attackKind
+            _u.weaponRange = mainW.range
+            _u.weaponOptions = weaponOpts
+            _u.selectedWeaponIndex = 0
+            _u.learnedFeats = validFeats
+            _u.learnedEnhancerArts = enhancerArts
+            _u.learnedSongs = bardArts
+            _u.learnedRidingArts = ridingArts
+            _u.learnedAlchemyArts = alchemyArts
+            _u.learnedGeomancyArts = geomancyArts
+            _u.learnedWarleaderArts = warleaderArts
+            _u.hasTargeting = featsCombined.contains("ターゲッティング")
+            _u.hasHawkEye = featsCombined.contains("鷹の目")
+            _u.hasCoverFeat = featsCombined.contains("かばう")
+            _u.isFencer = mainW.skillKey == "lvFen"
+            _u.hasMetalArmor = hasMetal
+            _u.hasHeavyNonMetalArmor = hasHeavyNonMetal
+            _u.ignoresArmorCastPenalty = ignoresArmorPen
+            _u.hasHolySymbol = hasHoly
+            _u.magisphereMaxTier = magTier
+            _u.hasMagicCatalyst = hasCatalyst
+            _u.fairyGemCount = if (hasGem) 8 else 0
+            _u.fairyContractMode = sheet.fairyContractPattern.ifBlank { "4系統" }
+            _u.bottleDollLevel = if (sheet.bottleDollConfig.owned) sheet.bottleDollConfig.level else 0
+            _u.bottleDollName = sheet.bottleDollConfig.name
+            _u.bottleDollGachaLeft = if (sheet.bottleDollConfig.owned) sheet.bottleDollConfig.gachaTokens else 0
+            _u.bottleDollConfig = sheet.bottleDollConfig
+            _u.bottleDollPosX = sheet.bottleDollConfig.posX
+            _u.bottleDollPosY = sheet.bottleDollConfig.posY
+            _u.bottleDollMental = if (sheet.bottleDollConfig.owned) sheet.bottleDollConfig.mentalPoints else 0
+            _u.bottleDollBustCount = sheet.bottleDollConfig.bustCountInSession
+            _u.hasEvenGloveItem = sheet.hasEvenGloveEquipped()
+            _u.hasVandorShieldItem = equippedArmors.any { it.name.contains("ヴァンドルの方盾") } || allOwnedAndEquippedNames.any { it.contains("ヴァンドルの方盾") }
+            _u.hasLightningLureAmmo = allOwnedAndEquippedNames.any { it.contains("誘雷の矢") || it.contains("誘雷の太矢") }
+            _u.hasManaRecycrystal = allOwnedAndEquippedNames.any { it.contains("マナリサイクリスタル") }
+            _u.manaRecycrystalPoints = if (allOwnedAndEquippedNames.any { it.contains("マナリサイクリスタル") }) 3 else 0
+            _u.mashouRensekiCount = sheet.ownedInventory.filter { it.quantity > 0 && it.name.contains("魔晶練石") }.sumOf { it.quantity }
+            _u.instantScrollCount = sheet.ownedInventory.filter { it.quantity > 0 && it.name.contains("インスタントスクロール") }.sumOf { it.quantity }
+            _u.quickChargeJellyCount = sheet.ownedInventory.filter { it.quantity > 0 && it.name.contains("マナクイックチャージゼリー") }.sumOf { it.quantity }
+            _u.graceWaterCount = sheet.ownedInventory.filter { it.quantity > 0 && it.name.contains("恩寵の水") }.sumOf { it.quantity }
+            _u.slipperySprayCount = sheet.ownedInventory.filter { it.quantity > 0 && it.name.contains("スリパリースプレー") }.sumOf { it.quantity }
+            _u.hasInstrument = hasInst
+            _u.hasAlchemyKit = hasAlcKit
+            _u.geographName = foundGeo?.first ?: ""
+            _u.geographCapTen = foundGeo?.second?.first ?: 0
+            _u.geographCapChi = foundGeo?.second?.second ?: 0
+            _u.geographCapJin = foundGeo?.second?.third ?: 0
+            _u.shunmyaku1Count = shun1Cnt
+            _u.shunmyaku2Count = shun2Cnt
+            _u.soukokuBeadCount = soukokuCnt
+            _u.hasWarleaderEmblem = hasEmblem
+            _u.hasFameEmblem = hasFameEmb
+            _u.hasGloryEmblem = hasGloryEmb
+            _u.hasWarBannerEmblem = hasBannerEmb
+            _u.hasShieldEmblem = hasShieldEmb
+            _u.bardPets = sheet.effectiveBardPets()
+            _u.isMounted = (sheet.mountConfig.enabled && sheet.mountConfig.defaultMounted && ridLv > 0) ||
+                (!sheet.mountConfig.enabled && ridLv > 0 && allOwnedAndEquippedNames.any { it.contains("ホース") || it.contains("バイク") || it.contains("騎獣") })
+            _u.hasSnakeFamiliarPoison = sheet.familiarConfig.enabled && sheet.familiarConfig.animalKind == "蛇"
+            _u.manaCrystals = crystals
+            _u.materialCards = matCards
+            _u.combatPotions = potions
+            _u.fateFlipAvailable = sheet.raceAbility.contains("運命変転") || sheet.race.trim() == "人間"
+            _u.equippedShieldReqStr = sheet.armors.firstOrNull { it.equipped && it.category == "盾" && it.name.isNotBlank() }?.reqStr ?: -1
+            _u.equippedShieldDef = sheet.armors.firstOrNull { it.equipped && it.category == "盾" && it.name.isNotBlank() }?.defPoint ?: 0
+            _u.equippedShieldPosEva = (sheet.armors.firstOrNull { it.equipped && it.category == "盾" && it.name.isNotBlank() }?.evaMod ?: 0).coerceAtLeast(0)
+            _u.taint = sheet.sin
+            _u.pcRacialWeakness = ArcaneRelicRaceCatalog.findVariant(sheet.race, sheet.raceAbility)?.weaknessText.orEmpty()
+            _u.swordGraceEnabled = sheet.swordGraceEnabled
+            _u.swordGraceAvailable = sheet.swordGraceEnabled && sheet.swordGraceAvailable
+            _u.swordGracePhrase = sheet.swordGracePhrase
+            _u.doorImpVesselKey = when {
+                sheet.doorImpConfig.enabled -> sheet.doorImpConfig.vesselKey
+                allOwnedAndEquippedNames.any { it.contains("魔神の苗床") } -> "seedbed"
+                allOwnedAndEquippedNames.any { it.contains("魔神の大型容器") } -> "large_vessel"
+                allOwnedAndEquippedNames.any { it.contains("魔神の小型容器") } -> "small_vessel"
+                allOwnedAndEquippedNames.any { it.contains("召異の刺青") || it.contains("悪魔の印") } -> "tattoo"
+                else -> "emblem"
+            }
+        }
         syncBottleDollBloodBondAuras()
         if (sheet.statusEffectNote.contains("[獣変貌:")) {
             unit.upsertEffect(TimedEffect("race:beast_form", "獣変貌(シート維持中・魔法不可)", unit.id, 999))
@@ -1429,45 +1431,46 @@ class BasicCombatEngine(
                 name = (if (skyAdaptedStacks > 0 && monster.category == "動物") "【適空種×${skyAdaptedStacks.coerceAtMost(((monster.level + 4) / 5).coerceAtLeast(1))}】" else "") + "${monster.name}$suffix",
                 level = monster.level,
                 area = if (isRangedOrBackCaster) BasicArea.ENEMY_BACK else BasicArea.FRONTLINE,
-                moveSpeedMeters = ExpertCombatRules.parseMonsterMoveMeters(monster.moveGround, monster.moveOther, monster.level),
-                category = monster.category.ifBlank { "魔物" },
-                intelligence = monster.intelligence.ifBlank { "人間並み" },
-                perception = monster.perception.ifBlank { "五感" },
                 initiativeBase = monster.initiative ?: 10,
                 knowledgeBase = 0,
-                notoriety = monster.notoriety ?: 8,
-                weaknessVal = monster.weaknessVal,
-                weaknessText = monster.weakness,
                 vitResBase = vitB,
                 vitResFixed = (monster.vitResFixed ?: ((monster.vitResBase ?: 0) + 7)) + shardBonusRes,
                 mndResBase = mndB,
                 mndResFixed = (monster.mndResFixed ?: ((monster.mndResBase ?: 0) + 7)) + shardBonusRes,
-                magicPower = parsedTraits.maxMagicPower,
-                magicSkillLv = parsedTraits.maxMagicLevel,
-                attackKind = if (parsedTraits.hasInnateRangedAttack) "shoot" else "melee",
-                weaponRange = if (parsedTraits.hasInnateRangedAttack) 2 else 0,
-                hasTargeting = parsedTraits.hasTargeting,
-                hasHawkEye = parsedTraits.hasHawkEye,
-                hasCoverFeat = parsedTraits.hasCover,
-                swordShards = swordShards,
-                spoils = monster.spoils,
-                parts = unitParts,
-                rawAbilities = monster.abilities,
-                obstacleRules = parsedTraits.obstacles,
-                onHitPoisons = parsedTraits.onHitPoisons,
-                flightBonus = parsedTraits.flightBonus,
-                standPenaltyPartKeys = parsedTraits.standPenaltyPartKeys,
-                immuneNormalWeapon = parsedTraits.immuneNormalWeapon,
-                immuneBladedCrit = parsedTraits.immuneBladedCrit,
-                bladedExtraDef = parsedTraits.bladedExtraDef,
-                slashImpactReduce = parsedTraits.slashImpactReduce,
-                immuneElements = parsedTraits.immuneElements,
-                weakElements = parsedTraits.weakElements,
-                immuneMindEffect = parsedTraits.immuneMindEffect,
-                immuneMindWeakOnly = parsedTraits.immuneMindWeakOnly,
-                immunePoisonDisease = parsedTraits.immunePoisonDisease,
-                fateFlipAvailable = parsedTraits.hasFateFlip
-            )
+                parts = unitParts
+            ).also { _u ->
+                _u.moveSpeedMeters = ExpertCombatRules.parseMonsterMoveMeters(monster.moveGround, monster.moveOther, monster.level)
+                _u.category = monster.category.ifBlank { "魔物" }
+                _u.intelligence = monster.intelligence.ifBlank { "人間並み" }
+                _u.perception = monster.perception.ifBlank { "五感" }
+                _u.notoriety = monster.notoriety ?: 8
+                _u.weaknessVal = monster.weaknessVal
+                _u.weaknessText = monster.weakness
+                _u.magicPower = parsedTraits.maxMagicPower
+                _u.magicSkillLv = parsedTraits.maxMagicLevel
+                _u.attackKind = if (parsedTraits.hasInnateRangedAttack) "shoot" else "melee"
+                _u.weaponRange = if (parsedTraits.hasInnateRangedAttack) 2 else 0
+                _u.hasTargeting = parsedTraits.hasTargeting
+                _u.hasHawkEye = parsedTraits.hasHawkEye
+                _u.hasCoverFeat = parsedTraits.hasCover
+                _u.swordShards = swordShards
+                _u.spoils = monster.spoils
+                _u.rawAbilities = monster.abilities
+                _u.obstacleRules = parsedTraits.obstacles
+                _u.onHitPoisons = parsedTraits.onHitPoisons
+                _u.flightBonus = parsedTraits.flightBonus
+                _u.standPenaltyPartKeys = parsedTraits.standPenaltyPartKeys
+                _u.immuneNormalWeapon = parsedTraits.immuneNormalWeapon
+                _u.immuneBladedCrit = parsedTraits.immuneBladedCrit
+                _u.bladedExtraDef = parsedTraits.bladedExtraDef
+                _u.slashImpactReduce = parsedTraits.slashImpactReduce
+                _u.immuneElements = parsedTraits.immuneElements
+                _u.weakElements = parsedTraits.weakElements
+                _u.immuneMindEffect = parsedTraits.immuneMindEffect
+                _u.immuneMindWeakOnly = parsedTraits.immuneMindWeakOnly
+                _u.immunePoisonDisease = parsedTraits.immunePoisonDisease
+                _u.fateFlipAvailable = parsedTraits.hasFateFlip
+            }
             units.add(unit)
         }
     }
@@ -7777,29 +7780,30 @@ class BasicCombatEngine(
             name = "🐎${computed.displayName}(${sheet.characterName})",
             level = computed.effectiveLevel,
             area = riderUnit.area,
-            category = computed.categoryJa,
-            race = "騎獣:${mountMaster.name}",
-            intelligence = mountMaster.intelligence,
-            perception = mountMaster.perception,
             initiativeBase = 0,
             knowledgeBase = 0,
             canReadWeakness = false,
             vitResBase = computed.vitResBase,
             mndResBase = computed.mndResBase,
-            weaponName = wOpts.first().name,
-            weaponCategory = wOpts.first().category,
-            weaponDb = wOpts.first().db,
-            weaponOptions = wOpts,
-            immunePoisonDisease = isMagitech || unlockedSpecials.any { it.contains("病気無効") },
-            immuneMindEffect = isMagitech,
             parts = uParts,
             companionType = "mount",
-            ownerUnitId = riderUnit.id,
-            maxTurnActionsBase = computed.maxActionsPerTurn,
-            use2dFlatDamage = true,
-            mountAutonomousWhenDismounted = computed.autonomousWhenDismounted,
-            mountSpecialNames = unlockedSpecials
-        )
+            ownerUnitId = riderUnit.id
+        ).also { _u ->
+            _u.category = computed.categoryJa
+            _u.race = "騎獣:${mountMaster.name}"
+            _u.intelligence = mountMaster.intelligence
+            _u.perception = mountMaster.perception
+            _u.weaponName = wOpts.first().name
+            _u.weaponCategory = wOpts.first().category
+            _u.weaponDb = wOpts.first().db
+            _u.weaponOptions = wOpts
+            _u.immunePoisonDisease = isMagitech || unlockedSpecials.any { it.contains("病気無効") }
+            _u.immuneMindEffect = isMagitech
+            _u.maxTurnActionsBase = computed.maxActionsPerTurn
+            _u.use2dFlatDamage = true
+            _u.mountAutonomousWhenDismounted = computed.autonomousWhenDismounted
+            _u.mountSpecialNames = unlockedSpecials
+        }
         units.add(mountUnit)
         return mountUnit
     }
@@ -7895,38 +7899,39 @@ class BasicCombatEngine(
             name = "🗿${computedG.displayName}(${masterUnit.name})",
             level = gMon.level,
             area = if (phase == CombatPhase.SETUP) BasicArea.FRONTLINE else masterUnit.area,
-            category = "ゴーレム",
-            race = "ゴーレム:${gMon.name}",
-            intelligence = "命令を聞く",
-            perception = "魔法",
             initiativeBase = gMon.initiative ?: 9,
             knowledgeBase = 0,
             canReadWeakness = false,
             vitResBase = computedG.vitResBase,
             mndResBase = computedG.mndResBase,
-            weaponName = wOpts.first().name,
-            weaponCategory = "ゴーレム",
-            weaponDb = wOpts.first().db,
-            weaponOptions = wOpts,
-            learnedFeats = feats,
-            hasTargeting = computedG.hasBreathControl,
-            hasCoverFeat = computedG.hasCover,
-            immuneBladedCrit = gMon.abilities.any { it.description.contains("クリティカルを受け") },
-            immuneMindEffect = true,
-            immunePoisonDisease = true,
             parts = uParts,
-            rawAbilities = gMon.abilities,
-            coverMaxCount = computedG.coverMaxCount.coerceAtLeast(1),
             companionType = "golem",
-            ownerUnitId = masterUnit.id,
-            summonRemainingRounds = if (isInstantSummon) 6 else 999,
-            maxTurnActionsBase = uParts.size.coerceAtLeast(1),
-            use2dFlatDamage = true,
-            golemAllOutDmgBonus = computedG.allOutDmgBonus,
-            golemChargeDmgBonus = computedG.chargeDmgBonus,
-            golemTailSwing = computedG.hasTailSwing,
-            golemBreaths = computedG.breathSpecs
-        )
+            ownerUnitId = masterUnit.id
+        ).also { _u ->
+            _u.category = "ゴーレム"
+            _u.race = "ゴーレム:${gMon.name}"
+            _u.intelligence = "命令を聞く"
+            _u.perception = "魔法"
+            _u.weaponName = wOpts.first().name
+            _u.weaponCategory = "ゴーレム"
+            _u.weaponDb = wOpts.first().db
+            _u.weaponOptions = wOpts
+            _u.learnedFeats = feats
+            _u.hasTargeting = computedG.hasBreathControl
+            _u.hasCoverFeat = computedG.hasCover
+            _u.immuneBladedCrit = gMon.abilities.any { it.description.contains("クリティカルを受け") }
+            _u.immuneMindEffect = true
+            _u.immunePoisonDisease = true
+            _u.rawAbilities = gMon.abilities
+            _u.coverMaxCount = computedG.coverMaxCount.coerceAtLeast(1)
+            _u.summonRemainingRounds = if (isInstantSummon) 6 else 999
+            _u.maxTurnActionsBase = uParts.size.coerceAtLeast(1)
+            _u.use2dFlatDamage = true
+            _u.golemAllOutDmgBonus = computedG.allOutDmgBonus
+            _u.golemChargeDmgBonus = computedG.chargeDmgBonus
+            _u.golemTailSwing = computedG.hasTailSwing
+            _u.golemBreaths = computedG.breathSpecs
+        }
         if (computedG.magicReduce > 0) {
             golemUnit.upsertEffect(
                 TimedEffect("golem:onyx", "縞瑪瑙(被魔法D-${computedG.magicReduce})", golemUnit.id, 999, magicReduce = computedG.magicReduce)
@@ -8041,32 +8046,33 @@ class BasicCombatEngine(
             area = if (phase == CombatPhase.SETUP) {
                 if (isArcher) BasicArea.ALLY_BACK else BasicArea.FRONTLINE
             } else masterUnit.area,
-            category = "アンデッド",
-            race = "アンデッド:${uMon.name}",
-            intelligence = "命令を聞く",
-            perception = "魔法",
             initiativeBase = uMon.initiative ?: 8,
             knowledgeBase = 0,
             canReadWeakness = false,
             vitResBase = uMon.vitResBase ?: (uMon.level + 2),
             mndResBase = uMon.mndResBase ?: (uMon.level + 2),
-            weaponName = wOpts.first().name,
-            weaponCategory = "アンデッド",
-            weaponDb = wOpts.first().db,
-            attackKind = wOpts.first().attackKind,
-            weaponRange = wOpts.first().range,
-            weaponOptions = wOpts,
-            hasTargeting = isArcher,
-            immuneMindEffect = true,
-            immunePoisonDisease = true,
             parts = uParts,
-            rawAbilities = uMon.abilities,
             companionType = "undead",
-            ownerUnitId = masterUnit.id,
-            summonRemainingRounds = if (isInstantSummon) 6 else 999,
-            maxTurnActionsBase = uParts.size.coerceAtLeast(1),
-            use2dFlatDamage = true
-        )
+            ownerUnitId = masterUnit.id
+        ).also { _u ->
+            _u.category = "アンデッド"
+            _u.race = "アンデッド:${uMon.name}"
+            _u.intelligence = "命令を聞く"
+            _u.perception = "魔法"
+            _u.weaponName = wOpts.first().name
+            _u.weaponCategory = "アンデッド"
+            _u.weaponDb = wOpts.first().db
+            _u.attackKind = wOpts.first().attackKind
+            _u.weaponRange = wOpts.first().range
+            _u.weaponOptions = wOpts
+            _u.hasTargeting = isArcher
+            _u.immuneMindEffect = true
+            _u.immunePoisonDisease = true
+            _u.rawAbilities = uMon.abilities
+            _u.summonRemainingRounds = if (isInstantSummon) 6 else 999
+            _u.maxTurnActionsBase = uParts.size.coerceAtLeast(1)
+            _u.use2dFlatDamage = true
+        }
         units.add(undeadUnit)
         return undeadUnit
     }
@@ -8078,17 +8084,18 @@ class BasicCombatEngine(
             name = "🤝${fellow.name}",
             level = fellow.level,
             area = if (fellow.preferFrontline) BasicArea.FRONTLINE else BasicArea.ALLY_BACK,
-            category = "フェロー",
-            race = fellow.race,
             initiativeBase = 0,
             knowledgeBase = 0,
             canReadWeakness = false,
             parts = mutableListOf(
                 UnitPart("フェロー", "1d6行動表", 0, 7, null, 0, 7, 0, 1, 1, 0, 0, true)
             ),
-            companionType = "fellow",
-            fellowProfile = fellow
-        )
+            companionType = "fellow"
+        ).also { _u ->
+            _u.category = "フェロー"
+            _u.race = fellow.race
+            _u.fellowProfile = fellow
+        }
         units.add(u)
         return u
     }

@@ -9,7 +9,7 @@
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@drawable/bg_result_panel"
+        android:background="@drawable/bg_rpg_hud_bar"
         android:elevation="6dp"
         android:gravity="center_vertical"
         android:orientation="horizontal"
@@ -44,7 +44,7 @@
             android:layout_width="wrap_content"
             android:layout_height="34dp"
             android:layout_marginEnd="6dp"
-            android:background="@drawable/bg_stat_cell"
+            android:background="@drawable/bg_rpg_resource_pill"
             android:gravity="center"
             android:paddingHorizontal="10dp"
             android:text="1,200 G"

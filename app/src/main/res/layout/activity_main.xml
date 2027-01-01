@@ -214,7 +214,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="🗺 ワールド移動"
+                            android:text="📍 現在地・移動"
                             android:textColor="#38BDF8"
                             android:textSize="13.5sp"
                             android:textStyle="bold" />
@@ -223,7 +223,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="3dp"
-                            android:text="都市移動・施設・NPC交流"
+                            android:text="街の施設・都市間移動・NPC会話"
                             android:textColor="@color/text_secondary"
                             android:textSize="10.5sp" />
                     </LinearLayout>
@@ -316,6 +316,24 @@
                             android:textSize="10.5sp" />
                     </LinearLayout>
                 </LinearLayout>
+            </LinearLayout>
+
+            <!-- ========================================================== -->
+            <!-- TAB 1: 現在地（街の施設・タウン内移動タブ・NPC会話・魔域） -->
+            <!-- ※地図は常時表示せず、必要時のみヘッダーから開く現代的縦画面設計 -->
+            <!-- ========================================================== -->
+            <LinearLayout
+                android:id="@+id/panel_tab_town"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:id="@+id/container_current_town_hub"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical" />
             </LinearLayout>
 
             <!-- ========================================================== -->
@@ -1418,7 +1436,7 @@
         </LinearLayout>
     </ScrollView>
 
-    <!-- ==================== 下部5タブ・スマホRPGナビゲーションバー ==================== -->
+    <!-- ==================== 下部6タブ・スマホRPGナビゲーションバー（現在地タブ追加） ==================== -->
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
@@ -1430,7 +1448,7 @@
         android:background="@drawable/bg_rpg_bottom_nav"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingHorizontal="6dp"
+        android:paddingHorizontal="4dp"
         android:paddingVertical="5dp">
 
         <!-- 0: ホーム -->
@@ -1447,7 +1465,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="🏠"
-                android:textSize="17sp" />
+                android:textSize="16sp" />
 
             <TextView
                 android:id="@+id/tv_nav_label_home"
@@ -1457,11 +1475,38 @@
                 android:singleLine="true"
                 android:text="ホーム"
                 android:textColor="#38BDF8"
-                android:textSize="10.5sp"
+                android:textSize="9.8sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- 1: 編成 -->
+        <!-- 1: 現在地（街の施設・タウン内移動・NPC会話） -->
+        <LinearLayout
+            android:id="@+id/nav_tab_town"
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1.05"
+            android:gravity="center"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tv_nav_icon_town"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="📍"
+                android:textSize="16sp" />
+
+            <TextView
+                android:id="@+id/tv_nav_label_town"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="1dp"
+                android:singleLine="true"
+                android:text="現在地"
+                android:textColor="@color/text_secondary"
+                android:textSize="9.8sp" />
+        </LinearLayout>
+
+        <!-- 2: 編成 -->
         <LinearLayout
             android:id="@+id/nav_tab_party"
             android:layout_width="0dp"
@@ -1475,7 +1520,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="🛡"
-                android:textSize="17sp" />
+                android:textSize="16sp" />
 
             <TextView
                 android:id="@+id/tv_nav_label_party"
@@ -1485,27 +1530,27 @@
                 android:singleLine="true"
                 android:text="編成"
                 android:textColor="@color/text_secondary"
-                android:textSize="10.5sp" />
+                android:textSize="9.8sp" />
         </LinearLayout>
 
-        <!-- 2: 作成・募集（中央ガチャ枠ハイライト！） -->
+        <!-- 3: 作成・募集（酒場スカウト＆キャラ作成ハイライトピル） -->
         <LinearLayout
             android:id="@+id/nav_tab_recruit"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_marginHorizontal="3dp"
-            android:layout_weight="1.22"
+            android:layout_marginHorizontal="2dp"
+            android:layout_weight="1.24"
             android:background="@drawable/bg_rpg_nav_center_idle"
             android:gravity="center"
             android:orientation="vertical"
-            android:paddingHorizontal="4dp">
+            android:paddingHorizontal="3dp">
 
             <TextView
                 android:id="@+id/tv_nav_icon_recruit"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="✨"
-                android:textSize="17sp" />
+                android:textSize="16sp" />
 
             <TextView
                 android:id="@+id/tv_nav_label_recruit"
@@ -1515,11 +1560,11 @@
                 android:singleLine="true"
                 android:text="作成・募集"
                 android:textColor="#FDE68A"
-                android:textSize="10.5sp"
+                android:textSize="9.6sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- 3: 出撃 -->
+        <!-- 4: 出撃 -->
         <LinearLayout
             android:id="@+id/nav_tab_quest"
             android:layout_width="0dp"
@@ -1533,7 +1578,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="⚔"
-                android:textSize="17sp" />
+                android:textSize="16sp" />
 
             <TextView
                 android:id="@+id/tv_nav_label_quest"
@@ -1543,15 +1588,15 @@
                 android:singleLine="true"
                 android:text="出撃"
                 android:textColor="@color/text_secondary"
-                android:textSize="10.5sp" />
+                android:textSize="9.8sp" />
         </LinearLayout>
 
-        <!-- 4: 拠点・設定 -->
+        <!-- 5: 設定（各種工房・バックアップ・折りたたみフロート計算機） -->
         <LinearLayout
             android:id="@+id/nav_tab_menu"
             android:layout_width="0dp"
             android:layout_height="match_parent"
-            android:layout_weight="1"
+            android:layout_weight="0.95"
             android:gravity="center"
             android:orientation="vertical">
 
@@ -1560,7 +1605,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:text="🧰"
-                android:textSize="17sp" />
+                android:textSize="16sp" />
 
             <TextView
                 android:id="@+id/tv_nav_label_menu"
@@ -1568,9 +1613,9 @@
                 android:layout_height="wrap_content"
                 android:layout_marginTop="1dp"
                 android:singleLine="true"
-                android:text="拠点・設定"
+                android:text="設定"
                 android:textColor="@color/text_secondary"
-                android:textSize="10.5sp" />
+                android:textSize="9.8sp" />
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>

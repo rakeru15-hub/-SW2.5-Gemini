@@ -73,7 +73,7 @@ class GmScenarioActivity : AppCompatActivity() {
     private var freeTalkNpc: WorldNpc? = null
     private var freeTalkRegion: WorldRegion? = null
     private var state: ScenarioRuntimeState = ScenarioRuntimeState(ScenarioSaveRepository.SCENARIO_1_ID)
-    private var isMapPanelVisible: Boolean = true
+    private var isMapPanelVisible: Boolean = false
     private var isMapPanelExpanded: Boolean = false
     private var currentChoices: List<ScenarioChoiceOption> = emptyList()
     private var lastRenderedChatCount: Int = 0
@@ -313,7 +313,7 @@ class GmScenarioActivity : AppCompatActivity() {
             state.appendGm("街で『$triggerNpcName』を訪ね、現在の冒険の進行を確認しました。", "🗣 $triggerNpcName")
         }
 
-        isMapPanelVisible = true
+        isMapPanelVisible = false
         ScenarioSaveRepository.saveState(this, state)
         renderAll(scrollToBottom = true)
     }
@@ -390,7 +390,7 @@ class GmScenarioActivity : AppCompatActivity() {
         }
         out.add(
             ScenarioChoiceOption(
-                "ft_leave", "🗺", "会話を終えて街へ戻る（ラクシア世界地図へ）",
+                "ft_leave", "🗺", "会話を終えて街へ戻る",
                 "「貴重なお話をありがとうございました。それではまた！」",
                 "", "move"
             )
@@ -751,8 +751,73 @@ class GmScenarioActivity : AppCompatActivity() {
         dungeonMapView.invalidate()
     }
 
+    private fun buildFreeTalkNpcProfileBanner(npc: WorldNpc): View {
+        val banner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundResource(R.drawable.bg_rpg_hero_stage)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(10) }
+        }
+        val spriteId = PixelArtIconRenderer.resolveForWorldNpc(npc)
+        val demo = listOf(npc.roleTitle, npc.race, npc.gender, npc.age).filter { it.isNotBlank() }.joinToString(" · ")
+        banner.addView(
+            PixelArtIconRenderer.createAvatarImageView(
+                context = this,
+                spriteId = spriteId,
+                sizeDp = 62,
+                bgHex = "#090E1A",
+                borderHex = if (npc.alignment == "hostile") "#FB7185" else "#38BDF8"
+            ).apply {
+                (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(11)
+                setOnClickListener {
+                    PixelArtIconRenderer.showPortraitPreviewDialog(this@GmScenarioActivity, spriteId, npc.fullDisplayName, demo)
+                }
+            }
+        )
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        col.addView(TextView(this).apply {
+            val regTitle = freeTalkRegion?.name?.substringBefore("（") ?: "街の拠点"
+            text = "📍 $regTitle ｜ NPC DIALOGUE"
+            textSize = 10f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#7DD3FC"))
+        })
+        col.addView(TextView(this).apply {
+            text = npc.fullDisplayName
+            textSize = 15.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setPadding(0, dp(2), 0, dp(2))
+        })
+        if (demo.isNotBlank()) {
+            col.addView(TextView(this).apply {
+                text = demo
+                textSize = 11f
+                setTextColor(Color.parseColor("#CBD5E1"))
+            })
+        }
+        if (npc.specialtyBenefit.isNotBlank()) {
+            col.addView(TextView(this).apply {
+                text = "★ 人脈恩恵: ${npc.specialtyBenefit}"
+                textSize = 10.5f
+                setTextColor(Color.parseColor("#FDE68A"))
+                setPadding(0, dp(3), 0, 0)
+            })
+        }
+        banner.addView(col)
+        return banner
+    }
+
     private fun renderChatTimeline(previousCount: Int): View? {
         containerChat.removeAllViews()
+        freeTalkNpc?.let { containerChat.addView(buildFreeTalkNpcProfileBanner(it)) }
         var firstAddedView: View? = null
         state.chatHistory.forEachIndexed { idx, entry ->
             val view = when (entry.role) {

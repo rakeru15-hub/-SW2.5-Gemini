@@ -60,6 +60,7 @@ class WorldMapActivity : AppCompatActivity() {
 
     companion object {
         const val EXTRA_INITIAL_TAB = "extra_initial_tab"
+        const val EXTRA_OPEN_MAP_CANVAS = "extra_open_map_canvas"
         const val EXTRA_FOCUS_REGION_ID = "extra_focus_region_id"
     }
 
@@ -68,6 +69,8 @@ class WorldMapActivity : AppCompatActivity() {
     private lateinit var tvCurrentLoc: TextView
     private lateinit var tvCalendar: TextView
     private lateinit var containerMacroChips: LinearLayout
+    private lateinit var layoutMapCanvasCard: LinearLayout
+    private lateinit var btnWorldToggleMap: Button
     private lateinit var frameMapContainer: FrameLayout
     private lateinit var mapView: RaxiaMapView
     private lateinit var btnMapToggleSize: Button
@@ -88,7 +91,9 @@ class WorldMapActivity : AppCompatActivity() {
     private var activeMacroFilterId: String = "" // "" = 全域
     private var activeTabIndex: Int = 0          // 0:街・施設, 1:移動, 2:NPC, 3:アビス
     private var npcScopeMode: Int = 0            // 0:この街, 1:この地方全域, 2:大陸全NPC
+    private var isMapCanvasVisible: Boolean = false
     private var isMapExpanded: Boolean = false
+    private val sharedTownState = TownHubUiHelper.State()
     private var isTravelLogExpanded: Boolean = false
     private var pendingArrivalScenarioRegionId: String = ""
 
@@ -130,6 +135,7 @@ class WorldMapActivity : AppCompatActivity() {
         setupTopControls()
 
         activeTabIndex = intent.getIntExtra(EXTRA_INITIAL_TAB, 0).coerceIn(0, 3)
+        isMapCanvasVisible = intent.getBooleanExtra(EXTRA_OPEN_MAP_CANVAS, false)
         reloadWorldData()
 
         val focusTarget = intent.getStringExtra(EXTRA_FOCUS_REGION_ID).orEmpty()
@@ -178,6 +184,8 @@ class WorldMapActivity : AppCompatActivity() {
         tvCurrentLoc = findViewById(R.id.tv_world_current_loc)
         tvCalendar = findViewById(R.id.tv_world_calendar)
         containerMacroChips = findViewById(R.id.container_macro_chips)
+        layoutMapCanvasCard = findViewById(R.id.layout_world_map_canvas_card)
+        btnWorldToggleMap = findViewById(R.id.btn_world_toggle_map)
         frameMapContainer = findViewById(R.id.frame_world_map_container)
         mapView = findViewById(R.id.raxia_map_view)
         btnMapToggleSize = findViewById(R.id.btn_map_toggle_size)
@@ -198,6 +206,13 @@ class WorldMapActivity : AppCompatActivity() {
     private fun setupTopControls() {
         findViewById<Button>(R.id.btn_world_back).setOnClickListener { finish() }
         findViewById<Button>(R.id.btn_world_mod_pack).setOnClickListener { showRegionalPackManagerDialog() }
+        btnWorldToggleMap.setOnClickListener {
+            isMapCanvasVisible = !isMapCanvasVisible
+            refreshAllUi()
+            if (isMapCanvasVisible) {
+                mapView.post { mapView.focusOnRegionId(selectedRegionId, 1.75f) }
+            }
+        }
 
         findViewById<Button>(R.id.btn_map_focus_current).setOnClickListener {
             selectedRegionId = currentPartyRegionId
@@ -284,7 +299,9 @@ class WorldMapActivity : AppCompatActivity() {
         val sel = selectedRegion()
         val cal = RaxiaWorldRepository.loadCalendar(this)
 
-        tvCurrentLoc.text = "📍 現在地: ${cur?.fullTitle ?: "未設定"}"
+        layoutMapCanvasCard.visibility = if (isMapCanvasVisible) View.VISIBLE else View.GONE
+        btnWorldToggleMap.text = if (isMapCanvasVisible) "🗺 地図隠す" else "🗺 地図表示"
+        tvCurrentLoc.text = "📍 現在地: ${cur?.fullTitle ?: "未設定"}" 
         tvCalendar.text = cal.formatDisplay()
 
         mapView.currentPartyRegionId = currentPartyRegionId
@@ -315,7 +332,7 @@ class WorldMapActivity : AppCompatActivity() {
         val colSecondary = ContextCompat.getColor(this, R.color.text_secondary)
         tabs.forEachIndexed { idx, tv ->
             val active = idx == activeTabIndex
-            tv.setBackgroundResource(if (active) R.drawable.bg_tab_active else R.drawable.bg_tab_inactive)
+            tv.setBackgroundResource(if (active) R.drawable.bg_tab_active else 0)
             tv.setTextColor(if (active) Color.WHITE else colSecondary)
         }
     }
@@ -417,12 +434,48 @@ class WorldMapActivity : AppCompatActivity() {
     private fun renderActiveTabContent() {
         containerTabContent.removeAllViews()
         val sel = selectedRegion() ?: return
-        when (activeTabIndex) {
-            0 -> renderTownAndFacilitiesTab(sel)
-            1 -> renderTravelTab(sel)
-            2 -> renderNpcsTab(sel)
-            3 -> renderAbyssTab(sel)
-        }
+        val cur = currentRegion() ?: sel
+        sharedTownState.subTabIndex = activeTabIndex
+        sharedTownState.npcScopeMode = npcScopeMode
+        sharedTownState.isTravelLogExpanded = isTravelLogExpanded
+        TownHubUiHelper.renderActiveSubTabInto(
+            ctx = this,
+            db = db,
+            container = containerTabContent,
+            viewedRegion = sel,
+            currentPartyRegion = cur,
+            allRegions = allRegions,
+            macroRegions = macroRegions,
+            allRoutes = allRoutes,
+            state = sharedTownState,
+            showDestinationPickerInTravel = (sel.id == cur.id),
+            onRefresh = {
+                npcScopeMode = sharedTownState.npcScopeMode
+                isTravelLogExpanded = sharedTownState.isTravelLogExpanded
+                val prevPartyReg = currentPartyRegionId
+                reloadWorldData()
+                if (currentPartyRegionId != prevPartyReg) {
+                    selectedRegionId = currentPartyRegionId
+                    activeTabIndex = 0
+                }
+                if (sharedTownState.remoteTravelDestId.isNotBlank() && sharedTownState.remoteTravelDestId != selectedRegionId) {
+                    selectedRegionId = sharedTownState.remoteTravelDestId
+                    sharedTownState.remoteTravelDestId = ""
+                }
+                refreshAllUi()
+            },
+            onSwitchToTravelForRegion = { destReg ->
+                selectedRegionId = destReg.id
+                activeTabIndex = 1
+                refreshAllUi()
+            },
+            onFocusRegionInBrowser = { spotId ->
+                selectedRegionId = spotId
+                mapView.selectedRegionId = spotId
+                if (isMapCanvasVisible) mapView.focusOnRegionId(spotId, 2.0f)
+                refreshAllUi()
+            }
+        )
     }
 
     // =========================================================================

@@ -5,11 +5,11 @@
     android:background="@color/bg_dark"
     android:orientation="vertical">
 
-    <!-- 1. 上部固定ヘッダー（戻る・暦＆現在地・地域サプリ/MOD拡張ボタン） -->
+    <!-- 1. 現代的スマホRPGトップHUDヘッダー（地図開閉トグル付き・常時マップ強制を廃止） -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:background="@color/surface_panel"
+        android:background="@drawable/bg_rpg_hud_bar"
         android:gravity="center_vertical"
         android:orientation="horizontal"
         android:paddingHorizontal="10dp"
@@ -28,7 +28,7 @@
             android:singleLine="true"
             android:text="← 戻る"
             android:textColor="@color/text_primary"
-            android:textSize="11.5sp" />
+            android:textSize="11.2sp" />
 
         <LinearLayout
             android:layout_width="0dp"
@@ -45,7 +45,7 @@
                 android:singleLine="true"
                 android:text="📍 現在地: “導きの港”ハーヴェス王国"
                 android:textColor="@color/accent_green"
-                android:textSize="13sp"
+                android:textSize="12.5sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -55,8 +55,25 @@
                 android:singleLine="true"
                 android:text="☀ 第1年目 4月1日(春) 08:00"
                 android:textColor="@color/text_secondary"
-                android:textSize="10.5sp" />
+                android:textSize="10.2sp" />
         </LinearLayout>
+
+        <Button
+            android:id="@+id/btn_world_toggle_map"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:layout_marginEnd="5dp"
+            android:backgroundTint="#0369A1"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingHorizontal="9dp"
+            android:singleLine="true"
+            android:text="🗺 地図表示"
+            android:textColor="#FFFFFF"
+            android:textSize="10.8sp"
+            android:textStyle="bold" />
 
         <Button
             android:id="@+id/btn_world_mod_pack"
@@ -69,18 +86,18 @@
             android:minHeight="0dp"
             android:paddingHorizontal="8dp"
             android:singleLine="true"
-            android:text="📦 地域拡張"
+            android:text="📦 拡張"
             android:textColor="@color/accent_blue"
-            android:textSize="11sp"
+            android:textSize="10.8sp"
             android:textStyle="bold" />
     </LinearLayout>
 
     <View
         android:layout_width="match_parent"
         android:layout_height="1dp"
-        android:background="@color/stroke_subtle" />
+        android:background="#26334D" />
 
-    <!-- 2. メインスクロール領域（地図キャンバス＋都市選択チップ＋4機能タブ） -->
+    <!-- 2. メインスクロール領域（地方＆都市チップ＋折りたたみ地図＋4機能タブ） -->
     <ScrollView
         android:id="@+id/sv_world_main"
         android:layout_width="match_parent"
@@ -94,7 +111,7 @@
             android:orientation="vertical"
             android:padding="10dp">
 
-            <!-- 地方切替チップバー（ブルライト／ドーデン／ランドール／ウルシラ／ザムサスカ／コルガナ・奈落／ケルディオン） -->
+            <!-- 地方切替チップバー（地図を閉じていても常時ワンタップ選択可） -->
             <HorizontalScrollView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -105,28 +122,44 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:orientation="horizontal"
-                    android:paddingBottom="6dp" />
+                    android:paddingBottom="5dp" />
             </HorizontalScrollView>
 
-            <!-- インタラクティブ地図カード -->
-            <LinearLayout
+            <!-- 地方内の街クイック選択チップ（地図を閉じていても常時表示） -->
+            <HorizontalScrollView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:background="@drawable/bg_result_panel"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/container_region_quick_chips"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:paddingBottom="4dp" />
+            </HorizontalScrollView>
+
+            <!-- 折りたたみ式インタラクティブ大陸地図カード（デフォルト非表示） -->
+            <LinearLayout
+                android:id="@+id/layout_world_map_canvas_card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:background="@drawable/bg_rpg_tile_card"
                 android:orientation="vertical"
-                android:padding="6dp">
+                android:padding="6dp"
+                android:visibility="gone">
 
                 <FrameLayout
                     android:id="@+id/frame_world_map_container"
                     android:layout_width="match_parent"
-                    android:layout_height="225dp">
+                    android:layout_height="220dp">
 
                     <com.example.sw25floating.world.RaxiaMapView
                         android:id="@+id/raxia_map_view"
                         android:layout_width="match_parent"
                         android:layout_height="match_parent" />
 
-                    <!-- 地図右上オーバーレイ操作ボタン -->
                     <LinearLayout
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
@@ -193,20 +226,6 @@
                     android:text="★首都  ⚪都市・街  🟣奈落・魔域  ━━鉄道  ┈┈海路/空路（ピンチ拡大・タップで選択）"
                     android:textColor="@color/text_secondary"
                     android:textSize="9.5sp" />
-
-                <!-- 地方内の街クイック選択チップ -->
-                <HorizontalScrollView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="5dp"
-                    android:scrollbars="none">
-
-                    <LinearLayout
-                        android:id="@+id/container_region_quick_chips"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal" />
-                </HorizontalScrollView>
             </LinearLayout>
 
             <!-- 3. 選択中の街・地域サマリーカード -->
@@ -214,10 +233,10 @@
                 android:id="@+id/layout_selected_region_banner"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:background="@drawable/bg_result_panel"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/bg_rpg_hero_stage"
                 android:orientation="vertical"
-                android:padding="10dp">
+                android:padding="12dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -231,16 +250,16 @@
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:text="“導きの港”ハーヴェス王国"
-                        android:textColor="@color/text_primary"
-                        android:textSize="15.5sp"
+                        android:textColor="#FFFFFF"
+                        android:textSize="16sp"
                         android:textStyle="bold" />
 
                     <TextView
                         android:id="@+id/tv_selected_region_badge"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:background="@drawable/bg_stat_cell"
-                        android:paddingHorizontal="8dp"
+                        android:background="@drawable/bg_rpg_resource_pill"
+                        android:paddingHorizontal="9dp"
                         android:paddingVertical="3dp"
                         android:text="📍 現在地"
                         android:textColor="@color/accent_green"
@@ -252,23 +271,23 @@
                     android:id="@+id/tv_selected_region_meta"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="3dp"
+                    android:layout_marginTop="4dp"
                     android:text="ブルライト地方 ｜ 推奨Lv.1〜10 ｜ 🛡〈守りの剣〉守護圏内"
-                    android:textColor="@color/accent_amber"
+                    android:textColor="#93C5FD"
                     android:textSize="11sp" />
 
                 <LinearLayout
                     android:id="@+id/layout_remote_quick_actions"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="7dp"
+                    android:layout_marginTop="8dp"
                     android:orientation="horizontal"
                     android:visibility="gone">
 
                     <Button
                         android:id="@+id/btn_go_travel_tab"
                         android:layout_width="0dp"
-                        android:layout_height="34dp"
+                        android:layout_height="36dp"
                         android:layout_marginEnd="5dp"
                         android:layout_weight="1.25"
                         android:backgroundTint="@color/accent_blue"
@@ -283,7 +302,7 @@
                     <Button
                         android:id="@+id/btn_gm_instant_jump"
                         android:layout_width="0dp"
-                        android:layout_height="34dp"
+                        android:layout_height="36dp"
                         android:layout_weight="0.9"
                         android:backgroundTint="@color/surface_input"
                         android:insetTop="0dp"
@@ -296,67 +315,62 @@
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- 4. 4機能タブバー（街・風土・施設 ／ 移動・経路 ／ NPC・人脈 ／ アビス・魔域） -->
+            <!-- 4. タウン内4機能タブバー（施設 ／ 移動 ／ NPC会話 ／ 魔域） -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
-                android:orientation="horizontal">
+                android:background="@drawable/bg_result_panel"
+                android:orientation="horizontal"
+                android:padding="4dp">
 
                 <TextView
                     android:id="@+id/tab_world_town"
                     android:layout_width="0dp"
                     android:layout_height="36dp"
-                    android:layout_marginEnd="3dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_tab_active"
                     android:gravity="center"
                     android:singleLine="true"
-                    android:text="🏛 街・施設"
+                    android:text="🏛 施設"
                     android:textColor="#FFFFFF"
-                    android:textSize="11.5sp"
+                    android:textSize="11.3sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/tab_world_travel"
                     android:layout_width="0dp"
                     android:layout_height="36dp"
-                    android:layout_marginHorizontal="2dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_tab_inactive"
                     android:gravity="center"
                     android:singleLine="true"
                     android:text="🚂 移動"
                     android:textColor="@color/text_secondary"
-                    android:textSize="11.5sp"
+                    android:textSize="11.3sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/tab_world_npcs"
                     android:layout_width="0dp"
                     android:layout_height="36dp"
-                    android:layout_marginHorizontal="2dp"
                     android:layout_weight="1"
-                    android:background="@drawable/bg_tab_inactive"
                     android:gravity="center"
                     android:singleLine="true"
                     android:text="👤 NPC"
                     android:textColor="@color/text_secondary"
-                    android:textSize="11.5sp"
+                    android:textSize="11.3sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/tab_world_abyss"
                     android:layout_width="0dp"
                     android:layout_height="36dp"
-                    android:layout_marginStart="3dp"
-                    android:layout_weight="1.08"
-                    android:background="@drawable/bg_tab_inactive"
+                    android:layout_weight="1"
                     android:gravity="center"
                     android:singleLine="true"
-                    android:text="🕳 アビス"
+                    android:text="🕳 魔域"
                     android:textColor="@color/text_secondary"
-                    android:textSize="11.5sp"
+                    android:textSize="11.3sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
