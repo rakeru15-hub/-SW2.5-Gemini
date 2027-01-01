@@ -2506,6 +2506,40 @@ class CombatActivity : AppCompatActivity() {
             }
         }
 
+        if (sc.optBoolean("nonLethalMagiBattle", false)) {
+            engine.nonLethalMagiBattle = true
+            engine.log("  🏅 【『七色のマナ』公式“魔技戦”結界】事前魔法禁止・HP0以下になっても死亡しない非殺傷決闘保護が有効です（ユーシズ p.84）！")
+        }
+        val subdueHp = sc.optInt("subdueBossAtHpLe", 0)
+        if (subdueHp > 0) {
+            engine.subdueBossAtHpLe = subdueHp
+        }
+        val openThunder = sc.optInt("openingThunderPts", 0)
+        if (openThunder > 0 && engine.allies().isNotEmpty()) {
+            val victim = engine.allies().random()
+            val vp = victim.parts.firstOrNull()
+            if (vp != null) {
+                val dmg = openThunder * 2
+                vp.currentHp = (vp.currentHp - dmg).coerceAtLeast(1)
+                engine.log("  ⚡☯ 【魔神像ギミック：天相・降雷(${openThunder}点)】戦闘開幕と同時に雷撃が落ち、${victim.name} に確定ダメージ【$dmg 点】！（ユーシズ p.71）")
+            }
+        }
+        if (sc.optBoolean("enemyPreBuffed", false)) {
+            for (e in engine.enemies()) {
+                e.effects.add(
+                    TimedEffect(
+                        sourceKey = "ysz_jin_prebuff",
+                        label = "🔮事前強化(防護+2/打撃+2)",
+                        casterId = "jin",
+                        remainingRounds = 18,
+                        defMod = 2,
+                        physDmgMod = 2
+                    )
+                )
+            }
+            engine.log("  ⚠ 扉の破壊音に気づいたジンたちが事前に【プロテクション】【エンチャント・ウェポン】等で戦闘態勢を整えています！（ユーシズ p.86）")
+        }
+
         if (sc.optBoolean("enemyAmbush", false)) {
             engine.log("  ⚠ 奇襲警戒：敵側の不意打ち態勢です！")
         } else if (sc.optBoolean("partyAmbushBonus", false)) {
@@ -2545,6 +2579,7 @@ class CombatActivity : AppCompatActivity() {
             put("defeatedLvSum", defeatedLvSum)
             put("allyHp", hpObj)
             put("allyMp", mpObj)
+            engine.bossCapturedAlive?.let { put("bossCapturedAlive", it) }
         }.toString()
         setResult(RESULT_OK, android.content.Intent().putExtra(EXTRA_SCENARIO_RESULT_JSON, resJson))
     }

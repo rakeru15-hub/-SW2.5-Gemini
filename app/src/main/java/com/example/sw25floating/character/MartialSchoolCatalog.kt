@@ -296,53 +296,327 @@ object MartialSchoolCatalog {
     fun rollRandomAbyssAttribute(): String = ABYSS_ATTRIBUTES.random().second
 
     // =========================================================================
-    // 3. 『魔導の学府ユーシズ』〈ボトルドール〉データモデル
+    // 3. 『魔導の学府ユーシズ』〈ボトルドール〉完全データモデル＆シート盤面エンジン（p.94-101, PDF p.138）
     // =========================================================================
+    data class BottleDollCellEffect(
+        val x: Int,
+        val y: Int,
+        val label: String,
+        val dmgUp: Int = 0,          // ↑1..↑3（主および血の絆対象の与物理・魔法ダメージ上昇）
+        val healReceivedUp: Int = 0, // ♥1..♥3（主および血の絆対象の被HP回復量増加）
+        val starSlot: Int = 0,       // ★1..★4（登録セリフ発話マス）
+        val specialHealKey: String = "", // "MP5_ALL" | "MP10_ONE" | "HP20_ONE" | "HP10_ALL" | "MP10_ALL" | "MP15_ONE" | "HP30_ONE" | "HP15_ALL"
+        val isBust: Boolean = false
+    )
+
+    object BottleDollRules {
+        val APPEARANCES_1D6 = listOf(
+            "人間風ホムンクルス",
+            "エルフ風ホムンクルス",
+            "タビット／小動物風",
+            "ルーンフォーク／騎士人形風",
+            "メリア／小妖精風",
+            "ナイトメア／竜人風"
+        )
+        val GENDERS_1D6 = listOf("女性型", "女性型", "男性型", "男性型", "中性的・無性別", "任意の性別")
+        val PERSONALITIES_1D6 = listOf(
+            "献身的・健気",
+            "元気・おしゃべり",
+            "冷静・毒舌",
+            "臆病・甘えん坊",
+            "誇り高い・騎士道",
+            "マイペース・不思議"
+        )
+
+        fun craftPriceForLevel(lv: Int): Int = when (lv.coerceIn(1, 4)) {
+            1 -> 200; 2 -> 300; 3 -> 500; else -> 1000
+        }
+        fun buyPriceForLevel(lv: Int): Int = when (lv.coerceIn(1, 4)) {
+            1 -> 300; 2 -> 500; 3 -> 800; else -> 1500
+        }
+        fun upkeepForLevel(lv: Int): Int = lv.coerceIn(1, 4) * 100
+
+        /**
+         * PDF p.138 公式ボトルドールシート完全準拠セル解決
+         * - Lv1 / Lv2: 1次元シート（x=0, y=-3..+3; |y|>=4 で BUST）
+         * - Lv3 / Lv4: 2次元シート（内周 x=-2..+2, y=-3..+3 ＋ 外周回復マス8箇所; それより外側は BUST）
+         */
+        fun resolveCell(level: Int, x: Int, y: Int): BottleDollCellEffect {
+            val lv = level.coerceIn(1, 4)
+            if (lv <= 2) {
+                if (x != 0 || y >= 4 || y <= -4) {
+                    return BottleDollCellEffect(x, y, "💥バスト！", isBust = true)
+                }
+                val topDmg = if (lv == 2) 2 else 1
+                val botHeal = if (lv == 2) 2 else 1
+                return when (y) {
+                    3 -> BottleDollCellEffect(0, 3, "↑$topDmg", dmgUp = topDmg)
+                    2 -> BottleDollCellEffect(0, 2, "★1 / ↑1", dmgUp = 1, starSlot = 1)
+                    1 -> BottleDollCellEffect(0, 1, "0")
+                    0 -> BottleDollCellEffect(0, 0, "start(0)")
+                    -1 -> BottleDollCellEffect(0, -1, "0")
+                    -2 -> BottleDollCellEffect(0, -2, "★2 / ♥1", healReceivedUp = 1, starSlot = 2)
+                    -3 -> BottleDollCellEffect(0, -3, "♥$botHeal", healReceivedUp = botHeal)
+                    else -> BottleDollCellEffect(0, y, "💥バスト！", isBust = true)
+                }
+            }
+
+            // Lv3 & Lv4 Outer Special Heal Cells (1/scenario each)
+            val isLv4 = (lv == 4)
+            if ((x == -1 && y == 4) || (x == -3 && y == 3) || (x == -2 && y == 3)) {
+                val h = if (isLv4 || y == 4) 2 else 1
+                val key = if (isLv4) "MP10_ALL" else "MP5_ALL"
+                val txt = if (isLv4) "MP10回復(全員)+♥2" else "MP5回復(全員)+♥$h"
+                return BottleDollCellEffect(x, y, txt, healReceivedUp = h, specialHealKey = key)
+            }
+            if ((x == 1 && y == 4) || (x == 3 && y == 3) || (x == 2 && y == 3)) {
+                val u = if (isLv4) 3 else 2
+                val key = if (isLv4) "MP15_ONE" else "MP10_ONE"
+                val txt = if (isLv4) "MP15回復(1体)+↑3" else "MP10回復(1体)+↑2"
+                return BottleDollCellEffect(x, y, txt, dmgUp = u, specialHealKey = key)
+            }
+            if ((x == -1 && y == -4) || (x == -3 && y == -3) || (x == -2 && y == -3)) {
+                val h = if (isLv4) 3 else 2
+                val key = if (isLv4) "HP30_ONE" else "HP20_ONE"
+                val txt = if (isLv4) "HP30回復(1体)+♥3" else "HP20回復(1体)+♥2"
+                return BottleDollCellEffect(x, y, txt, healReceivedUp = h, specialHealKey = key)
+            }
+            if ((x == 1 && y == -4) || (x == 3 && y == -3) || (x == 2 && y == -3)) {
+                val h = if (isLv4) (if (y == -4) 3 else 2) else (if (y == -4) 2 else 1)
+                val key = if (isLv4) "HP15_ALL" else "HP10_ALL"
+                val txt = if (isLv4) "HP15回復(全員)+♥$h" else "HP10回復(全員)+♥$h"
+                return BottleDollCellEffect(x, y, txt, healReceivedUp = h, specialHealKey = key)
+            }
+
+            // Outside inner 5x7 board -> BUST
+            if (x !in -2..2 || y !in -3..3) {
+                return BottleDollCellEffect(x, y, "💥バスト！", isBust = true)
+            }
+
+            if (!isLv4) {
+                // Lv3 Inner Grid (PDF p.138 Upper-Right)
+                return when (y) {
+                    3 -> when (x) {
+                        -1 -> BottleDollCellEffect(x, y, "↑1", dmgUp = 1)
+                        0, 1 -> BottleDollCellEffect(x, y, "↑2", dmgUp = 2)
+                        else -> BottleDollCellEffect(x, y, "0")
+                    }
+                    2 -> when (x) {
+                        -2 -> BottleDollCellEffect(x, y, "0")
+                        -1 -> BottleDollCellEffect(x, y, "★2 / ↑1♥1", dmgUp = 1, healReceivedUp = 1, starSlot = 2)
+                        0 -> BottleDollCellEffect(x, y, "↑1", dmgUp = 1)
+                        1 -> BottleDollCellEffect(x, y, "★1 / ↑2", dmgUp = 2, starSlot = 1)
+                        else -> BottleDollCellEffect(x, y, "↑2", dmgUp = 2)
+                    }
+                    1 -> when (x) {
+                        -2 -> BottleDollCellEffect(x, y, "♥1", healReceivedUp = 1)
+                        -1 -> BottleDollCellEffect(x, y, "0")
+                        0, 1 -> BottleDollCellEffect(x, y, "↑1", dmgUp = 1)
+                        else -> BottleDollCellEffect(x, y, "↑2", dmgUp = 2)
+                    }
+                    0 -> when (x) {
+                        -2 -> BottleDollCellEffect(x, y, "♥1", healReceivedUp = 1)
+                        -1 -> BottleDollCellEffect(x, y, "0")
+                        0 -> BottleDollCellEffect(x, y, "start(0)")
+                        1 -> BottleDollCellEffect(x, y, "↑1", dmgUp = 1)
+                        else -> BottleDollCellEffect(x, y, "↑2", dmgUp = 2)
+                    }
+                    -1 -> when (x) {
+                        -2 -> BottleDollCellEffect(x, y, "♥2", healReceivedUp = 2)
+                        -1 -> BottleDollCellEffect(x, y, "♥1", healReceivedUp = 1)
+                        0, 1 -> BottleDollCellEffect(x, y, "0")
+                        else -> BottleDollCellEffect(x, y, "↑1", dmgUp = 1)
+                    }
+                    -2 -> when (x) {
+                        -2 -> BottleDollCellEffect(x, y, "♥2", healReceivedUp = 2)
+                        -1 -> BottleDollCellEffect(x, y, "★3 / ♥2", healReceivedUp = 2, starSlot = 3)
+                        0 -> BottleDollCellEffect(x, y, "♥1", healReceivedUp = 1)
+                        1 -> BottleDollCellEffect(x, y, "★4 / ↑1♥1", dmgUp = 1, healReceivedUp = 1, starSlot = 4)
+                        else -> BottleDollCellEffect(x, y, "0")
+                    }
+                    else -> when (x) { // y == -3
+                        -1, 0 -> BottleDollCellEffect(x, y, "♥2", healReceivedUp = 2)
+                        1 -> BottleDollCellEffect(x, y, "♥1", healReceivedUp = 1)
+                        else -> BottleDollCellEffect(x, y, "0")
+                    }
+                }
+            } else {
+                // Lv4 Inner Grid (PDF p.138 Lower-Right)
+                return when (y) {
+                    3 -> when (x) {
+                        -1 -> BottleDollCellEffect(x, y, "↑2", dmgUp = 2)
+                        0, 1 -> BottleDollCellEffect(x, y, "↑3", dmgUp = 3)
+                        else -> BottleDollCellEffect(x, y, "0")
+                    }
+                    2 -> when (x) {
+                        -2 -> BottleDollCellEffect(x, y, "↑1", dmgUp = 1)
+                        -1 -> BottleDollCellEffect(x, y, "★2 / ↑1♥1", dmgUp = 1, healReceivedUp = 1, starSlot = 2)
+                        0 -> BottleDollCellEffect(x, y, "↑2", dmgUp = 2)
+                        1 -> BottleDollCellEffect(x, y, "★1 / ↑3", dmgUp = 3, starSlot = 1)
+                        else -> BottleDollCellEffect(x, y, "↑3", dmgUp = 3)
+                    }
+                    1 -> when (x) {
+                        -2 -> BottleDollCellEffect(x, y, "♥1", healReceivedUp = 1)
+                        -1 -> BottleDollCellEffect(x, y, "0")
+                        0 -> BottleDollCellEffect(x, y, "↑1", dmgUp = 1)
+                        1 -> BottleDollCellEffect(x, y, "↑2", dmgUp = 2)
+                        else -> BottleDollCellEffect(x, y, "↑3", dmgUp = 3)
+                    }
+                    0 -> when (x) {
+                        -2 -> BottleDollCellEffect(x, y, "♥1", healReceivedUp = 1)
+                        -1 -> BottleDollCellEffect(x, y, "0")
+                        0 -> BottleDollCellEffect(x, y, "start(0)")
+                        1 -> BottleDollCellEffect(x, y, "↑1", dmgUp = 1)
+                        else -> BottleDollCellEffect(x, y, "↑2", dmgUp = 2)
+                    }
+                    -1 -> when (x) {
+                        -2, -1 -> BottleDollCellEffect(x, y, "♥2", healReceivedUp = 2)
+                        0 -> BottleDollCellEffect(x, y, "♥1", healReceivedUp = 1)
+                        1 -> BottleDollCellEffect(x, y, "0")
+                        else -> BottleDollCellEffect(x, y, "↑1", dmgUp = 1)
+                    }
+                    -2 -> when (x) {
+                        -2 -> BottleDollCellEffect(x, y, "♥3", healReceivedUp = 3)
+                        -1 -> BottleDollCellEffect(x, y, "★3 / ♥3", healReceivedUp = 3, starSlot = 3)
+                        0 -> BottleDollCellEffect(x, y, "♥2", healReceivedUp = 2)
+                        1 -> BottleDollCellEffect(x, y, "★4 / ↑1♥1", dmgUp = 1, healReceivedUp = 1, starSlot = 4)
+                        else -> BottleDollCellEffect(x, y, "0")
+                    }
+                    else -> when (x) { // y == -3
+                        -1, 0 -> BottleDollCellEffect(x, y, "♥3", healReceivedUp = 3)
+                        1 -> BottleDollCellEffect(x, y, "♥1", healReceivedUp = 1)
+                        else -> BottleDollCellEffect(x, y, "0")
+                    }
+                }
+            }
+        }
+
+        fun describeBustOutcome(d6: Int): String = when (d6.coerceIn(1, 6)) {
+            1 -> "1：瓶の中で目を回す（スタートへ戻り、この戦闘中はボーナス停止）"
+            2 -> "2：魔力逆流！（主に確定ダメージ3点＋スタートへ戻る）"
+            3 -> "3：すねて背を向ける（残メンタルポイントが0になりスタートへ戻る）"
+            4 -> "4：暴走応援！（1R味方全員の物魔ダメージ+2の後、スタートへ戻り戦闘中停止）"
+            5 -> "5：癒やしの雫！（主のHPを5点回復した後、スタートへ戻り戦闘中停止）"
+            else -> "6：気合で踏みとどまる！（スタートマスへ戻り、そのまま稼働継続！）"
+        }
+
+        fun describeDoubleBustOutcome(d6: Int): String = when (d6.coerceIn(1, 6)) {
+            1 -> "1：レベルダウン！（ボトルドールのLvが1低下［Lv1時は瓶損傷・修理100G］し休眠）"
+            2, 3, 4 -> "${d6}：オールダウン！（このシナリオ終了まで完全に休眠し全効果を失う）"
+            else -> "${d6}：奇跡のリセット！（メンタルポイント0でスタートマスへ復帰し稼働継続！）"
+        }
+    }
+
     data class CharacterBottleDollConfig(
         val owned: Boolean = false,
         val name: String = "ミィ",
         val level: Int = 1, // 1..4
-        val appearance: String = "少女型ホムンクルス",
-        val personality: String = "献身的",
+        val appearance: String = "人間風ホムンクルス",
+        val gender: String = "女性型",
+        val personality: String = "献身的・健気",
         val gachaTokens: Int = 2,
         val mishaTokens: Int = 1,
+        val gachaNum1: Int = 7,   // 7..12（判定成功時に移動）
+        val mishaNum1: Int = 6,   // 2..6（成否不問で移動）
+        val gachaNum2: Int = 8,   // Lv3〜4用（gachaNum1と別値）
+        val mishaNum2: Int = 5,   // Lv3〜4用（mishaNum1と別値）
+        val mentalPoints: Int = 1, // 最大=level（1点消費で移動キャンセル）
+        val posX: Int = 0,
+        val posY: Int = 0,
+        val bustCountInSession: Int = 0,
+        val experiencedBustForGrowth: Boolean = false,
+        val starQuote1: String = "やったね、この調子で行こう！",
+        val starQuote2: String = "無理しないで、わたしが守るよ！",
+        val starQuote3: String = "傷はわたしが癒やしてあげる！",
+        val starQuote4: String = "攻めも守りもバッチリだよ！",
         val bloodBondPartyActive: Boolean = true
     ) {
         fun rangeMeters(): Int = level.coerceIn(1, 4) * 10
-        fun upkeepCostGold(): Int = level.coerceIn(1, 4) * 100
-        fun nextUpgradeCostGold(): Int? = when (level) {
-            1 -> 500
-            2 -> 800
-            3 -> 1500
-            else -> null
+        fun upkeepCostGold(): Int = BottleDollRules.upkeepForLevel(level)
+        fun nextUpgradeCostGold(isConjurer: Boolean = false): Int? {
+            if (level >= 4) return null
+            val nextLv = level + 1
+            return if (isConjurer) BottleDollRules.craftPriceForLevel(nextLv)
+            else BottleDollRules.buyPriceForLevel(nextLv)
         }
 
-        fun summaryBadge(): String =
-            if (!owned) "未所持"
-            else "🧪 〈ボトルドール〉「$name」Lv.$level（有効半径${rangeMeters()}m ／ 維持費${upkeepCostGold()}G ｜ 外見:$appearance・性格:$personality）"
+        fun currentCell(): BottleDollCellEffect = BottleDollRules.resolveCell(level, posX, posY)
+
+        fun quoteForStar(slot: Int): String = when (slot) {
+            1 -> starQuote1
+            2 -> starQuote2
+            3 -> starQuote3
+            4 -> starQuote4
+            else -> ""
+        }
+
+        fun numbersBadge(): String =
+            if (level <= 2) "ガッチャ:$gachaNum1 / ミィシャ:$mishaNum1"
+            else "ガッチャⅠ:$gachaNum1・Ⅱ:$gachaNum2 / ミィシャⅠ:$mishaNum1・Ⅱ:$mishaNum2"
+
+        fun summaryBadge(): String {
+            if (!owned) return "未所持"
+            val cell = currentCell()
+            return "🧪 〈ボトルドール〉「$name」Lv.$level（半径${rangeMeters()}m・維持費${upkeepCostGold()}G・メンタル$mentalPoints/$level ｜ ${numbersBadge()} ｜ 現在マス($posX,$posY):[${cell.label}] ｜ $appearance/$gender/$personality）"
+        }
 
         fun toJson(): JSONObject = JSONObject().apply {
             put("owned", owned)
             put("name", name)
             put("level", level)
             put("appearance", appearance)
+            put("gender", gender)
             put("personality", personality)
             put("gachaTokens", gachaTokens)
             put("mishaTokens", mishaTokens)
+            put("gachaNum1", gachaNum1)
+            put("mishaNum1", mishaNum1)
+            put("gachaNum2", gachaNum2)
+            put("mishaNum2", mishaNum2)
+            put("mentalPoints", mentalPoints)
+            put("posX", posX)
+            put("posY", posY)
+            put("bustCountInSession", bustCountInSession)
+            put("experiencedBustForGrowth", experiencedBustForGrowth)
+            put("starQuote1", starQuote1)
+            put("starQuote2", starQuote2)
+            put("starQuote3", starQuote3)
+            put("starQuote4", starQuote4)
             put("bloodBondPartyActive", bloodBondPartyActive)
         }
 
         companion object {
             fun fromJson(o: JSONObject?): CharacterBottleDollConfig {
                 if (o == null) return CharacterBottleDollConfig()
+                val lv = o.optInt("level", 1).coerceIn(1, 4)
+                val g1 = o.optInt("gachaNum1", 7).coerceIn(7, 12)
+                var g2 = o.optInt("gachaNum2", 8).coerceIn(7, 12)
+                if (g2 == g1) g2 = if (g1 == 12) 11 else g1 + 1
+                val m1 = o.optInt("mishaNum1", 6).coerceIn(2, 6)
+                var m2 = o.optInt("mishaNum2", 5).coerceIn(2, 6)
+                if (m2 == m1) m2 = if (m1 == 2) 3 else m1 - 1
                 return CharacterBottleDollConfig(
                     owned = o.optBoolean("owned", false),
                     name = o.optString("name", "ミィ").ifBlank { "ミィ" },
-                    level = o.optInt("level", 1).coerceIn(1, 4),
-                    appearance = o.optString("appearance", "少女型ホムンクルス"),
-                    personality = o.optString("personality", "献身的"),
-                    gachaTokens = o.optInt("gachaTokens", 2).coerceIn(1, 6),
+                    level = lv,
+                    appearance = o.optString("appearance", "人間風ホムンクルス").ifBlank { "人間風ホムンクルス" },
+                    gender = o.optString("gender", "女性型").ifBlank { "女性型" },
+                    personality = o.optString("personality", "献身的・健気").ifBlank { "献身的・健気" },
+                    gachaTokens = o.optInt("gachaTokens", (lv + 1).coerceAtMost(4)).coerceIn(1, 6),
                     mishaTokens = o.optInt("mishaTokens", 1).coerceIn(1, 4),
+                    gachaNum1 = g1,
+                    mishaNum1 = m1,
+                    gachaNum2 = g2,
+                    mishaNum2 = m2,
+                    mentalPoints = o.optInt("mentalPoints", lv).coerceIn(0, lv),
+                    posX = o.optInt("posX", 0),
+                    posY = o.optInt("posY", 0),
+                    bustCountInSession = o.optInt("bustCountInSession", 0).coerceAtLeast(0),
+                    experiencedBustForGrowth = o.optBoolean("experiencedBustForGrowth", false),
+                    starQuote1 = o.optString("starQuote1", "やったね、この調子で行こう！"),
+                    starQuote2 = o.optString("starQuote2", "無理しないで、わたしが守るよ！"),
+                    starQuote3 = o.optString("starQuote3", "傷はわたしが癒やしてあげる！"),
+                    starQuote4 = o.optString("starQuote4", "攻めも守りもバッチリだよ！"),
                     bloodBondPartyActive = o.optBoolean("bloodBondPartyActive", true)
                 )
             }
@@ -405,16 +679,19 @@ object MartialSchoolCatalog {
         val actions = mutableListOf<Pair<String, () -> Unit>>()
 
         if (!enrolled) {
-            actions.add("📜 流派に入門する（必要名誉点: ${school.entryHonor}点 ／ 条件: ${school.entryRequirements}）" to {
-                if (sheet.remainingHonorPoints() < school.entryHonor) {
-                    Toast.makeText(ctx, "残名誉点が不足しています（必要:${school.entryHonor}点 / 現在:${sheet.remainingHonorPoints()}点）", Toast.LENGTH_LONG).show()
+            val isYushizFree = (school.id == "yushiz_seven_colored_mana" || school.name.contains("七色のマナ")) && sheet.isSentinelOrHigherRank()
+            val effEntryHonor = if (isYushizFree) 0 else school.entryHonor
+            val costNote = if (isYushizFree) "0点［センチネル以上特例フリー！］" else "${school.entryHonor}点"
+            actions.add("📜 流派に入門する（必要名誉点: $costNote ／ 条件: ${school.entryRequirements}）" to {
+                if (sheet.remainingHonorPoints() < effEntryHonor) {
+                    Toast.makeText(ctx, "残名誉点が不足しています（必要:${effEntryHonor}点 / 現在:${sheet.remainingHonorPoints()}点）", Toast.LENGTH_LONG).show()
                 } else {
                     val updated = sheet.copy(
-                        honorItems = sheet.honorItems + HonorItemEntry("流派入門：${school.name}", school.entryHonor)
+                        honorItems = sheet.honorItems + HonorItemEntry("流派入門：${school.name}", effEntryHonor)
                     )
                     CharacterRepository.upsert(ctx, updated)
                     onSheetUpdated(updated)
-                    Toast.makeText(ctx, "🥋 【${school.name}】に入門しました！（名誉点 ${school.entryHonor}点使用）", Toast.LENGTH_LONG).show()
+                    Toast.makeText(ctx, "🥋 【${school.name}】に入門しました！（消費名誉点: ${effEntryHonor}点）", Toast.LENGTH_LONG).show()
                 }
             })
         }
@@ -508,7 +785,7 @@ object MartialSchoolCatalog {
     }
 
     /**
-     * 『魔導の学府ユーシズ』〈ボトルドール〉管理・強化・血の絆ダイアログ
+     * 『魔導の学府ユーシズ』p.94-101 ＆ PDF p.138 公式〈ボトルドール〉管理・盤面確認・ガッチャ/ミィシャ数設定・血の絆ダイアログ
      */
     fun showBottleDollDialog(
         ctx: Context,
@@ -517,53 +794,165 @@ object MartialSchoolCatalog {
     ) {
         val cfg = sheet.bottleDollConfig
         val isConjurer = sheet.skillLevel("lvCon") >= 1
-        val acquireCost = if (isConjurer) 200 else 300
         val actions = mutableListOf<Pair<String, () -> Unit>>()
 
         if (!cfg.owned) {
-            val modeLabel = if (isConjurer) "操霊魔法習得者による自作（200G）" else "ユーシズ学園工房で購入（300G）"
-            actions.add("🧪 〈ボトルドール〉を入手する［$modeLabel］" to {
-                if (sheet.money < acquireCost) {
-                    Toast.makeText(ctx, "所持金が不足しています（必要:${acquireCost}G / 所持:${sheet.money}G）", Toast.LENGTH_LONG).show()
-                } else {
-                    val newCfg = cfg.copy(owned = true, level = 1, gachaTokens = 2, mishaTokens = 1)
-                    val updated = sheet.withAppendedAssetLog(
-                        timestamp = CharacterRepository.nowTimestamp(),
-                        source = "自動/ショップ購入",
-                        moneyDelta = -acquireCost,
-                        reason = "〈ボトルドール〉入手（$modeLabel）"
-                    ).copy(bottleDollConfig = newCfg)
-                    CharacterRepository.upsert(ctx, updated)
-                    onSheetUpdated(updated)
-                    Toast.makeText(ctx, "🧪 〈ボトルドール〉「${newCfg.name}」(Lv.1) と血の絆を結びました！", Toast.LENGTH_LONG).show()
-                }
-            })
-        } else {
-            cfg.nextUpgradeCostGold()?.let { upCost ->
-                val nextLv = cfg.level + 1
-                actions.add("⬆ Lv.${nextLv} へ強化する（費用:${upCost}G → 効果範囲${nextLv * 10}m・維持費${nextLv * 100}G）" to {
-                    if (sheet.money < upCost) {
-                        Toast.makeText(ctx, "所持金が不足しています（必要:${upCost}G / 所持:${sheet.money}G）", Toast.LENGTH_LONG).show()
+            for (lv in 1..4) {
+                val cost = if (isConjurer) BottleDollRules.craftPriceForLevel(lv) else BottleDollRules.buyPriceForLevel(lv)
+                val modeLabel = if (isConjurer) "操霊自作 ${cost}G" else "購入 ${cost}G"
+                actions.add("🧪 Lv.$lv 〈ボトルドール〉を入手［$modeLabel ／ 維持費${BottleDollRules.upkeepForLevel(lv)}G・半径${lv * 10}m］" to {
+                    if (sheet.money < cost) {
+                        Toast.makeText(ctx, "所持金が不足しています（必要:${cost}G / 所持:${sheet.money}G）", Toast.LENGTH_LONG).show()
                     } else {
+                        val app = BottleDollRules.APPEARANCES_1D6.random()
+                        val gen = BottleDollRules.GENDERS_1D6.random()
+                        val per = BottleDollRules.PERSONALITIES_1D6.random()
                         val newCfg = cfg.copy(
-                            level = nextLv,
-                            gachaTokens = (nextLv + 1).coerceAtMost(5),
-                            mishaTokens = ((nextLv + 1) / 2).coerceAtLeast(1)
+                            owned = true,
+                            level = lv,
+                            appearance = app,
+                            gender = gen,
+                            personality = per,
+                            mentalPoints = lv,
+                            posX = 0,
+                            posY = 0,
+                            bustCountInSession = 0,
+                            experiencedBustForGrowth = false
                         )
                         val updated = sheet.withAppendedAssetLog(
                             timestamp = CharacterRepository.nowTimestamp(),
                             source = "自動/ショップ購入",
-                            moneyDelta = -upCost,
-                            reason = "〈ボトルドール〉Lv.$nextLv 強化"
+                            moneyDelta = -cost,
+                            reason = "〈ボトルドール〉Lv.$lv 入手（$modeLabel）"
                         ).copy(bottleDollConfig = newCfg)
                         CharacterRepository.upsert(ctx, updated)
                         onSheetUpdated(updated)
-                        Toast.makeText(ctx, "✨ 〈ボトルドール〉「${newCfg.name}」が Lv.$nextLv に成長しました！", Toast.LENGTH_LONG).show()
+                        Toast.makeText(ctx, "🧪 〈ボトルドール〉「${newCfg.name}」(Lv.$lv / $app・$gen・$per) と血の絆を結びました！", Toast.LENGTH_LONG).show()
                     }
                 })
             }
+        } else {
+            // 1. シート盤面＆現在位置・効果確認
+            actions.add("📋 公式ボトルドールシート（Lv.${cfg.level}盤面・現在マス[${cfg.currentCell().label}]）を表示" to {
+                val boardPreview = buildString {
+                    appendLine("【${cfg.name}（Lv.${cfg.level} ／ メンタル ${cfg.mentalPoints}/${cfg.level} ／ 有効半径${cfg.rangeMeters()}m）】")
+                    appendLine("外見: ${cfg.appearance} ／ 性別: ${cfg.gender} ／ 性格: ${cfg.personality}")
+                    appendLine("ナンバー: ${cfg.numbersBadge()}")
+                    appendLine("現在座標: (${cfg.posX}, ${cfg.posY}) ⇒ 【${cfg.currentCell().label}】")
+                    appendLine("（与ダメージ+${cfg.currentCell().dmgUp} ／ 被HP回復+${cfg.currentCell().healReceivedUp}）")
+                    appendLine()
+                    if (cfg.level <= 2) {
+                        appendLine("■ Lv.${cfg.level} 1次元シート（ガッチャ成功→y+1 / ミィシャ→y-1）")
+                        for (yy in 4 downTo -4) {
+                            val mark = if (cfg.posX == 0 && cfg.posY == yy) "👉" else "　"
+                            val c = BottleDollRules.resolveCell(cfg.level, 0, yy)
+                            appendLine("$mark [y=${if (yy >= 0) "+$yy" else "$yy"}] ${c.label}")
+                        }
+                    } else {
+                        appendLine("■ Lv.${cfg.level} 2次元シート（ガッチャⅠ:右x+1 / ミィシャⅠ:左x-1 / ガッチャⅡ:上y+1 / ミィシャⅡ:下y-1）")
+                        appendLine("外周回復マス(1シナリオ1回): 上左[${BottleDollRules.resolveCell(cfg.level, -1, 4).label}] / 上右[${BottleDollRules.resolveCell(cfg.level, 1, 4).label}]")
+                        for (yy in 3 downTo -3) {
+                            val rowCells = (-2..2).joinToString(" | ") { xx ->
+                                val c = BottleDollRules.resolveCell(cfg.level, xx, yy)
+                                if (cfg.posX == xx && cfg.posY == yy) "★[${c.label}]" else c.label
+                            }
+                            appendLine("y=${if (yy >= 0) "+$yy" else "$yy"}: $rowCells")
+                        }
+                        appendLine("外周回復マス(1シナリオ1回): 下左[${BottleDollRules.resolveCell(cfg.level, -1, -4).label}] / 下右[${BottleDollRules.resolveCell(cfg.level, 1, -4).label}]")
+                    }
+                    appendLine("\n※戦闘中の行為判定2d6出目に連動して自動で駒が移動し、メンタルポイントを消費して移動キャンセルも行えます。")
+                }
+                AlertDialog.Builder(ctx)
+                    .setTitle("🧪 ボトルドールシート（ユーシズ p.94-101, 138）")
+                    .setMessage(boardPreview)
+                    .setPositiveButton("スタート(0,0)＆メンタル全快にリセット") { _, _ ->
+                        val resetCfg = cfg.copy(posX = 0, posY = 0, mentalPoints = cfg.level, bustCountInSession = 0)
+                        val updated = sheet.copy(bottleDollConfig = resetCfg)
+                        CharacterRepository.upsert(ctx, updated)
+                        onSheetUpdated(updated)
+                        Toast.makeText(ctx, "スタートマス(0,0)・メンタル${cfg.level}点にリセットしました", Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("閉じる", null)
+                    .show()
+            })
 
-            actions.add("💰 シナリオ維持費（Lv.${cfg.level} × 100G ＝ ${cfg.upkeepCostGold()}G）を支払って駒を充填" to {
+            // 2. ガッチャ数（Ⅰ・Ⅱ）＆ミィシャ数（Ⅰ・Ⅱ）変更
+            actions.add("🎲 ガッチャ数（7〜12）＆ミィシャ数（2〜6）を設定する（現在: ${cfg.numbersBadge()}）" to {
+                val gOpts = (7..12).map { "ガッチャ数Ⅰ = $it（2d6出目$it で判定成功時に移動）" }.toTypedArray()
+                StyledChoiceDialog.show(ctx, "🎲", "ガッチャ数Ⅰ（7〜12）を選択", "行為判定に成功し、2d6合計がこの値のときプラス方向へ移動します。", gOpts) { gi1 ->
+                    val g1 = 7 + gi1
+                    val mOpts = (6 downTo 2).map { "ミィシャ数Ⅰ = $it（2d6出目$it で成否を問わず移動）" }.toTypedArray()
+                    StyledChoiceDialog.show(ctx, "🎲", "ミィシャ数Ⅰ（2〜6）を選択", "行為判定の成否にかかわらず、2d6合計がこの値のときマイナス方向へ移動します。", mOpts) { mi1 ->
+                        val m1 = 6 - mi1
+                        if (cfg.level <= 2) {
+                            val updated = sheet.copy(bottleDollConfig = cfg.copy(gachaNum1 = g1, mishaNum1 = m1))
+                            CharacterRepository.upsert(ctx, updated)
+                            onSheetUpdated(updated)
+                            Toast.makeText(ctx, "ガッチャ:$g1 ／ ミィシャ:$m1 に設定しました！", Toast.LENGTH_SHORT).show()
+                        } else {
+                            val g2Candidates = (7..12).filter { it != g1 }
+                            StyledChoiceDialog.show(
+                                ctx, "🎲", "ガッチャ数Ⅱ（Lv3〜4：上方向y+1）を選択", "ガッチャ数Ⅰ($g1)とは異なる7〜12の値を選択します。",
+                                g2Candidates.map { "ガッチャ数Ⅱ = $it" }.toTypedArray()
+                            ) { gi2 ->
+                                val g2 = g2Candidates[gi2]
+                                val m2Candidates = (6 downTo 2).filter { it != m1 }
+                                StyledChoiceDialog.show(
+                                    ctx, "🎲", "ミィシャ数Ⅱ（Lv3〜4：下方向y-1）を選択", "ミィシャ数Ⅰ($m1)とは異なる2〜6の値を選択します。",
+                                    m2Candidates.map { "ミィシャ数Ⅱ = $it" }.toTypedArray()
+                                ) { mi2 ->
+                                    val m2 = m2Candidates[mi2]
+                                    val updated = sheet.copy(bottleDollConfig = cfg.copy(gachaNum1 = g1, mishaNum1 = m1, gachaNum2 = g2, mishaNum2 = m2))
+                                    CharacterRepository.upsert(ctx, updated)
+                                    onSheetUpdated(updated)
+                                    Toast.makeText(ctx, "ガッチャⅠ:$g1・Ⅱ:$g2 ／ ミィシャⅠ:$m1・Ⅱ:$m2 に設定しました！", Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+
+            // 3. バスト経験後のセッション終了無償成長（Book p.101）または上位製作/購入
+            if (cfg.level < 4) {
+                val nextLv = cfg.level + 1
+                actions.add("🌟 【成長ルール】バスト経験後のセッション終了成長で Lv.$nextLv へ無償成長させる（ユーシズ p.101）" to {
+                    val newCfg = cfg.copy(
+                        level = nextLv,
+                        mentalPoints = nextLv,
+                        posX = 0,
+                        posY = 0,
+                        bustCountInSession = 0,
+                        experiencedBustForGrowth = false
+                    )
+                    val updated = sheet.copy(bottleDollConfig = newCfg)
+                    CharacterRepository.upsert(ctx, updated)
+                    onSheetUpdated(updated)
+                    Toast.makeText(ctx, "🌟 セッション中にバストを経験した絆により「${cfg.name}」が Lv.$nextLv へ成長しました！", Toast.LENGTH_LONG).show()
+                })
+                cfg.nextUpgradeCostGold(isConjurer)?.let { upCost ->
+                    val modeLbl = if (isConjurer) "操霊自作 ${upCost}G" else "工房購入 ${upCost}G"
+                    actions.add("⬆ Lv.$nextLv 個体を新規${if (isConjurer) "自作" else "購入"}する（$modeLbl → 半径${nextLv * 10}m・維持費${nextLv * 100}G）" to {
+                        if (sheet.money < upCost) {
+                            Toast.makeText(ctx, "所持金が不足しています（必要:${upCost}G / 所持:${sheet.money}G）", Toast.LENGTH_LONG).show()
+                        } else {
+                            val newCfg = cfg.copy(level = nextLv, mentalPoints = nextLv, posX = 0, posY = 0, bustCountInSession = 0)
+                            val updated = sheet.withAppendedAssetLog(
+                                timestamp = CharacterRepository.nowTimestamp(),
+                                source = "自動/ショップ購入",
+                                moneyDelta = -upCost,
+                                reason = "〈ボトルドール〉Lv.$nextLv ($modeLbl)"
+                            ).copy(bottleDollConfig = newCfg)
+                            CharacterRepository.upsert(ctx, updated)
+                            onSheetUpdated(updated)
+                            Toast.makeText(ctx, "✨ 〈ボトルドール〉「${newCfg.name}」が Lv.$nextLv になりました！", Toast.LENGTH_LONG).show()
+                        }
+                    })
+                }
+            }
+
+            // 4. シナリオ維持費精算（100/200/300/400G）
+            actions.add("💰 シナリオ維持費（Lv.${cfg.level}：${cfg.upkeepCostGold()}G）を精算してメンタル＆盤面を整備" to {
                 val upk = cfg.upkeepCostGold()
                 if (sheet.money < upk) {
                     Toast.makeText(ctx, "維持費が不足しています（必要:${upk}G）", Toast.LENGTH_LONG).show()
@@ -573,33 +962,51 @@ object MartialSchoolCatalog {
                         source = "自動/ショップ購入",
                         moneyDelta = -upk,
                         reason = "〈ボトルドール〉Lv.${cfg.level} 維持費精算"
-                    )
+                    ).copy(bottleDollConfig = cfg.copy(mentalPoints = cfg.level, posX = 0, posY = 0, bustCountInSession = 0))
                     CharacterRepository.upsert(ctx, updated)
                     onSheetUpdated(updated)
-                    Toast.makeText(ctx, "🧪 維持費 ${upk}G を精算し、ガッチャ／ミィシャ駒を最大充填しました！", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(ctx, "🧪 維持費 ${upk}G を精算し、メンタルポイント(${cfg.level}点)を最大充填しました！", Toast.LENGTH_SHORT).show()
                 }
             })
 
-            actions.add("✏️ 名前・外見・性格を変更する" to {
+            // 5. 1d6外見・性別・性格ランダムロール ＆ 名前・★1〜★4台詞編集
+            actions.add("🎲 1d6表で外見・性別・性格をランダム決定 ／ ✏️ 名前・★1〜★4セリフを編集" to {
                 val box = LinearLayout(ctx).apply {
                     orientation = LinearLayout.VERTICAL
-                    setPadding(dp(ctx, 18), dp(ctx, 12), dp(ctx, 18), dp(ctx, 8))
+                    setPadding(dp(ctx, 18), dp(ctx, 10), dp(ctx, 18), dp(ctx, 8))
                 }
                 val etName = EditText(ctx).apply { setText(cfg.name); hint = "ボトルドールの名前" }
-                val etApp = EditText(ctx).apply { setText(cfg.appearance); hint = "外見（例：小妖精風、騎士人形風）" }
-                val etPer = EditText(ctx).apply { setText(cfg.personality); hint = "性格（例：献身的、おしゃべり、冷静）" }
-                box.addView(etName)
-                box.addView(etApp)
-                box.addView(etPer)
+                val etApp = EditText(ctx).apply { setText(cfg.appearance); hint = "外見（1d6表）" }
+                val etGen = EditText(ctx).apply { setText(cfg.gender); hint = "性別（1d6表）" }
+                val etPer = EditText(ctx).apply { setText(cfg.personality); hint = "性格（1d6表）" }
+                val etQ1 = EditText(ctx).apply { setText(cfg.starQuote1); hint = "★1マス到達セリフ" }
+                val etQ2 = EditText(ctx).apply { setText(cfg.starQuote2); hint = "★2マス到達セリフ" }
+                val etQ3 = EditText(ctx).apply { setText(cfg.starQuote3); hint = "★3マス到達セリフ(Lv3-4)" }
+                val etQ4 = EditText(ctx).apply { setText(cfg.starQuote4); hint = "★4マス到達セリフ(Lv3-4)" }
+                val btnRoll = Button(ctx).apply {
+                    text = "🎲 公式1d6表で外見・性別・性格を振る"
+                    setOnClickListener {
+                        etApp.setText(BottleDollRules.APPEARANCES_1D6.random())
+                        etGen.setText(BottleDollRules.GENDERS_1D6.random())
+                        etPer.setText(BottleDollRules.PERSONALITIES_1D6.random())
+                    }
+                }
+                listOf(btnRoll, etName, etApp, etGen, etPer, etQ1, etQ2, etQ3, etQ4).forEach { box.addView(it) }
+                val scroll = ScrollView(ctx).apply { addView(box) }
                 AlertDialog.Builder(ctx)
-                    .setTitle("🧪 ボトルドール個性設定")
-                    .setView(box)
+                    .setTitle("🧪 ボトルドール個性＆★セリフ設定（ユーシズ p.96）")
+                    .setView(scroll)
                     .setPositiveButton("保存") { _, _ ->
                         val updated = sheet.copy(
                             bottleDollConfig = cfg.copy(
                                 name = etName.text.toString().trim().ifBlank { "ミィ" },
-                                appearance = etApp.text.toString().trim().ifBlank { "少女型ホムンクルス" },
-                                personality = etPer.text.toString().trim().ifBlank { "献身的" }
+                                appearance = etApp.text.toString().trim().ifBlank { "人間風ホムンクルス" },
+                                gender = etGen.text.toString().trim().ifBlank { "女性型" },
+                                personality = etPer.text.toString().trim().ifBlank { "献身的・健気" },
+                                starQuote1 = etQ1.text.toString().trim().ifBlank { cfg.starQuote1 },
+                                starQuote2 = etQ2.text.toString().trim().ifBlank { cfg.starQuote2 },
+                                starQuote3 = etQ3.text.toString().trim().ifBlank { cfg.starQuote3 },
+                                starQuote4 = etQ4.text.toString().trim().ifBlank { cfg.starQuote4 }
                             )
                         )
                         CharacterRepository.upsert(ctx, updated)
@@ -613,8 +1020,8 @@ object MartialSchoolCatalog {
         StyledChoiceDialog.show(
             ctx = ctx,
             icon = "🧪",
-            title = "〈ボトルドール〉工房（『魔導の学府ユーシズ』）",
-            subtitle = "${cfg.summaryBadge()}\n戦闘中、効果範囲（Lv×10m）内の「血の絆」仲間の補助動作でガッチャ／ミィシャ支援を発動できます。",
+            title = "〈ボトルドール〉工房（『魔導の学府ユーシズ』p.94-101）",
+            subtitle = "${cfg.summaryBadge()}\n主の行為判定2d6出目（ガッチャ成功／ミィシャ）で駒が移動し、半径Lv×10mの「血の絆」仲間全員を支援します。",
             items = actions.map { it.first }.toTypedArray()
         ) { idx ->
             actions.getOrNull(idx)?.second?.invoke()

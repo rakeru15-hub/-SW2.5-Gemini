@@ -250,6 +250,12 @@ object MonstrousLoreCatalog {
             r("4〜5", 4, 5, "ANY_1", "近接攻撃", "melee", 13, flat = 2),
             r("6", 6, 6, "ANY_1", "「緑血の呪い」", "magic_2d", 14, flat = 4, elem = "呪い", res = "mnd_half")
         )),
+        SummonableDemonSpec(3, "ジャレーカ", 6, 3, 12, "蛇の皮(20G)", 150, listOf(
+            r("1", 1, 1, "INDISC_1", "近接攻撃＆「蛇髪の麻痺毒」(3R命回-1)", "melee", 12, ach2 = 12, flat = 4, eff = "snake_paralysis"),
+            r("2〜3", 2, 3, "ANY_1", "近接攻撃", "melee", 12, flat = 4),
+            r("4〜5", 4, 5, "ANY_1", "近接攻撃", "melee", 13, flat = 4),
+            r("6", 6, 6, "ANY_1", "近接攻撃＆「蛇髪の麻痺毒」(3R命回-1)", "melee", 14, ach2 = 14, flat = 4, eff = "snake_paralysis")
+        )),
         // Lv4
         SummonableDemonSpec(4, "アザービースト", 8, 4, 12, "動物の毛皮(40G)", 250, listOf(
             r("1", 1, 1, "INDISC_1", "近接攻撃", "melee", 14, flat = 5),
@@ -288,6 +294,12 @@ object MonstrousLoreCatalog {
             r("4〜5", 4, 5, "ANY_1", "近接攻撃", "melee", 16, flat = 7),
             r("6", 6, 6, "ANY_1", "「多脚で締める」", "melee", 18, flat = 10)
         )),
+        SummonableDemonSpec(5, "ザング", 10, 5, 14, "ラウンドシールド(100G)", 400, listOf(
+            r("1", 1, 1, "INDISC_1", "近接攻撃", "melee", 14, flat = 7),
+            r("2〜3", 2, 3, "ALLY_1", "《かばう》(被物魔D-3)", "guard_buff", 14, res = "none", eff = "zang_cover"),
+            r("4〜5", 4, 5, "ANY_1", "近接攻撃", "melee", 15, flat = 7),
+            r("6", 6, 6, "ANY_1", "盾刃強撃", "melee", 16, flat = 7)
+        )),
         // Lv6
         SummonableDemonSpec(6, "ザルバード", 12, 6, 16, "折れた角(60G)", 650, listOf(
             r("1", 1, 1, "INDISC_1", "「炎の息吹」", "magic_2d", 17, flat = 8, elem = "炎", res = "vit_half"),
@@ -306,6 +318,12 @@ object MonstrousLoreCatalog {
             r("2〜3", 2, 3, "ANY_1", "近接攻撃", "melee", 17, flat = 8),
             r("4〜5", 4, 5, "ANY_1", "近接攻撃", "melee", 18, flat = 8),
             r("6", 6, 6, "ANY_1", "「2回攻撃」", "melee", 19, flat = 8, cnt = 2)
+        )),
+        SummonableDemonSpec(6, "リエラム", 12, 6, 16, "毛髪(50G分)", 600, listOf(
+            r("1", 1, 1, "INDISC_1", "「魔髪の呪縛」(3R魔法行使-2)", "debuff", 15, res = "mnd_neg", eff = "hair_curse"),
+            r("2〜3", 2, 3, "ANY_1", "近接攻撃", "melee", 15, flat = 7),
+            r("4〜5", 4, 5, "ANY_1", "【ライトニング】", "magic_rating", 16, mk = 20, mc = 10, mFlat = 8, elem = "雷", res = "mnd_half"),
+            r("6", 6, 6, "ANY_1", "近接攻撃＆【エネルギー・ボルト】", "multi_melee_rating", 16, ach2 = 16, flat = 7, mk = 10, mc = 10, mFlat = 8, elem = "純エネルギー", res = "mnd_half")
         )),
         // Lv7
         SummonableDemonSpec(7, "アルガギス", 14, 7, 16, "穿山甲の舌(100G)", 750, listOf(

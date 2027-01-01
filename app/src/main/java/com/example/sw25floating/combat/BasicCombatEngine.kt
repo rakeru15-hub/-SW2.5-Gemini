@@ -178,7 +178,7 @@ data class UnitPart(
     val defPoint: Int,
     var maxHp: Int,
     var currentHp: Int,
-    val maxMp: Int,
+    var maxMp: Int,
     var currentMp: Int,
     val isCore: Boolean,
     val basePartName: String = name.trimEnd { it.isDigit() }.ifBlank { name }
@@ -283,8 +283,30 @@ data class CombatUnit(
     val bottleDollLevel: Int = 0,
     val bottleDollName: String = "",
     var bottleDollGachaLeft: Int = 0,
+    val bottleDollConfig: com.example.sw25floating.character.MartialSchoolCatalog.CharacterBottleDollConfig = com.example.sw25floating.character.MartialSchoolCatalog.CharacterBottleDollConfig(),
+    var bottleDollPosX: Int = 0,
+    var bottleDollPosY: Int = 0,
+    var bottleDollMental: Int = 0,
+    var bottleDollBustCount: Int = 0,
+    var bottleDollDisabledThisBattle: Boolean = false,
+    var bottleDollAutoMentalGuard: Boolean = true,
+    val bottleDollUsedHealKeys: MutableSet<String> = mutableSetOf(),
     var limitOverNextMagic: Boolean = false,
     var burstMagicNextMagic: Boolean = false,
+    var streamMagicNextMagic: Boolean = false,
+    val hasEvenGloveItem: Boolean = false,
+    val hasVandorShieldItem: Boolean = false,
+    val hasLightningLureAmmo: Boolean = false,
+    var hasManaRecycrystal: Boolean = false,
+    var manaRecycrystalPoints: Int = 0,
+    var manaRecycrystalRechargePending: Boolean = false,
+    var mashouRensekiCount: Int = 0,
+    var instantScrollCount: Int = 0,
+    var quickChargeJellyCount: Int = 0,
+    var graceWaterCount: Int = 0,
+    var slipperySprayCount: Int = 0,
+    var meleeAttackedThisTurn: Boolean = false,
+    var magicCastThisTurn: Boolean = false,
     val hasInstrument: Boolean = true,
     val hasAlchemyKit: Boolean = true,
     val geographName: String = "",
@@ -787,6 +809,9 @@ class BasicCombatEngine(
     fun activeUnit(): CombatUnit? = units.find { it.id == activeUnitId }
 
     // ==================== エピックトレジャリー：熟練戦闘(2D SRPG) ＆ トレジャー強化状態 ====================
+    var nonLethalMagiBattle: Boolean = false
+    var subdueBossAtHpLe: Int = 0
+    var bossCapturedAlive: Boolean? = null
     var isExpertCombatMode: Boolean = false
     var expertEncounterDistanceM: Int = 20
     var battlefieldTheme: HexBattlefieldTheme = HexBattlefieldTheme.URBAN_STREET
@@ -978,7 +1003,7 @@ class BasicCombatEngine(
             else -> 0
         }
         val hasCatalyst = !strictInv || allOwnedAndEquippedNames.any {
-            it.contains("発動体") || it.contains("スタッフ") || it.contains("ロッド") || it.contains("ワンド")
+            it.contains("発動体") || it.contains("スタッフ") || it.contains("ロッド") || it.contains("ワンド") || it.contains("文字舞いの靴")
         } || sheet.weapons.any { it.category == "スタッフ" || it.note.contains("発動体") }
         val hasGem = !strictInv || allOwnedAndEquippedNames.any { it.contains("妖精") && it.contains("宝石") || it.contains("宝石飾り") }
         val hasInst = !strictInv || allOwnedAndEquippedNames.any { it.contains("楽器") || it.contains("フルート") || it.contains("リュート") || it.contains("ハープ") } ||
@@ -988,6 +1013,8 @@ class BasicCombatEngine(
 
         // ジオグラフ検出（メイガスアーツ p.13）
         val geoSpecs = listOf(
+            "マーテルのジオグラフ（試作品）" to Triple(3, 3, 3),
+            "マーテルのジオグラフ" to Triple(4, 4, 4),
             "太極のジオグラフ" to Triple(4, 4, 4),
             "天壊のジオグラフ" to Triple(2, 4, 4),
             "地壊のジオグラフ" to Triple(4, 2, 4),
@@ -1138,6 +1165,21 @@ class BasicCombatEngine(
             bottleDollLevel = if (sheet.bottleDollConfig.owned) sheet.bottleDollConfig.level else 0,
             bottleDollName = sheet.bottleDollConfig.name,
             bottleDollGachaLeft = if (sheet.bottleDollConfig.owned) sheet.bottleDollConfig.gachaTokens else 0,
+            bottleDollConfig = sheet.bottleDollConfig,
+            bottleDollPosX = sheet.bottleDollConfig.posX,
+            bottleDollPosY = sheet.bottleDollConfig.posY,
+            bottleDollMental = if (sheet.bottleDollConfig.owned) sheet.bottleDollConfig.mentalPoints else 0,
+            bottleDollBustCount = sheet.bottleDollConfig.bustCountInSession,
+            hasEvenGloveItem = sheet.hasEvenGloveEquipped(),
+            hasVandorShieldItem = equippedArmors.any { it.name.contains("ヴァンドルの方盾") } || allOwnedAndEquippedNames.any { it.contains("ヴァンドルの方盾") },
+            hasLightningLureAmmo = allOwnedAndEquippedNames.any { it.contains("誘雷の矢") || it.contains("誘雷の太矢") },
+            hasManaRecycrystal = allOwnedAndEquippedNames.any { it.contains("マナリサイクリスタル") },
+            manaRecycrystalPoints = if (allOwnedAndEquippedNames.any { it.contains("マナリサイクリスタル") }) 3 else 0,
+            mashouRensekiCount = sheet.ownedInventory.filter { it.quantity > 0 && it.name.contains("魔晶練石") }.sumOf { it.quantity },
+            instantScrollCount = sheet.ownedInventory.filter { it.quantity > 0 && it.name.contains("インスタントスクロール") }.sumOf { it.quantity },
+            quickChargeJellyCount = sheet.ownedInventory.filter { it.quantity > 0 && it.name.contains("マナクイックチャージゼリー") }.sumOf { it.quantity },
+            graceWaterCount = sheet.ownedInventory.filter { it.quantity > 0 && it.name.contains("恩寵の水") }.sumOf { it.quantity },
+            slipperySprayCount = sheet.ownedInventory.filter { it.quantity > 0 && it.name.contains("スリパリースプレー") }.sumOf { it.quantity },
             hasInstrument = hasInst,
             hasAlchemyKit = hasAlcKit,
             geographName = foundGeo?.first ?: "",
@@ -1194,6 +1236,7 @@ class BasicCombatEngine(
                 )
             )
         )
+        syncBottleDollBloodBondAuras()
         if (sheet.statusEffectNote.contains("[獣変貌:")) {
             unit.upsertEffect(TimedEffect("race:beast_form", "獣変貌(シート維持中・魔法不可)", unit.id, 999))
         }
@@ -1785,6 +1828,14 @@ class BasicCombatEngine(
         unit.enhancerUsedThisTurn = false
         unit.alchemyUsedThisTurn = false
         unit.geomancyUsedThisTurn = false
+        unit.limitOverNextMagic = false
+        unit.meleeAttackedThisTurn = false
+        unit.magicCastThisTurn = false
+        if (unit.hasManaRecycrystal && unit.manaRecycrystalRechargePending) {
+            unit.manaRecycrystalRechargePending = false
+            unit.manaRecycrystalPoints = 3
+            log("  💎♻️ ${unit.name} の★〈マナリサイクリスタル〉がマナを再吸収し、3点まで自動再充填された！（ユーシズ p.106）")
+        }
         unit.extraAttackUsedThisTurn = false
         unit.loadedBullet = null
         unit.movedThisTurn = MoveType.NONE
@@ -2022,15 +2073,39 @@ class BasicCombatEngine(
     fun canAffordMpWithCrystal(unit: CombatUnit, requiredMp: Int, useCrystal: Boolean = true, partIdx: Int = 0): Boolean {
         if (requiredMp <= 0) return true
         val part = unit.parts.getOrNull(partIdx) ?: unit.primaryPart()
-        val crystalMax = if (useCrystal && unit.manaCrystals.isNotEmpty()) unit.manaCrystals.maxOrNull() ?: 0 else 0
+        val stdMax = if (useCrystal && unit.manaCrystals.isNotEmpty()) unit.manaCrystals.maxOrNull() ?: 0 else 0
+        val recMax = if (useCrystal && unit.hasManaRecycrystal) unit.manaRecycrystalPoints else 0
+        val crystalMax = maxOf(stdMax, recMax)
         return part.currentMp + crystalMax >= requiredMp
     }
 
     fun spendMpWithCrystal(unit: CombatUnit, requiredMp: Int, useCrystal: Boolean = true, partIdx: Int = 0): Boolean {
         if (requiredMp <= 0) return true
         val part = unit.parts.getOrNull(partIdx) ?: unit.primaryPart()
-        val crystalMax = if (useCrystal && unit.manaCrystals.isNotEmpty()) unit.manaCrystals.maxOrNull() ?: 0 else 0
-        if (part.currentMp + crystalMax < requiredMp) return false
+        if (!canAffordMpWithCrystal(unit, requiredMp, useCrystal, partIdx)) return false
+
+        // 優先1: ★〈マナリサイクリスタル〉（ユーシズ p.106: 3点使い切り時に1dを振り3〜6なら砕けず次Rに3点再充填！）
+        if (useCrystal && unit.hasManaRecycrystal && unit.manaRecycrystalPoints > 0 &&
+            part.currentMp + unit.manaRecycrystalPoints >= requiredMp
+        ) {
+            val fromRec = minOf(unit.manaRecycrystalPoints, requiredMp)
+            val fromSelf = requiredMp - fromRec
+            part.currentMp -= fromSelf
+            unit.manaRecycrystalPoints -= fromRec
+            if (unit.manaRecycrystalPoints <= 0) {
+                val d = roll1d6()
+                if (d <= 2) {
+                    unit.hasManaRecycrystal = false
+                    log("  💎💥 ★〈マナリサイクリスタル〉から${fromRec}点代用 → 砕け判定1d=[$d]（1〜2）により結晶が砕け散った！（自身MP-$fromSelf）")
+                } else {
+                    unit.manaRecycrystalRechargePending = true
+                    log("  💎♻️ ★〈マナリサイクリスタル〉から${fromRec}点代用 → 砕け判定1d=[$d]（3〜6）成功！次手番開始時に3点へ再充填！（自身MP-$fromSelf）")
+                }
+            } else {
+                log("  💎♻️ ★〈マナリサイクリスタル〉から${fromRec}点代用（結晶残り${unit.manaRecycrystalPoints}点 / 自身MP-$fromSelf）")
+            }
+            return true
+        }
 
         if (useCrystal && unit.manaCrystals.isNotEmpty() && (part.currentMp < requiredMp || unit.manaCrystals.any { it <= requiredMp })) {
             // 1動作につき魔晶石1個まで使用可（メイガスアーツ p.55-56）
@@ -2054,6 +2129,156 @@ class BasicCombatEngine(
         if (part.currentMp < requiredMp) return false
         part.currentMp -= requiredMp
         return true
+    }
+
+    // =========================================================================
+    // 『魔導の学府ユーシズ』〈ボトルドール〉盤面進行＆血の絆オーラ同期（p.94-101, PDF p.138）
+    // =========================================================================
+    fun syncBottleDollBloodBondAuras() {
+        for (u in units) {
+            u.effects.removeAll { it.sourceKey.startsWith("ysz:bottle_aura_") }
+        }
+        for (owner in activeAllies()) {
+            if (owner.bottleDollLevel <= 0 || owner.bottleDollDisabledThisBattle) continue
+            val cell = com.example.sw25floating.character.MartialSchoolCatalog.BottleDollRules.resolveCell(
+                owner.bottleDollLevel, owner.bottleDollPosX, owner.bottleDollPosY
+            )
+            if (cell.dmgUp == 0 && cell.healReceivedUp == 0) continue
+            val rangeM = owner.bottleDollLevel * 10
+            for (ally in activeAllies()) {
+                val inRange = if (isExpertCombatMode) {
+                    ExpertCombatRules.unitDistanceCeil(owner, ally, expertSkirmishAreas) <= rangeM
+                } else {
+                    owner.bottleDollLevel >= 3 || abs(owner.area.ordinal - ally.area.ordinal) <= 1
+                }
+                if (inRange) {
+                    ally.upsertEffect(
+                        TimedEffect(
+                            sourceKey = "ysz:bottle_aura_${owner.id}",
+                            label = "🧪${owner.bottleDollName}[${cell.label}]",
+                            casterId = owner.id,
+                            remainingRounds = 999,
+                            physDmgMod = cell.dmgUp,
+                            magicDmgMod = cell.dmgUp,
+                            healBonus = cell.healReceivedUp
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun advanceBottleDollOn2d6(unit: CombatUnit, diceSum: Int, checkSucceeded: Boolean, actionLabel: String) {
+        if (!unit.isAlly || unit.bottleDollLevel <= 0 || unit.bottleDollDisabledThisBattle) return
+        val cfg = unit.bottleDollConfig
+        val lv = unit.bottleDollLevel
+        var dx = 0
+        var dy = 0
+        var reason = ""
+        if (lv <= 2) {
+            if (checkSucceeded && diceSum == cfg.gachaNum1) {
+                dy = 1; reason = "ガッチャ数[$diceSum]成功(↑y+1)"
+            } else if (diceSum == cfg.mishaNum1) {
+                dy = -1; reason = "ミィシャ数[$diceSum]一致(↓y-1)"
+            }
+        } else {
+            if (checkSucceeded && diceSum == cfg.gachaNum1) {
+                dx = 1; reason = "ガッチャ数Ⅰ[$diceSum]成功(→x+1)"
+            } else if (diceSum == cfg.mishaNum1) {
+                dx = -1; reason = "ミィシャ数Ⅰ[$diceSum]一致(←x-1)"
+            } else if (checkSucceeded && diceSum == cfg.gachaNum2) {
+                dy = 1; reason = "ガッチャ数Ⅱ[$diceSum]成功(↑y+1)"
+            } else if (diceSum == cfg.mishaNum2) {
+                dy = -1; reason = "ミィシャ数Ⅱ[$diceSum]一致(↓y-1)"
+            }
+        }
+        if (dx == 0 && dy == 0) return
+
+        val nextX = unit.bottleDollPosX + dx
+        val nextY = unit.bottleDollPosY + dy
+        val nextCell = com.example.sw25floating.character.MartialSchoolCatalog.BottleDollRules.resolveCell(lv, nextX, nextY)
+
+        if (nextCell.isBust && unit.bottleDollAutoMentalGuard && unit.bottleDollMental > 0) {
+            unit.bottleDollMental -= 1
+            log("  🧪🛡 【ボトルドール:${unit.bottleDollName}】$actionLabel で $reason → バスト寸前のためメンタルポイント1点消費（残${unit.bottleDollMental}）で移動キャンセル！")
+            return
+        }
+
+        unit.bottleDollPosX = nextX
+        unit.bottleDollPosY = nextY
+        if (nextCell.isBust) {
+            unit.bottleDollBustCount += 1
+            val bRoll = roll1d6()
+            if (unit.bottleDollBustCount == 1) {
+                val desc = com.example.sw25floating.character.MartialSchoolCatalog.BottleDollRules.describeBustOutcome(bRoll)
+                log("  🧪💥 【ボトルドール:${unit.bottleDollName}】$reason → バスト発生！ バスト表1d=[$bRoll] ⇒ $desc")
+                unit.bottleDollPosX = 0
+                unit.bottleDollPosY = 0
+                when (bRoll) {
+                    1 -> unit.bottleDollDisabledThisBattle = true
+                    2 -> {
+                        val p = unit.primaryPart()
+                        p.currentHp = (p.currentHp - 3).coerceAtLeast(1)
+                    }
+                    3 -> unit.bottleDollMental = 0
+                    4 -> {
+                        activeAllies().forEach {
+                            it.upsertEffect(TimedEffect("ysz:bust_cheer", "暴走応援(物魔D+2)", unit.id, 1, physDmgMod = 2, magicDmgMod = 2))
+                        }
+                        unit.bottleDollDisabledThisBattle = true
+                    }
+                    5 -> {
+                        val p = unit.primaryPart()
+                        p.currentHp = (p.currentHp + 5).coerceAtMost(p.maxHp)
+                        unit.bottleDollDisabledThisBattle = true
+                    }
+                    6 -> { /* スタートに戻り稼働継続 */ }
+                }
+            } else {
+                val desc = com.example.sw25floating.character.MartialSchoolCatalog.BottleDollRules.describeDoubleBustOutcome(bRoll)
+                log("  🧪💥💥 【ボトルドール:${unit.bottleDollName}】2回目のバスト → ダブルバスト表1d=[$bRoll] ⇒ $desc")
+                unit.bottleDollPosX = 0
+                unit.bottleDollPosY = 0
+                if (bRoll <= 4) {
+                    unit.bottleDollDisabledThisBattle = true
+                } else {
+                    unit.bottleDollMental = 0
+                }
+            }
+            syncBottleDollBloodBondAuras()
+            return
+        }
+
+        val quote = if (nextCell.starSlot > 0) " 「${cfg.quoteForStar(nextCell.starSlot)}」" else ""
+        log("  🧪✨ 【ボトルドール:${unit.bottleDollName}】$reason → マス($nextX,$nextY)[${nextCell.label}]へ移動！$quote")
+        if (nextCell.specialHealKey.isNotEmpty() && unit.bottleDollUsedHealKeys.add(nextCell.specialHealKey)) {
+            val alliesInBond = activeAllies()
+            when (nextCell.specialHealKey) {
+                "MP5_ALL", "MP10_ALL" -> {
+                    val amt = if (nextCell.specialHealKey == "MP10_ALL") 10 else 5
+                    alliesInBond.forEach { a -> val p = a.primaryPart(); p.currentMp = (p.currentMp + amt).coerceAtMost(p.maxMp) }
+                    log("    🌟 ボトルドール外周回復マス発動（1シナリオ1回）：味方全員のMP+${amt}点回復！")
+                }
+                "MP10_ONE", "MP15_ONE" -> {
+                    val amt = if (nextCell.specialHealKey == "MP15_ONE") 15 else 10
+                    val tgt = alliesInBond.minByOrNull { it.primaryPart().currentMp } ?: unit
+                    val p = tgt.primaryPart(); p.currentMp = (p.currentMp + amt).coerceAtMost(p.maxMp)
+                    log("    🌟 ボトルドール外周回復マス発動（1シナリオ1回）：${tgt.name} のMP+${amt}点回復！")
+                }
+                "HP20_ONE", "HP30_ONE" -> {
+                    val amt = if (nextCell.specialHealKey == "HP30_ONE") 30 else 20
+                    val tgt = alliesInBond.minByOrNull { it.primaryPart().currentHp } ?: unit
+                    val p = tgt.primaryPart(); p.currentHp = (p.currentHp + amt).coerceAtMost(p.maxHp)
+                    log("    🌟 ボトルドール外周回復マス発動（1シナリオ1回）：${tgt.name} のHP+${amt}点回復！")
+                }
+                "HP10_ALL", "HP15_ALL" -> {
+                    val amt = if (nextCell.specialHealKey == "HP15_ALL") 15 else 10
+                    alliesInBond.forEach { a -> val p = a.primaryPart(); p.currentHp = (p.currentHp + amt).coerceAtMost(p.maxHp) }
+                    log("    🌟 ボトルドール外周回復マス発動（1シナリオ1回）：味方全員のHP+${amt}点回復！")
+                }
+            }
+        }
+        syncBottleDollBloodBondAuras()
     }
 
     // =========================================================================
@@ -2997,7 +3222,14 @@ class BasicCombatEngine(
 
         // 《相克の標的》（メイガスアーツ p.13）：無作為に異なる2体（2部位）を選択
         val targetCount = if (geo.hasFeat("相克の標的") && pool.size >= 2) 2 else 1
-        var chosen = pool.shuffled(random).take(targetCount)
+        val hasThunder = geo.activeGeomancies.any { it.artName == "天相:降雷" }
+        val luredPool = if (hasThunder) pool.filter { (u, _) -> u.effects.any { ef -> ef.sourceKey == "ysz:lightning_lure" } } else emptyList()
+        var chosen = if (luredPool.isNotEmpty()) {
+            log("  ⚡🗡 突き刺さった〈誘雷〉武器が【天相：降雷】の雷撃を ${luredPool.first().first.name} へ誘導した！（ユーシズ p.104-105）")
+            (luredPool.shuffled(random) + pool.filterNot { it in luredPool }.shuffled(random)).take(targetCount)
+        } else {
+            pool.shuffled(random).take(targetCount)
+        }
         val hasSelectiveCancel = geo.hasFeat("相克の別離")
         val harmfulCount = geo.activeGeomancies.count { isHarmfulGeomancy(it.artName) }
         val beneficialCount = geo.activeGeomancies.size - harmfulCount
@@ -3880,6 +4112,14 @@ class BasicCombatEngine(
                 log("  ✨ OPBルール：判定失敗のため ${attacker.name} の「剣の恩寵」は失われず温存されました！")
             }
         }
+        if (isMelee) attacker.meleeAttackedThisTurn = true
+        if (attacker.isAlly && hitRoll != null) {
+            advanceBottleDollOn2d6(attacker, hitRoll!!.first + hitRoll!!.second, isHit, "命中判定(${w.name})")
+        }
+        if (isHit && (w.name.contains("誘雷") || (w.attackKind in setOf("bow", "crossbow") && attacker.hasLightningLureAmmo))) {
+            actualTarget.upsertEffect(TimedEffect("ysz:lightning_lure", "⚡誘雷針(降雷誘導)", attacker.id, 18, isHarmful = true))
+            log("  ⚡🗡 ${actualTarget.name} に〈誘雷〉の刃/矢が突き刺さった！（引き抜かれるまで【天相：降雷】を誘導）")
+        }
 
         if (!isHit) {
             // グラップラーLv7《カウンター》：近接攻撃を回避成功時に反撃！
@@ -4541,6 +4781,7 @@ class BasicCombatEngine(
             }
             if (caster.movedThisTurn == MoveType.NONE) caster.movedThisTurn = MoveType.LIMITED
         } else {
+            if (nonLethalMagiBattle) return "学園公式“魔技戦”ルールにより、戦闘開始前の事前魔法行使は禁止されています（ユーシズ p.84）。"
             if (!magic.isPrepMagic) return "【${magic.name}】には△がないため戦闘準備では行使できません。"
             if (!caster.prepUsedKeys.add("magic:${magic.name}")) return "戦闘準備で同じ魔法【${magic.name}】は1回しか行使できません（メイガスアーツ p.65）。"
         }
@@ -4579,10 +4820,28 @@ class BasicCombatEngine(
             else -> null
         }
 
+        val usingStreamMagic = caster.streamMagicNextMagic
+        if (usingStreamMagic) {
+            val tRaw = magic.target.trim()
+            val singleTargetOnly = (tRaw == "1体" || tRaw == "任意の地点") &&
+                !tRaw.contains("1体X") && !tRaw.contains("1体全") && !tRaw.contains("・")
+            val validStreamRange = (magic.rangeShape.contains("1(") || magic.rangeShape.contains("2(") || magic.rangeShape.startsWith("1") || magic.rangeShape.startsWith("2")) &&
+                !magic.rangeShape.contains("接触") && !magic.rangeShape.contains("術者")
+            if (!singleTargetOnly || !validStreamRange) {
+                return "《ストリームマジック》は「対象：1体」（1体X／1体全／1体・1体除く）かつ「射程：1(10m)〜2(50m)」の魔法にのみ適用できます（ユーシズ p.103）。"
+            }
+        }
+        val usingLimitOver = caster.limitOverNextMagic
+        val usingBurstMagic = caster.burstMagicNextMagic
+        if (usingBurstMagic && caster.manaCrystals.none { it >= 5 }) {
+            return "《バーストマジック》の発動には5点以上の〈魔晶石〉1個が必要です（ユーシズ p.103）。"
+        }
+
         val effRangeMult = rangeExpandMult.coerceAtLeast(1)
         val effAreaSteps = areaExpandSteps.coerceAtLeast(0)
-        val geom = ExpertCombatRules.parseSpellGeometry(magic, effRangeMult, effAreaSteps)
-        val isAreaSpell = magic.target.contains("エリア") || magic.target.contains("すべて") ||
+        val effectiveMagicForGeom = if (usingStreamMagic) magic.copy(target = "1体全", rangeShape = magic.rangeShape.substringBefore("／") + "／貫通") else magic
+        val geom = ExpertCombatRules.parseSpellGeometry(effectiveMagicForGeom, effRangeMult, effAreaSteps)
+        val isAreaSpell = usingStreamMagic || magic.target.contains("エリア") || magic.target.contains("すべて") ||
             magic.rangeShape.contains("貫通") || magic.rangeShape.contains("突破") || geom.aoeRadiusMeters > 0
 
         // 射程・遮蔽・空間対象解決（熟練戦闘2D SRPG vs 基本戦闘3エリア）
@@ -4708,7 +4967,26 @@ class BasicCombatEngine(
             if (!isPrep && dist > magicRange && !magic.rangeShape.contains("術者") && magic.target != "術者") {
                 return "射程外です（${magic.rangeShape} / 距離:$dist）。"
             }
-            allTargets = if (isAreaSpell) {
+            allTargets = if (usingStreamMagic) {
+                val pool = units.filter { it.isActiveOnField() && it.area == target.area && it.id != caster.id && it.id != target.id }
+                val pierced = mutableListOf(target)
+                for (cand in pool) {
+                    val r1d = roll1d6()
+                    val featherShift = if (caster.hasLuckyFeatherItem) {
+                        if (cand.isAlly == caster.isAlly && r1d == 3) 1 else if (cand.isAlly != caster.isAlly && r1d == 4) -1 else 0
+                    } else 0
+                    val adj = r1d + featherShift
+                    if (adj <= 3) {
+                        if (!(useControlExcludeAllies && caster.hasFeat("魔法制御") && cand.isAlly == caster.isAlly)) {
+                            pierced.add(cand)
+                            log("  🌊 《ストリームマジック》貫通射線巻き込み判定(${cand.name}): 1d=$r1d${if (featherShift != 0) "(幸運の羽→$adj)" else ""} ⇒ 射線命中！")
+                        }
+                    } else {
+                        log("  🌊 《ストリームマジック》貫通射線巻き込み判定(${cand.name}): 1d=$r1d${if (featherShift != 0) "(幸運の羽→$adj)" else ""} ⇒ 巻き込み回避")
+                    }
+                }
+                pierced
+            } else if (isAreaSpell) {
                 val pool = units.filter { it.isActiveOnField() && it.area == target.area }
                 if (useControlExcludeAllies && caster.hasFeat("魔法制御")) {
                     val wantAllies = isHealingOrBuffMagic(magic)
@@ -4739,19 +5017,33 @@ class BasicCombatEngine(
                 return "同じ対象（${already.name}）に同系統のシンボリックロア【${symGroup}】を重複・1日2回以上付与することはできません（ML p.11-12）。"
             }
         }
-        val quickCastEligible = caster.isAlly && !caster.isDeclarationLocked() &&
+        if (usingLimitOver && expandMultiplier > 1) {
+            return "《リミットオーバー》適用中はあらゆる《魔法拡大／＊》を同時宣言できません（ユーシズ p.103）。"
+        }
+        val quickCastEligible = caster.isAlly && !caster.isDeclarationLocked() && !usingStreamMagic && !usingLimitOver && !usingBurstMagic &&
             (caster.selectedDeclFeat.contains("クイックキャスト") || (caster.selectedDeclFeat.isBlank() && caster.hasFeat("クイックキャスト") && expandMultiplier == 1)) &&
             expandMultiplier == 1 && magic.resistance.contains("消滅")
         val quickAdjustedBaseMp = if (quickCastEligible && baseMp > 1) (baseMp + 1) / 2 else baseMp
+        var secretAdjustedBaseMp = quickAdjustedBaseMp
+        if (usingStreamMagic) secretAdjustedBaseMp *= 2
+        if (usingLimitOver) {
+            secretAdjustedBaseMp = if (caster.hasFeat("魔法拡大の達人")) (secretAdjustedBaseMp * 3 + 1) / 2 else secretAdjustedBaseMp * 2
+        }
         val totalMpCost = calcAdjustedMpCost(
             caster,
-            quickAdjustedBaseMp,
+            secretAdjustedBaseMp,
             skKey,
             targetMultiplier = expandMultiplier,
             allowReduction = !cleanSpellName.contains("トランスファー・マナポイント")
         )
 
-        if (!canAffordMpWithCrystal(caster, totalMpCost, useCrystal)) {
+        val burstCrystalIdx = if (usingBurstMagic) caster.manaCrystals.indexOfFirst { it >= 5 } else -1
+        val burstCrystalSurplus = if (burstCrystalIdx >= 0) (caster.manaCrystals[burstCrystalIdx] - 5).coerceAtLeast(0) else 0
+        if (usingBurstMagic) {
+            if (caster.primaryPart().currentMp + burstCrystalSurplus < totalMpCost) {
+                return "《バーストマジック》のMPが不足しています（消費:$totalMpCost / 魔晶石余剰充当:$burstCrystalSurplus + 残MP:${caster.primaryPart().currentMp}）。"
+            }
+        } else if (!canAffordMpWithCrystal(caster, totalMpCost, useCrystal)) {
             return "MPが不足しています（消費:$totalMpCost / 残:${caster.primaryPart().currentMp}）。"
         }
 
@@ -4788,8 +5080,30 @@ class BasicCombatEngine(
             (isSixZoro || (isFumble && caster.level >= 6))
         val actualMpSpent = if (isHighmanZeroMp) 0 else totalMpCost
         if (!isHighmanZeroMp) {
-            spendMpWithCrystal(caster, totalMpCost, useCrystal)
+            if (usingBurstMagic && burstCrystalIdx >= 0) {
+                val cVal = caster.manaCrystals.removeAt(burstCrystalIdx)
+                val surplusUsed = minOf(burstCrystalSurplus, totalMpCost)
+                val selfMpUsed = (totalMpCost - surplusUsed).coerceAtLeast(0)
+                val cp = caster.primaryPart()
+                cp.currentMp -= selfMpUsed
+                if (selfMpUsed > 0) {
+                    cp.maxMp = (cp.maxMp - selfMpUsed).coerceAtLeast(0)
+                    cp.currentMp = cp.currentMp.coerceAtMost(cp.maxMp)
+                }
+                log("  💥 《バーストマジック》発動！〈魔晶石(${cVal}点)〉を粉砕消費（余剰${surplusUsed}点充当 / 自身消費MP:$selfMpUsed → 1日の間、最大MP-${selfMpUsed}減少［現在最大MP:${cp.maxMp}］）！")
+            } else {
+                spendMpWithCrystal(caster, totalMpCost, useCrystal)
+            }
         }
+        if (usingStreamMagic) {
+            caster.streamMagicNextMagic = false
+            log("  🌊 《ストリームマジック》適用！（対象:1体 → 形状:貫通・基本MP2倍）")
+        }
+        if (usingBurstMagic) {
+            caster.burstMagicNextMagic = false
+            caster.effects.removeAll { it.sourceKey == "ysz:burst_magic" }
+        }
+        caster.magicCastThisTurn = true
         if (quickCastEligible && baseMp > 1) {
             log("  ⚡ 《クイックキャスト》適用！（抵抗:消滅のため消費MP $baseMp → $quickAdjustedBaseMp）")
         }
@@ -4812,6 +5126,16 @@ class BasicCombatEngine(
         val mpTag = if (isHighmanZeroMp) "MP-0［魔法の申し子発動!］" else "MP-$actualMpSpent"
         log("✨ ${caster.name} は${magic.skillCategory}【${magic.name}】$formulaTag を行使！($mpTag / 魔力$magPwr$penNote+($d1,$d2)=$castVal)")
         caster.consumeOneShotCast()
+        if (caster.isAlly) {
+            advanceBottleDollOn2d6(caster, sum, !isFumble, "魔法行使(${magic.name})")
+            if (caster.hasVandorShieldItem && caster.meleeAttackedThisTurn && caster.primaryPart().currentMp >= 1 &&
+                caster.effects.none { it.sourceKey == "ysz:vandor_shield" }
+            ) {
+                caster.primaryPart().currentMp -= 1
+                caster.upsertEffect(TimedEffect("ysz:vandor_shield", "ヴァンドルの方盾(回避+1)", caster.id, 1, evaMod = 1))
+                log("  🛡✨ ${caster.name} の★〈ヴァンドルの方盾〉発動！（マルチアクション達成＋MP1消費 → 次手番まで回避力判定+1！）")
+            }
+        }
 
         if (isFumble) {
             if (caster.isAlly) awardPcFumbleExp(caster, "魔法行使(${magic.name})")
@@ -5915,8 +6239,35 @@ class BasicCombatEngine(
             }
         }
 
+        // シナリオ1ボス ククロア・ロコア専用ルール（ユーシズ p.74: 残りHP5点以下で気絶＆生死判定！）
+        if (!target.isAlly && subdueBossAtHpLe > 0 && target.name.contains("ククロア") &&
+            !target.excludedFromField && part.currentHp <= subdueBossAtHpLe
+        ) {
+            val penalty = if (part.currentHp < 0) -part.currentHp else 0
+            val (s1, s2) = roll2d6()
+            val saveTotal = target.vitResBase + s1 + s2
+            val dc = 7 + penalty
+            val alive = (s1 + s2 != 2) && (s1 + s2 == 12 || saveTotal >= dc)
+            bossCapturedAlive = alive
+            part.currentHp = 0
+            target.excludedFromField = true
+            if (alive) {
+                log("  ⚡ ${target.name} は残りHP5以下で意識を失った！ 生死判定: 生命抵抗${target.vitResBase}+($s1,$s2)=$saveTotal vs 目標$dc ⇒ 【成功：気絶（生け捕り成功！）】")
+            } else {
+                log("  💀 ${target.name} は深手を負い倒れた！ 生死判定: 生命抵抗${target.vitResBase}+($s1,$s2)=$saveTotal vs 目標$dc ⇒ 【失敗：死亡】")
+            }
+            checkCombatEnd()
+            return
+        }
+
         if (part.isDefeated) {
-            log("  💥 ${target.name} の[${part.name}]がHP0以下！")
+            if (nonLethalMagiBattle) {
+                log("  🏅 [魔技戦保護結界] ${target.name} の[${part.name}]がHP0以下 → 学園結界により死亡せず安全に気絶・戦闘離脱！")
+            } else if (target.isAlly && target.hasEvenGloveItem) {
+                log("  💥 ${target.name} の[${part.name}]がHP0以下！（★〈イーブングラブ〉効果により生死判定+10ボーナス適用！）")
+            } else {
+                log("  💥 ${target.name} の[${part.name}]がHP0以下！")
+            }
             // 攻撃障害の喪失アナウンス
             for (obs in target.obstacleRules) {
                 if (part.basePartName in obs.blockerPartKeys && target.parts.none { it.basePartName in obs.blockerPartKeys && !it.isDefeated }) {
@@ -6135,25 +6486,51 @@ class BasicCombatEngine(
             )
         }
 
-        // 13. 『魔導の学府ユーシズ』〈ボトルドール〉ガッチャ支援（補助動作・半径Lv×10m血の絆支援）
-        if (unit.bottleDollLevel > 0 && unit.bottleDollGachaLeft > 0) {
+        // 13. 『魔導の学府ユーシズ』〈ボトルドール〉シート状態＆メンタルバスト保護切替（p.94-101）
+        if (unit.bottleDollLevel > 0) {
+            val cell = com.example.sw25floating.character.MartialSchoolCatalog.BottleDollRules.resolveCell(
+                unit.bottleDollLevel, unit.bottleDollPosX, unit.bottleDollPosY
+            )
+            val guardLbl = if (unit.bottleDollAutoMentalGuard) "バスト自動防御ON" else "バスト自動防御OFF"
             out.add(
                 RacialCombatAction(
                     key = "bottle_doll_gacha",
-                    label = "🧪 [補助:ボトルドール] 「${unit.bottleDollName}」Lv.${unit.bottleDollLevel} ガッチャ支援（残${unit.bottleDollGachaLeft}回 / 範囲${unit.bottleDollLevel * 10}m）",
+                    label = "🧪 [補助:ボトルドール] 「${unit.bottleDollName}」Lv.${unit.bottleDollLevel} 現在(${unit.bottleDollPosX},${unit.bottleDollPosY})[${cell.label}] メンタル${unit.bottleDollMental}/${unit.bottleDollLevel}（$guardLbl）",
                     isMainAction = false
                 )
             )
         }
 
-        // 14. 『七色のマナ』特別魔法行使学 秘伝《リミットオーバー》／《バーストマジック》宣言
-        if (unit.hasFeat("リミットオーバー") && lv >= 5) {
-            val st = if (unit.limitOverNextMagic) "ON→解除" else "OFF→ON（次魔法Lv+1解禁・消費MP2倍）"
-            out.add(RacialCombatAction("secret_limit_over", "⚡ [秘伝宣言] 《リミットオーバー》切替［$st］", isMainAction = false))
+        // 14. 『七色のマナ』特別魔法行使学 秘伝3種：《ストリームマジック》／《バーストマジック》／《リミットオーバー》（p.102-103）
+        if (unit.hasFeat("ストリームマジック")) {
+            val st = if (unit.streamMagicNextMagic) "ON→解除" else "OFF→ON（対象1体魔法を形状:貫通化・基本MP2倍）"
+            out.add(RacialCombatAction("secret_stream_magic", "🌊 [秘伝宣言] 《ストリームマジック》切替［$st］", isMainAction = false))
         }
         if (unit.hasFeat("バーストマジック")) {
-            val st = if (unit.burstMagicNextMagic) "ON→解除" else "OFF→ON（5点魔晶石消費で行使+2）"
+            val st = if (unit.burstMagicNextMagic) "ON→解除" else "OFF→ON（5点以上魔晶石消費で行使+2・自身MP消費分1日最大MP減）"
             out.add(RacialCombatAction("secret_burst_magic", "💥 [秘伝宣言] 《バーストマジック》切替［$st］", isMainAction = false))
+        }
+        if (unit.hasFeat("リミットオーバー")) {
+            val mpMultTxt = if (unit.hasFeat("魔法拡大の達人")) "1.5倍" else "2倍"
+            val st = if (unit.limitOverNextMagic) "ON→解除" else "OFF→ON（1R 魔法Lv/属性ランク+1解禁・基本MP${mpMultTxt}・拡大不可）"
+            out.add(RacialCombatAction("secret_limit_over", "⚡ [秘伝宣言] 《リミットオーバー》切替［$st］", isMainAction = false))
+        }
+
+        // 14b. ユーシズ試作品消耗アイテム群（魔晶練石・インスタントスクロール・マナクイックチャージゼリー・恩寵の水・スリパリースプレー）
+        if (unit.mashouRensekiCount > 0 && unit.learnedEnhancerArts.isNotEmpty()) {
+            out.add(RacialCombatAction("ysz_mashou_renseki", "💎 [補助:試作品/残${unit.mashouRensekiCount}] ★〈魔晶練石〉砕き（先頭練技をMP消費なし4R発動＋1d半分確定D）", isMainAction = false))
+        }
+        if (!isPrep && unit.instantScrollCount > 0) {
+            out.add(RacialCombatAction("ysz_instant_scroll", "📜 [主動作:試作品/残${unit.instantScrollCount}] ★〈インスタントスクロール〉発動（達成値2×(1d+1)・MP不要のエネルギーボルト）", needsEnemyTarget = true, isMainAction = true))
+        }
+        if (!isPrep && unit.quickChargeJellyCount > 0) {
+            out.add(RacialCombatAction("ysz_quick_jelly", "🍮 [主動作:食料/残${unit.quickChargeJellyCount}] 〈マナクイックチャージゼリー〉摂取（一時MP+1）", isMainAction = true))
+        }
+        if (!isPrep && unit.graceWaterCount > 0) {
+            out.add(RacialCombatAction("ysz_grace_water", "💧 [主動作:試作品/残${unit.graceWaterCount}] ★〈恩寵の水〉飲用（生・精抵抗+1）", isMainAction = true))
+        }
+        if (!isPrep && unit.slipperySprayCount > 0) {
+            out.add(RacialCombatAction("ysz_slippery_spray", "💨 [主動作:試作品/残${unit.slipperySprayCount}] ★〈スリパリースプレー〉噴霧（敵1体転倒誘発・拘束解除）", needsEnemyTarget = true, isMainAction = true))
         }
 
         // 12. OPB p.118 アルヴ［吸精］（主動作・1日「精神力B」回・接触［Lv6:射程1(10m)］・必中・人族/蛮族のMP確定吸収「精神力B+穢れ［Lv11:+2］」）
@@ -6373,6 +6750,56 @@ class BasicCombatEngine(
                 log("  🌫 [補助:種族] ${unit.name}: ［剣の加護／惑いの霧］展開！（3R 同エリア${if (lv >= 11) "味方" else "全員"}の回避+$ev）")
                 return "OK"
             }
+            "bottle_doll_gacha" -> {
+                unit.bottleDollAutoMentalGuard = !unit.bottleDollAutoMentalGuard
+                val cell = com.example.sw25floating.character.MartialSchoolCatalog.BottleDollRules.resolveCell(
+                    unit.bottleDollLevel, unit.bottleDollPosX, unit.bottleDollPosY
+                )
+                log("  🧪 【ボトルドール:${unit.bottleDollName}(Lv.${unit.bottleDollLevel})】現在マス(${unit.bottleDollPosX},${unit.bottleDollPosY})[${cell.label}]（${unit.bottleDollConfig.numbersBadge()} / メンタル${unit.bottleDollMental}/${unit.bottleDollLevel}）｜ バスト自動メンタル防御を ${if (unit.bottleDollAutoMentalGuard) "ON" else "OFF"} に切替")
+                syncBottleDollBloodBondAuras()
+                return "OK"
+            }
+            "secret_stream_magic" -> {
+                unit.streamMagicNextMagic = !unit.streamMagicNextMagic
+                log("  🌊 [秘伝] ${unit.name}: 《ストリームマジック》を ${if (unit.streamMagicNextMagic) "セット（対象1体魔法を形状:貫通化・基本MP2倍）" else "解除"} しました。")
+                return "OK"
+            }
+            "secret_limit_over" -> {
+                unit.limitOverNextMagic = !unit.limitOverNextMagic
+                log("  ⚡ [秘伝] ${unit.name}: 《リミットオーバー》を ${if (unit.limitOverNextMagic) "セット（1R 魔法Lv/属性ランク+1解禁・他の魔法拡大不可）" else "解除"} しました。")
+                return "OK"
+            }
+            "secret_burst_magic" -> {
+                if (!unit.burstMagicNextMagic && unit.manaCrystals.none { it >= 5 }) {
+                    return "《バーストマジック》には5点以上の〈魔晶石〉が必要です（ユーシズ p.103）。"
+                }
+                unit.burstMagicNextMagic = !unit.burstMagicNextMagic
+                if (unit.burstMagicNextMagic) {
+                    unit.upsertEffect(TimedEffect("ysz:burst_magic", "バーストマジック(行使+2)", unit.id, 1, magicCastMod = 2))
+                } else {
+                    unit.effects.removeAll { it.sourceKey == "ysz:burst_magic" }
+                }
+                log("  💥 [秘伝] ${unit.name}: 《バーストマジック》を ${if (unit.burstMagicNextMagic) "セット（5点以上魔晶石消費で行使+2）" else "解除"} しました。")
+                return "OK"
+            }
+            "ysz_mashou_renseki" -> {
+                if (unit.mashouRensekiCount <= 0) return "★〈魔晶練石〉が残っていません。"
+                val art = unit.learnedEnhancerArts.firstOrNull() ?: return "習得している練技がありません。"
+                unit.mashouRensekiCount -= 1
+                val clean = art.name.removePrefix("【").removeSuffix("】").trim()
+                val selfDmg = (roll1d6() + 1) / 2
+                p.currentHp = (p.currentHp - selfDmg).coerceAtLeast(1)
+                val ef = when (clean) {
+                    "キャッツアイ" -> TimedEffect("art:キャッツアイ", "キャッツアイ[練石4R](命中+1)", unit.id, 4, hitMod = 1)
+                    "ガゼルフット" -> TimedEffect("art:ガゼルフット", "ガゼルフット[練石4R](回避+1)", unit.id, 4, evaMod = 1)
+                    "ビートルスキン" -> TimedEffect("art:ビートルスキン", "ビートルスキン[練石4R](防護+2)", unit.id, 4, defMod = 2)
+                    "マッスルベアー" -> TimedEffect("art:マッスルベアー", "マッスルベアー[練石4R](筋B+2)", unit.id, 4, physDmgMod = 2)
+                    else -> TimedEffect("art:$clean", "$clean[練石+1R]", unit.id, 4, hitMod = 1, physDmgMod = 1)
+                }
+                unit.upsertEffect(ef)
+                log("  💎🔥 [補助:試作品] ${unit.name} は★〈魔晶練石〉を砕いて練技【$clean】を4ラウンド持続発動！ 反動確定ダメージ【$selfDmg 点】(残HP ${p.currentHp}/${p.maxHp})")
+                return "OK"
+            }
         }
 
         // 以下は主動作の種族特徴
@@ -6515,47 +6942,55 @@ class BasicCombatEngine(
                 return "OK"
             }
 
-            "bottle_doll_gacha" -> {
-                if (unit.bottleDollGachaLeft <= 0) return "ガッチャ回数が残っていません。"
-                unit.bottleDollGachaLeft -= 1
-                val d6 = roll1d6()
-                val boost = unit.bottleDollLevel.coerceIn(1, 3)
-                return when (d6) {
-                    1 -> {
-                        log("  🧪 【ボトルドール:${unit.bottleDollName}】ガッチャ出目[1] → バスト発生！魔力過負荷で今回は効果不発！")
-                        "OK"
-                    }
-                    2, 3 -> {
-                        unit.upsertEffect(TimedEffect("ysz:bottle_atk", "ボトルドール支援(物魔D+$boost)", unit.id, 1, physDmgMod = boost, magicDmgMod = boost))
-                        log("  🧪 【ボトルドール:${unit.bottleDollName}】ガッチャ出目[$d6] → 1R 物理・魔法ダメージ+$boost！（残${unit.bottleDollGachaLeft}回）")
-                        "OK"
-                    }
-                    4, 5 -> {
-                        p.currentHp = (p.currentHp + boost * 3).coerceAtMost(p.maxHp)
-                        log("  🧪 【ボトルドール:${unit.bottleDollName}】ガッチャ出目[$d6] → 血の絆によりHP+${boost * 3}点回復！（残${unit.bottleDollGachaLeft}回）")
-                        "OK"
-                    }
-                    else -> {
-                        p.currentMp = (p.currentMp + boost + 1).coerceAtMost(p.maxMp)
-                        unit.upsertEffect(TimedEffect("ysz:bottle_max", "ボトルドール大成功(命+1/物魔D+$boost)", unit.id, 1, hitMod = 1, physDmgMod = boost, magicDmgMod = boost))
-                        log("  🧪 【ボトルドール:${unit.bottleDollName}】ガッチャ出目[6] 🌟ミィシャ共鳴！ MP+${boost + 1}回復 ＆ 1R命中+1・物魔D+$boost！")
-                        "OK"
-                    }
-                }
-            }
-            "secret_limit_over" -> {
-                unit.limitOverNextMagic = !unit.limitOverNextMagic
-                log("  ⚡ [秘伝] ${unit.name}: 《リミットオーバー》を ${if (unit.limitOverNextMagic) "セット（次魔法Lv+1解禁・消費MP2倍）" else "解除"} しました。")
+            "ysz_instant_scroll" -> {
+                val tgt = target ?: return "対象を選択してください。"
+                if (unit.instantScrollCount <= 0) return "★〈インスタントスクロール〉が残っていません。"
+                unit.instantScrollCount -= 1
+                val d = roll1d6()
+                val ach = 2 * (d + 1)
+                val res = resolveResistance(tgt, isMind = true)
+                val resisted = res >= ach
+                val calc = calculator.calculate(10, if (resisted) 13 else 10, ach / 2, random)
+                var dmg = if (calc.isFumble) 0 else calc.totalDamage
+                if (resisted && dmg > 0) dmg = (dmg + 1) / 2
+                val tp = tgt.primaryPart()
+                val finalDmg = (dmg - tgt.effects.sumOf { it.magicReduce }).coerceAtLeast(0)
+                tp.currentHp -= finalDmg
+                log("  📜⚡ [主動作:試作品] ${unit.name} → ${tgt.name}: ★〈インスタントスクロール〉発動！ 達成値=2×($d+1)【$ach】(${if (resisted) "抵抗半減" else "突破"}) → 純エネルギー魔法D【$finalDmg 点】(残HP ${tp.currentHp}/${tp.maxHp})")
+                handlePostDamage(tgt, tp, unit, appliedDamage = finalDmg)
+                consumeMainAction(unit)
                 return "OK"
             }
-            "secret_burst_magic" -> {
-                unit.burstMagicNextMagic = !unit.burstMagicNextMagic
-                unit.upsertEffect(
-                    if (unit.burstMagicNextMagic) TimedEffect("ysz:burst_magic", "バーストマジック(行使+2)", unit.id, 1, magicCastMod = 2)
-                    else TimedEffect("ysz:burst_magic", "解除", unit.id, 0)
-                )
-                if (!unit.burstMagicNextMagic) unit.effects.removeAll { it.sourceKey == "ysz:burst_magic" }
-                log("  💥 [秘伝] ${unit.name}: 《バーストマジック》を ${if (unit.burstMagicNextMagic) "セット（行使+2）" else "解除"} しました。")
+            "ysz_quick_jelly" -> {
+                if (unit.quickChargeJellyCount <= 0) return "〈マナクイックチャージゼリー〉が残っていません。"
+                unit.quickChargeJellyCount -= 1
+                p.currentMp += 1
+                log("  🍮 [主動作] ${unit.name} は〈マナクイックチャージゼリー〉を飲み干した！ 一時MP+1（現在MP:${p.currentMp} ／ 戦闘終了時に反動MP-2：ユーシズ p.105）")
+                consumeMainAction(unit)
+                return "OK"
+            }
+            "ysz_grace_water" -> {
+                if (unit.graceWaterCount <= 0) return "★〈恩寵の水〉が残っていません。"
+                unit.graceWaterCount -= 1
+                unit.upsertEffect(TimedEffect("ysz:grace_water", "恩寵の水(抵抗+1)", unit.id, 60, vitResMod = 1, mndResMod = 1))
+                log("  💧 [主動作:試作品] ${unit.name} は★〈恩寵の水〉を飲用！（10分間、生命・精神抵抗力判定+1）")
+                consumeMainAction(unit)
+                return "OK"
+            }
+            "ysz_slippery_spray" -> {
+                val tgt = target ?: return "対象を選択してください。"
+                if (unit.slipperySprayCount <= 0) return "★〈スリパリースプレー〉が残っていません。"
+                unit.slipperySprayCount -= 1
+                unit.effects.removeAll { it.label.contains("絡みつき") || it.label.contains("粘糸") || it.label.contains("捕獲") }
+                val tp = tgt.primaryPart()
+                val evaCheck = if (!tgt.isAlly && useMonsterFixedValue) tp.evaFixed else tp.evaBase + roll2d6().let { it.first + it.second }
+                if (evaCheck < 11) {
+                    tgt.isProne = true
+                    log("  💨 [主動作:試作品] ${unit.name} → ${tgt.name}: ★〈スリパリースプレー〉噴霧！ バランス失敗($evaCheck < 11) → 転倒！（ユーシズ p.107）")
+                } else {
+                    log("  💨 [主動作:試作品] ${unit.name} → ${tgt.name}: ★〈スリパリースプレー〉噴霧！（自身の拘束解除 ／ 敵転倒回避:$evaCheck ≥ 11）")
+                }
+                consumeMainAction(unit)
                 return "OK"
             }
             "alv_drain" -> {
@@ -7719,6 +8154,9 @@ class BasicCombatEngine(
                     } else if (row.extraEffectKey == "argagis_cover") {
                         t.upsertEffect(TimedEffect("demon:argagis", "アルガギス護衛(被物理-9/魔法-13)", summoner.id, 1, physReduce = 9, magicReduce = 13))
                         log("  🛡 → アルガギスが ${t.name} を護衛（1Rの間、被物理D-9／被魔法D-13）！")
+                    } else if (row.extraEffectKey == "zang_cover") {
+                        t.upsertEffect(TimedEffect("demon:zang", "ザング盾腕護衛(被物魔-3)", summoner.id, 1, physReduce = 3, magicReduce = 3))
+                        log("  🛡 → ザングが鉄壁の盾腕で ${t.name} を護衛（1Rの間、被物理・魔法D-3：ユーシズ p.115）！")
                     }
                 }
             }
@@ -7736,6 +8174,7 @@ class BasicCombatEngine(
                             "red_eye" -> TimedEffect("demon:redeye", "赤い目の威嚇(命回-2)", summoner.id, 1, isHarmful = true, hitMod = -2, evaMod = -2)
                             "stench" -> TimedEffect("demon:stench", "異臭(精神抵抗-2)", summoner.id, 3, isHarmful = true, mndResMod = -2)
                             "mana_mist" -> TimedEffect("demon:manamist", "マナ縛りの霧(魔力-5)", summoner.id, 3, isHarmful = true, magicPowerMod = -5)
+                            "hair_curse" -> TimedEffect("demon:hair_curse", "魔髪の呪縛(魔法行使-2)", summoner.id, 3, isHarmful = true, attribute = "呪い", magicCastMod = -2)
                             else -> TimedEffect("demon:curse", row.actionTitle, summoner.id, 3, isHarmful = true, evaMod = -1)
                         }
                         t.upsertEffect(ef)
@@ -7828,6 +8267,10 @@ class BasicCombatEngine(
                                     "hallucination" -> {
                                         t.upsertEffect(TimedEffect("demon:hallucination", "幻覚の毒針(行動制限)", summoner.id, 1, isHarmful = true, hitMod = -2))
                                         log("    ☠ 幻覚の毒針！（1Rの間、魔神と魔神使いへの攻撃が封じられる）")
+                                    }
+                                    "snake_paralysis" -> {
+                                        t.upsertEffect(TimedEffect("demon:snake_para", "蛇髪の麻痺毒(命回-1)", summoner.id, 3, isHarmful = true, attribute = "毒", hitMod = -1, evaMod = -1))
+                                        log("    🐍 蛇髪の麻痺毒！（3Rの間、命中・回避-1：ユーシズ p.115）")
                                     }
                                 }
                             }

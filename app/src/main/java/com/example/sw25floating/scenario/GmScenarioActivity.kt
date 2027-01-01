@@ -87,6 +87,7 @@ class GmScenarioActivity : AppCompatActivity() {
 
             var victory = false
             var defeatedLvSum = 0
+            var bossCapturedAlive: Boolean? = null
 
             val rawJson = result.data?.getStringExtra(CombatActivity.EXTRA_SCENARIO_RESULT_JSON).orEmpty()
             if (result.resultCode == Activity.RESULT_OK && rawJson.isNotBlank()) {
@@ -94,6 +95,7 @@ class GmScenarioActivity : AppCompatActivity() {
                     val obj = JSONObject(rawJson)
                     victory = obj.optBoolean("victory", false)
                     defeatedLvSum = obj.optInt("defeatedLvSum", 0)
+                    if (obj.has("bossCapturedAlive")) bossCapturedAlive = obj.optBoolean("bossCapturedAlive", true)
                     val hpObj = obj.optJSONObject("allyHp")
                     val mpObj = obj.optJSONObject("allyMp")
                     if (hpObj != null || mpObj != null) {
@@ -110,7 +112,7 @@ class GmScenarioActivity : AppCompatActivity() {
                 }
             }
 
-            dispatchBattleFinished(pendingId, victory, defeatedLvSum)
+            dispatchBattleFinished(pendingId, victory, defeatedLvSum, bossCapturedAlive)
             if (freeTalkNpc == null) {
                 ScenarioSaveRepository.saveState(this, state)
             }
@@ -259,7 +261,11 @@ class GmScenarioActivity : AppCompatActivity() {
             CyrekodeScenarioEngine.SCENARIO_CYK2_ID,
             CyrekodeScenarioEngine.SCENARIO_CYK3_ID ->
                 RaxiaWorldRepository.setPartyRegion(this, "ursila_cyrekode")
-            YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.SCENARIO_YSZ2_ID ->
+            YushizAcademyEngine.SCENARIO_YSZ1_ID,
+            YushizAcademyEngine.SCENARIO_YSZ2_ID,
+            YushizAcademyEngine.SCENARIO_YSZ3_ID,
+            YushizAcademyEngine.LEGACY_YSZ1_ID,
+            YushizAcademyEngine.LEGACY_YSZ2_ID ->
                 RaxiaWorldRepository.setPartyRegion(this, "bullight_yushiz")
             GriffonRoadCampaignEngine.SCENARIO_ID -> {
                 val cur = RaxiaWorldRepository.getCurrentPartyRegionId(this)
@@ -287,7 +293,11 @@ class GmScenarioActivity : AppCompatActivity() {
             CyrekodeScenarioEngine.SCENARIO_CYK1_ID,
             CyrekodeScenarioEngine.SCENARIO_CYK2_ID,
             CyrekodeScenarioEngine.SCENARIO_CYK3_ID -> CyrekodeScenarioEngine.ensureInitialized(this, state)
-            YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.SCENARIO_YSZ2_ID -> YushizAcademyEngine.ensureInitialized(this, state)
+            YushizAcademyEngine.SCENARIO_YSZ1_ID,
+            YushizAcademyEngine.SCENARIO_YSZ2_ID,
+            YushizAcademyEngine.SCENARIO_YSZ3_ID,
+            YushizAcademyEngine.LEGACY_YSZ1_ID,
+            YushizAcademyEngine.LEGACY_YSZ2_ID -> YushizAcademyEngine.ensureInitialized(this, state)
             GriffonRoadCampaignEngine.SCENARIO_ID -> GriffonRoadCampaignEngine.ensureInitialized(this, state)
             else -> ensureCustomScenarioInitialized(scenarioId)
         }
@@ -538,13 +548,18 @@ class GmScenarioActivity : AppCompatActivity() {
                     tvHeaderSub.text = CyrekodeScenarioEngine.buildStatusSummaryBanner(this, state)
                     currentChoices = CyrekodeScenarioEngine.buildChoices(this, state)
                 }
-                YushizAcademyEngine.SCENARIO_YSZ1_ID -> {
-                    tvHeaderTitle.text = "🎓 知られざる天地使いの遺産（魔導の学府ユーシズ①）"
+                YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.LEGACY_YSZ1_ID -> {
+                    tvHeaderTitle.text = "🧭 知られざる天地使いの野望（魔導の学府ユーシズ公式①）"
                     tvHeaderSub.text = YushizAcademyEngine.buildStatusSummaryBanner(this, state)
                     currentChoices = YushizAcademyEngine.buildChoices(this, state)
                 }
-                YushizAcademyEngine.SCENARIO_YSZ2_ID -> {
-                    tvHeaderTitle.text = "☯️ 白と黒の遺産（魔導の学府ユーシズ②）"
+                YushizAcademyEngine.SCENARIO_YSZ2_ID, YushizAcademyEngine.LEGACY_YSZ2_ID -> {
+                    tvHeaderTitle.text = "🕊 自由の名の下に（魔導の学府ユーシズ公式②）"
+                    tvHeaderSub.text = YushizAcademyEngine.buildStatusSummaryBanner(this, state)
+                    currentChoices = YushizAcademyEngine.buildChoices(this, state)
+                }
+                YushizAcademyEngine.SCENARIO_YSZ3_ID -> {
+                    tvHeaderTitle.text = "🎓 『七色のマナ』授業判定・ランダム表＆シナリオソース全4篇"
                     tvHeaderSub.text = YushizAcademyEngine.buildStatusSummaryBanner(this, state)
                     currentChoices = YushizAcademyEngine.buildChoices(this, state)
                 }
@@ -682,9 +697,17 @@ class GmScenarioActivity : AppCompatActivity() {
                 tvMapLegend.text = "📍現在地 ｜ 浮遊列岩12星空路＆ゴンドラ路線ボード ｜ 星タップでゴンドラ/滑空移動"
                 CyrekodeScenarioEngine.floorSpecFor(activeScenarioId)
             }
-            YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.SCENARIO_YSZ2_ID -> {
-                tvMapLegend.text = "📍現在地 ｜ ユーシズ『七色のマナ』＆コロロポッカ遺跡マップ"
-                YushizAcademyEngine.YUSHIZ_CAMPUS_SPEC
+            YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.LEGACY_YSZ1_ID -> {
+                tvMapLegend.text = "📍現在地 ｜ “マーテルの坩堝”全13エリア ｜ 隣接区画タップで移動"
+                YushizAcademyEngine.floorSpecFor(activeScenarioId)
+            }
+            YushizAcademyEngine.SCENARIO_YSZ2_ID, YushizAcademyEngine.LEGACY_YSZ2_ID -> {
+                tvMapLegend.text = "📍現在地 ｜ 『七色のマナ』学内捜査網＆第三棟地下研究室"
+                YushizAcademyEngine.floorSpecFor(activeScenarioId)
+            }
+            YushizAcademyEngine.SCENARIO_YSZ3_ID -> {
+                tvMapLegend.text = "📍現在地 ｜ ユーシズ5区画・『七色のマナ』＆コロロポッカ4現場"
+                YushizAcademyEngine.floorSpecFor(activeScenarioId)
             }
             GriffonRoadCampaignEngine.SCENARIO_ID -> {
                 tvMapLegend.text = "📍現在地 ｜ オーレルム地方・黄金のキャラバン全14拠点ルート"
@@ -704,7 +727,7 @@ class GmScenarioActivity : AppCompatActivity() {
             KingsfallScenarioEngine.SCENARIO_KF2_ID -> state.flag("kf2_r01_checked")
             ViceCityCampaignEngine.SCENARIO_ID,
             CyrekodeScenarioEngine.SCENARIO_CYK1_ID, CyrekodeScenarioEngine.SCENARIO_CYK2_ID, CyrekodeScenarioEngine.SCENARIO_CYK3_ID,
-            YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.SCENARIO_YSZ2_ID,
+            YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.SCENARIO_YSZ2_ID, YushizAcademyEngine.SCENARIO_YSZ3_ID, YushizAcademyEngine.LEGACY_YSZ1_ID, YushizAcademyEngine.LEGACY_YSZ2_ID,
             GriffonRoadCampaignEngine.SCENARIO_ID -> true
             else -> false
         }
@@ -1102,7 +1125,7 @@ class GmScenarioActivity : AppCompatActivity() {
                     onNavigateWorldMap = { navigateToWorldMapRegion("ursila_cyrekode") },
                     onUpdated = onUpdated
                 )
-            YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.SCENARIO_YSZ2_ID ->
+            YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.SCENARIO_YSZ2_ID, YushizAcademyEngine.SCENARIO_YSZ3_ID, YushizAcademyEngine.LEGACY_YSZ1_ID, YushizAcademyEngine.LEGACY_YSZ2_ID ->
                 YushizAcademyEngine.handleChoice(
                     context = this,
                     state = state,
@@ -1168,7 +1191,7 @@ class GmScenarioActivity : AppCompatActivity() {
             CyrekodeScenarioEngine.SCENARIO_CYK1_ID,
             CyrekodeScenarioEngine.SCENARIO_CYK2_ID,
             CyrekodeScenarioEngine.SCENARIO_CYK3_ID -> "ursila_cyrekode"
-            YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.SCENARIO_YSZ2_ID -> "bullight_yushiz"
+            YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.SCENARIO_YSZ2_ID, YushizAcademyEngine.SCENARIO_YSZ3_ID, YushizAcademyEngine.LEGACY_YSZ1_ID, YushizAcademyEngine.LEGACY_YSZ2_ID -> "bullight_yushiz"
             GriffonRoadCampaignEngine.SCENARIO_ID -> RaxiaWorldRepository.getCurrentPartyRegionId(this)
             else -> ScenarioSaveRepository.loadCustomScenarios(db)
                 .firstOrNull { it.id == activeScenarioId }?.regionId ?: RaxiaWorldRepository.getCurrentPartyRegionId(this)
@@ -1188,7 +1211,7 @@ class GmScenarioActivity : AppCompatActivity() {
         scenarioBattleLauncher.launch(intent)
     }
 
-    private fun dispatchBattleFinished(battleId: String, victory: Boolean, defeatedLvSum: Int) {
+    private fun dispatchBattleFinished(battleId: String, victory: Boolean, defeatedLvSum: Int, bossCapturedAlive: Boolean? = null) {
         when (activeScenarioId) {
             ScenarioSaveRepository.SCENARIO_1_ID ->
                 Scenario1ShardEaterEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum)
@@ -1206,8 +1229,8 @@ class GmScenarioActivity : AppCompatActivity() {
             CyrekodeScenarioEngine.SCENARIO_CYK2_ID,
             CyrekodeScenarioEngine.SCENARIO_CYK3_ID ->
                 CyrekodeScenarioEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum)
-            YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.SCENARIO_YSZ2_ID ->
-                YushizAcademyEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum)
+            YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.SCENARIO_YSZ2_ID, YushizAcademyEngine.SCENARIO_YSZ3_ID, YushizAcademyEngine.LEGACY_YSZ1_ID, YushizAcademyEngine.LEGACY_YSZ2_ID ->
+                YushizAcademyEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum, bossCapturedAlive)
             GriffonRoadCampaignEngine.SCENARIO_ID ->
                 GriffonRoadCampaignEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum)
             else ->

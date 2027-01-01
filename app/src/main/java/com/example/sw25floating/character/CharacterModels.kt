@@ -1467,6 +1467,24 @@ data class CharacterSheet(
 
     fun monsterKnowledge(): Int = monsterKnowledgeBase() + monsterLoreAdd + packKnoAdd + globalAtMods().monsterLoreMod
 
+    fun hasEvenGloveEquipped(): Boolean =
+        accessories.any { it.name.contains("イーブングラブ") } ||
+            weapons.any { it.name.contains("イーブングラブ") }
+
+    fun hasLetterDanceShoesEquipped(): Boolean =
+        accessories.any { it.name.contains("文字舞いの靴") && !it.note.contains("@回避") }
+
+    fun effectiveWarriorSkillLevel(skillKey: String): Int {
+        val raw = skillLevel(skillKey)
+        return if (hasEvenGloveEquipped() && skillKey in setOf("lvFig", "lvGra", "lvFen", "lvSho")) 1 else raw
+    }
+
+    fun isSentinelOrHigherRank(): Boolean =
+        honor >= 1000 ||
+            adventurerRank.contains("センチネル") ||
+            adventurerRank.contains("ハイペリオン") ||
+            adventurerRank.contains("始まりの剣")
+
     fun hasWarBannerEmblem(): Boolean =
         weapons.any { it.note.contains("戦旗章") } ||
             honorItems.any { it.name.contains("戦旗章") } ||
@@ -1591,9 +1609,9 @@ data class CharacterSheet(
         val effDexB = effDex / 6
         val isGun = weapon.category == "ガン" || weapon.category.equals("Gun", ignoreCase = true)
         val lv = if (isGun) {
-            if (skillLevel("lvSho") > 0 && skillLevel("lvMag") > 0) skillLevel("lvSho") else 0
+            if (effectiveWarriorSkillLevel("lvSho") > 0 && skillLevel("lvMag") > 0) effectiveWarriorSkillLevel("lvSho") else 0
         } else {
-            skillLevel(weapon.skillKey)
+            effectiveWarriorSkillLevel(weapon.skillKey)
         }
         val stableFeetBonus = if (Sw25EquipRules.isThrowWeapon(weapon.name, weapon.note) &&
             accessories.any { it.name == "ステイブルフィート" && !it.note.contains("@命中") }
@@ -1646,12 +1664,12 @@ data class CharacterSheet(
                     weapon.extraDb + masteryBonus + at.dbMod + rowHash.dbDelta
             }
             isCrossbow -> {
-                val shoLv = skillLevel(if (weapon.skillKey == "lvSho") "lvSho" else weapon.skillKey)
+                val shoLv = effectiveWarriorSkillLevel(if (weapon.skillKey == "lvSho") "lvSho" else weapon.skillKey)
                 shoLv + weapon.extraDb + masteryBonus + at.dbMod + rowHash.dbDelta
             }
             else -> {
                 val effStrB = rowHash.resolveStat("str", str()) / 6
-                val skLv = skillLevel(weapon.skillKey)
+                val skLv = effectiveWarriorSkillLevel(weapon.skillKey)
                 (if (skLv > 0) skLv + effStrB else 0) + weapon.extraDb + masteryBonus + raceWeaponDbBonus(weapon) + at.dbMod + rowHash.dbDelta
             }
         }
@@ -1684,13 +1702,13 @@ data class CharacterSheet(
             "none" -> 0
             "auto" -> {
                 val validLevels = mutableListOf<Int>()
-                if (canUseGeneral) validLevels.add(skillLevel("lvFig"))
+                if (canUseGeneral) validLevels.add(effectiveWarriorSkillLevel("lvFig"))
                 if (canUseGrapOrBat && canUseGeneral) {
-                    validLevels.add(skillLevel("lvGra"))
+                    validLevels.add(effectiveWarriorSkillLevel("lvGra"))
                     validLevels.add(skillLevel("lvBat"))
                 }
-                if (canUseFencer) validLevels.add(skillLevel("lvFen"))
-                if (hasShooterArt && canUseGeneral) validLevels.add(skillLevel("lvSho"))
+                if (canUseFencer) validLevels.add(effectiveWarriorSkillLevel("lvFen"))
+                if (hasShooterArt && canUseGeneral) validLevels.add(effectiveWarriorSkillLevel("lvSho"))
                 validLevels.maxOrNull() ?: 0
             }
             "lvGra", "lvBat" -> if (canUseGrapOrBat && canUseGeneral) skillLevel(combo.skillKey) else 0
@@ -1701,7 +1719,8 @@ data class CharacterSheet(
 
         val evaBase = if (evaSkillLv > 0) evaSkillLv + effAgiB else 0
         val armorEvaSum = selectedArmors.sumOf { it.evaMod }
-        val totalEva = evaBase + armorEvaSum + passiveFeatEvasionBonus() + at.evaMod + rowHash.evaDelta
+        val shoesPen = if (hasLetterDanceShoesEquipped()) -1 else 0
+        val totalEva = evaBase + armorEvaSum + shoesPen + passiveFeatEvasionBonus() + at.evaMod + rowHash.evaDelta
 
         val armorDefSum = selectedArmors.sumOf { a ->
             when (a.name) {

@@ -305,7 +305,11 @@ data class ScenarioBattleSpec(
     val useAgedMeatLure: Boolean = false,
     val enemyAmbush: Boolean = false,
     val partyAmbushBonus: Boolean = false,
-    val phantomWeaknessKnown: Boolean = false
+    val phantomWeaknessKnown: Boolean = false,
+    val nonLethalMagiBattle: Boolean = false,
+    val openingThunderPts: Int = 0,
+    val enemyPreBuffed: Boolean = false,
+    val subdueBossAtHpLe: Int = 0
 ) {
     fun toJsonString(pcStatuses: Map<String, PcScenarioStatus>): String = JSONObject().apply {
         put("battleId", battleId)
@@ -315,6 +319,10 @@ data class ScenarioBattleSpec(
         put("enemyAmbush", enemyAmbush)
         put("partyAmbushBonus", partyAmbushBonus)
         put("phantomWeaknessKnown", phantomWeaknessKnown)
+        put("nonLethalMagiBattle", nonLethalMagiBattle)
+        put("openingThunderPts", openingThunderPts)
+        put("enemyPreBuffed", enemyPreBuffed)
+        put("subdueBossAtHpLe", subdueBossAtHpLe)
         put("monsters", JSONArray().apply {
             monsters.forEach { (mid, cnt) ->
                 put(JSONObject().apply {
@@ -680,8 +688,9 @@ object ScenarioSaveRepository {
     const val CYREKODE_S1_ID = "cyrekode_s1_gazatoriko"
     const val CYREKODE_S2_ID = "cyrekode_s2_fly_sky"
     const val CYREKODE_S3_ID = "cyrekode_s3_short_stories"
-    const val YUSHIZ_S1_ID = "yushiz_s1_unknown_heritage"
-    const val YUSHIZ_S2_ID = "yushiz_s2_white_black_heritage"
+    const val YUSHIZ_S1_ID = "yushiz_s1_martel_crucible"
+    const val YUSHIZ_S2_ID = "yushiz_s2_in_name_of_freedom"
+    const val YUSHIZ_S3_ID = "yushiz_s3_academy_sources"
     const val GRIFFON_ROAD_SCENARIO_ID = "griffon_road_caravan_campaign"
 
     data class RegionalScenarioEntry(
@@ -771,18 +780,27 @@ object ScenarioSaveRepository {
                     RegionalScenarioEntry(
                         scenarioId = YUSHIZ_S1_ID,
                         regionId = "bullight_yushiz",
-                        title = "知られざる天地使いの遺産（ユーシズ学園①）",
-                        recommendedLv = "3〜5",
-                        summary = "『七色のマナ』全13学科履修・授業判定・魔技戦・〈ボトルドール〉育成＆コロロポッカ天地使い遺跡調査"
+                        title = "知られざる天地使いの野望（魔導の学府ユーシズ公式①）",
+                        recommendedLv = "3〜4",
+                        summary = "相域学科ニコロ講師の依頼で挑む地下遺跡“マーテルの坩堝”全13エリア（大水槽ダイヤル計算パズル・落雷誘導ギミック・ククロア戦完全収録）"
                     )
                 )
                 out.add(
                     RegionalScenarioEntry(
                         scenarioId = YUSHIZ_S2_ID,
                         regionId = "bullight_yushiz",
-                        title = "白と黒の遺産（ユーシズ学園②）",
-                        recommendedLv = "5〜8",
-                        summary = "“大魔導公”ヴァンデルケンより託される双対魔導遺産調査・コバルトスジル＆ベルバルブル決戦"
+                        title = "自由の名の下に（魔導の学府ユーシズ公式②）",
+                        recommendedLv = "4〜5",
+                        summary = "背景3種・購買部試作品モニター3割引・ジャック同行・公式決闘“魔技戦”・第三棟地下ジン“フリーダム”グレイソン決戦＆“大無頼”バンジョウ復活"
+                    )
+                )
+                out.add(
+                    RegionalScenarioEntry(
+                        scenarioId = YUSHIZ_S3_ID,
+                        regionId = "bullight_yushiz",
+                        title = "『七色のマナ』授業判定・ランダム表＆シナリオソース全4篇",
+                        recommendedLv = "1〜6",
+                        summary = "公式授業全6科目・学園ランダム表全7表＆簡易シナリオ生成・①紫キノコ採集隊 ②暴走魔動機は花園へ(5×5誘導) ③赤いアマガエル ④夢見る甘い木の実(20R防衛)"
                     )
                 )
             }

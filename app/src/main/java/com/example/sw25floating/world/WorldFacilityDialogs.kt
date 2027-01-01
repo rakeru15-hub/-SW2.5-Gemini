@@ -1390,6 +1390,23 @@ object WorldFacilityDialogs {
         region: WorldRegion,
         facility: WorldFacility
     ) {
+        if (region.id == "bullight_yushiz") {
+            AlertDialog.Builder(ctx)
+                .setTitle("⚔️ ${facility.name}")
+                .setMessage("『七色のマナ』公式決闘“魔技戦”（事前魔法禁止・死亡保護結界あり）や中央区「魔法アリーナ」の公式興行戦に挑戦できます。")
+                .setPositiveButton("🕊 公式シナリオ②『自由の名の下に』（魔技戦イベント）へ") { _, _ ->
+                    ctx.startActivity(
+                        Intent(ctx, GmScenarioActivity::class.java)
+                            .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, com.example.sw25floating.scenario.YushizAcademyEngine.SCENARIO_YSZ2_ID)
+                    )
+                }
+                .setNeutralButton("🏟 中央区「魔法アリーナ」ランク興行戦") { _, _ ->
+                    showStandardArenaTiers(ctx, region, facility)
+                }
+                .setNegativeButton("閉じる", null)
+                .show()
+            return
+        }
         if (region.id == "kolgana_vice_city") {
             AlertDialog.Builder(ctx)
                 .setTitle("🏟 ${facility.name}")

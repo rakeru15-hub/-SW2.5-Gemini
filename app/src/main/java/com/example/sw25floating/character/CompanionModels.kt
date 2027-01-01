@@ -1461,6 +1461,32 @@ object FellowGenerator {
                         FellowActionOption("《全力攻撃Ⅰ》バスタードソード強撃", "「こいつで決めるぜ――全力の一太刀だァッ！」", "phys_melee", 15, k = 15, crit = 10, bonusVal = 10, costNote = "次R回避-2")
                     ))
                 )
+            ),
+            FellowProfile(
+                id = "yushiz_fellow_jack_garson",
+                name = "ジャック・ガーソン（ユーシズ公式フェロー）",
+                level = 4,
+                race = "人間",
+                skillsSummary = "ファイター4 / コンジャラー3 / エンハンサー2 / セージ2（報酬要求なし）",
+                wantsReward = false,
+                preferFrontline = true,
+                bioNote = "『魔導の学府ユーシズ』p.88収録の17歳人間（『七色のマナ』3年黄リボン）。“大無頼”バンジョウを師と仰ぎ、操霊魔法と練技モール打撃で共に戦う熱血学友フェロー。",
+                rows = listOf(
+                    FellowActionRow("1〜2", 7, listOf(
+                        FellowActionOption("操霊魔法【エンチャント・ウェポン】＆援護", "「オレの操霊魔法で武器を強化するぜ！」", "buff_party", 12, buffKey = "enchant_weapon", costNote = "MP2"),
+                        FellowActionOption("セージ知識・学園調査（達成11）", "「学園の噂や文献なら心当たりがあるぞ！」", "buff_party", 11, buffKey = "protection", costNote = "MP1")
+                    )),
+                    FellowActionRow("3〜4", 8, listOf(
+                        FellowActionOption("練技【キャッツアイ】＋〈モール〉強打", "「師匠直伝の一撃だ、くらえっ！」", "phys_melee", 13, k = 20, crit = 12, bonusVal = 7, costNote = "MP3")
+                    )),
+                    FellowActionRow("5", 9, listOf(
+                        FellowActionOption("操霊魔法【アース・ヒール】回復", "「大丈夫か！？ 今すぐ手当てする！」", "heal_single", 13, k = 0, crit = 13, bonusVal = 6, resistType = "none", costNote = "MP3"),
+                        FellowActionOption("操霊魔法【スパーク】範囲雷撃", "「まとめて痺れやがれ！」", "mag_attack_area", 13, k = 0, crit = 10, bonusVal = 5, element = "雷", resistType = "mnd_half", costNote = "MP6")
+                    )),
+                    FellowActionRow("6", 10, listOf(
+                        FellowActionOption("練技【マッスルベアー】＋《全力攻撃Ⅰ》渾身撃", "「“自由”を履き違えるな――師匠の誇りにかけてぶっ飛ばす！！」", "phys_melee", 15, k = 20, crit = 12, bonusVal = 13, costNote = "MP6/次R回避-2")
+                    ))
+                )
             )
         ) + com.example.sw25floating.scenario.ViceCityFellowsCatalog.allStarterAndEventFellows() +
             listOf(com.example.sw25floating.scenario.KingsfallScenarioEngine.buildKuyaFellow()) +
