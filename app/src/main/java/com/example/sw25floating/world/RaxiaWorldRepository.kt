@@ -1385,14 +1385,159 @@ object RaxiaWorldRepository {
     }
 
     // =========================================================================
-    // NPCコネクション取得（名誉点消費＆段階アップグレード時は差額のみ消費！）
+    // 低確率・日替わり「掘り出し物のアビス強化武具」出現判定（DX p.156 / ルールブックII p.275）
     // =========================================================================
-    fun hasDarkDwarfConnection(party: List<CharacterSheet>): Boolean =
-        party.any { pc ->
-            pc.race.contains("ダークドワーフ") ||
-                pc.honorItems.any { it.name.contains("ダークドワーフ") } ||
-                pc.honorItemsText.contains("ダークドワーフ")
+    data class BargainAbyssOffer(
+        val item: com.example.sw25floating.data.MasterShopItem,
+        val enhanceSpec: MartialSchoolCatalog.AbyssEnhancementSpec,
+        val enhanceSubPick: String,
+        val enhanceDisplayTitle: String,
+        val curse: ArcaneRelicRaceCatalog.AbyssCurseEntry,
+        val halfPriceGold: Int
+    )
+
+    fun isBargainAbyssBoughtToday(context: Context, shop: com.example.sw25floating.data.WorldFacility): Boolean {
+        val cal = loadCalendar(context)
+        val boughtKey = "${KV_BARGAIN_BOUGHT_PREFIX}${shop.id}_${cal.dayStampKey()}"
+        return Sw25Database.getInstance(context).getKv(boughtKey, "") == "1"
+    }
+
+    /**
+     * アビス強化付きの掘り出し物は低確率（一般取扱市場:15% / 闇市・屑鉄市:20%）でのみその日の店頭に出現する
+     */
+    fun evaluateDailyBargainAbyssOffers(
+        context: Context,
+        shop: com.example.sw25floating.data.WorldFacility?,
+        allCatalogItems: List<com.example.sw25floating.data.MasterShopItem>,
+        priceCalc: (com.example.sw25floating.data.MasterShopItem) -> Int
+    ): List<BargainAbyssOffer> {
+        if (shop == null || !shop.supportsBargainAbyss) return emptyList()
+        if (isBargainAbyssBoughtToday(context, shop)) return emptyList()
+
+        val cal = loadCalendar(context)
+        val seed = (shop.id.hashCode().toLong() * 31L) xor (cal.dayStampKey().hashCode().toLong() * 1315423911L)
+        val rng = Random(seed)
+
+        // 低確率出現ロール（通常市場15% / 闇市・ジャンク市20%）
+        val spawnChancePct = if (shop.id in setOf("fac_carcass_blackmarket", "fac_vice_city_blackmarket", "fac_kf_zolwond_scrap")) {
+            20
+        } else {
+            15
         }
+        val spawnRoll = rng.nextInt(100)
+        if (spawnRoll >= spawnChancePct) return emptyList()
+
+        val candidates = allCatalogItems.filter {
+            it.isForSale &&
+                it.requiredSchoolId.isEmpty() &&
+                !it.isMagical &&
+                it.kind in setOf("weapon", "armor", "shield") &&
+                it.rank in setOf("B", "A") &&
+                it.basePrice in 200..8000
+        }
+        if (candidates.isEmpty()) return emptyList()
+
+        // 大半は1点のみ入荷、ごく稀（出目0〜3＝4%）に2点入荷
+        val offerCount = if (spawnRoll < 4 && candidates.size >= 2) 2 else 1
+        val usedItemIds = HashSet<String>()
+        val offers = mutableListOf<BargainAbyssOffer>()
+
+        repeat(offerCount) {
+            val pool = candidates.filter { it.id !in usedItemIds }.ifEmpty { candidates }
+            val pickedItem = pool[rng.nextInt(pool.size)]
+            usedItemIds.add(pickedItem.id)
+
+            val targetKind = when (pickedItem.kind) {
+                "weapon" -> MartialSchoolCatalog.AbyssTargetGearKind.WEAPON
+                "shield" -> MartialSchoolCatalog.AbyssTargetGearKind.SHIELD
+                else -> MartialSchoolCatalog.AbyssTargetGearKind.ARMOR
+            }
+            val enhPool = MartialSchoolCatalog.OFFICIAL_ABYSS_ENHANCEMENTS.filter {
+                it.gearKind == targetKind &&
+                    (!it.requiresCatalystWeapon || pickedItem.subCategoryJa == "スタッフ")
+            }
+            val enh = enhPool[rng.nextInt(enhPool.size)]
+            val subPick = when {
+                enh.needsCategoryPick -> MartialSchoolCatalog.ABYSS_CATEGORIES[rng.nextInt(MartialSchoolCatalog.ABYSS_CATEGORIES.size)].second
+                enh.needsAttributePick -> MartialSchoolCatalog.ABYSS_ATTRIBUTES[rng.nextInt(MartialSchoolCatalog.ABYSS_ATTRIBUTES.size)].second
+                enh.needsPackagePick -> MartialSchoolCatalog.ABYSS_PACKAGES[rng.nextInt(MartialSchoolCatalog.ABYSS_PACKAGES.size)]
+                else -> ""
+            }
+            val enhDisplay = if (subPick.isNotEmpty()) "${enh.title}($subPick)" else enh.title
+            val rawCurse = ArcaneRelicRaceCatalog.ABYSS_CURSES[rng.nextInt(ArcaneRelicRaceCatalog.ABYSS_CURSES.size)]
+            val curse = when (rawCurse.code) {
+                "1-4" -> rawCurse.copy(title = "${rawCurse.title}(対:${MartialSchoolCatalog.ABYSS_CATEGORIES[rng.nextInt(MartialSchoolCatalog.ABYSS_CATEGORIES.size)].second})")
+                "2-5" -> rawCurse.copy(title = "${rawCurse.title}(弱:${MartialSchoolCatalog.ABYSS_ATTRIBUTES[rng.nextInt(MartialSchoolCatalog.ABYSS_ATTRIBUTES.size)].second})")
+                else -> rawCurse
+            }
+            val halfPrice = (priceCalc(pickedItem) * 0.5).roundToInt().coerceAtLeast(50)
+            offers.add(
+                BargainAbyssOffer(
+                    item = pickedItem,
+                    enhanceSpec = enh,
+                    enhanceSubPick = subPick,
+                    enhanceDisplayTitle = enhDisplay,
+                    curse = curse,
+                    halfPriceGold = halfPrice
+                )
+            )
+        }
+        return offers
+    }
+
+    // =========================================================================
+    // NPCコネクション取得 ＆ コネクション締結ダークドワーフ鍛冶師の厳密検証
+    // =========================================================================
+    fun hasConnectionWithNpc(party: List<CharacterSheet>, npc: WorldNpc): Boolean {
+        val prefix = "コネクション：${npc.name}"
+        return party.any { pc ->
+            pc.honorItems.any { it.name.startsWith(prefix) } ||
+                pc.honorItemsText.contains(prefix)
+        }
+    }
+
+    fun hasDarkDwarfConnection(context: Context, party: List<CharacterSheet>): Boolean {
+        val ddNpcs = Sw25Database.getInstance(context).loadWorldNpcs().filter { it.race.contains("ダークドワーフ") }
+        return ddNpcs.any { hasConnectionWithNpc(party, it) }
+    }
+
+    /**
+     * 現在滞在中の地域にいるダークドワーフ職人のうち、パーティが正式にコネクションを結んでいる職人を返す。
+     * - イグニダイト加工は「コネクションを結んだダークドワーフ本人」のみが行うため、
+     *   他地域の人間/通常ドワーフの鍛冶屋や、未コネクションのダークドワーフでは施工できない。
+     */
+    fun resolveConnectedDarkDwarfSmithInCurrentRegion(
+        context: Context,
+        party: List<CharacterSheet>,
+        regionId: String
+    ): Pair<WorldNpc?, String> {
+        val db = Sw25Database.getInstance(context)
+        val cleanReg = db.resolveCanonicalRegionId(regionId)
+        val allDarkDwarves = db.loadWorldNpcs().filter { it.race.contains("ダークドワーフ") }
+        val localDarkDwarves = allDarkDwarves.filter { db.resolveCanonicalRegionId(it.regionId) == cleanReg }
+
+        if (localDarkDwarves.isEmpty()) {
+            val connectedElsewhere = allDarkDwarves.filter { hasConnectionWithNpc(party, it) }
+            val regMap = db.loadWorldRegions().associateBy { it.id }
+            return if (connectedElsewhere.isNotEmpty()) {
+                val target = connectedElsewhere.first()
+                val whereName = regMap[target.regionId]?.name?.substringBefore("（") ?: target.regionId
+                null to "この街にはダークドワーフの秘鍛冶職人がいません（コネクション締結済みの『${target.name}』がいる【$whereName】の工房へ赴いて依頼してください）"
+            } else {
+                val ddPlaces = allDarkDwarves.mapNotNull { regMap[it.regionId]?.name?.substringBefore("（") }.distinct().joinToString("・")
+                null to "この街にはダークドワーフの秘鍛冶職人がいません（【${ddPlaces.ifBlank { "キングスフォール" }}】等の秘鍛冶炉でダークドワーフとコネクションを結ぶと施工してもらえます）"
+            }
+        }
+
+        val connectedLocal = localDarkDwarves.firstOrNull { hasConnectionWithNpc(party, it) }
+        if (connectedLocal != null) {
+            return connectedLocal to "★コネクション締結済『${connectedLocal.name}』が施工"
+        }
+
+        val candidate = localDarkDwarves.first()
+        val reqH = candidate.honorAcquaintance ?: 100
+        return null to "この街の『${candidate.name}』（ダークドワーフ）とコネクション（顔見知り・名誉${reqH}点〜）を結んでいないため引き受けてもらえません（施設内の本人と会話してコネクションを結んでください）"
+    }
 
     fun acquireNpcConnection(
         context: Context,

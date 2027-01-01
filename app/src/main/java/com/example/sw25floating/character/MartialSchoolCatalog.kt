@@ -111,7 +111,8 @@ object MartialSchoolCatalog {
         val description: String,
         val items: List<SchoolGearSpec>,
         val secrets: List<SchoolSecretSpec>,
-        val detailsRef: String
+        val detailsRef: String,
+        val explicitRegionIds: Set<String> = emptySet()
     ) {
         fun toJson(): JSONObject = JSONObject().apply {
             put("id", id)
@@ -124,12 +125,19 @@ object MartialSchoolCatalog {
             put("items", JSONArray().apply { items.forEach { put(it.toJson()) } })
             put("secrets", JSONArray().apply { secrets.forEach { put(it.toJson()) } })
             put("details_ref", detailsRef)
+            if (explicitRegionIds.isNotEmpty()) {
+                put("region_ids", JSONArray().apply { explicitRegionIds.forEach { put(it) } })
+            }
         }
 
         companion object {
             fun fromJson(o: JSONObject, defaultPackId: String = "core_bm"): MartialSchoolSpec {
                 val itemArr = o.optJSONArray("items") ?: JSONArray()
                 val secArr = o.optJSONArray("secrets") ?: JSONArray()
+                val regArr = o.optJSONArray("region_ids") ?: JSONArray()
+                val regSet = (0 until regArr.length())
+                    .mapNotNull { regArr.optString(it).trim().takeIf { s -> s.isNotEmpty() } }
+                    .toSet()
                 val reqStr = o.optString("entry_requirements", "50名誉点")
                 val parsedEntryHonor = o.optInt(
                     "entry_honor",
@@ -145,10 +153,108 @@ object MartialSchoolCatalog {
                     description = o.optString("description", ""),
                     items = (0 until itemArr.length()).mapNotNull { itemArr.optJSONObject(it)?.let(SchoolGearSpec::fromJson) },
                     secrets = (0 until secArr.length()).mapNotNull { secArr.optJSONObject(it)?.let(SchoolSecretSpec::fromJson) },
-                    detailsRef = o.optString("details_ref", "BM / サプリメント")
+                    detailsRef = o.optString("details_ref", "BM / サプリメント"),
+                    explicitRegionIds = regSet
                 )
             }
         }
+    }
+
+    /**
+     * 各流派・秘伝・流派専用装備の伝授地域マッピング（それぞれの本拠地・道場設置地域に滞在中のみ入門・秘伝習得・専用装備入手が可能）
+     */
+    val SCHOOL_HOME_REGIONS: Map<String, Set<String>> = mapOf(
+        // 『魔導の学府ユーシズ』学園流派
+        "yushiz_seven_colored_mana" to setOf("bullight_yushiz"),
+        // 『バトルマスタリー』アルフレイム大陸発祥10流派
+        "ieval_berserk_art" to setOf("dorden_gokelburg"),
+        "mihau_flowing_circle" to setOf("kolgana_oksushilda", "kolgana_abyss_wall"),
+        "kaslot_iron_sand_fist" to setOf("bullight_jiniasta", "bullight_rajaha"),
+        "makajahat_pro_grappling" to setOf("bullight_makajahat"),
+        "narzalant_soft_shield" to setOf("ursila_suhbar"),
+        "arst_power_archery" to setOf("randorl_halshika"),
+        "hiadem_mana_flow_blade" to setOf("randorl_halshika"),
+        "morgananshin_tactical_magic" to setOf("kolgana_oksushilda", "kolgana_vice_city"),
+        "daikehorn_twin_spirit_ice" to setOf("bullight_dikehorn"),
+        "suhorten_mounted_combat" to setOf("aurelm_caravan_camp", "ursila_eyutolgo"),
+        // 『バトルマスタリー』大陸伝来・特定地域支部8流派
+        "ardrian_ancient_martial_melkiano" to setOf("bullight_sandkia", "bullight_granzale"),
+        "elelena_illusion_cloth" to setOf("dorden_orfeed", "bullight_harves"),
+        "feilasten_vind_dual_blade" to setOf("dorden_arshonia"),
+        "quelan_dark_archery" to setOf("ursila_sebrey", "dorden_fresia"),
+        "valt_battlefield_sword" to setOf("kolgana_guild_hq", "kolgana_kurzholm"),
+        "gaon_peerless_beast_throw" to setOf("dorden_magnoa", "aurelm_zelgafort"),
+        "paladin_logan_iron_wall" to setOf("ursila_ulvadur", "dorden_kingsfall"),
+        "kuhaiken_mighty_dragon_riding" to setOf("ursila_cyrekode", "dorden_hisdule")
+    )
+
+    fun homeRegionIdsForSchool(school: MartialSchoolSpec): Set<String> {
+        if (school.explicitRegionIds.isNotEmpty()) return school.explicitRegionIds
+        SCHOOL_HOME_REGIONS[school.id]?.let { return it }
+        return setOf("kolgana_guild_hq")
+    }
+
+    fun isSchoolAvailableInRegion(school: MartialSchoolSpec, regionId: String): Boolean {
+        val cleanReg = Sw25Database.LEGACY_REGION_ALIASES[regionId] ?: regionId
+        return cleanReg in homeRegionIdsForSchool(school)
+    }
+
+    fun hasBuiltInSchoolInRegion(regionId: String): Boolean {
+        val cleanReg = Sw25Database.LEGACY_REGION_ALIASES[regionId] ?: regionId
+        return SCHOOL_HOME_REGIONS.values.any { cleanReg in it }
+    }
+
+    fun builtInSchoolNamesForRegion(regionId: String): List<String> {
+        val cleanReg = Sw25Database.LEGACY_REGION_ALIASES[regionId] ?: regionId
+        val names = mapOf(
+            "yushiz_seven_colored_mana" to "『七色のマナ』特別魔法行使学",
+            "ieval_berserk_art" to "イーヴァル狂闘術",
+            "mihau_flowing_circle" to "ミハウ式流円闘技",
+            "kaslot_iron_sand_fist" to "カスロット豪砂拳・バタス派",
+            "makajahat_pro_grappling" to "マカジャハット・プロ・グラップリング",
+            "narzalant_soft_shield" to "ナルザラント柔盾活用術",
+            "arst_power_archery" to "アースト強射術",
+            "hiadem_mana_flow_blade" to "ヒアデム魔力流転操撃",
+            "morgananshin_tactical_magic" to "古モルガナンシン王国式戦域魔導術",
+            "daikehorn_twin_spirit_ice" to "ダイケホーン双霊氷法",
+            "suhorten_mounted_combat" to "スホルテン騎乗戦技",
+            "ardrian_ancient_martial_melkiano" to "アードリアン流古武道",
+            "elelena_illusion_cloth" to "エルエレナ惑乱操布術",
+            "feilasten_vind_dual_blade" to "ファイラステン古流ヴィンド派",
+            "quelan_dark_archery" to "クウェラン闇弓術改式",
+            "valt_battlefield_sword" to "ヴァルト式戦場剣殺法",
+            "gaon_peerless_beast_throw" to "ガオン無双獣投術",
+            "paladin_logan_iron_wall" to "聖戦士ローガン鉄壁の型",
+            "kuhaiken_mighty_dragon_riding" to "クーハイケン強竜乗法"
+        )
+        return SCHOOL_HOME_REGIONS.filterValues { cleanReg in it }.keys.mapNotNull { names[it] }
+    }
+
+    fun schoolsAvailableInRegion(db: Sw25Database, regionId: String): List<MartialSchoolSpec> =
+        loadAllSchools(db).filter { isSchoolAvailableInRegion(it, regionId) }
+
+    fun isSchoolIdAvailableInRegion(db: Sw25Database, schoolId: String, regionId: String): Boolean {
+        if (schoolId.isBlank()) return true
+        val cleanReg = db.resolveCanonicalRegionId(regionId)
+        SCHOOL_HOME_REGIONS[schoolId]?.let { return cleanReg in it }
+        val found = loadAllSchools(db).firstOrNull { it.id == schoolId } ?: return false
+        return isSchoolAvailableInRegion(found, cleanReg)
+    }
+
+    fun isEnrolledInSchoolId(db: Sw25Database, sheet: CharacterSheet, schoolId: String): Boolean {
+        if (schoolId.isBlank()) return true
+        val sc = loadAllSchools(db).firstOrNull { it.id == schoolId } ?: return false
+        return isEnrolledInSchool(sheet, sc)
+    }
+
+    fun schoolNameForId(db: Sw25Database, schoolId: String): String =
+        loadAllSchools(db).firstOrNull { it.id == schoolId }?.name ?: schoolId
+
+    fun formatSchoolHomeRegionsLabel(db: Sw25Database, school: MartialSchoolSpec): String {
+        val regMap = db.loadWorldRegions().associateBy { it.id }
+        val ids = homeRegionIdsForSchool(school)
+        val names = ids.map { id -> regMap[id]?.name?.substringBefore("（") ?: id }
+        return names.joinToString(" ／ ").ifBlank { school.origin }
     }
 
     fun loadAllSchools(db: Sw25Database): List<MartialSchoolSpec> {
@@ -647,24 +753,48 @@ object MartialSchoolCatalog {
         sheet: CharacterSheet,
         onSheetUpdated: (CharacterSheet) -> Unit
     ) {
-        val schools = loadAllSchools(db)
-        if (schools.isEmpty()) {
+        val allSchools = loadAllSchools(db)
+        if (allSchools.isEmpty()) {
             Toast.makeText(ctx, "登録されている流派データがありません", Toast.LENGTH_SHORT).show()
             return
         }
-        val labels = schools.map { sc ->
-            val enrolled = if (isEnrolledInSchool(sheet, sc)) "✅入門済 " else ""
-            "${enrolled}🥋 【${sc.name}】（入門:${sc.entryRequirements} ｜ 秘伝${sc.secrets.size}種・装備${sc.items.size}種）"
+        val curRegId = RaxiaWorldRepository.getCurrentPartyRegionId(ctx)
+        val curRegName = db.loadWorldRegions().firstOrNull { it.id == curRegId }?.name?.substringBefore("（") ?: "現在地"
+
+        // 現在地で伝授中の流派を最上段、次いで入門済み流派、最後に他地域の流派案内を表示
+        val sortedSchools = allSchools.sortedWith(
+            compareByDescending<MartialSchoolSpec> { isSchoolAvailableInRegion(it, curRegId) }
+                .thenByDescending { isEnrolledInSchool(sheet, it) }
+                .thenBy { it.name }
+        )
+        val localCount = sortedSchools.count { isSchoolAvailableInRegion(it, curRegId) }
+
+        val labels = sortedSchools.map { sc ->
+            val isLocal = isSchoolAvailableInRegion(sc, curRegId)
+            val enrolled = isEnrolledInSchool(sheet, sc)
+            val homeLabel = formatSchoolHomeRegionsLabel(db, sc)
+            when {
+                isLocal && enrolled -> "🟢✅【この地で伝授中・入門済】${sc.name}（秘伝${sc.secrets.size}種・専用装備${sc.items.size}種）"
+                isLocal -> "🟢🥋【この地で伝授中】${sc.name}（入門:${sc.entryRequirements} ｜ 秘伝${sc.secrets.size}種・専用装備${sc.items.size}種）"
+                enrolled -> "📖✅【入門済・他地域流派】${sc.name}（新規秘伝・専用装備は『$homeLabel』滞在時のみ）"
+                else -> "🔒【他地域限定】${sc.name}（伝授地: $homeLabel）"
+            }
         }.toTypedArray()
+
+        val subNote = if (localCount > 0) {
+            "📍 現在地「$curRegName」では $localCount 流派の入門・秘伝・専用装備を習得できます（他地域の流派は現地滞在時のみ習得可）。"
+        } else {
+            "📍 現在地「$curRegName」に伝授道場のある流派はありません（一覧から各流派の伝授地域を確認し、現地へ移動すると習得できます）。"
+        }
 
         StyledChoiceDialog.show(
             ctx = ctx,
             icon = "🥋",
-            title = "流派・秘伝ワークショップ（残名誉点: ${sheet.remainingHonorPoints()}点）",
-            subtitle = "『バトルマスタリー』『魔導の学府ユーシズ』およびJSONデータパックの流派に入門し、秘伝や流派専用装備を習得できます。",
+            title = "流派・秘伝道場（現在地:$curRegName ｜ 残名誉:${sheet.remainingHonorPoints()}点）",
+            subtitle = subNote,
             items = labels
         ) { idx ->
-            val school = schools.getOrNull(idx) ?: return@show
+            val school = sortedSchools.getOrNull(idx) ?: return@show
             showSingleSchoolDetailDialog(ctx, sheet, school, onSheetUpdated)
         }
     }
@@ -711,15 +841,26 @@ object MartialSchoolCatalog {
         onSheetUpdated: (CharacterSheet) -> Unit
     ) {
         val db = Sw25Database.getInstance(ctx)
+        val curRegId = RaxiaWorldRepository.getCurrentPartyRegionId(ctx)
+        val canLearnHere = isSchoolAvailableInRegion(school, curRegId)
+        val homeLabel = formatSchoolHomeRegionsLabel(db, school)
         val enrolled = isEnrolledInSchool(sheet, school)
         val actions = mutableListOf<Pair<String, () -> Unit>>()
+
+        if (!canLearnHere) {
+            actions.add("🔒 地域限定流派：『$homeLabel』に滞在している時のみ入門・秘伝習得・専用装備入手が可能です" to {
+                Toast.makeText(ctx, "『$homeLabel』へ移動して道場を訪ねると習得・購入できます", Toast.LENGTH_LONG).show()
+            })
+        }
 
         if (!enrolled) {
             val (effEntryHonor, costNote) = effectiveSchoolEntryHonor(sheet, school)
             val unmetEntry = checkSchoolEntryPrerequisiteUnmet(sheet, school)
-            val warnTag = if (unmetEntry != null) " ⛔[$unmetEntry]" else ""
-            actions.add("📜 流派に入門する（必要名誉点: $costNote ／ 条件: ${school.entryRequirements}）$warnTag" to {
-                if (unmetEntry != null) {
+            val lockTag = if (!canLearnHere) " 🔒[要:$homeLabel]" else if (unmetEntry != null) " ⛔[$unmetEntry]" else ""
+            actions.add("📜 流派に入門する（必要名誉点: $costNote ／ 条件: ${school.entryRequirements}）$lockTag" to {
+                if (!canLearnHere) {
+                    Toast.makeText(ctx, "【${school.name}】への入門は『$homeLabel』滞在時のみ可能です", Toast.LENGTH_LONG).show()
+                } else if (unmetEntry != null) {
                     Toast.makeText(ctx, unmetEntry, Toast.LENGTH_LONG).show()
                 } else if (sheet.remainingHonorPoints() < effEntryHonor) {
                     Toast.makeText(ctx, "残名誉点が不足しています（必要:${effEntryHonor}点 / 現在:${sheet.remainingHonorPoints()}点）", Toast.LENGTH_LONG).show()
@@ -736,12 +877,18 @@ object MartialSchoolCatalog {
 
         for (sec in school.secrets) {
             val already = hasSecret(sheet, sec.name)
-            val prefix = if (already) "✅習得済" else "⚡秘伝習得"
+            val prefix = when {
+                already -> "✅習得済"
+                !canLearnHere -> "🔒秘伝($homeLabel)"
+                else -> "⚡秘伝習得"
+            }
             actions.add("$prefix ${sec.name}（${sec.requiredHonor}名誉点 ｜ ${sec.typeLabel} ｜ ${sec.summary}）" to {
-                if (!enrolled) {
+                if (already) {
+                    Toast.makeText(ctx, "${sec.name} は既に習得済みです（地域を問わず戦闘で使用可能）", Toast.LENGTH_SHORT).show()
+                } else if (!canLearnHere) {
+                    Toast.makeText(ctx, "秘伝 ${sec.name} の習得は伝授地『$homeLabel』滞在時のみ可能です", Toast.LENGTH_LONG).show()
+                } else if (!enrolled) {
                     Toast.makeText(ctx, "先に【${school.name}】へ入門してください", Toast.LENGTH_LONG).show()
-                } else if (already) {
-                    Toast.makeText(ctx, "${sec.name} は既に習得済みです", Toast.LENGTH_SHORT).show()
                 } else if (sheet.remainingHonorPoints() < sec.requiredHonor) {
                     Toast.makeText(ctx, "残名誉点が不足しています（必要:${sec.requiredHonor}点 / 現在:${sheet.remainingHonorPoints()}点）", Toast.LENGTH_LONG).show()
                 } else {
@@ -775,8 +922,11 @@ object MartialSchoolCatalog {
         }
 
         if (school.id == "narzalant_soft_shield" || school.name.contains("ナルザラント柔盾")) {
-            actions.add("🛡 【流派盾加工】所持している盾に〈フレックスグリップ〉を施す（B:250/A:500/S:1000/SS:1500G ＋ 10名誉点 → 必筋+1で柔盾秘伝対応）" to {
-                if (!enrolled) {
+            val lockMark = if (!canLearnHere) "🔒" else "🛡"
+            actions.add("$lockMark 【流派盾加工】所持している盾に〈フレックスグリップ〉を施す（B:250/A:500/S:1000/SS:1500G ＋ 10名誉点・所要2日）" to {
+                if (!canLearnHere) {
+                    Toast.makeText(ctx, "〈フレックスグリップ〉加工は『$homeLabel』の鍛錬場・工房でのみ施工可能です", Toast.LENGTH_LONG).show()
+                } else if (!enrolled) {
                     Toast.makeText(ctx, "先に【${school.name}】へ入門してください", Toast.LENGTH_LONG).show()
                 } else {
                     showFlexGripShieldForgeDialog(ctx, db, sheet, onSheetUpdated)
@@ -785,9 +935,12 @@ object MartialSchoolCatalog {
         }
 
         for (gear in school.items) {
-            if (gear.id == "bm_itm_flex_grip_kit") continue
-            actions.add("🗡 流派装備入手：〈${gear.name}〉（${gear.priceGold}G ＋ ${gear.honorCost}名誉点 ｜ ${gear.categoryLabel}）" to {
-                if (!enrolled) {
+            if (gear.id == "bm_itm_flex_grip_kit" || gear.priceGold <= 0 && gear.id.startsWith("bm_wpn_iron_sand")) continue
+            val gearPrefix = if (canLearnHere) "🗡 流派専用装備入手" else "🔒 流派専用装備($homeLabel)"
+            actions.add("$gearPrefix：〈${gear.name}〉（${gear.priceGold}G ＋ ${gear.honorCost}名誉点 ｜ ${gear.categoryLabel}）" to {
+                if (!canLearnHere) {
+                    Toast.makeText(ctx, "流派専用装備〈${gear.name}〉は伝授地『$homeLabel』でのみ入手可能です", Toast.LENGTH_LONG).show()
+                } else if (!enrolled) {
                     Toast.makeText(ctx, "先に【${school.name}】へ入門してください", Toast.LENGTH_LONG).show()
                 } else if (sheet.money < gear.priceGold) {
                     Toast.makeText(ctx, "所持金が不足しています（必要:${gear.priceGold}G / 所持:${sheet.money}G）", Toast.LENGTH_LONG).show()
@@ -833,9 +986,9 @@ object MartialSchoolCatalog {
                     }
                     val updated = sheet.withAppendedAssetLog(
                         timestamp = CharacterRepository.nowTimestamp(),
-                        source = "自動/ショップ購入",
+                        source = "自動/流派道場",
                         moneyDelta = -gear.priceGold,
-                        reason = "流派装備〈${gear.name}〉購入（+${gear.honorCost}名誉点）"
+                        reason = "流派専用装備〈${gear.name}〉入手（+${gear.honorCost}名誉点）"
                     ).copy(
                         ownedInventory = newInv,
                         weapons = newWpn,
@@ -843,16 +996,17 @@ object MartialSchoolCatalog {
                     )
                     CharacterRepository.upsert(ctx, updated)
                     onSheetUpdated(updated)
-                    Toast.makeText(ctx, "🗡 流派装備〈${gear.name}〉を入手しました！", Toast.LENGTH_LONG).show()
+                    Toast.makeText(ctx, "🗡 流派専用装備〈${gear.name}〉を入手しました！", Toast.LENGTH_LONG).show()
                 }
             })
         }
 
+        val locBanner = if (canLearnHere) "🟢 この地域で伝授中（$homeLabel）" else "🔒 伝授地域限定：$homeLabel"
         StyledChoiceDialog.show(
             ctx = ctx,
             icon = "🥋",
-            title = "【${school.name}】（${school.origin}）",
-            subtitle = "${school.description}\n出典: ${school.detailsRef} ｜ 残名誉点:${sheet.remainingHonorPoints()}点 / 所持金:${sheet.money}G",
+            title = "【${school.name}】",
+            subtitle = "$locBanner\n${school.description}\n残名誉点:${sheet.remainingHonorPoints()}点 / 所持金:${sheet.money}G",
             items = actions.map { it.first }.toTypedArray()
         ) { aIdx ->
             actions.getOrNull(aIdx)?.second?.invoke()
@@ -871,12 +1025,16 @@ object MartialSchoolCatalog {
         val isConjurer = sheet.skillLevel("lvCon") >= 1
         val actions = mutableListOf<Pair<String, () -> Unit>>()
 
+        val inYushiz = RaxiaWorldRepository.getCurrentPartyRegionId(ctx) == "bullight_yushiz"
         if (!cfg.owned) {
             for (lv in 1..4) {
                 val cost = if (isConjurer) BottleDollRules.craftPriceForLevel(lv) else BottleDollRules.buyPriceForLevel(lv)
-                val modeLabel = if (isConjurer) "操霊自作 ${cost}G" else "購入 ${cost}G"
-                actions.add("🧪 Lv.$lv 〈ボトルドール〉を入手［$modeLabel ／ 維持費${BottleDollRules.upkeepForLevel(lv)}G・半径${lv * 10}m］" to {
-                    if (sheet.money < cost) {
+                val modeLabel = if (isConjurer) "操霊自作 ${cost}G・所要${lv}日" else "ユーシズ工房購入 ${cost}G"
+                val lockMark = if (!inYushiz && !isConjurer) "🔒[要:ユーシズ滞在] " else "🧪 "
+                actions.add("${lockMark}Lv.$lv 〈ボトルドール〉を入手［$modeLabel ／ 維持費${BottleDollRules.upkeepForLevel(lv)}G・半径${lv * 10}m］" to {
+                    if (!inYushiz && !isConjurer) {
+                        Toast.makeText(ctx, "〈ボトルドール〉の工房購入は『ユーシズ魔導公国』滞在時のみ可能です", Toast.LENGTH_LONG).show()
+                    } else if (sheet.money < cost) {
                         Toast.makeText(ctx, "所持金が不足しています（必要:${cost}G / 所持:${sheet.money}G）", Toast.LENGTH_LONG).show()
                     } else {
                         val app = BottleDollRules.APPEARANCES_1D6.random()
@@ -901,7 +1059,11 @@ object MartialSchoolCatalog {
                             reason = "〈ボトルドール〉Lv.$lv 入手（$modeLabel）"
                         ).copy(bottleDollConfig = newCfg)
                         CharacterRepository.upsert(ctx, updated)
-                        onSheetUpdated(updated)
+                        if (isConjurer) {
+                            RaxiaWorldRepository.advanceWorldHours(ctx, lv * 24)
+                        }
+                        val reloadedAfter = CharacterRepository.loadAll(ctx).firstOrNull { it.id == updated.id } ?: updated
+                        onSheetUpdated(reloadedAfter)
                         Toast.makeText(ctx, "🧪 〈ボトルドール〉「${newCfg.name}」(Lv.$lv / $app・$gen・$per) と血の絆を結びました！", Toast.LENGTH_LONG).show()
                     }
                 })
@@ -1313,7 +1475,7 @@ object MartialSchoolCatalog {
                     .setPositiveButton("閉じる", null)
                     .show()
             })
-            actions.add("🚩 【MA軍師加工】スピアに〈戦旗章〉を加工する（2,000G ＋ 30名誉点 → 指揮範囲+1＆戦旗鼓舞解禁）" to {
+            actions.add("🚩 【MA軍師加工】スピアに〈戦旗章〉を加工する（2,000G ＋ 30名誉点・所要2日 → 指揮範囲+1＆戦旗鼓舞解禁）" to {
                 val spIdx = sheet.weapons.indexOfFirst { it.category == "スピア" && !it.note.contains("戦旗章") }
                 if (spIdx < 0) {
                     Toast.makeText(ctx, "未加工の〈スピア〉を装備していません", Toast.LENGTH_LONG).show()
@@ -1325,19 +1487,22 @@ object MartialSchoolCatalog {
                     wList[spIdx] = w.copy(note = listOf(w.note.trim(), "[戦旗章:軍師徽章兼用]").filter { it.isNotBlank() }.joinToString(" "))
                     val updated = sheet.withAppendedAssetLog(
                         timestamp = CharacterRepository.nowTimestamp(),
-                        source = "自動/ショップ購入",
+                        source = "自動/鍛冶工房",
                         moneyDelta = -2000,
-                        reason = "〈戦旗章〉加工（${w.name}・+30名誉点）"
+                        reason = "〈戦旗章〉加工（${w.name}・+30名誉点・所要2日）"
                     ).copy(
                         weapons = wList,
                         honorItems = sheet.honorItems + HonorItemEntry("軍師専用加工：〈戦旗章〉（${w.name}）", 30)
                     )
                     CharacterRepository.upsert(ctx, updated)
-                    onSheetUpdated(updated)
-                    Toast.makeText(ctx, "🚩 「${w.name}」に〈戦旗章〉を施しました！", Toast.LENGTH_LONG).show()
+                    RaxiaWorldRepository.advanceWorldHours(ctx, 48)
+                    val livingNote = RaxiaWorldRepository.lastLivingExpenseSettlement?.let { "（${it.summaryLine}）" }.orEmpty()
+                    val reloaded = CharacterRepository.loadAll(ctx).firstOrNull { it.id == updated.id } ?: updated
+                    onSheetUpdated(reloaded)
+                    Toast.makeText(ctx, "🚩 2日間かけて「${w.name}」に〈戦旗章〉を施しました！$livingNote", Toast.LENGTH_LONG).show()
                 }
             })
-            actions.add("🛡 【MA軍師加工】盾に〈盾徽章〉を加工する（1,000G ＋ 20名誉点 → 盾が軍師徽章を兼ねる）" to {
+            actions.add("🛡 【MA軍師加工】盾に〈盾徽章〉を加工する（1,000G ＋ 20名誉点・所要2日 → 盾が軍師徽章を兼ねる）" to {
                 val shIdx = sheet.armors.indexOfFirst { it.category == "盾" && it.name.isNotBlank() && !it.note.contains("盾徽章") }
                 if (shIdx < 0) {
                     Toast.makeText(ctx, "未加工の〈盾〉を装備していません", Toast.LENGTH_LONG).show()
@@ -1349,16 +1514,19 @@ object MartialSchoolCatalog {
                     aList[shIdx] = a.copy(note = listOf(a.note.trim(), "[盾徽章:軍師徽章兼用]").filter { it.isNotBlank() }.joinToString(" "))
                     val updated = sheet.withAppendedAssetLog(
                         timestamp = CharacterRepository.nowTimestamp(),
-                        source = "自動/ショップ購入",
+                        source = "自動/鍛冶工房",
                         moneyDelta = -1000,
-                        reason = "〈盾徽章〉加工（${a.name}・+20名誉点）"
+                        reason = "〈盾徽章〉加工（${a.name}・+20名誉点・所要2日）"
                     ).copy(
                         armors = aList,
                         honorItems = sheet.honorItems + HonorItemEntry("軍師専用加工：〈盾徽章〉（${a.name}）", 20)
                     )
                     CharacterRepository.upsert(ctx, updated)
-                    onSheetUpdated(updated)
-                    Toast.makeText(ctx, "🛡 「${a.name}」に〈盾徽章〉を施しました！", Toast.LENGTH_LONG).show()
+                    RaxiaWorldRepository.advanceWorldHours(ctx, 48)
+                    val livingNote = RaxiaWorldRepository.lastLivingExpenseSettlement?.let { "（${it.summaryLine}）" }.orEmpty()
+                    val reloaded = CharacterRepository.loadAll(ctx).firstOrNull { it.id == updated.id } ?: updated
+                    onSheetUpdated(reloaded)
+                    Toast.makeText(ctx, "🛡 2日間かけて「${a.name}」に〈盾徽章〉を施しました！$livingNote", Toast.LENGTH_LONG).show()
                 }
             })
         }
@@ -1556,6 +1724,15 @@ object MartialSchoolCatalog {
         sheet: CharacterSheet,
         onSheetUpdated: (CharacterSheet) -> Unit
     ) {
+        val curRegId = RaxiaWorldRepository.getCurrentPartyRegionId(ctx)
+        if (!isSchoolIdAvailableInRegion(db, "narzalant_soft_shield", curRegId)) {
+            Toast.makeText(ctx, "〈フレックスグリップ〉加工は伝授地『スフバール聖鉄鎖公国』滞在時のみ施工可能です", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (!isEnrolledInSchoolId(db, sheet, "narzalant_soft_shield")) {
+            Toast.makeText(ctx, "〈フレックスグリップ〉加工を受けるには先に【ナルザラント柔盾活用術】への入門が必要です", Toast.LENGTH_LONG).show()
+            return
+        }
         val shieldCandidates = sheet.armors.withIndex().filter { (_, a) ->
             a.category == "盾" && a.name.isNotBlank() && !a.note.contains("フレックスグリップ") && a.name != "ナルザラント・グレートシールド"
         }
@@ -1567,14 +1744,14 @@ object MartialSchoolCatalog {
             val ma = db.searchArmors(sh.name).firstOrNull { it.name == sh.name }
             val rk = ma?.rank?.uppercase() ?: "B"
             val costG = when (rk) { "A" -> 500; "S" -> 1000; "SS" -> 1500; else -> 250 }
-            "🛡 ${sh.name}（${rk}ランク盾：加工費 ${costG}G ＋ 10名誉点 → 必筋 ${sh.reqStr}→${sh.reqStr + 1}）"
+            "🛡 ${sh.name}（${rk}ランク盾：加工費 ${costG}G ＋ 10名誉点・所要2日 → 必筋 ${sh.reqStr}→${sh.reqStr + 1}）"
         }.toTypedArray()
 
         StyledChoiceDialog.show(
             ctx = ctx,
             icon = "🛡",
-            title = "〈フレックスグリップ〉盾加工（BM p.83）",
-            subtitle = "盾の持ち手を柔軟に改造し、必要筋力+1と引き換えに【ナルザラント柔盾活用術】秘伝を使用可能にします。",
+            title = "〈フレックスグリップ〉盾加工（スフバール限定・所要2日）",
+            subtitle = "盾の持ち手を柔軟に改造し、必要筋力+1と引き換えに【ナルザラント柔盾活用術】秘伝を使用可能にします（BM p.83）。",
             items = labels
         ) { pickIdx ->
             val (slotIdx, sh) = shieldCandidates.getOrNull(pickIdx) ?: return@show
@@ -1592,16 +1769,20 @@ object MartialSchoolCatalog {
             )
             val updated = sheet.withAppendedAssetLog(
                 timestamp = CharacterRepository.nowTimestamp(),
-                source = "自動/ショップ購入",
+                source = "自動/鍛冶工房",
                 moneyDelta = -costG,
-                reason = "〈フレックスグリップ〉加工（${sh.name}・+10名誉点）"
+                reason = "〈フレックスグリップ〉加工（${sh.name}・+10名誉点・所要2日）"
             ).copy(
                 armors = nextArmors,
                 honorItems = sheet.honorItems + HonorItemEntry("流派盾加工：〈フレックスグリップ〉（${sh.name}）", 10)
             )
             CharacterRepository.upsert(ctx, updated)
-            onSheetUpdated(updated)
-            Toast.makeText(ctx, "🛡 「${sh.name}」に〈フレックスグリップ〉加工を施しました！（必筋:${sh.reqStr + 1}）", Toast.LENGTH_LONG).show()
+            RaxiaWorldRepository.advanceWorldHours(ctx, 48)
+            RaxiaWorldRepository.appendTravelLog(ctx, "【鍛冶加工】「${sh.name}」に〈フレックスグリップ〉加工を施工（所要2日 / -${costG}G）。")
+            val livingNote = RaxiaWorldRepository.lastLivingExpenseSettlement?.let { "（${it.summaryLine}）" }.orEmpty()
+            val reloaded = CharacterRepository.loadAll(ctx).firstOrNull { it.id == updated.id } ?: updated
+            onSheetUpdated(reloaded)
+            Toast.makeText(ctx, "🛡 2日間かけて「${sh.name}」に〈フレックスグリップ〉加工を施しました！$livingNote", Toast.LENGTH_LONG).show()
         }
     }
 }

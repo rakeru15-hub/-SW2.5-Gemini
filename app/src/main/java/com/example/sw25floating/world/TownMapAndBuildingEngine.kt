@@ -577,19 +577,20 @@ object TownMapAndBuildingEngine {
             )
         }
 
-        // 3. 流派師範NPCがいる、または流派が栄える都市には「武芸流派・秘伝道場」を建物として配置
+        // 3. その地域に伝授流派が存在する都市のみ、該当流派の道場建物を配置（流派が存在しない地域には道場を置かない）
         val hasDojo = drafts.any { it.hasMartialDojo }
-        val hasMartialNpc = npcs.any { NpcConversationEngine.classifyArchetype(it) == NpcConversationEngine.RoleArchetype.MARTIAL_ARENA }
-        if (!hasDojo) {
+        val localSchoolNames = MartialSchoolCatalog.builtInSchoolNamesForRegion(rid)
+        if (!hasDojo && localSchoolNames.isNotEmpty()) {
+            val schoolTitle = localSchoolNames.first()
             drafts.add(
                 MutableBuildingDraft(
                     id = "bld_${rid}_dojo",
-                    name = if (hasMartialNpc) "${region.name.substringBefore("（")}・流派総本山＆武芸稽古場" else "街の武芸稽古場・流派案内所",
-                    shortLabel = "流派・武芸道場",
+                    name = "${schoolTitle}・伝授道場",
+                    shortLabel = "流派伝授道場",
                     district = "修練・武家区",
                     category = BuildingCategory.ARENA_DOJO,
                     icon = "🥋",
-                    description = "木剣や鉄砂を打つ音が響く鍛錬道場。名誉点を捧げて流派への入門や秘伝の習得を申し込むことができ、門下生たちが日々汗を流している。",
+                    description = "この地域に伝わる【${localSchoolNames.joinToString("／")}】の稽古場。名誉点を捧げて入門・秘伝習得・流派専用装備の授与を受けられる。",
                     hasMartialDojo = true
                 )
             )
@@ -642,7 +643,7 @@ object TownMapAndBuildingEngine {
 
         // 個別IDによる厳密指定（特殊な居場所をもつ重要人物）
         val explicitHint: ((MutableBuildingDraft) -> Boolean)? = when (npc.id) {
-            "npc_dark_dwarf_smith", "npc_dulgrock_sunbeard" -> { b -> b.id == "bld_kf_dark_forge" || b.category == BuildingCategory.FORGE }
+            "npc_dark_dwarf_smith", "npc_dl_tuulhidar_dark_dwarf", "npc_dulgrock_sunbeard" -> { b -> b.id == "bld_kf_dark_forge" || b.category == BuildingCategory.FORGE }
             "npc_gautier", "npc_kf_alice_alicedale", "npc_kf_rad_hollyhock" -> { b -> b.id == "bld_kf_presidency" || b.category == BuildingCategory.PALACE_HALL }
             "npc_kf_hartmut_stalf", "npc_kf_lou_alay", "npc_kf_sendor_prof", "npc_kf_lillian_byron" -> { b -> b.id == "bld_kf_academy" || b.category == BuildingCategory.ACADEMY_LAB }
             "npc_kf_friedrich_strasford", "npc_kf_karen_gilliam", "npc_kf_noi_numeric", "npc_kf_fritz_schreiber", "npc_kf_hanna", "npc_kf_kuya" -> { b -> b.id == "bld_kf_ring_station" }

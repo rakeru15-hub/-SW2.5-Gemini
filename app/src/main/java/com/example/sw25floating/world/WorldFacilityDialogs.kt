@@ -959,12 +959,13 @@ object WorldFacilityDialogs {
 
         val options = mutableListOf<Pair<String, () -> Unit>>()
 
-        // 公式アビス強化 武器全9種（ルールブックII p.277-282: 所要1日・上限2回・同一強化重複不可）
+        // 公式アビス強化 武器全9種（1回目:所要1日 / 2回目:所要2日・上限2回）
         if (abCnt < 2) {
+            val abDays = if (abCnt == 0) 1 else 2
             val suhbarTag = when {
-                pc.race.contains("アビスボーン") -> "［アビスボーン:カース3択］"
-                isSuhbarSpecial -> "［★スフバール秘法:カース2択］"
-                else -> "［カース付与・所要1日］"
+                pc.race.contains("アビスボーン") -> "［所要${abDays}日・アビスボーン:カース3択］"
+                isSuhbarSpecial -> "［所要${abDays}日・★スフバール秘法:カース2択］"
+                else -> "［所要${abDays}日・カース付与］"
             }
             val wpnSpecs = MartialSchoolCatalog.OFFICIAL_ABYSS_ENHANCEMENTS.filter {
                 it.gearKind == MartialSchoolCatalog.AbyssTargetGearKind.WEAPON
@@ -1004,15 +1005,16 @@ object WorldFacilityDialogs {
                     val cands = RaxiaWorldRepository.rollAbyssCurseCandidates(pc, isSuhbarSpecial)
                     val chosen = cands.first()
                     if (RaxiaWorldRepository.consumePartyItem(ctx, "gear_dx_abyss_shard", "アビスシャード", rerollShards)) {
-                        RaxiaWorldRepository.advanceWorldHours(ctx, 24)
-                        val refreshed = CharacterRepository.loadAll(ctx).firstOrNull { it.id == pc.id } ?: pc
-                        val wList = refreshed.weapons.toMutableList()
+                        val refreshedBefore = CharacterRepository.loadAll(ctx).firstOrNull { it.id == pc.id } ?: pc
+                        val wList = refreshedBefore.weapons.toMutableList()
                         val curW = wList[weaponIdx]
                         val (newNote, newReq) = RaxiaWorldRepository.rerollSingleAbyssCurseInNote(curW.note, curW.reqStr, chosen)
                         wList[weaponIdx] = curW.copy(note = newNote, reqStr = newReq)
-                        CharacterRepository.upsert(ctx, refreshed.copy(weapons = wList))
+                        CharacterRepository.upsert(ctx, refreshedBefore.copy(weapons = wList))
+                        RaxiaWorldRepository.advanceWorldHours(ctx, 24)
+                        val livingNote = RaxiaWorldRepository.lastLivingExpenseSettlement?.let { "（${it.summaryLine}）" }.orEmpty()
                         onStateChanged()
-                        Toast.makeText(ctx, "🔄 1日かけてアビスカースを決め直しました → ${chosen.code}${chosen.title}", Toast.LENGTH_LONG).show()
+                        Toast.makeText(ctx, "🔄 1日かけてアビスカースを決め直しました → ${chosen.code}${chosen.title}$livingNote", Toast.LENGTH_LONG).show()
                     }
                 }
             })
@@ -1023,16 +1025,18 @@ object WorldFacilityDialogs {
             })
         }
 
+        val curRegId = RaxiaWorldRepository.getCurrentPartyRegionId(ctx)
         if (!abyssFocusOnly) {
             val orderCost = when (rank) { "A" -> 1000; "S" -> 3000; "SS" -> 6000; else -> 300 }
-            if (w.category != "ガン") {
-                options.add("🔨 オーダーメイド（必要筋力-1）— ${fmtNum(orderCost)}G" to {
-                    applyStandardWeaponMod(ctx, pc, weaponIdx, orderCost, "オーダーメイド(必筋-1)") {
+            val orderDays = if (rank == "SS") 5 else 3
+            if (w.category != "ガン" && !w.note.contains("オーダーメイド")) {
+                options.add("🔨 オーダーメイド（必要筋力-1）— ${fmtNum(orderCost)}G［所要${orderDays}日］" to {
+                    applyStandardWeaponMod(ctx, pc, weaponIdx, orderCost, orderDays, "オーダーメイド(必筋-1)") {
                         it.copy(reqStr = (it.reqStr - 1).coerceAtLeast(1), note = (it.note + " [オーダーメイド必筋-1]").trim())
                     }.also { if (it) onStateChanged() }
                 })
-                options.add("🔨 オーダーメイド（必要筋力+1・威力+1）— ${fmtNum(orderCost)}G" to {
-                    applyStandardWeaponMod(ctx, pc, weaponIdx, orderCost, "オーダーメイド(必筋+1)") {
+                options.add("🔨 オーダーメイド（必要筋力+1・威力+1）— ${fmtNum(orderCost)}G［所要${orderDays}日］" to {
+                    applyStandardWeaponMod(ctx, pc, weaponIdx, orderCost, orderDays, "オーダーメイド(必筋+1)") {
                         it.copy(reqStr = it.reqStr + 1, k = (it.k + 1).coerceAtMost(100), note = (it.note + " [オーダーメイド必筋+1]").trim())
                     }.also { if (it) onStateChanged() }
                 })
@@ -1040,8 +1044,9 @@ object WorldFacilityDialogs {
 
             if (!w.name.contains("【銀】")) {
                 val silverCost = when (rank) { "A" -> 2000; "S" -> 4000; "SS" -> 6000; else -> 1000 }
-                options.add("🥈 銀製武器化（アンデッド・魔神弱点用）— ${fmtNum(silverCost)}G" to {
-                    applyStandardWeaponMod(ctx, pc, weaponIdx, silverCost, "銀製武器加工") {
+                val silverDays = if (rank == "B" || rank == "-") 3 else 5
+                options.add("🥈 銀製武器化（アンデッド・魔神弱点用）— ${fmtNum(silverCost)}G［所要${silverDays}日］" to {
+                    applyStandardWeaponMod(ctx, pc, weaponIdx, silverCost, silverDays, "銀製武器加工") {
                         it.copy(name = "【銀】${it.name}", note = (it.note + " [銀製]").trim())
                     }.also { if (it) onStateChanged() }
                 })
@@ -1049,8 +1054,9 @@ object WorldFacilityDialogs {
 
             if (!w.name.contains("+1") && rank != "SS") {
                 val magCost = when (rank) { "A" -> 10000; "S" -> 20000; else -> 5000 }
-                options.add("✨ 魔法の武器+1加工（命中+1・追加D+1）— ${fmtNum(magCost)}G" to {
-                    applyStandardWeaponMod(ctx, pc, weaponIdx, magCost, "魔法の武器+1加工") {
+                val magDays = if (rank == "S") 7 else 5
+                options.add("✨ 魔法の武器+1加工（命中+1・追加D+1）— ${fmtNum(magCost)}G［所要${magDays}日］" to {
+                    applyStandardWeaponMod(ctx, pc, weaponIdx, magCost, magDays, "魔法の武器+1加工") {
                         it.copy(name = "${it.name}+1", hitMod = it.hitMod + 1, extraDb = it.extraDb + 1, note = (it.note + " [魔法の武器+1]").trim())
                     }.also { if (it) onStateChanged() }
                 })
@@ -1058,35 +1064,44 @@ object WorldFacilityDialogs {
 
             if (!w.name.contains("【妖精】")) {
                 val fairyBase = when (rank) { "A" -> 3000; "S" -> 6000; "SS" -> 9000; else -> 1500 }
-                val fairyCost = if (pc.currentRegionId == "ursila_avalf") (fairyBase * 9 / 10) else fairyBase
-                options.add("🧚 妖精の武器加工（炎/水氷/土/風/光属性付与）— ${fmtNum(fairyCost)}G" to {
-                    applyStandardWeaponMod(ctx, pc, weaponIdx, fairyCost, "妖精の武器加工") {
+                val fairyCost = if (curRegId == "ursila_avalf") (fairyBase * 9 / 10) else fairyBase
+                val fairyDays = if (rank in setOf("S", "SS")) 5 else 3
+                options.add("🧚 妖精の武器加工（炎/水氷/土/風/光属性付与）— ${fmtNum(fairyCost)}G［所要${fairyDays}日］" to {
+                    applyStandardWeaponMod(ctx, pc, weaponIdx, fairyCost, fairyDays, "妖精の武器加工") {
                         it.copy(name = "【妖精】${it.name}", note = (it.note + " [妖精の武器:属性変換可]").trim())
                     }.also { if (it) onStateChanged() }
                 })
             }
 
+            // イグニダイト加工：現在地に在住し、かつコネクションを結んだダークドワーフ鍛冶師本人のみが施工可能！
             if (!w.name.contains("【イグニダイト】")) {
                 val igniCost = when (rank) { "A" -> 10000; "S" -> 20000; "SS" -> 40000; else -> 5000 }
                 val kAdd = if (rank == "SS") 10 else 5
-                val hasDdConn = RaxiaWorldRepository.hasDarkDwarfConnection(party)
-                val connTag = if (hasDdConn) "★ダークドワーフ人脈OK" else "⚠要:ダークドワーフの鍛冶師コネクション(NPCタブ)"
-                options.add("🔥 イグニダイト加工（威力+$kAdd / 要名誉100点）— ${fmtNum(igniCost)}G [$connTag]" to {
-                    if (!hasDdConn) {
-                        Toast.makeText(ctx, "「ダークドワーフの鍛冶師」との顔見知り(名誉100点)コネクションが必要です（NPC・人脈タブから取得できます）", Toast.LENGTH_LONG).show()
+                val igniDays = if (rank == "SS") 14 else 10
+                val (ddSmithHere, ddStatusNote) = RaxiaWorldRepository.resolveConnectedDarkDwarfSmithInCurrentRegion(ctx, party, curRegId)
+                val prefixIcon = if (ddSmithHere != null) "🔥" else "🔒"
+                val statusShort = if (ddSmithHere != null) "★${ddSmithHere.name}が施工" else "要:現地ダークドワーフとのコネクション"
+                options.add("$prefixIcon イグニダイト加工（威力+$kAdd / 要名誉100点）— ${fmtNum(igniCost)}G［所要${igniDays}日 ｜ $statusShort］" to {
+                    if (ddSmithHere == null) {
+                        Toast.makeText(ctx, ddStatusNote, Toast.LENGTH_LONG).show()
                         return@to
                     }
                     if (pc.remainingHonorPoints() < 100) {
                         Toast.makeText(ctx, "${pc.characterName} の残名誉点が100点未満です（現在:${pc.remainingHonorPoints()}点）", Toast.LENGTH_LONG).show()
                         return@to
                     }
-                    val ok = applyStandardWeaponMod(ctx, pc, weaponIdx, igniCost, "イグニダイト加工(威力+$kAdd)") {
+                    val ok = applyStandardWeaponMod(
+                        ctx = ctx,
+                        pc = pc,
+                        weaponIdx = weaponIdx,
+                        cost = igniCost,
+                        requiredDays = igniDays,
+                        label = "${ddSmithHere.name}によるイグニダイト加工(威力+$kAdd)",
+                        extraHonorEntry = com.example.sw25floating.character.HonorItemEntry("イグニダイト加工（${w.name}／${ddSmithHere.name}）", 100)
+                    ) {
                         it.copy(name = "【イグニダイト】${it.name}", k = (it.k + kAdd).coerceAtMost(100), note = (it.note + " [イグニダイト威力+$kAdd]").trim())
                     }
                     if (ok) {
-                        val reloaded = CharacterRepository.loadAll(ctx).first { it.id == pc.id }
-                        val newHonors = reloaded.honorItems + com.example.sw25floating.character.HonorItemEntry("イグニダイト加工（${w.name}）", 100)
-                        CharacterRepository.upsert(ctx, reloaded.copy(honorItems = newHonors))
                         onStateChanged()
                     }
                 })
@@ -1128,7 +1143,7 @@ object WorldFacilityDialogs {
             val freshPc = CharacterRepository.loadAll(ctx).first { it.id == pc.id }
             val wList = freshPc.weapons.toMutableList()
             val targetW = wList[weaponIdx]
-            RaxiaWorldRepository.advanceWorldHours(ctx, 24)
+            val abDays = if (RaxiaWorldRepository.countExistingAbyssEnhancements(targetW.note) == 0) 1 else 2
             val baseCode = enhanceCode.substringBefore(":")
             val subPick = enhanceCode.substringAfter(":", "")
             wList[weaponIdx] = RaxiaWorldRepository.applyAbyssEnhancementToWeapon(targetW, baseCode, chosen, subPick)
@@ -1136,15 +1151,18 @@ object WorldFacilityDialogs {
                 timestamp = CharacterRepository.nowTimestamp(),
                 source = "自動/アビス強化",
                 moneyDelta = -goldCost,
-                reason = "「${targetW.name}」アビス強化（シャード×$shardCost / カース:${chosen.title}）",
+                reason = "「${targetW.name}」アビス強化（所要${abDays}日 / シャード×$shardCost / カース:${chosen.title}）",
                 newMoney = freshPc.money - goldCost
             ).copy(weapons = wList)
             CharacterRepository.upsert(ctx, paid)
             PresetRepository.onCharacterSaved(ctx, paid)
+            val newCal = RaxiaWorldRepository.advanceWorldHours(ctx, abDays * 24)
+            val livingNote = RaxiaWorldRepository.lastLivingExpenseSettlement?.let { "\n\n${it.summaryLine}" }.orEmpty()
+            RaxiaWorldRepository.appendTravelLog(ctx, "【鍛冶加工】「${targetW.name}」にアビス強化を施工（所要${abDays}日 / -${goldCost}G）。")
             onStateChanged()
             AlertDialog.Builder(ctx)
-                .setTitle("🕳 アビス強化完了！")
-                .setMessage("「${targetW.name}」にアビスの力が宿りました！\n\n付与されたアビスカース:\n【${chosen.code} ${chosen.title}】(${chosen.timing})\n${chosen.effect}")
+                .setTitle("🕳 アビス強化完了！（所要${abDays}日）")
+                .setMessage("「${targetW.name}」にアビスの力が宿りました！（現在時刻: ${newCal.formatDisplay()}）\n\n付与されたアビスカース:\n【${chosen.code} ${chosen.title}】(${chosen.timing})\n${chosen.effect}$livingNote")
                 .setPositiveButton("OK", null)
                 .show()
         }
@@ -1169,7 +1187,9 @@ object WorldFacilityDialogs {
         pc: CharacterSheet,
         weaponIdx: Int,
         cost: Int,
+        requiredDays: Int,
         label: String,
+        extraHonorEntry: com.example.sw25floating.character.HonorItemEntry? = null,
         transform: (com.example.sw25floating.character.WeaponEntry) -> com.example.sw25floating.character.WeaponEntry
     ): Boolean {
         if (pc.money < cost) {
@@ -1179,16 +1199,29 @@ object WorldFacilityDialogs {
         val wList = pc.weapons.toMutableList()
         val oldName = wList[weaponIdx].name
         wList[weaponIdx] = transform(wList[weaponIdx])
+        val nextHonors = if (extraHonorEntry != null) pc.honorItems + extraHonorEntry else pc.honorItems
         val updated = pc.withAppendedAssetLog(
             timestamp = CharacterRepository.nowTimestamp(),
             source = "自動/鍛冶工房",
             moneyDelta = -cost,
-            reason = "「$oldName」$label",
+            reason = "「$oldName」$label（所要${requiredDays}日）",
             newMoney = pc.money - cost
-        ).copy(weapons = wList)
+        ).copy(weapons = wList, honorItems = nextHonors)
         CharacterRepository.upsert(ctx, updated)
         PresetRepository.onCharacterSaved(ctx, updated)
-        Toast.makeText(ctx, "🔨 「$oldName」に $label を施しました！", Toast.LENGTH_LONG).show()
+
+        // 加工に必要な日数だけワールド時間を進行させ、滞在中の生活費も自動精算する
+        val newCal = RaxiaWorldRepository.advanceWorldHours(ctx, requiredDays.coerceAtLeast(1) * 24)
+        val livingNote = RaxiaWorldRepository.lastLivingExpenseSettlement?.let { "\n${it.summaryLine}" }.orEmpty()
+        RaxiaWorldRepository.appendTravelLog(
+            ctx,
+            "【鍛冶加工】「$oldName」に $label を施工（所要${requiredDays}日 / -${cost}G）。"
+        )
+        Toast.makeText(
+            ctx,
+            "🔨 ${requiredDays}日間かけて「$oldName」に $label を施しました！（${newCal.formatDisplay()}）$livingNote",
+            Toast.LENGTH_LONG
+        ).show()
         return true
     }
 
@@ -1211,11 +1244,12 @@ object WorldFacilityDialogs {
         val options = mutableListOf<Pair<String, () -> Unit>>()
 
         if (abCnt < 2) {
+            val abDays = if (abCnt == 0) 1 else 2
             val isShield = a.category == "盾"
             val targetKind = if (isShield) MartialSchoolCatalog.AbyssTargetGearKind.SHIELD else MartialSchoolCatalog.AbyssTargetGearKind.ARMOR
             val armSpecs = MartialSchoolCatalog.OFFICIAL_ABYSS_ENHANCEMENTS.filter { it.gearKind == targetKind }
             for (sp in armSpecs) {
-                options.add("🕳 アビス強化(${abCnt + 1}回目)【${sp.title}】— ${fmtNum(abGold)}G＋シャード×$neededShards［所要1日］" to {
+                options.add("🕳 アビス強化(${abCnt + 1}回目)【${sp.title}】— ${fmtNum(abGold)}G＋シャード×$neededShards［所要${abDays}日］" to {
                     when {
                         sp.needsCategoryPick -> StyledChoiceDialog.show(
                             ctx = ctx, icon = "🛡", title = "防護強化する分類を選択",
@@ -1252,50 +1286,94 @@ object WorldFacilityDialogs {
                     val cands = RaxiaWorldRepository.rollAbyssCurseCandidates(pc, isSuhbarSpecial)
                     val chosen = cands.first()
                     if (RaxiaWorldRepository.consumePartyItem(ctx, "gear_dx_abyss_shard", "アビスシャード", rerollShards)) {
-                        RaxiaWorldRepository.advanceWorldHours(ctx, 24)
-                        val refreshed = CharacterRepository.loadAll(ctx).firstOrNull { it.id == pc.id } ?: pc
-                        val aList = refreshed.armors.toMutableList()
+                        val refreshedBefore = CharacterRepository.loadAll(ctx).firstOrNull { it.id == pc.id } ?: pc
+                        val aList = refreshedBefore.armors.toMutableList()
                         val curA = aList[armorIdx]
                         val (newNote, newReq) = RaxiaWorldRepository.rerollSingleAbyssCurseInNote(curA.note, curA.reqStr, chosen)
                         aList[armorIdx] = curA.copy(note = newNote, reqStr = newReq)
-                        CharacterRepository.upsert(ctx, refreshed.copy(armors = aList))
+                        CharacterRepository.upsert(ctx, refreshedBefore.copy(armors = aList))
+                        RaxiaWorldRepository.advanceWorldHours(ctx, 24)
+                        val livingNote = RaxiaWorldRepository.lastLivingExpenseSettlement?.let { "（${it.summaryLine}）" }.orEmpty()
                         onStateChanged()
-                        Toast.makeText(ctx, "🔄 1日かけてアビスカースを決め直しました → ${chosen.code}${chosen.title}", Toast.LENGTH_LONG).show()
+                        Toast.makeText(ctx, "🔄 1日かけてアビスカースを決め直しました → ${chosen.code}${chosen.title}$livingNote", Toast.LENGTH_LONG).show()
                     }
                 }
             })
         }
 
+        val curRegId = RaxiaWorldRepository.getCurrentPartyRegionId(ctx)
+        val db = Sw25Database.getInstance(ctx)
         if (!abyssFocusOnly) {
+            if (!a.note.contains("オーダーメイド") && a.reqStr > 1) {
+                val orderCost = when (rank) { "A" -> 1000; "S" -> 3000; "SS" -> 6000; else -> 300 }
+                val orderDays = if (rank == "SS") 5 else 3
+                options.add("🔨 防具のオーダーメイド（必要筋力-1）— ${fmtNum(orderCost)}G［所要${orderDays}日］" to {
+                    applyStandardArmorMod(ctx, pc, armorIdx, orderCost, orderDays, "防具オーダーメイド(必筋-1)") {
+                        it.copy(reqStr = (it.reqStr - 1).coerceAtLeast(1), note = (it.note + " [オーダーメイド必筋-1]").trim())
+                    }.also { if (it) onStateChanged() }
+                })
+            }
             if (a.category != "盾" && !a.name.contains("+1") && rank != "SS") {
                 val magCost = when (rank) { "A" -> 10000; "S" -> 20000; else -> 5000 }
-                options.add("✨ 魔法の鎧+1加工（防護点+1）— ${fmtNum(magCost)}G" to {
-                    applyStandardArmorMod(ctx, pc, armorIdx, magCost, "魔法の鎧+1加工") {
+                val magDays = if (rank == "S") 7 else 5
+                options.add("✨ 魔法の鎧+1加工（防護点+1）— ${fmtNum(magCost)}G［所要${magDays}日］" to {
+                    applyStandardArmorMod(ctx, pc, armorIdx, magCost, magDays, "魔法の鎧+1加工") {
                         it.copy(name = "${it.name}+1", defPoint = it.defPoint + 1, note = (it.note + " [魔法の鎧+1]").trim())
                     }.also { if (it) onStateChanged() }
                 })
             }
             if (a.category != "盾" && !a.name.contains("【防弾】")) {
                 val bulletCost = when (rank) { "A" -> 3000; "S" -> 6000; "SS" -> 9000; else -> 1500 }
-                options.add("🛡 防弾加工の鎧（ガン・魔動機射撃の被ダメ軽減）— ${fmtNum(bulletCost)}G" to {
-                    applyStandardArmorMod(ctx, pc, armorIdx, bulletCost, "防弾加工") {
+                val bulletDays = if (rank in setOf("S", "SS")) 5 else 3
+                options.add("🛡 防弾加工の鎧（ガン・魔動機射撃の被ダメ軽減）— ${fmtNum(bulletCost)}G［所要${bulletDays}日］" to {
+                    applyStandardArmorMod(ctx, pc, armorIdx, bulletCost, bulletDays, "防弾加工") {
                         it.copy(name = "【防弾】${it.name}", note = (it.note + " [防弾加工]").trim())
                     }.also { if (it) onStateChanged() }
                 })
             }
             if ((a.category == "金属鎧" || a.category == "盾") && !a.name.contains("【マナタイト】")) {
                 val manaCost = when (rank) { "A" -> 10000; "S" -> 20000; "SS" -> 30000; else -> 5000 }
-                options.add("💎 マナタイトの追加装甲（必筋+3・防護点+1）— ${fmtNum(manaCost)}G" to {
-                    applyStandardArmorMod(ctx, pc, armorIdx, manaCost, "マナタイト追加装甲") {
+                val manaDays = when (rank) {
+                    "SS" -> 14
+                    "S" -> 10
+                    else -> 7
+                }
+                options.add("💎 マナタイトの追加装甲（必筋+3・防護点+1）— ${fmtNum(manaCost)}G［所要${manaDays}日］" to {
+                    applyStandardArmorMod(ctx, pc, armorIdx, manaCost, manaDays, "マナタイト追加装甲") {
                         it.copy(name = "【マナタイト】${it.name}", reqStr = it.reqStr + 3, defPoint = it.defPoint + 1, note = (it.note + " [マナタイト追加装甲]").trim())
                     }.also { if (it) onStateChanged() }
                 })
             }
-            if (a.category == "盾" && !a.note.contains("フレックスグリップ") && !a.name.contains("フレックス")) {
-                options.add("🛡 〈フレックスグリップ〉加工（ナルザラント流派防具加工・必筋+1）— 1,200G" to {
-                    applyStandardArmorMod(ctx, pc, armorIdx, 1200, "〈フレックスグリップ〉加工") {
-                        it.copy(reqStr = it.reqStr + 1, note = (it.note + " [フレックスグリップ]").trim())
-                    }.also { if (it) onStateChanged() }
+            if (a.category == "盾" && !a.note.contains("フレックスグリップ") && !a.name.contains("フレックス") && a.name != "ナルザラント・グレートシールド") {
+                val inSuhbar = MartialSchoolCatalog.isSchoolIdAvailableInRegion(db, "narzalant_soft_shield", curRegId)
+                val enrolledSoftShield = MartialSchoolCatalog.isEnrolledInSchoolId(db, pc, "narzalant_soft_shield")
+                val fgCost = when (rank) { "A" -> 500; "S" -> 1000; "SS" -> 1500; else -> 250 }
+                val fgPrefix = if (inSuhbar && enrolledSoftShield) "🛡" else "🔒"
+                val fgCond = when {
+                    !inSuhbar -> "スフバール限定流派加工"
+                    !enrolledSoftShield -> "要:ナルザラント柔盾活用術入門"
+                    else -> "所要2日・+10名誉点"
+                }
+                options.add("$fgPrefix 〈フレックスグリップ〉加工（必筋+1）— ${fmtNum(fgCost)}G［$fgCond］" to {
+                    if (!inSuhbar) {
+                        Toast.makeText(ctx, "〈フレックスグリップ〉は伝授地『スフバール聖鉄鎖公国』限定の流派防具加工です", Toast.LENGTH_LONG).show()
+                    } else if (!enrolledSoftShield) {
+                        Toast.makeText(ctx, "先に【ナルザラント柔盾活用術】へ入門してください", Toast.LENGTH_LONG).show()
+                    } else if (pc.remainingHonorPoints() < 10) {
+                        Toast.makeText(ctx, "残名誉点が不足しています（必要:10点）", Toast.LENGTH_LONG).show()
+                    } else {
+                        applyStandardArmorMod(
+                            ctx = ctx,
+                            pc = pc,
+                            armorIdx = armorIdx,
+                            cost = fgCost,
+                            requiredDays = 2,
+                            label = "〈フレックスグリップ〉加工",
+                            extraHonorEntry = com.example.sw25floating.character.HonorItemEntry("流派盾加工：〈フレックスグリップ〉（${a.name}）", 10)
+                        ) {
+                            it.copy(reqStr = it.reqStr + 1, note = (it.note + " [フレックスグリップ]").trim())
+                        }.also { if (it) onStateChanged() }
+                    }
                 })
             }
         }
@@ -1334,7 +1412,7 @@ object WorldFacilityDialogs {
             val freshPc = CharacterRepository.loadAll(ctx).first { it.id == pc.id }
             val aList = freshPc.armors.toMutableList()
             val targetA = aList[armorIdx]
-            RaxiaWorldRepository.advanceWorldHours(ctx, 24)
+            val abDays = if (RaxiaWorldRepository.countExistingAbyssEnhancements(targetA.note) == 0) 1 else 2
             val baseCode = enhanceCode.substringBefore(":")
             val subPick = enhanceCode.substringAfter(":", "")
             aList[armorIdx] = RaxiaWorldRepository.applyAbyssEnhancementToArmor(targetA, baseCode, chosen, subPick)
@@ -1342,15 +1420,18 @@ object WorldFacilityDialogs {
                 timestamp = CharacterRepository.nowTimestamp(),
                 source = "自動/アビス強化",
                 moneyDelta = -goldCost,
-                reason = "「${targetA.name}」アビス強化（シャード×$shardCost / カース:${chosen.title}）",
+                reason = "「${targetA.name}」アビス強化（所要${abDays}日 / シャード×$shardCost / カース:${chosen.title}）",
                 newMoney = freshPc.money - goldCost
             ).copy(armors = aList)
             CharacterRepository.upsert(ctx, paid)
             PresetRepository.onCharacterSaved(ctx, paid)
+            val newCal = RaxiaWorldRepository.advanceWorldHours(ctx, abDays * 24)
+            val livingNote = RaxiaWorldRepository.lastLivingExpenseSettlement?.let { "\n\n${it.summaryLine}" }.orEmpty()
+            RaxiaWorldRepository.appendTravelLog(ctx, "【鍛冶加工】「${targetA.name}」にアビス強化を施工（所要${abDays}日 / -${goldCost}G）。")
             onStateChanged()
             AlertDialog.Builder(ctx)
-                .setTitle("🕳 防具のアビス強化完了！")
-                .setMessage("「${targetA.name}」にアビス強化を施しました！\n\n付与されたアビスカース:\n【${chosen.code} ${chosen.title}】(${chosen.timing})\n${chosen.effect}")
+                .setTitle("🕳 防具のアビス強化完了！（所要${abDays}日）")
+                .setMessage("「${targetA.name}」にアビス強化を施しました！（現在時刻: ${newCal.formatDisplay()}）\n\n付与されたアビスカース:\n【${chosen.code} ${chosen.title}】(${chosen.timing})\n${chosen.effect}$livingNote")
                 .setPositiveButton("OK", null)
                 .show()
         }
@@ -1372,26 +1453,41 @@ object WorldFacilityDialogs {
         pc: CharacterSheet,
         armorIdx: Int,
         cost: Int,
+        requiredDays: Int,
         label: String,
+        extraHonorEntry: com.example.sw25floating.character.HonorItemEntry? = null,
         transform: (com.example.sw25floating.character.ArmorEntry) -> com.example.sw25floating.character.ArmorEntry
     ): Boolean {
         if (pc.money < cost) {
-            Toast.makeText(ctx, "${pc.characterName} の所持金が不足しています", Toast.LENGTH_LONG).show()
+            Toast.makeText(ctx, "${pc.characterName} の所持金が不足しています（必要:${fmtNum(cost)}G / 所持:${fmtNum(pc.money)}G）", Toast.LENGTH_LONG).show()
             return false
         }
         val aList = pc.armors.toMutableList()
         val oldName = aList[armorIdx].name
         aList[armorIdx] = transform(aList[armorIdx])
+        val nextHonors = if (extraHonorEntry != null) pc.honorItems + extraHonorEntry else pc.honorItems
         val updated = pc.withAppendedAssetLog(
             timestamp = CharacterRepository.nowTimestamp(),
             source = "自動/鍛冶工房",
             moneyDelta = -cost,
-            reason = "「$oldName」$label",
+            reason = "「$oldName」$label（所要${requiredDays}日）",
             newMoney = pc.money - cost
-        ).copy(armors = aList)
+        ).copy(armors = aList, honorItems = nextHonors)
         CharacterRepository.upsert(ctx, updated)
         PresetRepository.onCharacterSaved(ctx, updated)
-        Toast.makeText(ctx, "🔨 「$oldName」に $label を施しました！", Toast.LENGTH_LONG).show()
+
+        // マナタイトの追加装甲などの加工に必要な日数をカレンダー進行＆滞在生活費に反映
+        val newCal = RaxiaWorldRepository.advanceWorldHours(ctx, requiredDays.coerceAtLeast(1) * 24)
+        val livingNote = RaxiaWorldRepository.lastLivingExpenseSettlement?.let { "\n${it.summaryLine}" }.orEmpty()
+        RaxiaWorldRepository.appendTravelLog(
+            ctx,
+            "【鍛冶加工】「$oldName」に $label を施工（所要${requiredDays}日 / -${cost}G）。"
+        )
+        Toast.makeText(
+            ctx,
+            "🔨 ${requiredDays}日間かけて「$oldName」に $label を施しました！（${newCal.formatDisplay()}）$livingNote",
+            Toast.LENGTH_LONG
+        ).show()
         return true
     }
 

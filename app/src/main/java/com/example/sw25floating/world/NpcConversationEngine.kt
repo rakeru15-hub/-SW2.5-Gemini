@@ -1207,6 +1207,15 @@ object NpcConversationEngine {
         ),
 
         // --- ダークドワーフ・名匠・研究者・特徴的種族 ---
+        "npc_dl_tuulhidar_dark_dwarf" to VoiceSpec(
+            firstPerson = "俺", secondPerson = "お前ら", styleKey = "dark_dwarf",
+            gestureHint = "凍てつく鉱山街の地下で赤黒い黒炎炉を焚くダークドワーフの老職人は、煤けたゴーグル越しに鋭く刃金を睨む。",
+            customGreeting = "「……余所者が馴れ馴れしく入ってくるんじゃねえ。俺は他種族と顔を突き合わせるのが大嫌いなんだ。鍛えたいイグニダイトの得物があるなら手短に置いていけ」",
+            customPhilosophy = listOf(
+                "「吹雪のトゥルヒダールで黒炎を絶やさず守ってきたのは、魔神どもの甲殻を叩き割る本物の刃を打つためだ。コネクションを結んだ相手になら、10日（SSランクは14日）かけてイグニダイト加工を仕上げてやる」",
+                "「生半可な人間やドワーフの鍛冶屋にイグニダイトなんざ扱えるわけがねえ。黒炎の秘法は俺たちダークドワーフが認めた相手にしか渡さねえ掟だ」"
+            )
+        ),
         "npc_dark_dwarf_smith" to VoiceSpec(
             firstPerson = "俺", secondPerson = "あんたら", styleKey = "dark_dwarf",
             gestureHint = "高炉の黒炎に照らされたダークドワーフの職人は、フードを目深に被り視線を合わせぬまま金鎚を握る。",
@@ -2121,6 +2130,21 @@ object NpcConversationEngine {
             )
         }
 
+        // コネクション締結済みダークドワーフ鍛冶師なら、会話画面から直接「黒炎の秘鍛冶工房（イグニダイト加工）」を呼び出し可能
+        if (npc.race.contains("ダークドワーフ") &&
+            (npc.roleTitle.contains("鍛冶") || npc.specialtyBenefit.contains("イグニダイト")) &&
+            snap.directConnectionTier != ConnectionTier.NONE &&
+            RaxiaWorldRepository.getCurrentPartyRegionId(ctx) == npc.regionId
+        ) {
+            out.add(
+                ScenarioChoiceOption(
+                    "ft_open_dark_dwarf_forge", "🔨", "黒炎の秘鍛冶（イグニダイト加工・武具加工）を依頼する",
+                    "「あんたの黒炎を見込んで頼みたい。この得物を鍛え上げてくれ！」",
+                    "コネクション締結済：イグニダイト加工(10〜14日)・マナタイト追加装甲等を直接依頼", "main"
+                )
+            )
+        }
+
         if (npc.isConnectable) {
             val costInfo = listOfNotNull(
                 npc.honorAcquaintance?.let { "顔見知り:${it}点" },
@@ -2181,6 +2205,20 @@ object NpcConversationEngine {
             "ft_goto_scenario_1" -> if (trig1.isNotBlank()) onOpenScenario(trig1, viceFocus)
             "ft_goto_scenario_2" -> if (trig2.isNotBlank()) onOpenScenario(trig2, viceFocus)
             "ft_make_connection" -> onOpenConnectionDialog()
+            "ft_open_dark_dwarf_forge" -> {
+                val resolvedReg = region ?: db.loadWorldRegions().firstOrNull { it.id == npc.regionId }
+                if (resolvedReg != null) {
+                    val localForge = db.loadWorldFacilities(resolvedReg.id).firstOrNull { it.facilityType == "forge" }
+                    state.appendNpc(
+                        npc.name, npc.roleTitle, "🔨", "#F59E0B",
+                        "「……いいだろう、コネクションを結んだお前らの頼みだ。鍛えたい得物を炉の前に出してみな。所要日数の分だけ腰を据えて最高の一振りに仕上げてやる」"
+                    )
+                    onRefreshAll()
+                    WorldFacilityDialogs.showForgeAndAbyssWorkshopDialog(ctx, resolvedReg, localForge, abyssFocusOnly = false) {
+                        onRefreshAll()
+                    }
+                }
+            }
 
             // --- 制限状態の詳細確認 ---
             "ft_blocked_detail" -> {

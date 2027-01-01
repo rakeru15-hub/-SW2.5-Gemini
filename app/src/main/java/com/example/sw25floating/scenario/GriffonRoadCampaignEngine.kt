@@ -1080,7 +1080,11 @@ object GriffonRoadCampaignEngine {
                                     reason = "黄金呪刻術${chosen.name}(呪刻点$maxPts${if (useKugane) "・紅金強化" else ""})付与（${targetW.name}）"
                                 ).copy(weapons = newWeapons)
                                 CharacterRepository.upsert(ctx, updated)
-                                Toast.makeText(ctx, "✨ 「${targetW.name}」に ${chosen.name}（呪刻点:$maxPts/$maxPts）を刻みました！", Toast.LENGTH_LONG).show()
+                                val craftDays = if (useKugane) 2 else 1
+                                val newCal = RaxiaWorldRepository.advanceWorldHours(ctx, craftDays * 24)
+                                val livingNote = RaxiaWorldRepository.lastLivingExpenseSettlement?.let { "\n${it.summaryLine}" }.orEmpty()
+                                RaxiaWorldRepository.appendTravelLog(ctx, "【鍛冶加工】「${targetW.name}」に黄金呪刻術${chosen.name}を施工（所要${craftDays}日 / -${finalCost}G）。")
+                                Toast.makeText(ctx, "✨ ${craftDays}日間かけて「${targetW.name}」に ${chosen.name}（呪刻点:$maxPts/$maxPts）を刻みました！（${newCal.formatDisplay()}）$livingNote", Toast.LENGTH_LONG).show()
                                 onApplied?.invoke()
                             }
                         }

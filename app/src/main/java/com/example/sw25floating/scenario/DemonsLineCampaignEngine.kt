@@ -675,9 +675,19 @@ object DemonsLineCampaignEngine {
                 val totalGold = if (inTime) 30000 else 15000
                 val perPc = totalGold / party.size.coerceAtLeast(1)
                 ScenarioPartyHelper.awardPartyGoldAndExp(context, perPc, 500, 15, "デモンズライン幹線4区間魔域攻略・路線再開報酬")
+                // トゥルヒダールのダークドワーフ秘鍛冶職人『バルド・黒鉄炉』とのコネクションを正式締結（現地工房でイグニダイト加工が可能に）
+                val freshLeader = ScenarioPartyHelper.loadActiveParty(context).firstOrNull()
+                if (freshLeader != null && freshLeader.honorItems.none { it.name.startsWith("コネクション：バルド・黒鉄炉") }) {
+                    com.example.sw25floating.character.CharacterRepository.upsert(
+                        context,
+                        freshLeader.copy(
+                            honorItems = freshLeader.honorItems + com.example.sw25floating.character.HonorItemEntry("コネクション：バルド・黒鉄炉（顔見知り・幹線再開恩義）", 0)
+                        )
+                    )
+                }
                 state.appendNpc(
                     "ヤルノ・ユリマキ", "クルツホルム鉄道ギルド支部長", "🚂", "#34D399",
-                    "「やったぞ、クルツホルムからリイネス、トゥルヒダールまでの魔動列車が再開通した！約束の報酬 ${totalGold}G（1人+${perPc}G）だ！トゥルヒダールのダークドワーフ鍛冶職人も君たちにイグニダイト加工を解禁すると言っていたぞ！」"
+                    "「やったぞ、クルツホルムからリイネス、トゥルヒダールまでの魔動列車が再開通した！約束の報酬 ${totalGold}G（1人+${perPc}G）だ！トゥルヒダールのダークドワーフ鍛冶職人『バルド・黒鉄炉』も君たちとコネクションを結び、現地でイグニダイト加工を引き受けると言っていたぞ！」"
                 )
                 onUiUpdated()
             }

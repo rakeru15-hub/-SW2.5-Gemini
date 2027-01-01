@@ -140,7 +140,9 @@ data class MasterShopItem(
     val isForSale: Boolean = true,
     val statsSummary: String = "",
     val description: String = "",
-    val packId: String = "master"
+    val packId: String = "master",
+    val requiredSchoolId: String = "",
+    val requiredHonorCost: Int = 0
 ) {
     val isRegionalSpecialty: Boolean
         get() = packId == "core_world_specialty" || description.startsWith("【地域特産")

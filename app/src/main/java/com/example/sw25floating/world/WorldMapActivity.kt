@@ -621,7 +621,7 @@ class WorldMapActivity : AppCompatActivity() {
                 val sellPct = (fac.sellRate * 100).roundToInt()
                 val specCnt = fac.specialItemIds.size
                 val specTxt = if (specCnt > 0) " ／ 🌟地域特産・限定品 ${specCnt}種" else ""
-                val bargainTxt = if (fac.supportsBargainAbyss) " ／ 🕳掘り出し物アビス武具あり" else ""
+                val bargainTxt = if (fac.supportsBargainAbyss) " ／ 🕳掘り出し物(低確率)" else ""
                 "販売:${buyPct}%・買取:${sellPct}%・上限:${fac.maxRank}ランク$specTxt$bargainTxt\n${fac.description}"
             } else {
                 fac.description

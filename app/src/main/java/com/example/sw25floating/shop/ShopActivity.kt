@@ -33,6 +33,8 @@ import com.example.sw25floating.character.ArcaneRelicRaceCatalog
 import com.example.sw25floating.character.ArmorEntry
 import com.example.sw25floating.character.CharacterRepository
 import com.example.sw25floating.character.CharacterSheet
+import com.example.sw25floating.character.HonorItemEntry
+import com.example.sw25floating.character.MartialSchoolCatalog
 import com.example.sw25floating.character.OwnedItemEntry
 import com.example.sw25floating.character.Sw25EquipRules
 import com.example.sw25floating.character.WeaponEntry
@@ -669,7 +671,16 @@ class ShopActivity : AppCompatActivity() {
         }
 
         containerRatePills.removeAllViews()
-        btnBargainAbyss.visibility = if (shop?.supportsBargainAbyss == true) View.VISIBLE else View.GONE
+        val dailyBargains = RaxiaWorldRepository.evaluateDailyBargainAbyssOffers(
+            context = this,
+            shop = shop,
+            allCatalogItems = allCatalogItems,
+            priceCalc = { calcBuyPrice(it, shop) }
+        )
+        btnBargainAbyss.visibility = if (dailyBargains.isNotEmpty()) View.VISIBLE else View.GONE
+        if (dailyBargains.isNotEmpty()) {
+            btnBargainAbyss.text = "🕳 掘出入荷(${dailyBargains.size})"
+        }
 
         if (shop == null) {
             tvShopTitle.text = "🏪 営業中の店舗なし"
@@ -687,6 +698,9 @@ class ShopActivity : AppCompatActivity() {
             containerRatePills.addView(makeSmallPill("上限 ${shop.maxRank}", "#1E293B", "#FDE68A"))
             if (shop.specialItemIds.isNotEmpty()) {
                 containerRatePills.addView(makeSmallPill("🌟特産${shop.specialItemIds.size}種", "#422006", "#FDE047"))
+            }
+            if (dailyBargains.isNotEmpty()) {
+                containerRatePills.addView(makeSmallPill("🕳掘出物入荷！", "#581C87", "#F3E8FF"))
             }
             if (shop.excludeMagical) {
                 containerRatePills.addView(makeSmallPill("非魔法品のみ", "#3B0764", "#E9D5FF", marginEndDp = 0))
@@ -962,9 +976,16 @@ class ShopActivity : AppCompatActivity() {
         val onlySpecialtyChip = selectedBuyCategory == FILTER_SPECIALTY
         val selectedRealKind = selectedBuyCategory.takeIf { it.isNotEmpty() && !it.startsWith("__") }.orEmpty()
 
+        val curRegId = currentRegion?.id ?: RaxiaWorldRepository.getCurrentPartyRegionId(this)
         val shelfBase = allCatalogItems.filter { item ->
-            val isSpecialHere = item.id in specialIds
             if (item.name.startsWith("粗製のマテリアルカード")) return@filter false
+            val isLocalSchoolItem = item.requiredSchoolId.isNotEmpty() &&
+                item.basePrice > 0 &&
+                MartialSchoolCatalog.isSchoolIdAvailableInRegion(db, item.requiredSchoolId, curRegId)
+            // 流派専用装備はその流派の伝授地域以外のショップには一切並ばない
+            if (item.requiredSchoolId.isNotEmpty() && !isLocalSchoolItem) return@filter false
+
+            val isSpecialHere = item.id in specialIds || isLocalSchoolItem
             val onShelf = item.isForSale || isSpecialHere
             if (!onShelf) return@filter false
             if (onlySpecialtyChip && !isSpecialHere && !item.isRegionalSpecialty) return@filter false
@@ -1006,9 +1027,12 @@ class ShopActivity : AppCompatActivity() {
             )
         }
 
+        val recCandidateShelf = sortedRegular.filter {
+            it.requiredSchoolId.isEmpty() || MartialSchoolCatalog.isEnrolledInSchoolId(db, sheet, it.requiredSchoolId)
+        }
         val diagnosis = ShopRecommendationEngine.diagnoseAndRecommend(
             sheet = sheet,
-            shelfItems = sortedRegular,
+            shelfItems = recCandidateShelf,
             priceCalc = priceFn,
             allWeapons = cachedWeapons,
             allArmors = cachedArmors,
@@ -1243,6 +1267,27 @@ class ShopActivity : AppCompatActivity() {
 
         val equipStatus = evaluateShopItemEquipStatus(sheet, item)
         val recInfo = activeRecommendationMap[item.id]
+        val schoolRequiredId = item.requiredSchoolId
+        val enrolledForItem = schoolRequiredId.isEmpty() || MartialSchoolCatalog.isEnrolledInSchoolId(db, sheet, schoolRequiredId)
+        val schoolNameLabel = if (schoolRequiredId.isNotEmpty()) MartialSchoolCatalog.schoolNameForId(db, schoolRequiredId) else ""
+        if (schoolRequiredId.isNotEmpty()) {
+            root.addView(TextView(this).apply {
+                text = if (enrolledForItem) {
+                    "🥋 流派専用装備【$schoolNameLabel】（入門済 ｜ 購入時に名誉点 ${item.requiredHonorCost}点 必要 / 残名誉:${sheet.remainingHonorPoints()}点）"
+                } else {
+                    "🔒 流派専用装備【$schoolNameLabel】\n購入するには先にこの地域の道場で【$schoolNameLabel】へ入門する必要があります。"
+                }
+                textSize = 11.3f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(if (enrolledForItem) "#DDD6FE" else "#FCA5A5"))
+                background = makeRoundedDrawable(if (enrolledForItem) "#2E1065" else "#3F1222", if (enrolledForItem) "#A78BFA" else "#FB7185", 10f)
+                setPadding(dp(11), dp(8), dp(11), dp(8))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(10) }
+            })
+        }
 
         if (recInfo != null) {
             root.addView(TextView(this).apply {
@@ -1354,11 +1399,30 @@ class ShopActivity : AppCompatActivity() {
             tvQty.text = "$qty 個"
             val total = unitBuyPrice * qty
             val remain = sheet.money - total
-            val ok = remain >= 0
-            if (ok) {
-                tvCalcInfo.text = "👤 ${compactCharacterName(sheet.characterName)} ｜ 単価 ${fmtNum(unitBuyPrice)} G × $qty = 計 ${fmtNum(total)} G\n💰 購入後所持金: ${fmtNum(sheet.money)} G ➔ ${fmtNum(remain)} G"
+            val totalHonor = item.requiredHonorCost * qty
+            val remainHonor = sheet.remainingHonorPoints() - totalHonor
+            val ok = enrolledForItem && remain >= 0 && remainHonor >= 0
+            if (!enrolledForItem) {
+                tvCalcInfo.text = "🔒 先にこの街の道場で【$schoolNameLabel】へ入門してください"
+                tvCalcInfo.setTextColor(Color.parseColor("#FCA5A5"))
+                btnBuyOnly.text = "要流派入門"
+                btnBuyOnly.isEnabled = false
+                btnBuyOnly.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#334155"))
+                btnBuyAndEquip.isEnabled = false
+                btnBuyAndEquip.alpha = 0.45f
+            } else if (remainHonor < 0) {
+                tvCalcInfo.text = "🎖 流派装備名誉点が ${-remainHonor}点 不足しています（必要:${totalHonor}点 / 残名誉:${sheet.remainingHonorPoints()}点）"
+                tvCalcInfo.setTextColor(Color.parseColor("#FCA5A5"))
+                btnBuyOnly.text = "名誉点不足（必要 ${totalHonor}点）"
+                btnBuyOnly.isEnabled = false
+                btnBuyOnly.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#334155"))
+                btnBuyAndEquip.isEnabled = false
+                btnBuyAndEquip.alpha = 0.45f
+            } else if (ok) {
+                val honorSuffix = if (totalHonor > 0) " ＋ 名誉${totalHonor}点" else ""
+                tvCalcInfo.text = "👤 ${compactCharacterName(sheet.characterName)} ｜ 単価 ${fmtNum(unitBuyPrice)} G × $qty = 計 ${fmtNum(total)} G$honorSuffix\n💰 購入後所持金: ${fmtNum(sheet.money)} G ➔ ${fmtNum(remain)} G"
                 tvCalcInfo.setTextColor(Color.parseColor("#6EE7B7"))
-                btnBuyOnly.text = "🛒 購入する（${fmtNum(total)} G）"
+                btnBuyOnly.text = "🛒 購入する（${fmtNum(total)} G$honorSuffix）"
                 btnBuyOnly.isEnabled = true
                 btnBuyOnly.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0284C7"))
                 btnBuyAndEquip.isEnabled = true
@@ -1447,9 +1511,26 @@ class ShopActivity : AppCompatActivity() {
 
     private fun executePurchase(item: MasterShopItem, unitBuyPrice: Int, qty: Int, autoEquip: Boolean) {
         val sheet = activeSheet()
+        val curRegId = currentRegion?.id ?: RaxiaWorldRepository.getCurrentPartyRegionId(this)
+        if (item.requiredSchoolId.isNotEmpty()) {
+            if (!MartialSchoolCatalog.isSchoolIdAvailableInRegion(db, item.requiredSchoolId, curRegId)) {
+                Toast.makeText(this, "流派専用装備はその流派の伝授地域でのみ入手可能です", Toast.LENGTH_LONG).show()
+                return
+            }
+            if (!MartialSchoolCatalog.isEnrolledInSchoolId(db, sheet, item.requiredSchoolId)) {
+                val scName = MartialSchoolCatalog.schoolNameForId(db, item.requiredSchoolId)
+                Toast.makeText(this, "先に道場で【$scName】へ入門してください", Toast.LENGTH_LONG).show()
+                return
+            }
+        }
         val totalCost = unitBuyPrice * qty
+        val totalHonor = item.requiredHonorCost * qty
         if (sheet.money < totalCost) {
             Toast.makeText(this, "所持金が不足しています（必要: ${fmtNum(totalCost)} G / 所持: ${fmtNum(sheet.money)} G）", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (totalHonor > 0 && sheet.remainingHonorPoints() < totalHonor) {
+            Toast.makeText(this, "残名誉点が不足しています（必要:${totalHonor}点 / 残名誉:${sheet.remainingHonorPoints()}点）", Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -1472,15 +1553,21 @@ class ShopActivity : AppCompatActivity() {
         }
 
         val shopLabelBuy = currentShopFacility()?.let { cleanShopDisplayName(it.name) } ?: "ショップ"
+        val nextHonors = if (totalHonor > 0) {
+            sheet.honorItems + HonorItemEntry("流派装備：〈${item.name}〉×$qty", totalHonor)
+        } else {
+            sheet.honorItems
+        }
         var updated = sheet.withAppendedAssetLog(
             timestamp = CharacterRepository.nowTimestamp(),
             source = "自動/ショップ購入",
             expDelta = 0,
             moneyDelta = -totalCost,
-            reason = "「${item.name}」×$qty 購入（$shopLabelBuy）",
+            reason = "「${item.name}」×$qty 購入（$shopLabelBuy${if (totalHonor > 0) " / +${totalHonor}名誉点" else ""}）",
             newMoney = sheet.money - totalCost
         ).copy(
             ownedInventory = inv,
+            honorItems = nextHonors,
             inventoryInitialized = true
         )
 
@@ -2116,48 +2203,49 @@ class ShopActivity : AppCompatActivity() {
         showExpandedBottomSheet(dialog, root)
     }
 
-    // ==================== 流通する掘り出し物のアビス武具（DX p.156: 定価50%＋カース1つ付与） ====================
+    // ==================== 低確率出現：流通する掘り出し物のアビス強化武具（定価50%＋アビス強化1つ＋カース1つ） ====================
     private fun showBargainAbyssWeaponDialog() {
         val shop = currentShopFacility() ?: return
         val sheet = activeSheet()
         val cal = RaxiaWorldRepository.loadCalendar(this)
         val boughtKey = "${RaxiaWorldRepository.KV_BARGAIN_BOUGHT_PREFIX}${shop.id}_${cal.dayStampKey()}"
-        if (db.getKv(boughtKey, "") == "1") {
-            Toast.makeText(this, "本日の掘り出し物アビス武具は購入済みです（翌日に再入荷します）", Toast.LENGTH_LONG).show()
+        if (RaxiaWorldRepository.isBargainAbyssBoughtToday(this, shop)) {
+            Toast.makeText(this, "本日の掘り出し物アビス武具は購入済みです", Toast.LENGTH_LONG).show()
             return
         }
 
-        val seed = (shop.id.hashCode().toLong() xor cal.dayStampKey().hashCode().toLong())
-        val rng = kotlin.random.Random(seed)
-        val candidates = allCatalogItems.filter {
-            it.isForSale && it.kind in setOf("weapon", "armor", "shield") &&
-                it.rank in setOf("B", "A") && it.basePrice in 200..8000
-        }
-        if (candidates.isEmpty()) return
-
-        val picks = (1..3).map {
-            val item = candidates[rng.nextInt(candidates.size)]
-            val curse = ArcaneRelicRaceCatalog.ABYSS_CURSES[rng.nextInt(ArcaneRelicRaceCatalog.ABYSS_CURSES.size)]
-            val halfPrice = (calcBuyPrice(item, shop) * 0.5).roundToInt().coerceAtLeast(50)
-            Triple(item, curse, halfPrice)
+        val offers = RaxiaWorldRepository.evaluateDailyBargainAbyssOffers(
+            context = this,
+            shop = shop,
+            allCatalogItems = allCatalogItems,
+            priceCalc = { calcBuyPrice(it, shop) }
+        )
+        if (offers.isEmpty()) {
+            Toast.makeText(this, "本日はアビス強化付きの掘り出し物の入荷はありません（低確率で日替わり出現します）", Toast.LENGTH_LONG).show()
+            updateFacilityBanner()
+            return
         }
 
-        val labels = picks.map { (item, curse, halfPrice) ->
-            "🕳 [${item.rank}] ${item.name}（半額特価: ${fmtNum(halfPrice)} G）\n  カース: ${curse.code}${curse.title}(${curse.timing}) — ${curse.effect}"
+        val labels = offers.map { off ->
+            "🕳 [${off.item.rank}] ${off.item.name}（半額特価: ${fmtNum(off.halfPriceGold)} G）\n" +
+                "  ✨アビス強化: 【${off.enhanceDisplayTitle}】 ／ ⛓カース: ${off.curse.code}${off.curse.title}(${off.curse.timing})"
         }
 
         StyledChoiceDialog.show(
             context = this,
-            title = "🕳 本日の掘り出し物アビス武具（1日1点限定・半額）",
+            title = "🕳 掘り出し物アビス強化武具（低確率入荷・半額）",
             subtitle = "対象: ${compactCharacterName(sheet.characterName)}（所持金 ${fmtNum(sheet.money)} G）",
             options = labels
         ) { idx ->
-            val (pickedItem, curse, halfPrice) = picks[idx]
+            val off = offers[idx]
+            val pickedItem = off.item
+            val curse = off.curse
+            val halfPrice = off.halfPriceGold
             if (sheet.money < halfPrice) {
                 Toast.makeText(this, "所持金が不足しています（必要:${fmtNum(halfPrice)}G）", Toast.LENGTH_SHORT).show()
                 return@show
             }
-            val cursedName = "${pickedItem.name}［${curse.title.replace("「", "").replace("」", "")}］"
+            val cursedName = "${pickedItem.name}［${off.enhanceDisplayTitle}／${curse.title.replace("「", "").replace("」", "")}］"
             val inv = sheet.ownedInventory.toMutableList()
             inv.add(
                 OwnedItemEntry(
@@ -2173,43 +2261,58 @@ class ShopActivity : AppCompatActivity() {
                 timestamp = CharacterRepository.nowTimestamp(),
                 source = "自動/掘り出し物購入",
                 moneyDelta = -halfPrice,
-                reason = "掘り出し物アビス武具「$cursedName」購入（${cleanShopDisplayName(shop.name)}）",
+                reason = "掘り出し物アビス強化武具「$cursedName」購入（${cleanShopDisplayName(shop.name)}）",
                 newMoney = sheet.money - halfPrice
             ).copy(ownedInventory = inv)
 
             if (pickedItem.kind == "weapon") {
                 val mw = cachedWeapons.firstOrNull { it.id == pickedItem.id }
                 if (mw != null) {
-                    val wEntry = WeaponEntry(
+                    val sk = Sw25EquipRules.evaluateWeaponEligibility(sheet, mw).recommendedSkillKey
+                    val baseW = WeaponEntry(
                         name = cursedName,
                         usage = mw.usage,
-                        reqStr = mw.reqStr + (if (curse.code == "2-1") 2 else 0),
-                        hitMod = mw.hit + 1,
+                        reqStr = mw.reqStr,
+                        hitMod = mw.hit,
                         k = mw.k,
                         critical = mw.c,
                         extraDb = mw.db,
                         category = mw.displayCategory,
-                        note = "[アビス強化:命中+1] ${curse.formattedTraitTag()}"
+                        skillKey = sk,
+                        note = ""
                     )
-                    updated = updated.copy(weapons = updated.weapons + wEntry)
+                    val enhancedW = RaxiaWorldRepository.applyAbyssEnhancementToWeapon(
+                        weapon = baseW,
+                        enhanceType = off.enhanceSpec.code,
+                        chosenCurse = curse,
+                        subChoice = off.enhanceSubPick
+                    )
+                    updated = updated.copy(weapons = updated.weapons + enhancedW)
                 }
             } else {
                 val ma = cachedArmors.firstOrNull { it.id == pickedItem.id }
                 if (ma != null) {
-                    val aEntry = ArmorEntry(
+                    val baseA = ArmorEntry(
                         name = cursedName,
                         category = ma.displayCategory,
-                        reqStr = ma.reqStr + (if (curse.code == "2-1") 2 else 0),
+                        reqStr = ma.reqStr,
                         evaMod = ma.eva,
-                        defPoint = ma.def + 1,
-                        note = "[アビス強化:防護+1] ${curse.formattedTraitTag()}",
+                        defPoint = ma.def,
+                        note = "",
                         equipped = false
                     )
-                    updated = updated.copy(armors = updated.armors + aEntry)
+                    val enhancedA = RaxiaWorldRepository.applyAbyssEnhancementToArmor(
+                        armor = baseA,
+                        enhanceType = off.enhanceSpec.code,
+                        chosenCurse = curse,
+                        subChoice = off.enhanceSubPick
+                    )
+                    updated = updated.copy(armors = updated.armors + enhancedA)
                 }
             }
 
             db.setKv(boughtKey, "1")
+            updateFacilityBanner()
             saveUpdatedSheet(updated)
             Toast.makeText(this, "🕳 掘り出し物「$cursedName」を ${fmtNum(halfPrice)} G で入手しました！", Toast.LENGTH_LONG).show()
         }
@@ -2530,9 +2633,12 @@ class ShopActivity : AppCompatActivity() {
 
                 val eqEval = evaluateShopItemEquipStatus(sheet, item)
                 val tags = mutableListOf<String>()
+                if (item.requiredSchoolId.isNotEmpty()) {
+                    tags.add(if (item.requiredHonorCost > 0) "🥋流派専用(+${item.requiredHonorCost}名誉)" else "🥋流派専用")
+                }
                 if (item.rank.isNotBlank() && item.rank != "-") tags.add("ランク${item.rank}")
                 if (item.isMagical) tags.add("◆魔法")
-                if (isSpecialItem) tags.add("🌟特産")
+                if (isSpecialItem && item.requiredSchoolId.isEmpty()) tags.add("🌟特産")
                 if (item.isModItem) tags.add("MOD")
                 tags.add(item.subCategoryJa.ifBlank { Sw25EquipSort.shopKindLabel(item.kind) })
                 eqEval.badgeNote?.let { tags.add(it) }

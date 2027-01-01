@@ -17,7 +17,7 @@ class Sw25Database private constructor(private val appContext: Context) {
 
     companion object {
         private const val MASTER_DB_NAME = "sw25_master.db"
-        private const val MASTER_ASSET_VERSION = 22
+        private const val MASTER_ASSET_VERSION = 23
         private const val PREF_META = "sw25_db_meta"
         private const val PREF_KEY_VER = "master_asset_version"
 
@@ -448,13 +448,47 @@ class Sw25Database private constructor(private val appContext: Context) {
     fun loadShopCatalogItems(): List<MasterShopItem> {
         val catalog = LinkedHashMap<String, MasterShopItem>()
 
+        // 流派専用装備・栄光アイテム・非売加工証フラグを ext_json から事前取得
+        data class ItemSchoolExtMeta(
+            val schoolId: String = "",
+            val honorCost: Int = 0,
+            val notNormalShelf: Boolean = false
+        )
+        val extMetaMap = HashMap<String, ItemSchoolExtMeta>()
+        val modificationOnlyIds = setOf("ma_itm_war_banner_emblem", "ma_itm_shield_emblem", "bm_itm_flex_grip_kit")
+        for (tbl in listOf("weapons", "armors", "items")) {
+            try {
+                openMaster().rawQuery("SELECT id, COALESCE(ext_json,'{}') FROM $tbl", null).use { c ->
+                    while (c.moveToNext()) {
+                        val id = c.getString(0)
+                        val rawExt = c.getString(1)
+                        val o = try { JSONObject(rawExt) } catch (_: Exception) { JSONObject() }
+                        val scId = o.optString("school_id", "").trim()
+                        val hCost = o.optInt("honor_cost", 0)
+                        val noSale = o.optBoolean("no_for_sale", false) ||
+                            o.optBoolean("arena_glory_item", false) ||
+                            id in modificationOnlyIds
+                        if (scId.isNotEmpty() || hCost > 0 || noSale) {
+                            extMetaMap[id] = ItemSchoolExtMeta(scId, hCost, noSale)
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+
         // 1. 武器（weapon_id 単位で用法を1行にまとめる）
         val allModes = searchWeapons("", limit = 1000)
         allModes.groupBy { it.id }.forEach { (wId, modes) ->
             val first = modes.first()
             if (first.name in Sw25EquipSort.INNATE_FREE_WEAPON_NAMES) return@forEach
             val price = first.price
-            val forSale = price != null && price > 0 && !first.description.contains("非売品")
+            val meta = extMetaMap[wId]
+            val schoolId = meta?.schoolId.orEmpty()
+            // 流派専用装備は一般の全国共通棚には並べず、該当流派の地域ショップ／道場でのみ取り扱う
+            val forSale = schoolId.isEmpty() &&
+                meta?.notNormalShelf != true &&
+                price != null && price > 0 && !first.description.contains("非売品")
             val modesSummary = modes.joinToString(" / ") { m ->
                 val hitS = if (m.hit >= 0) "+${m.hit}" else "${m.hit}"
                 val dbS = if (m.db != 0) " D${if (m.db > 0) "+${m.db}" else "${m.db}"}" else ""
@@ -473,7 +507,9 @@ class Sw25Database private constructor(private val appContext: Context) {
                 isForSale = forSale,
                 statsSummary = "〈${first.displayCategory}〉 $modesSummary",
                 description = first.description,
-                packId = first.packId
+                packId = first.packId,
+                requiredSchoolId = schoolId,
+                requiredHonorCost = meta?.honorCost ?: 0
             )
         }
 
@@ -482,6 +518,11 @@ class Sw25Database private constructor(private val appContext: Context) {
             val price = a.price
             val isShield = a.displayCategory == "盾"
             val evaS = if (a.eva >= 0) "+${a.eva}" else "${a.eva}"
+            val meta = extMetaMap[a.id]
+            val schoolId = meta?.schoolId.orEmpty()
+            val forSale = schoolId.isEmpty() &&
+                meta?.notNormalShelf != true &&
+                price != null && price > 0 && !a.description.contains("非売品")
             catalog[a.id] = MasterShopItem(
                 id = a.id,
                 name = a.name,
@@ -491,10 +532,12 @@ class Sw25Database private constructor(private val appContext: Context) {
                 basePrice = price ?: 0,
                 reqStr = a.reqStr,
                 isMagical = a.isMagical,
-                isForSale = price != null && price > 0 && !a.description.contains("非売品"),
+                isForSale = forSale,
                 statsSummary = "〈${a.displayCategory}〉 必筋:${a.reqStr}  防護点:${a.def}  回避:$evaS",
                 description = a.description,
-                packId = a.packId
+                packId = a.packId,
+                requiredSchoolId = schoolId,
+                requiredHonorCost = meta?.honorCost ?: 0
             )
         }
 
@@ -634,8 +677,14 @@ class Sw25Database private constructor(private val appContext: Context) {
                     "ammo" -> "矢弾［$subJa］"
                     else -> if (usage.isNotBlank() && usage != "-") "$subJa（用法:$usage）" else subJa
                 }
-                // core_world_specialty（地域特産品）は標準店舗には並べず、該当地域の special_item_ids 指定店のみに陳列
+                // core_world_specialty（地域特産品）および流派専用装備は標準店舗には並べず、該当地域のみに陳列
+                val meta = extMetaMap[id]
+                val schoolId = meta?.schoolId.orEmpty()
                 val regionalOnly = packId == "core_world_specialty" || packId.startsWith("supp_")
+                val forSale = !regionalOnly &&
+                    schoolId.isEmpty() &&
+                    meta?.notNormalShelf != true &&
+                    price != null && price > 0 && !desc.contains("非売品")
                 catalog[id] = MasterShopItem(
                     id = id,
                     name = name,
@@ -645,10 +694,12 @@ class Sw25Database private constructor(private val appContext: Context) {
                     basePrice = price ?: 0,
                     reqStr = 0,
                     isMagical = isMag,
-                    isForSale = !regionalOnly && price != null && price > 0 && !desc.contains("非売品"),
+                    isForSale = forSale,
                     statsSummary = summary,
                     description = desc,
-                    packId = packId
+                    packId = packId,
+                    requiredSchoolId = schoolId,
+                    requiredHonorCost = meta?.honorCost ?: 0
                 )
             }
         }

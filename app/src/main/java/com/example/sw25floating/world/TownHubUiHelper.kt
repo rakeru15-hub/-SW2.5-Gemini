@@ -1613,7 +1613,7 @@ object TownHubUiHelper {
                 specRow.addView(makePillBadge(ctx, "🌟 地域特産・限定品 ${fac.specialItemIds.size}種", "#422006", "#FDE047"))
             }
             if (fac.supportsBargainAbyss) {
-                specRow.addView(makePillBadge(ctx, "🕳 掘り出し物アビス武具", "#3B0764", "#E9D5FF", marginEndDp = 0))
+                specRow.addView(makePillBadge(ctx, "🕳 掘り出し物(低確率)", "#3B0764", "#E9D5FF", marginEndDp = 0))
             }
             card.addView(specRow)
         }
