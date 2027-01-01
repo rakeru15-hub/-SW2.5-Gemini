@@ -1795,52 +1795,7 @@ class WorldMapActivity : AppCompatActivity() {
         altScenarioId: String,
         viceFocusTarget: String
     ) {
-        if (scenarioTriggerId.isNotBlank()) {
-            if (altScenarioId.isNotBlank()) {
-                // ジャクリーンのように複数シナリオに関与する重要NPCは状況に応じた話題選択が可能
-                val s1Done = ScenarioSaveRepository.hasSavedProgress(this, scenarioTriggerId) &&
-                    ScenarioSaveRepository.loadState(this, scenarioTriggerId).isCompleted
-                if (!ScenarioSaveRepository.hasSavedProgress(this, scenarioTriggerId) &&
-                    !ScenarioSaveRepository.hasSavedProgress(this, altScenarioId)
-                ) {
-                    startActivity(
-                        Intent(this, GmScenarioActivity::class.java)
-                            .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, scenarioTriggerId)
-                            .putExtra(GmScenarioActivity.EXTRA_TRIGGER_NPC_NAME, npc.fullDisplayName)
-                    )
-                    return
-                }
-                val opts = arrayOf(
-                    "⚔ 『魔剣の迷宮〈欠片喰らい〉の冒険』の依頼について話す" + (if (s1Done) "［クリア済］" else ""),
-                    "🌙 『夜の目を追え』（違法魔香草事件）について話す"
-                )
-                StyledChoiceDialog.Builder(this)
-                    .setTitle("💬 ${npc.fullDisplayName}との会話")
-                    .setItems(opts) { _, which ->
-                        val chosen = if (which == 0) scenarioTriggerId else altScenarioId
-                        startActivity(
-                            Intent(this, GmScenarioActivity::class.java)
-                                .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, chosen)
-                                .putExtra(GmScenarioActivity.EXTRA_TRIGGER_NPC_NAME, npc.fullDisplayName)
-                        )
-                    }
-                    .setNegativeButton("キャンセル", null)
-                    .show()
-                return
-            }
-
-            startActivity(
-                Intent(this, GmScenarioActivity::class.java)
-                    .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, scenarioTriggerId)
-                    .putExtra(GmScenarioActivity.EXTRA_FOCUS_NPC_TARGET, viceFocusTarget)
-                    .putExtra(GmScenarioActivity.EXTRA_TRIGGER_NPC_NAME, npc.fullDisplayName)
-            )
-        } else {
-            startActivity(
-                Intent(this, GmScenarioActivity::class.java)
-                    .putExtra(GmScenarioActivity.EXTRA_FREE_TALK_NPC_ID, npc.id)
-            )
-        }
+        TownHubUiHelper.launchNpcConversation(this, npc, scenarioTriggerId, altScenarioId, viceFocusTarget)
     }
 
     private fun promptAcquireConnectionForPartyMember(npc: WorldNpc, tierLabel: String, honorCost: Int) {

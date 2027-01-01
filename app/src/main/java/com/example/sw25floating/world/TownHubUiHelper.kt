@@ -53,6 +53,7 @@ object TownHubUiHelper {
     class State {
         var subTabIndex: Int = 0 // 0:施設, 1:移動, 2:NPC・会話, 3:魔域
         var npcScopeMode: Int = 0 // 0:この街, 1:地方全域, 2:大陸全有名人
+        var npcAccessFilter: Int = 0 // 0:全員, 1:いま会話可, 2:要資格/条件, 3:敵対/特殊
         var isLoreExpanded: Boolean = false
         var isTravelLogExpanded: Boolean = false
         var remoteTravelDestId: String = "" // 移動タブ内で遠方目的地を選択した際のターゲットID
@@ -1706,7 +1707,7 @@ object TownHubUiHelper {
         }
         container.addView(scopeRow)
 
-        val npcs: List<WorldNpc> = when (state.npcScopeMode) {
+        val allScopedNpcs: List<WorldNpc> = when (state.npcScopeMode) {
             0 -> db.loadWorldNpcs(regionId = region.id)
             1 -> db.loadWorldNpcs(macroRegionId = region.macroRegionId)
             else -> db.loadWorldNpcs()
@@ -1714,7 +1715,82 @@ object TownHubUiHelper {
         val regNameMap = allRegions.associateBy({ it.id }, { it.name.substringBefore("（") })
         val party = CharacterRepository.loadPartyMembers(ctx)
 
-        if (npcs.isEmpty()) {
+        val evaluatedAll = allScopedNpcs.map { n ->
+            n to NpcConversationEngine.evaluateAccess(ctx, db, n, party, allScopedNpcs)
+        }
+        val cntConversable = evaluatedAll.count { it.second.status.isConversable }
+        val cntRestricted = evaluatedAll.count {
+            it.second.status in setOf(
+                NpcConversationEngine.NpcAccessStatus.BLOCKED_ROYAL_AUDIENCE,
+                NpcConversationEngine.NpcAccessStatus.BLOCKED_RECLUSIVE_RACE,
+                NpcConversationEngine.NpcAccessStatus.BLOCKED_VIP_WEALTH,
+                NpcConversationEngine.NpcAccessStatus.BLOCKED_UNDERWORLD_TIME
+            )
+        }
+        val cntHostileOrSpecial = evaluatedAll.count {
+            it.second.status in setOf(
+                NpcConversationEngine.NpcAccessStatus.BLOCKED_HOSTILE_FACTION,
+                NpcConversationEngine.NpcAccessStatus.BLOCKED_SPECIAL_STATE
+            )
+        }
+
+        if (evaluatedAll.isNotEmpty()) {
+            val filterRow = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(ctx, 9) }
+            }
+            val filterSpecs = listOf(
+                "すべて(${evaluatedAll.size})",
+                "🟢会話可($cntConversable)",
+                "🔒要資格($cntRestricted)",
+                "🚫敵対/特殊($cntHostileOrSpecial)"
+            )
+            filterSpecs.forEachIndexed { fIdx, fLabel ->
+                val fSel = state.npcAccessFilter == fIdx
+                filterRow.addView(TextView(ctx).apply {
+                    text = fLabel
+                    textSize = 10.3f
+                    gravity = Gravity.CENTER
+                    isSingleLine = true
+                    setTypeface(null, if (fSel) Typeface.BOLD else Typeface.NORMAL)
+                    setTextColor(Color.parseColor(if (fSel) "#FFFFFF" else "#94A3B8"))
+                    setBackgroundResource(if (fSel) R.drawable.bg_tab_active else R.drawable.bg_stat_cell)
+                    setPadding(dp(ctx, 4), dp(ctx, 6), dp(ctx, 4), dp(ctx, 6))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (fIdx < filterSpecs.lastIndex) marginEnd = dp(ctx, 4)
+                    }
+                    setOnClickListener {
+                        state.npcAccessFilter = fIdx
+                        onRefresh()
+                    }
+                })
+            }
+            container.addView(filterRow)
+        }
+
+        val filteredPairs = when (state.npcAccessFilter) {
+            1 -> evaluatedAll.filter { it.second.status.isConversable }
+            2 -> evaluatedAll.filter {
+                it.second.status in setOf(
+                    NpcConversationEngine.NpcAccessStatus.BLOCKED_ROYAL_AUDIENCE,
+                    NpcConversationEngine.NpcAccessStatus.BLOCKED_RECLUSIVE_RACE,
+                    NpcConversationEngine.NpcAccessStatus.BLOCKED_VIP_WEALTH,
+                    NpcConversationEngine.NpcAccessStatus.BLOCKED_UNDERWORLD_TIME
+                )
+            }
+            3 -> evaluatedAll.filter {
+                it.second.status in setOf(
+                    NpcConversationEngine.NpcAccessStatus.BLOCKED_HOSTILE_FACTION,
+                    NpcConversationEngine.NpcAccessStatus.BLOCKED_SPECIAL_STATE
+                )
+            }
+            else -> evaluatedAll
+        }
+
+        if (allScopedNpcs.isEmpty()) {
             container.addView(TextView(ctx).apply {
                 text = "この街固有の登録NPCはいません。上の『🗺 地方全域』に切り替えると周辺都市の人物を確認できます。"
                 textSize = 11.5f
@@ -1725,7 +1801,18 @@ object TownHubUiHelper {
             return
         }
 
-        for (npc in npcs) {
+        if (filteredPairs.isEmpty()) {
+            container.addView(TextView(ctx).apply {
+                text = "選択した会話条件フィルタに該当する人物はいません。『すべて』に戻すと全員を表示します。"
+                textSize = 11.5f
+                setTextColor(Color.parseColor("#94A3B8"))
+                setBackgroundResource(R.drawable.bg_rpg_tile_card)
+                setPadding(dp(ctx, 13), dp(ctx, 11), dp(ctx, 13), dp(ctx, 11))
+            })
+            return
+        }
+
+        for ((npc, accessEval) in filteredPairs) {
             val extObj = try { JSONObject(npc.extJson) } catch (_: Exception) { JSONObject() }
             val scenarioTriggerId = extObj.optString("scenario_trigger_id", "")
             val altScenarioId = extObj.optString("alt_scenario_id", "")
@@ -1777,11 +1864,30 @@ object TownHubUiHelper {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
             val badgeRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-            when {
-                isHostile && isKeyNpc -> badgeRow.addView(makePillBadge(ctx, "☠ 重要警戒人物", "#4C0519", "#FECDD3"))
-                isKeyNpc -> badgeRow.addView(makePillBadge(ctx, "🌟 シナリオ重要人物", "#3B0764", "#E9D5FF"))
-                isHostile -> badgeRow.addView(makePillBadge(ctx, "☠ 警戒・敵対", "#450A0A", "#FCA5A5"))
-                else -> badgeRow.addView(makePillBadge(ctx, "🗣 街の人物", "#0C4A6E", "#BAE6FD"))
+            badgeRow.addView(
+                makePillBadge(
+                    ctx,
+                    accessEval.badgeLabel,
+                    accessEval.status.badgeBgHex,
+                    accessEval.status.badgeFgHex
+                )
+            )
+            if (isKeyNpc) {
+                badgeRow.addView(makePillBadge(ctx, "🌟 物語関連", "#3B0764", "#E9D5FF"))
+            } else if (accessEval.status.isConversable) {
+                val modeShort = if (accessEval.sufficiency == NpcConversationEngine.ProfileSufficiency.SUFFICIENT_VERIFIED) {
+                    "🎭 個別対話"
+                } else {
+                    "📖 実務応対"
+                }
+                badgeRow.addView(
+                    makePillBadge(
+                        ctx,
+                        modeShort,
+                        accessEval.sufficiency.badgeBgHex,
+                        accessEval.sufficiency.badgeFgHex
+                    )
+                )
             }
             badgeRow.addView(makePillBadge(ctx, "📍$locName", "#1E293B", "#CBD5E1", marginEndDp = 0))
             titleCol.addView(badgeRow)
@@ -1825,25 +1931,39 @@ object TownHubUiHelper {
                 })
             }
 
-            // 会話アクションボタン（現代チャット画面 GmScenarioActivity へシームレス遷移）
-            val talkTitle = when {
-                isKeyNpc && isAtNpcRegion -> "💬 ${npc.name}に話しかける"
-                isKeyNpc -> "🧭 $locName へ向かい『${npc.name}』と会う"
-                isAtNpcRegion -> "💬 ${npc.name}と会話する"
-                else -> "🧭 $locName へ移動して『${npc.name}』と話す"
+            // 現在の冒険者状況に基づく会話可否インジケータ
+            card.addView(TextView(ctx).apply {
+                text = accessEval.statusSummary
+                textSize = 10.6f
+                setLineSpacing(dpF(ctx, 1.5f), 1f)
+                setTextColor(
+                    Color.parseColor(
+                        when {
+                            accessEval.status == NpcConversationEngine.NpcAccessStatus.CONVERSABLE_DIRECT -> "#86EFAC"
+                            accessEval.status == NpcConversationEngine.NpcAccessStatus.CONVERSABLE_INDIRECT -> "#93C5FD"
+                            accessEval.status == NpcConversationEngine.NpcAccessStatus.BLOCKED_HOSTILE_FACTION -> "#FDA4AF"
+                            else -> "#FDE68A"
+                        }
+                    )
+                )
+                setPadding(dp(ctx, 2), dp(ctx, 7), dp(ctx, 2), dp(ctx, 2))
+            })
+
+            // 会話・接触アクションボタン（状況判定・情報充足度分岐つき会話画面へ遷移）
+            val talkTitle = if (isAtNpcRegion) {
+                accessEval.actionButtonTitle
+            } else {
+                "🧭 $locName へ向かう（${accessEval.badgeLabel}）"
             }
-            val talkSub = when {
-                isKeyNpc -> "重要イベント・物語の会話画面を開く"
-                else -> "街の情勢・シャロウアビスの聞き込み判定・専門相談"
-            }
+            val talkSub = accessEval.actionButtonSubtitle
             card.addView(
                 StyledChoiceDialog.makeActionCardButton(
                     context = ctx,
                     title = talkTitle,
                     subtitle = talkSub,
-                    bgHex = if (isKeyNpc) "#4338CA" else "#0284C7",
-                    pressedHex = if (isKeyNpc) "#3730A3" else "#0369A1",
-                    borderHex = if (isKeyNpc) "#A5B4FC" else "#7DD3FC",
+                    bgHex = accessEval.buttonBgHex,
+                    pressedHex = accessEval.buttonPressedHex,
+                    borderHex = accessEval.buttonBorderHex,
                     minHeightDp = 46
                 ) {
                     if (!isAtNpcRegion) {
@@ -1941,50 +2061,63 @@ object TownHubUiHelper {
         altScenarioId: String,
         viceFocusTarget: String
     ) {
-        if (scenarioTriggerId.isNotBlank()) {
-            if (altScenarioId.isNotBlank()) {
-                val s1Done = ScenarioSaveRepository.hasSavedProgress(ctx, scenarioTriggerId) &&
-                    ScenarioSaveRepository.loadState(ctx, scenarioTriggerId).isCompleted
-                if (!ScenarioSaveRepository.hasSavedProgress(ctx, scenarioTriggerId) &&
-                    !ScenarioSaveRepository.hasSavedProgress(ctx, altScenarioId)
-                ) {
-                    ctx.startActivity(
-                        Intent(ctx, GmScenarioActivity::class.java)
-                            .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, scenarioTriggerId)
-                            .putExtra(GmScenarioActivity.EXTRA_TRIGGER_NPC_NAME, npc.fullDisplayName)
-                    )
-                    return
-                }
-                val opts = arrayOf(
-                    "⚔ 『魔剣の迷宮〈欠片喰らい〉の冒険』について話す" + (if (s1Done) "［クリア済］" else ""),
-                    "🌙 『夜の目を追え』について話す"
-                )
-                StyledChoiceDialog.Builder(ctx)
-                    .setTitle("💬 ${npc.fullDisplayName}との会話")
-                    .setItems(opts) { _, which ->
-                        val chosen = if (which == 0) scenarioTriggerId else altScenarioId
-                        ctx.startActivity(
-                            Intent(ctx, GmScenarioActivity::class.java)
-                                .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, chosen)
-                                .putExtra(GmScenarioActivity.EXTRA_TRIGGER_NPC_NAME, npc.fullDisplayName)
-                        )
-                    }
-                    .setNegativeButton("キャンセル", null)
-                    .show()
-                return
-            }
-            ctx.startActivity(
-                Intent(ctx, GmScenarioActivity::class.java)
-                    .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, scenarioTriggerId)
-                    .putExtra(GmScenarioActivity.EXTRA_FOCUS_NPC_TARGET, viceFocusTarget)
-                    .putExtra(GmScenarioActivity.EXTRA_TRIGGER_NPC_NAME, npc.fullDisplayName)
-            )
-        } else {
+        if (scenarioTriggerId.isBlank()) {
             ctx.startActivity(
                 Intent(ctx, GmScenarioActivity::class.java)
                     .putExtra(GmScenarioActivity.EXTRA_FREE_TALK_NPC_ID, npc.id)
             )
+            return
         }
+
+        val db = Sw25Database.getInstance(ctx)
+        val party = CharacterRepository.loadPartyMembers(ctx)
+        val eval = NpcConversationEngine.evaluateAccess(ctx, db, npc, party)
+        val s1Title = NpcConversationEngine.resolveScenarioTitle(scenarioTriggerId)
+        val s1Done = ScenarioSaveRepository.hasSavedProgress(ctx, scenarioTriggerId) &&
+            ScenarioSaveRepository.loadState(ctx, scenarioTriggerId).isCompleted
+
+        val items = mutableListOf<Pair<String, () -> Unit>>()
+        items.add(
+            "${eval.actionButtonTitle}（${eval.badgeLabel}）" to {
+                ctx.startActivity(
+                    Intent(ctx, GmScenarioActivity::class.java)
+                        .putExtra(GmScenarioActivity.EXTRA_FREE_TALK_NPC_ID, npc.id)
+                )
+            }
+        )
+        items.add(
+            "⚔ シナリオ『$s1Title』を進める" + (if (s1Done) "［クリア済］" else "") to {
+                ctx.startActivity(
+                    Intent(ctx, GmScenarioActivity::class.java)
+                        .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, scenarioTriggerId)
+                        .putExtra(GmScenarioActivity.EXTRA_FOCUS_NPC_TARGET, viceFocusTarget)
+                        .putExtra(GmScenarioActivity.EXTRA_TRIGGER_NPC_NAME, npc.fullDisplayName)
+                )
+            }
+        )
+        if (altScenarioId.isNotBlank()) {
+            val s2Title = NpcConversationEngine.resolveScenarioTitle(altScenarioId)
+            val s2Done = ScenarioSaveRepository.hasSavedProgress(ctx, altScenarioId) &&
+                ScenarioSaveRepository.loadState(ctx, altScenarioId).isCompleted
+            items.add(
+                "⚔ シナリオ『$s2Title』を進める" + (if (s2Done) "［クリア済］" else "") to {
+                    ctx.startActivity(
+                        Intent(ctx, GmScenarioActivity::class.java)
+                            .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, altScenarioId)
+                            .putExtra(GmScenarioActivity.EXTRA_FOCUS_NPC_TARGET, viceFocusTarget)
+                            .putExtra(GmScenarioActivity.EXTRA_TRIGGER_NPC_NAME, npc.fullDisplayName)
+                    )
+                }
+            )
+        }
+
+        StyledChoiceDialog.Builder(ctx)
+            .setTitle("💬 ${npc.fullDisplayName}")
+            .setItems(items.map { it.first }.toTypedArray()) { _, which ->
+                items.getOrNull(which)?.second?.invoke()
+            }
+            .setNegativeButton("キャンセル", null)
+            .show()
     }
 
     private fun promptAcquireNpcConnection(

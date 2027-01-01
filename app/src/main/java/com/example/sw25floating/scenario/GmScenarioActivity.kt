@@ -28,6 +28,7 @@ import com.example.sw25floating.data.Sw25Database
 import com.example.sw25floating.data.WorldNpc
 import com.example.sw25floating.data.WorldRegion
 import com.example.sw25floating.shop.ShopActivity
+import com.example.sw25floating.world.NpcConversationEngine
 import com.example.sw25floating.world.RaxiaWorldRepository
 import com.example.sw25floating.world.WorldCombatPayload
 import com.example.sw25floating.ui.PixelArtIconRenderer
@@ -329,73 +330,73 @@ class GmScenarioActivity : AppCompatActivity() {
         val party = ScenarioPartyHelper.loadActiveParty(this)
         state.syncPartySheets(party)
         state.inDungeonMapMode = false
+        isMapPanelVisible = false
 
-        val regTitle = freeTalkRegion?.fullTitle ?: "街の拠点"
-        state.appendGm(
-            "$regTitle にて、${npc.roleTitle.ifBlank { "地域の有力者" }}『${npc.fullDisplayName}』と対面しました。",
-            "📍 $regTitle"
-        )
-        val greeting = when (npc.alignment) {
-            "hostile" -> "「ほう……俺の前に姿を現すとは命知らずな冒険者だな。何の用だ？」"
-            else -> "「ようこそ、冒険者諸君。私は${npc.fullDisplayName}（${npc.roleTitle}）。この地で聞きたいことや力になれることがあれば遠慮なく話してくれたまえ」"
-        }
-        state.appendNpc(
-            name = npc.fullDisplayName,
-            title = listOf(npc.roleTitle, npc.race, npc.age).filter { it.isNotBlank() }.joinToString("・"),
-            emoji = if (npc.alignment == "hostile") "☠" else "🗣",
-            colorHex = if (npc.alignment == "hostile") "#F43F5E" else "#38BDF8",
-            speech = greeting
+        NpcConversationEngine.initializeConversationSession(
+            ctx = this,
+            db = db,
+            npc = npc,
+            region = freeTalkRegion,
+            state = state
         )
         renderAll(scrollToBottom = true)
     }
 
-    private fun buildFreeTalkChoices(npc: WorldNpc): List<ScenarioChoiceOption> {
-        val out = mutableListOf<ScenarioChoiceOption>()
-        out.add(
-            ScenarioChoiceOption(
-                "ft_ask_region", "🏛", "この街の統治・風土・守りの剣について尋ねる",
-                "「この地域の情勢や風土について教えていただけますか？」",
-                freeTalkRegion?.name ?: "", "primary"
-            )
+    private fun buildFreeTalkChoices(npc: WorldNpc): List<ScenarioChoiceOption> =
+        NpcConversationEngine.buildChoicesForNpc(
+            ctx = this,
+            db = db,
+            npc = npc,
+            region = freeTalkRegion,
+            state = state
         )
-        out.add(
-            ScenarioChoiceOption(
-                "ft_ask_abyss_rumor", "🎲", "近隣の“奈落の魔域”や事件の噂を聞き込む［聞き込み判定］",
-                "「最近この周辺で“奈落の魔域”や不穏な噂はありませんか？」",
-                "代表者またはパーティ全体で聞き込み判定を実行", "check"
-            )
+
+    private fun promptFreeTalkConnectionDialog(npc: WorldNpc) {
+        val party = ScenarioPartyHelper.loadActiveParty(this)
+        val wasConversable = NpcConversationEngine.evaluateAccess(this, db, npc, party).status.isConversable
+        val tiers = listOfNotNull(
+            npc.honorAcquaintance?.let { "顔見知り" to it },
+            npc.honorFriend?.let { "友人" to it },
+            npc.honorCloseFriend?.let { "貴重な友人" to it }
         )
-        if (npc.specialtyBenefit.isNotBlank() || npc.description.isNotBlank()) {
-            out.add(
-                ScenarioChoiceOption(
-                    "ft_ask_specialty", "✨", "${npc.name}の専門分野・人脈の助言を求める",
-                    "「あなたの専門や、私たちが頼れる事柄について伺いたいです」",
-                    npc.specialtyBenefit.ifBlank { "人物詳細を確認" }, "sub"
-                )
-            )
-        }
-        if (npc.isConnectable) {
-            val costInfo = listOfNotNull(
-                npc.honorAcquaintance?.let { "顔見知り:${it}点" },
-                npc.honorFriend?.let { "友人:${it}点" },
-                npc.honorCloseFriend?.let { "貴重な友人:${it}点" }
-            ).joinToString(" / ")
-            out.add(
-                ScenarioChoiceOption(
-                    "ft_make_connection", "🤝", "名誉点を使って『${npc.name}』とコネクションを結ぶ",
-                    "「今後とも良き誼（よしみ）を結ばせてください！」",
-                    costInfo, "warn"
-                )
-            )
-        }
-        out.add(
-            ScenarioChoiceOption(
-                "ft_leave", "🗺", "会話を終えて街へ戻る",
-                "「貴重なお話をありがとうございました。それではまた！」",
-                "", "move"
-            )
-        )
-        return out
+        if (party.isEmpty() || tiers.isEmpty()) return
+        val tierLabels = tiers.map { "${it.first}（消費名誉点: ${it.second}点）" }.toTypedArray()
+        StyledChoiceDialog.Builder(this)
+            .setTitle("🤝 ${npc.name} と結ぶ関係段階")
+            .setItems(tierLabels) { _, tIdx ->
+                val (tName, cost) = tiers[tIdx]
+                val pcLabels = party.map { "${it.characterName}（残名誉点: ${it.remainingHonorPoints()}点 / 総名誉:${it.honor}点）" }.toTypedArray()
+                StyledChoiceDialog.Builder(this)
+                    .setTitle("コネクションを取得するPCを選択")
+                    .setItems(pcLabels) { _, pIdx ->
+                        val chosenPc = party[pIdx]
+                        val (ok, msg) = RaxiaWorldRepository.acquireNpcConnection(this, chosenPc, npc, tName, cost)
+                        if (ok) {
+                            val freshParty = ScenarioPartyHelper.loadActiveParty(this)
+                            state.syncPartySheets(freshParty)
+                            state.appendSystem("🤝 $msg", "コネクション成立")
+                            val nowEval = NpcConversationEngine.evaluateAccess(this, db, npc, freshParty)
+                            if (!wasConversable && nowEval.status.isConversable) {
+                                state.appendSystem("🔓 正式な人脈・武勲が確認され、『${npc.fullDisplayName}』との直接対話が解禁されました！", "面会解禁")
+                                NpcConversationEngine.initializeConversationSession(this, db, npc, freeTalkRegion, state)
+                            } else {
+                                val line = NpcConversationEngine.buildConnectionAcquiredSpeech(npc, chosenPc.characterName, tName)
+                                if (line.isNotBlank()) {
+                                    state.appendNpc(npc.fullDisplayName, npc.roleTitle, "🤝", "#34D399", line)
+                                } else {
+                                    state.appendGm("『${npc.fullDisplayName}』は${chosenPc.characterName}との【$tName】としての誼を確かに認め、今後の協力を約してくれました。", "🤝 人脈締結")
+                                }
+                            }
+                        } else {
+                            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                        }
+                        renderAll(true)
+                    }
+                    .setNegativeButton("キャンセル", null)
+                    .show()
+            }
+            .setNegativeButton("キャンセル", null)
+            .show()
     }
 
     private fun handleFreeTalkChoice(
@@ -403,96 +404,23 @@ class GmScenarioActivity : AppCompatActivity() {
         choice: ScenarioChoiceOption,
         onRequestCheck: (ActionCheckSpec, (ActionCheckResult) -> Unit) -> Unit
     ) {
-        if (choice.playerSpeechText.isNotBlank()) state.appendPlayer(choice.playerSpeechText)
-        val reg = freeTalkRegion
-        when (choice.id) {
-            "ft_ask_region" -> {
-                val msg = if (reg != null) {
-                    "「ここ『${reg.fullTitle}』は${reg.ruler.ifBlank { "地元の領主・議会" }}が治めておる（${reg.defenseSwordLabel()}）。\n" +
-                        "${reg.climateCulture.ifBlank { reg.description }}\n" +
-                        "旅の支度が必要なら、街の店舗やギルドにも顔を出していくといい」"
-                } else {
-                    "「${npc.description}」"
-                }
-                state.appendNpc(npc.fullDisplayName, npc.roleTitle, "🗣", "#38BDF8", msg)
-                renderAll(true)
-            }
-            "ft_ask_abyss_rumor" -> {
-                val baseLv = Regex("\\d+").find(reg?.recommendedLv.orEmpty())?.value?.toIntOrNull() ?: 3
-                val dc = (baseLv + 7).coerceIn(9, 17)
-                onRequestCheck(
-                    ActionCheckSpec(
-                        checkId = "ft_rumor_${npc.id}",
-                        title = "${npc.name}からの情報収集（聞き込み判定）",
-                        skillKind = CheckSkillKind.GATHER_INFO,
-                        mode = CheckExecutionMode.PARTY_ANY_ONE,
-                        targetDc = dc,
-                        description = "近隣の“奈落の魔域”（シャロウアビス）や依頼の情報を聞き出します。"
-                    )
-                ) { res ->
-                    state.appendSystem(res.formatChipText(), "聞き込み判定")
-                    if (reg != null) {
-                        val abyss = RaxiaWorldRepository.getOrSpawnShallowAbyssForRegion(this, reg)
-                        if (res.overallSuccess) {
-                            val map = RaxiaWorldRepository.loadActiveShallowAbysses(this)
-                            map[reg.id] = abyss.copy(isAppraised = true)
-                            RaxiaWorldRepository.saveActiveShallowAbysses(this, map)
-                            state.appendNpc(
-                                npc.fullDisplayName, npc.roleTitle, "🗣", "#34D399",
-                                "「さすが耳が早いな。実は近郊で『${abyss.title}』が確認されていてな、脅威度は【${abyss.threatLevel}】前後、内部環境は『${abyss.warpEnvironment}』と報告されている。世界地図の『🕳 アビス』タブからいつでも討伐へ向かえるぞ！」"
-                            )
-                        } else {
-                            state.appendNpc(
-                                npc.fullDisplayName, npc.roleTitle, "🗣", "#94A3B8",
-                                "「近郊に『${abyss.title}』の歪みが観測されているのだが、正確な脅威度まではまだ掴めておらん。〈悪魔の血盤〉を用意して現地で確かめてくれ」"
-                            )
-                        }
-                    }
-                    renderAll(true)
-                }
-            }
-            "ft_ask_specialty" -> {
-                val ben = if (npc.specialtyBenefit.isNotBlank()) "\n（★人脈恩恵: ${npc.specialtyBenefit}）" else ""
-                state.appendNpc(
-                    npc.fullDisplayName, npc.roleTitle, "🗣", "#FBBF24",
-                    "「私について知りたいか？ ${npc.description}$ben」"
-                )
-                renderAll(true)
-            }
-            "ft_make_connection" -> {
-                val party = ScenarioPartyHelper.loadActiveParty(this)
-                val tiers = listOfNotNull(
-                    npc.honorAcquaintance?.let { "顔見知り" to it },
-                    npc.honorFriend?.let { "友人" to it },
-                    npc.honorCloseFriend?.let { "貴重な友人" to it }
-                )
-                if (party.isEmpty() || tiers.isEmpty()) return
-                val tierLabels = tiers.map { "${it.first}（消費名誉点: ${it.second}点）" }.toTypedArray()
-                StyledChoiceDialog.Builder(this)
-                    .setTitle("🤝 ${npc.name} と結ぶ関係段階")
-                    .setItems(tierLabels) { _, tIdx ->
-                        val (tName, cost) = tiers[tIdx]
-                        val pcLabels = party.map { "${it.characterName}（残名誉点: ${it.remainingHonorPoints()}点）" }.toTypedArray()
-                        StyledChoiceDialog.Builder(this)
-                            .setTitle("コネクションを取得するPCを選択")
-                            .setItems(pcLabels) { _, pIdx ->
-                                val (ok, msg) = RaxiaWorldRepository.acquireNpcConnection(this, party[pIdx], npc, tName, cost)
-                                if (ok) {
-                                    state.appendSystem("🤝 $msg", "コネクション成立")
-                                    state.appendNpc(npc.fullDisplayName, npc.roleTitle, "🤝", "#34D399", "「よろしく頼むぞ、${party[pIdx].characterName}。困った時はいつでも私の名を出すといい！」")
-                                } else {
-                                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-                                }
-                                renderAll(true)
-                            }
-                            .setNegativeButton("キャンセル", null)
-                            .show()
-                    }
-                    .setNegativeButton("キャンセル", null)
-                    .show()
-            }
-            "ft_leave" -> finish()
-        }
+        NpcConversationEngine.handleConversationChoice(
+            ctx = this,
+            db = db,
+            npc = npc,
+            region = freeTalkRegion,
+            state = state,
+            choice = choice,
+            onRequestCheck = onRequestCheck,
+            onOpenScenario = { scenarioId, focusTarget ->
+                loadAndStartScenario(scenarioId, focusTarget, npc.fullDisplayName)
+            },
+            onOpenConnectionDialog = {
+                promptFreeTalkConnectionDialog(npc)
+            },
+            onFinishLeave = { finish() },
+            onRefreshAll = { renderAll(true) }
+        )
     }
 
     // =========================================================================
@@ -782,12 +710,15 @@ class GmScenarioActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
+        val partyNow = ScenarioPartyHelper.loadActiveParty(this)
+        val evalNow = NpcConversationEngine.evaluateAccess(this, db, npc, partyNow)
         col.addView(TextView(this).apply {
             val regTitle = freeTalkRegion?.name?.substringBefore("（") ?: "街の拠点"
-            text = "📍 $regTitle ｜ NPC DIALOGUE"
+            val modeText = if (evalNow.status.isConversable) " ｜ ${evalNow.sufficiency.badgeLabel}" else ""
+            text = "📍 $regTitle ｜ ${evalNow.badgeLabel}$modeText"
             textSize = 10f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#7DD3FC"))
+            setTextColor(Color.parseColor(if (evalNow.status.isConversable) "#7DD3FC" else "#FDE68A"))
         })
         col.addView(TextView(this).apply {
             text = npc.fullDisplayName
@@ -882,7 +813,11 @@ class GmScenarioActivity : AppCompatActivity() {
 
         val ringHex = entry.avatarColorHex.ifBlank { "#38BDF8" }
         val ringCol = try { Color.parseColor(ringHex) } catch (_: Exception) { Color.parseColor("#38BDF8") }
-        val npcSpriteId = freeTalkNpc?.let { PixelArtIconRenderer.resolveForWorldNpc(it) }
+        val npcSpriteId = freeTalkNpc?.takeIf { target ->
+            entry.speakerName == target.fullDisplayName ||
+                entry.speakerName == target.name ||
+                (entry.speakerName.contains(target.name) && !entry.speakerName.contains("取次ぎ") && !entry.speakerName.contains("鉄扉"))
+        }?.let { PixelArtIconRenderer.resolveForWorldNpc(it) }
             ?: PixelArtIconRenderer.resolveForSpeaker(entry.speakerName, entry.speakerTitle)
         val avatar = PixelArtIconRenderer.createAvatarImageView(
             context = this,
