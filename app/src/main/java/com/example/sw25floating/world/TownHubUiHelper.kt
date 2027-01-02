@@ -276,6 +276,14 @@ object TownHubUiHelper {
                         .putExtra(WorldMapActivity.EXTRA_FOCUS_REGION_ID, focusId)
                         .putExtra(WorldMapActivity.EXTRA_INITIAL_TAB, SUBTAB_TRAVEL)
                 )
+            },
+            onOpenRegionalMap = { reg ->
+                ctx.startActivity(
+                    Intent(ctx, WorldMapActivity::class.java)
+                        .putExtra(WorldMapActivity.EXTRA_OPEN_MAP_CANVAS, true)
+                        .putExtra(WorldMapActivity.EXTRA_FOCUS_REGION_ID, reg.id)
+                        .putExtra(WorldMapActivity.EXTRA_INITIAL_MAP_TIER, WorldMapActivity.TIER_REGIONAL)
+                )
             }
         )
     }
@@ -296,7 +304,8 @@ object TownHubUiHelper {
         showDestinationPickerInTravel: Boolean,
         onRefresh: () -> Unit,
         onSwitchToTravelForRegion: (WorldRegion) -> Unit,
-        onFocusRegionInBrowser: ((String) -> Unit)?
+        onFocusRegionInBrowser: ((String) -> Unit)?,
+        onOpenRegionalMap: ((WorldRegion) -> Unit)? = null
     ) {
         when (state.subTabIndex) {
             SUBTAB_FACILITIES -> renderFacilitiesSection(
@@ -318,7 +327,8 @@ object TownHubUiHelper {
                 currentPartyRegion = currentPartyRegion,
                 state = state,
                 onRefresh = onRefresh,
-                onSwitchToTravel = { onSwitchToTravelForRegion(viewedRegion) }
+                onSwitchToTravel = { onSwitchToTravelForRegion(viewedRegion) },
+                onOpenRegionalMap = onOpenRegionalMap
             )
             SUBTAB_TRAVEL -> renderTravelSection(
                 ctx = ctx,
@@ -524,7 +534,7 @@ object TownHubUiHelper {
         return card
     }
 
-    private fun ensureValidBuildingSelection(
+    fun ensureValidBuildingSelection(
         region: WorldRegion,
         buildings: List<TownMapAndBuildingEngine.TownBuilding>,
         state: State
@@ -876,12 +886,15 @@ object TownHubUiHelper {
         currentPartyRegion: WorldRegion,
         state: State,
         onRefresh: () -> Unit,
-        onSwitchToTravel: () -> Unit
+        onSwitchToTravel: () -> Unit,
+        onOpenRegionalMap: ((WorldRegion) -> Unit)? = null
     ) {
         val isHere = region.id == currentPartyRegion.id
         val townLayout = TownMapAndBuildingEngine.buildTownLayout(db, region)
         val buildings = townLayout.buildings
         val selectedBuilding = ensureValidBuildingSelection(region, buildings, state)
+        val hiResCity = AlframeHighResAtlasEngine.getCityBasemapSpec(ctx, region.id)
+        val regAtlas = AlframeHighResAtlasEngine.findRegionalAtlasForRegionId(ctx, region.id, region.macroRegionId)
 
         val mapCard = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -899,28 +912,57 @@ object TownHubUiHelper {
         }
         val titleCol = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(ctx, 6)
+            }
         }
         titleCol.addView(TextView(ctx).apply {
-            text = "🗺 ${region.name.substringBefore("（")} 街区マップ（全${buildings.size}施設）"
-            textSize = 13.5f
+            val hiPrefix = if (hiResCity != null) "✨ " else "🗺 "
+            text = "${hiPrefix}${region.name.substringBefore("（")} 街区詳細図（全${buildings.size}施設）"
+            textSize = 13.2f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
         })
         titleCol.addView(TextView(ctx).apply {
-            text = townLayout.mapSubtitle
-            textSize = 10.3f
-            setTextColor(Color.parseColor("#93C5FD"))
+            val hiSub = if (hiResCity != null) "専用高精細イラスト街図 ｜ " else ""
+            text = "${hiSub}${townLayout.mapSubtitle}"
+            textSize = 10.1f
+            setTextColor(Color.parseColor(if (hiResCity != null) "#FDE68A" else "#93C5FD"))
         })
         headRow.addView(titleCol)
 
+        if (onOpenRegionalMap != null) {
+            val shortReg = (regAtlas?.title ?: "地方図")
+                .removeSuffix("詳細図").removeSuffix("広域詳細図").removeSuffix("地方").trim()
+            headRow.addView(TextView(ctx).apply {
+                text = "🗺 ${shortReg}図へ"
+                textSize = 10.0f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#E0F2FE"))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dpF(ctx, 99f)
+                    setColor(Color.parseColor("#0C4A6E"))
+                    setStroke(dp(ctx, 1), Color.parseColor("#38BDF8"))
+                }
+                setPadding(dp(ctx, 9), dp(ctx, 5), dp(ctx, 9), dp(ctx, 5))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(ctx, 5) }
+                setOnClickListener {
+                    onOpenRegionalMap(region)
+                }
+            })
+        }
+
         headRow.addView(TextView(ctx).apply {
-            text = if (state.isTownMapExpanded) "🔽 標準サイズ" else "🔍 さらに拡大"
-            textSize = 10.5f
+            text = if (state.isTownMapExpanded) "🔽 標準" else "🔍 拡大枠"
+            textSize = 10.0f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#BAE6FD"))
             setBackgroundResource(R.drawable.bg_rpg_resource_pill)
-            setPadding(dp(ctx, 10), dp(ctx, 5), dp(ctx, 10), dp(ctx, 5))
+            setPadding(dp(ctx, 9), dp(ctx, 5), dp(ctx, 9), dp(ctx, 5))
             setOnClickListener {
                 state.isTownMapExpanded = !state.isTownMapExpanded
                 onRefresh()
@@ -939,6 +981,13 @@ object TownHubUiHelper {
             onBuildingTapped = { tapped ->
                 state.enteredBuildingRegionId = region.id
                 state.enteredBuildingId = tapped.id
+                onRefresh()
+            }
+            onBuildingEnterRequested = { tapped ->
+                state.enteredBuildingRegionId = region.id
+                state.enteredBuildingId = tapped.id
+                state.isInsideBuilding = true
+                state.subTabIndex = SUBTAB_FACILITIES
                 onRefresh()
             }
         }

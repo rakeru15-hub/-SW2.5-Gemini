@@ -1,13 +1,11 @@
 package com.example.sw25floating.world
 
-import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.util.TypedValue
-import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -32,11 +30,10 @@ import java.text.NumberFormat
 import java.util.Locale
 
 /**
- * ラクシア世界・アルフレイム大陸＆ケルディオン大陸 ワールドマップ統合画面 (v27 モダン刷新版)
- * - インタラクティブ大陸アトラス（沿岸浅海グロー・山脈河川・現在地➔目的地ルート発光ハイライト・スマートラベル衝突回避）
- * - 検索・フィルタ・所要時間/運賃比較つき「目的地エクスプローラー」BottomSheet
- * - TownHubUiHelper / WorldTravelUiHelper と完全統合された5機能タブ（施設 / 街図 / 移動 / 名鑑 / 魔域）
- * - 地域サプリメント＆MOD拡張データパック（priority優先上書き）のモダンBottomSheet管理
+ * ラクシア世界・アルフレイム大陸＆ケルディオン大陸 3階層シームレス連携ワールドマップ画面 (v29)
+ * - Tier 0 (`🌍 大陸全図`): 2560×2560 QHD+ ヒルシェード＋サブピクセルベクター大陸全図（BitmapRegionDecoder部分ストリーム）
+ * - Tier 1 (`🗺 地方詳細図`): ブルライト・ドーデン・オーレルム・コルガナ・東方広域の専用高解像度詳細図（密集解消座標・域外ゲートウェイ矢印連携）
+ * - Tier 2 (`🏰 街区詳細図`): グランゼール・キングスフォール・ユーシズ・ヴァイスシティ・ハーヴェス等の高精細都市建築図＋ワンタップ施設入館
  */
 class WorldMapActivity : AppCompatActivity() {
 
@@ -44,6 +41,11 @@ class WorldMapActivity : AppCompatActivity() {
         const val EXTRA_INITIAL_TAB = "extra_initial_tab"
         const val EXTRA_OPEN_MAP_CANVAS = "extra_open_map_canvas"
         const val EXTRA_FOCUS_REGION_ID = "extra_focus_region_id"
+        const val EXTRA_INITIAL_MAP_TIER = "extra_initial_map_tier"
+
+        const val TIER_CONTINENT = 0
+        const val TIER_REGIONAL = 1
+        const val TIER_CITY = 2
     }
 
     private lateinit var db: Sw25Database
@@ -54,10 +56,22 @@ class WorldMapActivity : AppCompatActivity() {
     private lateinit var containerMacroChips: LinearLayout
     private lateinit var layoutMapCanvasCard: LinearLayout
     private lateinit var btnWorldToggleMap: Button
+    private lateinit var tabTierContinent: TextView
+    private lateinit var tabTierRegional: TextView
+    private lateinit var tabTierCity: TextView
     private lateinit var frameMapContainer: FrameLayout
     private lateinit var mapView: RaxiaMapView
+    private lateinit var inlineTownMapView: TownLocalMapView
     private lateinit var tvMapRouteOverlayBadge: TextView
     private lateinit var btnMapToggleSize: Button
+    private lateinit var btnMapLayerSettings: Button
+    private lateinit var btnMapTierDrill: Button
+    private lateinit var layoutInlineCityBuildingBar: LinearLayout
+    private lateinit var tvInlineCityBuildingMeta: TextView
+    private lateinit var tvInlineCityBuildingTitle: TextView
+    private lateinit var btnInlineCityBuildingEnter: Button
+    private lateinit var layoutMapLegendWorld: View
+    private lateinit var tvMapLegendCity: View
     private lateinit var containerRegionQuickChips: LinearLayout
     private lateinit var tvSelectedTitle: TextView
     private lateinit var tvSelectedBadge: TextView
@@ -76,6 +90,7 @@ class WorldMapActivity : AppCompatActivity() {
     private var currentPartyRegionId: String = "bullight_harves"
     private var selectedRegionId: String = "bullight_harves"
     private var activeMacroFilterId: String = "" // "" = 全域
+    private var activeMapTier: Int = TIER_CONTINENT
     private var activeTabIndex: Int = 0          // 0:施設, 1:街図, 2:移動, 3:名鑑, 4:魔域
     private var npcScopeMode: Int = 0            // 0:この街, 1:この地方全域, 2:大陸全NPC
     private var isMapCanvasVisible: Boolean = true
@@ -134,17 +149,24 @@ class WorldMapActivity : AppCompatActivity() {
 
         activeTabIndex = intent.getIntExtra(EXTRA_INITIAL_TAB, 0).coerceIn(0, 4)
         isMapCanvasVisible = intent.getBooleanExtra(EXTRA_OPEN_MAP_CANVAS, true)
+        activeMapTier = intent.getIntExtra(EXTRA_INITIAL_MAP_TIER, TIER_CONTINENT).coerceIn(TIER_CONTINENT, TIER_CITY)
         reloadWorldData()
 
         val focusTarget = intent.getStringExtra(EXTRA_FOCUS_REGION_ID).orEmpty()
-        if (focusTarget.isNotBlank() && allRegions.any { it.id == focusTarget }) {
-            selectedRegionId = focusTarget
+        selectedRegionId = if (focusTarget.isNotBlank() && allRegions.any { it.id == focusTarget }) {
+            focusTarget
         } else {
-            selectedRegionId = currentPartyRegionId
+            currentPartyRegionId
         }
+        if (activeMapTier == TIER_REGIONAL) {
+            selectedRegion()?.macroRegionId?.let { activeMacroFilterId = it }
+        }
+        applyMapTierState(resetCamera = true)
         refreshAllUi()
         mapView.post {
-            focusMapCameraOnSelection()
+            if (activeMapTier != TIER_CITY) {
+                focusMapCameraOnSelection()
+            }
         }
     }
 
@@ -192,10 +214,24 @@ class WorldMapActivity : AppCompatActivity() {
         containerMacroChips = findViewById(R.id.container_macro_chips)
         layoutMapCanvasCard = findViewById(R.id.layout_world_map_canvas_card)
         btnWorldToggleMap = findViewById(R.id.btn_world_toggle_map)
+        tabTierContinent = findViewById(R.id.tab_map_tier_continent)
+        tabTierRegional = findViewById(R.id.tab_map_tier_regional)
+        tabTierCity = findViewById(R.id.tab_map_tier_city)
         frameMapContainer = findViewById(R.id.frame_world_map_container)
         mapView = findViewById(R.id.raxia_map_view)
+        inlineTownMapView = findViewById(R.id.world_inline_town_map_view)
+        inlineTownMapView.showInternalCompassBadge = false
+        inlineTownMapView.alwaysCaptureTouch = true
         tvMapRouteOverlayBadge = findViewById(R.id.tv_map_route_overlay_badge)
         btnMapToggleSize = findViewById(R.id.btn_map_toggle_size)
+        btnMapLayerSettings = findViewById(R.id.btn_map_layer_settings)
+        btnMapTierDrill = findViewById(R.id.btn_map_tier_drill)
+        layoutInlineCityBuildingBar = findViewById(R.id.layout_inline_city_building_bar)
+        tvInlineCityBuildingMeta = findViewById(R.id.tv_inline_city_building_meta)
+        tvInlineCityBuildingTitle = findViewById(R.id.tv_inline_city_building_title)
+        btnInlineCityBuildingEnter = findViewById(R.id.btn_inline_city_building_enter)
+        layoutMapLegendWorld = findViewById(R.id.layout_map_legend_world)
+        tvMapLegendCity = findViewById(R.id.tv_map_legend_city)
         containerRegionQuickChips = findViewById(R.id.container_region_quick_chips)
         tvSelectedTitle = findViewById(R.id.tv_selected_region_title)
         tvSelectedBadge = findViewById(R.id.tv_selected_region_badge)
@@ -213,6 +249,65 @@ class WorldMapActivity : AppCompatActivity() {
         containerTabContent = findViewById(R.id.container_world_tab_content)
     }
 
+    private fun resolveTargetRegionalAtlas(): AlframeHighResAtlasEngine.RegionalAtlasSpec? {
+        val sel = selectedRegion()
+        if (sel != null) {
+            AlframeHighResAtlasEngine.findRegionalAtlasForRegionId(this, sel.id, sel.macroRegionId)?.let { return it }
+        }
+        if (activeMacroFilterId.isNotBlank()) {
+            AlframeHighResAtlasEngine.findRegionalAtlasForMacro(this, activeMacroFilterId)?.let { return it }
+        }
+        return AlframeHighResAtlasEngine.getAllRegionalAtlases(this).firstOrNull()
+    }
+
+    private fun shortRegionalTitle(atlas: AlframeHighResAtlasEngine.RegionalAtlasSpec?): String {
+        val t = atlas?.title ?: "地方詳細図"
+        return t.removeSuffix("詳細図").removeSuffix("広域詳細図").removeSuffix("地方").trim() + "詳細"
+    }
+
+    private fun setMapTier(newTier: Int, resetCamera: Boolean = true) {
+        activeMapTier = newTier.coerceIn(TIER_CONTINENT, TIER_CITY)
+        applyMapTierState(resetCamera = resetCamera)
+        refreshAllUi()
+        if (activeMapTier == TIER_CONTINENT && resetCamera) {
+            mapView.post { focusMapCameraOnSelection() }
+        }
+    }
+
+    private fun applyMapTierState(resetCamera: Boolean) {
+        when (activeMapTier) {
+            TIER_CONTINENT -> {
+                mapView.visibility = View.VISIBLE
+                inlineTownMapView.visibility = View.GONE
+                mapView.setRegionalAtlasMode(null, resetCamera = resetCamera)
+            }
+            TIER_REGIONAL -> {
+                mapView.visibility = View.VISIBLE
+                inlineTownMapView.visibility = View.GONE
+                val atlas = resolveTargetRegionalAtlas()
+                mapView.setRegionalAtlasMode(atlas, resetCamera = resetCamera)
+            }
+            TIER_CITY -> {
+                mapView.visibility = View.GONE
+                inlineTownMapView.visibility = View.VISIBLE
+                if (resetCamera) {
+                    inlineTownMapView.resetZoom()
+                }
+            }
+        }
+    }
+
+    private fun enterBuildingFromInlineCityMap(region: WorldRegion, bld: TownMapAndBuildingEngine.TownBuilding) {
+        sharedTownState.enteredBuildingRegionId = region.id
+        sharedTownState.enteredBuildingId = bld.id
+        sharedTownState.isInsideBuilding = true
+        activeTabIndex = TownHubUiHelper.SUBTAB_FACILITIES
+        refreshAllUi()
+        svWorldMain.post {
+            svWorldMain.smoothScrollTo(0, layoutWorldTabBar.top)
+        }
+    }
+
     private fun openDestinationSearchSheet() {
         val cur = currentRegion() ?: return
         WorldTravelUiHelper.showDestinationExplorerBottomSheet(
@@ -226,19 +321,30 @@ class WorldMapActivity : AppCompatActivity() {
             initialMacroFilterId = activeMacroFilterId
         ) { picked ->
             selectedRegionId = picked.id
+            if (activeMacroFilterId.isNotBlank() && picked.macroRegionId != activeMacroFilterId) {
+                activeMacroFilterId = picked.macroRegionId
+            }
             if (picked.id != currentPartyRegionId) {
                 activeTabIndex = TownHubUiHelper.SUBTAB_TRAVEL
             }
+            if (activeMapTier == TIER_REGIONAL) {
+                applyMapTierState(resetCamera = true)
+            } else if (activeMapTier == TIER_CITY) {
+                inlineTownMapView.resetZoom()
+            }
             refreshAllUi()
-            if (isMapCanvasVisible) {
+            if (isMapCanvasVisible && activeMapTier != TIER_CITY) {
                 mapView.post { focusMapCameraOnSelection() }
             }
         }
     }
 
     private fun focusMapCameraOnSelection() {
+        if (activeMapTier == TIER_CITY) return
         val pv = quickRouteMap[selectedRegionId]
-        if (selectedRegionId != currentPartyRegionId && pv != null && pv.pathNodeIds.size >= 2) {
+        if (activeMapTier == TIER_REGIONAL) {
+            mapView.resetOverview()
+        } else if (selectedRegionId != currentPartyRegionId && pv != null && pv.pathNodeIds.size >= 2) {
             mapView.focusOnRoute(pv.pathNodeIds)
         } else {
             mapView.focusOnRegionId(selectedRegionId, 1.85f)
@@ -253,23 +359,76 @@ class WorldMapActivity : AppCompatActivity() {
         btnWorldToggleMap.setOnClickListener {
             isMapCanvasVisible = !isMapCanvasVisible
             refreshAllUi()
-            if (isMapCanvasVisible) {
+            if (isMapCanvasVisible && activeMapTier != TIER_CITY) {
                 mapView.post { focusMapCameraOnSelection() }
+            }
+        }
+
+        // 3階層パンくずタブ切替
+        tabTierContinent.setOnClickListener {
+            setMapTier(TIER_CONTINENT, resetCamera = true)
+        }
+        tabTierRegional.setOnClickListener {
+            val sel = selectedRegion()
+            if (sel != null && activeMacroFilterId.isNotBlank() && sel.macroRegionId != activeMacroFilterId) {
+                activeMacroFilterId = sel.macroRegionId
+            }
+            setMapTier(TIER_REGIONAL, resetCamera = true)
+        }
+        tabTierCity.setOnClickListener {
+            setMapTier(TIER_CITY, resetCamera = true)
+        }
+
+        btnMapTierDrill.setOnClickListener {
+            when (activeMapTier) {
+                TIER_CONTINENT -> setMapTier(TIER_REGIONAL, resetCamera = true)
+                TIER_REGIONAL -> setMapTier(TIER_CITY, resetCamera = true)
+                else -> setMapTier(TIER_REGIONAL, resetCamera = false)
             }
         }
 
         findViewById<Button>(R.id.btn_map_focus_current).setOnClickListener {
             selectedRegionId = currentPartyRegionId
-            refreshAllUi()
-            mapView.focusOnRegionId(currentPartyRegionId, 1.95f)
+            val cur = currentRegion()
+            if (activeMacroFilterId.isNotBlank() && cur != null && cur.macroRegionId != activeMacroFilterId) {
+                activeMacroFilterId = cur.macroRegionId
+            }
+            when (activeMapTier) {
+                TIER_CONTINENT -> {
+                    refreshAllUi()
+                    mapView.focusOnRegionId(currentPartyRegionId, 1.95f)
+                }
+                TIER_REGIONAL -> {
+                    applyMapTierState(resetCamera = true)
+                    refreshAllUi()
+                }
+                TIER_CITY -> {
+                    inlineTownMapView.resetZoom()
+                    refreshAllUi()
+                }
+            }
         }
+
         findViewById<Button>(R.id.btn_map_overview).setOnClickListener {
-            activeMacroFilterId = ""
-            mapView.highlightedMacroId = ""
-            mapView.resetOverview()
-            refreshAllUi()
+            when (activeMapTier) {
+                TIER_CITY -> {
+                    inlineTownMapView.resetZoom()
+                    updateMapOverlayBadgeText()
+                }
+                TIER_REGIONAL -> {
+                    mapView.resetOverview()
+                    updateMapOverlayBadgeText()
+                }
+                else -> {
+                    activeMacroFilterId = ""
+                    mapView.highlightedMacroId = ""
+                    mapView.resetOverview()
+                    refreshAllUi()
+                }
+            }
         }
-        findViewById<Button>(R.id.btn_map_layer_settings).setOnClickListener {
+
+        btnMapLayerSettings.setOnClickListener {
             WorldTravelUiHelper.showMapLayerSettingsBottomSheet(
                 ctx = this,
                 onPrefsChanged = {
@@ -286,26 +445,65 @@ class WorldMapActivity : AppCompatActivity() {
                 }
             )
         }
+
         btnMapToggleSize.setOnClickListener {
             isMapExpanded = !isMapExpanded
             val lp = frameMapContainer.layoutParams
-            lp.height = dp(if (isMapExpanded) 470 else 270)
+            lp.height = dp(if (isMapExpanded) 480 else 292)
             frameMapContainer.layoutParams = lp
             btnMapToggleSize.text = if (isMapExpanded) "🔽 標準枠" else "🔍 拡大枠"
-            mapView.post { focusMapCameraOnSelection() }
+            if (activeMapTier != TIER_CITY) {
+                mapView.post { focusMapCameraOnSelection() }
+            } else {
+                inlineTownMapView.post { inlineTownMapView.invalidate() }
+            }
         }
+
         findViewById<Button>(R.id.btn_map_zoom_in).setOnClickListener {
-            mapView.zoomBy(1.32f)
+            if (activeMapTier == TIER_CITY) {
+                inlineTownMapView.zoomBy(1.32f)
+            } else {
+                mapView.zoomBy(1.32f)
+            }
         }
         findViewById<Button>(R.id.btn_map_zoom_out).setOnClickListener {
-            mapView.zoomBy(1f / 1.32f)
+            if (activeMapTier == TIER_CITY) {
+                inlineTownMapView.zoomBy(1f / 1.32f)
+            } else {
+                mapView.zoomBy(1f / 1.32f)
+            }
         }
 
         mapView.onRegionSelected = { reg ->
             selectedRegionId = reg.id
+            // 地方詳細図で隣接地方ゲートウェイピル（例: ⛵ ➔ キングスフォール方面）をタップした場合、隣接地方の詳細図へシームレスにページ遷移！
+            val curAtlas = mapView.activeRegionalAtlas
+            if (activeMapTier == TIER_REGIONAL && curAtlas != null && reg.id !in curAtlas.nodePositions) {
+                if (activeMacroFilterId.isNotBlank()) {
+                    activeMacroFilterId = reg.macroRegionId
+                }
+                val nextAtlas = AlframeHighResAtlasEngine.findRegionalAtlasForRegionId(this, reg.id, reg.macroRegionId)
+                if (nextAtlas != null) {
+                    mapView.setRegionalAtlasMode(nextAtlas, resetCamera = true)
+                }
+            }
             refreshAllUi()
         }
+
+        mapView.onDrillDownToCityMap = { reg ->
+            selectedRegionId = reg.id
+            if (activeMapTier == TIER_CONTINENT) {
+                setMapTier(TIER_REGIONAL, resetCamera = true)
+            } else {
+                setMapTier(TIER_CITY, resetCamera = true)
+            }
+        }
+
         mapView.onZoomChanged = {
+            updateMapOverlayBadgeText()
+        }
+
+        inlineTownMapView.onZoomChanged = {
             updateMapOverlayBadgeText()
         }
 
@@ -383,15 +581,120 @@ class WorldMapActivity : AppCompatActivity() {
         val cur = currentRegion()
         val sel = selectedRegion()
         val pv = quickRouteMap[selectedRegionId]
-        val zLabel = String.format(Locale.JAPAN, "%.1fx", mapView.currentZoomScale)
-        tvMapRouteOverlayBadge.text = if (cur != null && sel != null && sel.id != cur.id && pv != null) {
-            val hop = if (pv.isDirect) pv.modeIcon() else "乗継${pv.hopCount - 1}"
-            "🧭 ${cur.name.substringBefore("（")}➔${sel.name.substringBefore("（")} ($hop ${pv.durationShort()})"
-        } else if (activeMacroFilterId.isNotBlank()) {
-            val mName = macroRegions.firstOrNull { it.id == activeMacroFilterId }?.name ?: "地方図"
-            "🗺 $mName ($zLabel)"
-        } else {
-            "🌍 ラクシア大陸全図 ($zLabel)"
+
+        when (activeMapTier) {
+            TIER_CITY -> {
+                val zLabel = String.format(Locale.JAPAN, "%.1fx", inlineTownMapView.currentZoomScale)
+                val shortCity = sel?.name?.substringBefore("（") ?: "街区図"
+                val hasHiRes = sel != null && AlframeHighResAtlasEngine.getCityBasemapSpec(this, sel.id) != null
+                val hiTag = if (hasHiRes) "✨高精細" else "街区図"
+                tvMapRouteOverlayBadge.text = "🏰 $shortCity $hiTag ($zLabel)"
+            }
+            TIER_REGIONAL -> {
+                val zLabel = String.format(Locale.JAPAN, "%.1fx", mapView.currentZoomScale)
+                val regTitle = mapView.activeRegionalAtlas?.title ?: "地方詳細図"
+                tvMapRouteOverlayBadge.text = if (cur != null && sel != null && sel.id != cur.id && pv != null) {
+                    val hop = if (pv.isDirect) pv.modeIcon() else "乗継${pv.hopCount - 1}"
+                    "🧭 ${cur.name.substringBefore("（")}➔${sel.name.substringBefore("（")} ($hop ${pv.durationShort()})"
+                } else {
+                    "🗺 $regTitle ($zLabel)"
+                }
+            }
+            else -> {
+                val zLabel = String.format(Locale.JAPAN, "%.1fx", mapView.currentZoomScale)
+                tvMapRouteOverlayBadge.text = if (cur != null && sel != null && sel.id != cur.id && pv != null) {
+                    val hop = if (pv.isDirect) pv.modeIcon() else "乗継${pv.hopCount - 1}"
+                    "🧭 ${cur.name.substringBefore("（")}➔${sel.name.substringBefore("（")} ($hop ${pv.durationShort()})"
+                } else {
+                    "🌍 アルフレイム大陸全図 ($zLabel)"
+                }
+            }
+        }
+    }
+
+    private fun refreshTierBarAndInlineCityMap(sel: WorldRegion?) {
+        val targetAtlas = resolveTargetRegionalAtlas()
+        val regShort = shortRegionalTitle(targetAtlas)
+        val cityShort = (sel?.name?.substringBefore("（") ?: "拠点").take(7)
+        val hasHiResCity = sel != null && AlframeHighResAtlasEngine.getCityBasemapSpec(this, sel.id) != null
+
+        tabTierContinent.text = "🌍 大陸全図"
+        tabTierRegional.text = "🗺 $regShort"
+        tabTierCity.text = if (hasHiResCity) "🏰 ${cityShort}✨" else "🏰 ${cityShort}街図"
+
+        val colSecondary = ContextCompat.getColor(this, R.color.text_secondary)
+        val tierTabs = listOf(tabTierContinent, tabTierRegional, tabTierCity)
+        tierTabs.forEachIndexed { idx, tv ->
+            val active = idx == activeMapTier
+            tv.setBackgroundResource(if (active) R.drawable.bg_tab_active else 0)
+            tv.setTextColor(if (active) Color.WHITE else colSecondary)
+        }
+
+        when (activeMapTier) {
+            TIER_CONTINENT -> {
+                mapView.visibility = View.VISIBLE
+                inlineTownMapView.visibility = View.GONE
+                btnMapLayerSettings.visibility = View.VISIBLE
+                layoutInlineCityBuildingBar.visibility = View.GONE
+                layoutMapLegendWorld.visibility = View.VISIBLE
+                tvMapLegendCity.visibility = View.GONE
+                btnMapTierDrill.text = "🗺 ${regShort}へ ▸"
+            }
+            TIER_REGIONAL -> {
+                mapView.visibility = View.VISIBLE
+                inlineTownMapView.visibility = View.GONE
+                btnMapLayerSettings.visibility = View.VISIBLE
+                layoutInlineCityBuildingBar.visibility = View.GONE
+                layoutMapLegendWorld.visibility = View.VISIBLE
+                tvMapLegendCity.visibility = View.GONE
+                if (targetAtlas != null && mapView.activeRegionalAtlas?.atlasId != targetAtlas.atlasId) {
+                    mapView.setRegionalAtlasMode(targetAtlas, resetCamera = true)
+                }
+                btnMapTierDrill.text = "🏰 ${cityShort}街図へ ▸"
+            }
+            TIER_CITY -> {
+                mapView.visibility = View.GONE
+                inlineTownMapView.visibility = View.VISIBLE
+                btnMapLayerSettings.visibility = View.GONE
+                layoutMapLegendWorld.visibility = View.GONE
+                tvMapLegendCity.visibility = View.VISIBLE
+                btnMapTierDrill.text = "▴ ${regShort}へ戻る"
+
+                if (sel != null) {
+                    val townLayout = TownMapAndBuildingEngine.buildTownLayout(db, sel)
+                    val selectedBld = TownHubUiHelper.ensureValidBuildingSelection(sel, townLayout.buildings, sharedTownState)
+                    inlineTownMapView.layoutSpec = townLayout
+                    inlineTownMapView.selectedBuildingId = selectedBld?.id.orEmpty()
+                    inlineTownMapView.onBuildingTapped = { tapped ->
+                        sharedTownState.enteredBuildingRegionId = sel.id
+                        sharedTownState.enteredBuildingId = tapped.id
+                        refreshAllUi()
+                    }
+                    inlineTownMapView.onBuildingEnterRequested = { tapped ->
+                        enterBuildingFromInlineCityMap(sel, tapped)
+                    }
+
+                    if (selectedBld != null) {
+                        val isHere = sel.id == currentPartyRegionId
+                        val vipNote = if (selectedBld.importantNpcs.isNotEmpty()) {
+                            " ｜ ★重要人物${selectedBld.importantNpcs.size}名"
+                        } else {
+                            ""
+                        }
+                        tvInlineCityBuildingMeta.text = "[${selectedBld.pinNumber}] 📍${selectedBld.districtName}$vipNote"
+                        tvInlineCityBuildingTitle.text = "${selectedBld.icon} ${selectedBld.simpleMenuTitle}"
+                        btnInlineCityBuildingEnter.text = if (isHere) "🚪 施設へ入る ›" else "👁 施設を見る ›"
+                        btnInlineCityBuildingEnter.setOnClickListener {
+                            enterBuildingFromInlineCityMap(sel, selectedBld)
+                        }
+                        layoutInlineCityBuildingBar.visibility = View.VISIBLE
+                    } else {
+                        layoutInlineCityBuildingBar.visibility = View.GONE
+                    }
+                } else {
+                    layoutInlineCityBuildingBar.visibility = View.GONE
+                }
+            }
         }
     }
 
@@ -416,6 +719,7 @@ class WorldMapActivity : AppCompatActivity() {
         mapView.selectedRegionId = selectedRegionId
         mapView.highlightedMacroId = activeMacroFilterId
         mapView.highlightedRouteNodeIds = routePath
+        refreshTierBarAndInlineCityMap(sel)
         mapView.invalidate()
         updateMapOverlayBadgeText()
 
@@ -467,7 +771,11 @@ class WorldMapActivity : AppCompatActivity() {
         containerMacroChips.removeAllViews()
 
         fun addChip(macroId: String, label: String, macroObj: WorldMacroRegion?) {
-            val selected = activeMacroFilterId == macroId
+            val selected = if (macroId.isBlank()) {
+                activeMacroFilterId.isBlank() && activeMapTier == TIER_CONTINENT
+            } else {
+                activeMacroFilterId == macroId
+            }
             containerMacroChips.addView(TextView(this).apply {
                 text = label
                 textSize = 10.8f
@@ -486,13 +794,22 @@ class WorldMapActivity : AppCompatActivity() {
                     activeMacroFilterId = macroId
                     mapView.highlightedMacroId = macroId
                     if (macroObj != null) {
-                        mapView.focusOnMacroBounds(macroObj)
-                        val firstInMacro = allRegions.firstOrNull { it.macroRegionId == macroId && it.id == currentPartyRegionId }
-                            ?: allRegions.firstOrNull { it.macroRegionId == macroId }
-                        if (firstInMacro != null) {
-                            selectedRegionId = firstInMacro.id
+                        val curSel = selectedRegion()
+                        if (curSel == null || curSel.macroRegionId != macroId) {
+                            val firstInMacro =
+                                allRegions.firstOrNull { it.macroRegionId == macroId && it.id == currentPartyRegionId }
+                                    ?: allRegions.firstOrNull { it.macroRegionId == macroId && it.regionType == "capital" }
+                                    ?: allRegions.firstOrNull { it.macroRegionId == macroId }
+                            if (firstInMacro != null) {
+                                selectedRegionId = firstInMacro.id
+                            }
                         }
+                        // 地方ピルをタップすると専用の美麗な「🗺 地方詳細図」へシームレスに切り替え！
+                        activeMapTier = TIER_REGIONAL
+                        applyMapTierState(resetCamera = true)
                     } else {
+                        activeMapTier = TIER_CONTINENT
+                        applyMapTierState(resetCamera = true)
                         mapView.resetOverview()
                     }
                     refreshAllUi()
@@ -511,7 +828,6 @@ class WorldMapActivity : AppCompatActivity() {
     private fun renderQuickRegionChips() {
         containerRegionQuickChips.removeAllViews()
 
-        // 先頭にワンタップ検索ピルを配置
         containerRegionQuickChips.addView(TextView(this).apply {
             text = "🔍 一覧・検索"
             textSize = 10.5f
@@ -526,25 +842,37 @@ class WorldMapActivity : AppCompatActivity() {
             setOnClickListener { openDestinationSearchSheet() }
         })
 
-        // 全大陸表示時は「現在地 ➔ 選択中 ➔ 直通隣接都市 ➔ 首都・主要都市 ➔ その他」の優先順で並べ、即座にアクセス可能にする
-        val visibleRegions = if (activeMacroFilterId.isBlank()) {
-            allRegions.sortedWith(
-                compareBy<WorldRegion>(
-                    { it.id != currentPartyRegionId },
-                    { it.id != selectedRegionId },
-                    { quickRouteMap[it.id]?.isDirect != true },
-                    { it.regionType !in setOf("capital", "city", "floating") },
-                    { quickRouteMap[it.id]?.minHours ?: 999 }
+        val activeAtlas = if (activeMapTier == TIER_REGIONAL) mapView.activeRegionalAtlas else null
+        val visibleRegions = when {
+            activeMacroFilterId.isNotBlank() -> {
+                allRegions.filter { it.macroRegionId == activeMacroFilterId }.sortedWith(
+                    compareBy<WorldRegion>(
+                        { it.id != currentPartyRegionId },
+                        { it.regionType != "capital" },
+                        { quickRouteMap[it.id]?.minHours ?: 999 }
+                    )
                 )
-            )
-        } else {
-            allRegions.filter { it.macroRegionId == activeMacroFilterId }.sortedWith(
-                compareBy<WorldRegion>(
-                    { it.id != currentPartyRegionId },
-                    { it.regionType != "capital" },
-                    { quickRouteMap[it.id]?.minHours ?: 999 }
+            }
+            activeAtlas != null -> {
+                allRegions.filter { it.id in activeAtlas.nodePositions }.sortedWith(
+                    compareBy<WorldRegion>(
+                        { it.id != currentPartyRegionId },
+                        { it.regionType != "capital" },
+                        { quickRouteMap[it.id]?.minHours ?: 999 }
+                    )
                 )
-            )
+            }
+            else -> {
+                allRegions.sortedWith(
+                    compareBy<WorldRegion>(
+                        { it.id != currentPartyRegionId },
+                        { it.id != selectedRegionId },
+                        { quickRouteMap[it.id]?.isDirect != true },
+                        { it.regionType !in setOf("capital", "city", "floating") },
+                        { quickRouteMap[it.id]?.minHours ?: 999 }
+                    )
+                )
+            }
         }
 
         for (r in visibleRegions) {
@@ -592,10 +920,18 @@ class WorldMapActivity : AppCompatActivity() {
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 ).apply { marginEnd = dp(4) }
                 setOnClickListener {
+                    val wasSel = (selectedRegionId == r.id)
                     selectedRegionId = r.id
-                    refreshAllUi()
-                    if (isMapCanvasVisible) {
-                        focusMapCameraOnSelection()
+                    if (wasSel && isMapCanvasVisible && activeMapTier != TIER_CITY) {
+                        setMapTier(TIER_CITY, resetCamera = true)
+                    } else {
+                        if (activeMapTier == TIER_REGIONAL) {
+                            applyMapTierState(resetCamera = false)
+                        }
+                        refreshAllUi()
+                        if (isMapCanvasVisible && activeMapTier == TIER_CONTINENT) {
+                            focusMapCameraOnSelection()
+                        }
                     }
                 }
             })
@@ -631,6 +967,10 @@ class WorldMapActivity : AppCompatActivity() {
                     activeTabIndex = TownHubUiHelper.SUBTAB_FACILITIES
                     sharedTownState.remoteTravelDestId = ""
                     sharedTownState.resetToCurrentRequested = false
+                    if (activeMapTier == TIER_REGIONAL) {
+                        currentRegion()?.macroRegionId?.let { activeMacroFilterId = it }
+                        applyMapTierState(resetCamera = true)
+                    }
                 } else if (sharedTownState.resetToCurrentRequested) {
                     sharedTownState.resetToCurrentRequested = false
                     sharedTownState.remoteTravelDestId = ""
@@ -640,7 +980,7 @@ class WorldMapActivity : AppCompatActivity() {
                     sharedTownState.remoteTravelDestId = ""
                 }
                 refreshAllUi()
-                if (isMapCanvasVisible) {
+                if (isMapCanvasVisible && activeMapTier == TIER_CONTINENT) {
                     mapView.post { focusMapCameraOnSelection() }
                 }
             },
@@ -648,7 +988,7 @@ class WorldMapActivity : AppCompatActivity() {
                 selectedRegionId = destReg.id
                 activeTabIndex = TownHubUiHelper.SUBTAB_TRAVEL
                 refreshAllUi()
-                if (isMapCanvasVisible) {
+                if (isMapCanvasVisible && activeMapTier == TIER_CONTINENT) {
                     mapView.post { focusMapCameraOnSelection() }
                 }
             },
@@ -658,7 +998,16 @@ class WorldMapActivity : AppCompatActivity() {
                 }
                 isMapCanvasVisible = true
                 refreshAllUi()
-                mapView.post { focusMapCameraOnSelection() }
+                if (activeMapTier == TIER_CONTINENT) {
+                    mapView.post { focusMapCameraOnSelection() }
+                }
+                svWorldMain.post { svWorldMain.smoothScrollTo(0, 0) }
+            },
+            onOpenRegionalMap = { targetReg ->
+                selectedRegionId = targetReg.id
+                activeMacroFilterId = targetReg.macroRegionId
+                isMapCanvasVisible = true
+                setMapTier(TIER_REGIONAL, resetCamera = true)
                 svWorldMain.post { svWorldMain.smoothScrollTo(0, 0) }
             }
         )
@@ -668,11 +1017,17 @@ class WorldMapActivity : AppCompatActivity() {
         RaxiaWorldRepository.setPartyRegion(this, destRegion.id)
         currentPartyRegionId = destRegion.id
         selectedRegionId = destRegion.id
+        if (activeMacroFilterId.isNotBlank()) {
+            activeMacroFilterId = destRegion.macroRegionId
+        }
         RaxiaWorldRepository.appendTravelLog(this, "【拠点到着】${destRegion.fullTitle} へ即時移動しました。")
         reloadWorldData()
         activeTabIndex = TownHubUiHelper.SUBTAB_FACILITIES
+        if (activeMapTier == TIER_REGIONAL) {
+            applyMapTierState(resetCamera = true)
+        }
         refreshAllUi()
-        if (isMapCanvasVisible) {
+        if (isMapCanvasVisible && activeMapTier == TIER_CONTINENT) {
             mapView.focusOnRegionId(destRegion.id, 1.9f)
         }
         val entry = ScenarioSaveRepository.resolveArrivalScenarioForRegion(this, db, destRegion.id)

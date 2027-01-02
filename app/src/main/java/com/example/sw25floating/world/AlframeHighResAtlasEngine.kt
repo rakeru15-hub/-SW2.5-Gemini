@@ -191,6 +191,12 @@ object AlframeHighResAtlasEngine {
         cachedSpec = null
         cachedOverviewBitmap = null
         cachedBaseDims = null
+        cachedRegionalAtlases = null
+        cachedCityBasemaps = null
+        synchronized(this) {
+            regionalBitmapCache.clear()
+            cityBitmapCache.clear()
+        }
     }
 
     fun loadDisplayPrefs(context: Context): MapDisplayPrefs {
@@ -699,5 +705,204 @@ object AlframeHighResAtlasEngine {
         } catch (_: Exception) {
         }
         return byId.values.toList()
+    }
+
+    // =========================================================================
+    // v29: 地方詳細マップ（ブルライト・ドーデン・オーレルム・コルガナ・東方広域）＆ 主要都市街区詳細マップ管理
+    // =========================================================================
+    private const val ASSET_REGIONAL_CITY_CATALOG = "map/regional_and_city_atlases_v1.json"
+
+    data class RegionalTerrainLabel(
+        val text: String,
+        val x: Float,
+        val y: Float,
+        val kind: String
+    )
+
+    data class RegionalAtlasSpec(
+        val atlasId: String,
+        val title: String,
+        val subtitle: String,
+        val macroRegionIds: Set<String>,
+        val assetPath: String,
+        val seaLabels: List<Pair<String, Pair<Float, Float>>>,
+        val terrainLabels: List<RegionalTerrainLabel>,
+        val nodePositions: Map<String, Pair<Int, Int>> // regionId -> (0..1000, 0..1000)
+    )
+
+    data class CityBasemapSpec(
+        val regionId: String,
+        val assetPath: String,
+        val title: String,
+        val width: Int,
+        val height: Int
+    )
+
+    @Volatile
+    private var cachedRegionalAtlases: List<RegionalAtlasSpec>? = null
+
+    @Volatile
+    private var cachedCityBasemaps: Map<String, CityBasemapSpec>? = null
+
+    private val regionalBitmapCache = object : LinkedHashMap<String, Bitmap>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean = size > 3
+    }
+
+    private val cityBitmapCache = object : LinkedHashMap<String, Bitmap>(4, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>?): Boolean = size > 3
+    }
+
+    private fun ensureRegionalAndCityCatalogLoaded(context: Context) {
+        if (cachedRegionalAtlases != null && cachedCityBasemaps != null) return
+        val raw = try {
+            context.assets.open(ASSET_REGIONAL_CITY_CATALOG).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } catch (_: Exception) {
+            "{}"
+        }
+        val root = try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
+
+        val regList = mutableListOf<RegionalAtlasSpec>()
+        root.optJSONArray("regionalAtlases")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val macros = mutableSetOf<String>()
+                o.optJSONArray("macroRegionIds")?.let { ma ->
+                    for (j in 0 until ma.length()) {
+                        ma.optString(j).takeIf { it.isNotBlank() }?.let { macros.add(it) }
+                    }
+                }
+                val seaLbls = mutableListOf<Pair<String, Pair<Float, Float>>>()
+                o.optJSONArray("seaLabels")?.let { sa ->
+                    for (j in 0 until sa.length()) {
+                        val so = sa.optJSONObject(j) ?: continue
+                        val txt = so.optString("text")
+                        if (txt.isNotBlank()) {
+                            seaLbls.add(txt to (so.optDouble("x", 500.0).toFloat() to so.optDouble("y", 500.0).toFloat()))
+                        }
+                    }
+                }
+                val terLbls = mutableListOf<RegionalTerrainLabel>()
+                o.optJSONArray("terrainLabels")?.let { ta ->
+                    for (j in 0 until ta.length()) {
+                        val to = ta.optJSONObject(j) ?: continue
+                        val txt = to.optString("text")
+                        if (txt.isNotBlank()) {
+                            terLbls.add(
+                                RegionalTerrainLabel(
+                                    text = txt,
+                                    x = to.optDouble("x", 500.0).toFloat(),
+                                    y = to.optDouble("y", 500.0).toFloat(),
+                                    kind = to.optString("kind", "plain")
+                                )
+                            )
+                        }
+                    }
+                }
+                val nodes = LinkedHashMap<String, Pair<Int, Int>>()
+                o.optJSONObject("nodePositions")?.let { no ->
+                    for (rid in no.keys()) {
+                        val pair = no.optJSONArray(rid) ?: continue
+                        if (pair.length() >= 2) {
+                            nodes[rid] = pair.optInt(0, 500) to pair.optInt(1, 500)
+                        }
+                    }
+                }
+                regList.add(
+                    RegionalAtlasSpec(
+                        atlasId = o.optString("atlasId", "reg_$i"),
+                        title = o.optString("title", "地方詳細図"),
+                        subtitle = o.optString("subtitle", ""),
+                        macroRegionIds = macros,
+                        assetPath = o.optString("assetPath", ""),
+                        seaLabels = seaLbls,
+                        terrainLabels = terLbls,
+                        nodePositions = nodes
+                    )
+                )
+            }
+        }
+
+        val cityMap = LinkedHashMap<String, CityBasemapSpec>()
+        root.optJSONObject("cityBasemaps")?.let { co ->
+            for (rid in co.keys()) {
+                val item = co.optJSONObject(rid) ?: continue
+                cityMap[rid] = CityBasemapSpec(
+                    regionId = rid,
+                    assetPath = item.optString("assetPath", ""),
+                    title = item.optString("title", ""),
+                    width = item.optInt("width", 1200),
+                    height = item.optInt("height", 960)
+                )
+            }
+        }
+
+        cachedRegionalAtlases = regList
+        cachedCityBasemaps = cityMap
+    }
+
+    fun getAllRegionalAtlases(context: Context): List<RegionalAtlasSpec> {
+        ensureRegionalAndCityCatalogLoaded(context)
+        return cachedRegionalAtlases.orEmpty()
+    }
+
+    fun findRegionalAtlasForMacro(context: Context, macroRegionId: String): RegionalAtlasSpec? {
+        if (macroRegionId.isBlank()) return null
+        ensureRegionalAndCityCatalogLoaded(context)
+        return cachedRegionalAtlases?.firstOrNull { macroRegionId in it.macroRegionIds }
+    }
+
+    fun findRegionalAtlasForRegionId(context: Context, regionId: String, macroRegionId: String = ""): RegionalAtlasSpec? {
+        ensureRegionalAndCityCatalogLoaded(context)
+        cachedRegionalAtlases?.firstOrNull { regionId in it.nodePositions }?.let { return it }
+        if (macroRegionId.isNotBlank()) {
+            return cachedRegionalAtlases?.firstOrNull { macroRegionId in it.macroRegionIds }
+        }
+        return null
+    }
+
+    @Synchronized
+    fun getRegionalBitmap(context: Context, assetPath: String): Bitmap? {
+        if (assetPath.isBlank()) return null
+        regionalBitmapCache[assetPath]?.takeIf { !it.isRecycled }?.let { return it }
+        return try {
+            val opts = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            val bmp = context.assets.open(assetPath).use { stream ->
+                BitmapFactory.decodeStream(stream, null, opts)
+            }
+            if (bmp != null) {
+                regionalBitmapCache[assetPath] = bmp
+            }
+            bmp
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun getCityBasemapSpec(context: Context, regionId: String): CityBasemapSpec? {
+        ensureRegionalAndCityCatalogLoaded(context)
+        return cachedCityBasemaps?.get(regionId)
+    }
+
+    @Synchronized
+    fun getCityBasemapBitmap(context: Context, regionId: String): Bitmap? {
+        val spec = getCityBasemapSpec(context, regionId) ?: return null
+        if (spec.assetPath.isBlank()) return null
+        cityBitmapCache[spec.assetPath]?.takeIf { !it.isRecycled }?.let { return it }
+        return try {
+            val opts = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.RGB_565
+            }
+            val bmp = context.assets.open(spec.assetPath).use { stream ->
+                BitmapFactory.decodeStream(stream, null, opts)
+            }
+            if (bmp != null) {
+                cityBitmapCache[spec.assetPath] = bmp
+            }
+            bmp
+        } catch (_: Exception) {
+            null
+        }
     }
 }
