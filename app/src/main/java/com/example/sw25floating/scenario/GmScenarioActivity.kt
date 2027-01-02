@@ -899,11 +899,14 @@ class GmScenarioActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.WRAP_CONTENT
             ).apply { bottomMargin = dp(8) }
         }
-        val spriteId = PixelArtIconRenderer.resolveForSpeaker(res.name, "${res.jobTitle} ${res.race} ${res.gender}")
+        val spriteId = PixelArtIconRenderer.resolveForSpeaker(res.name, "${res.jobTitle} ${res.ageLabel}", res.race, res.gender)
         val demo = "${res.jobTitle} · ${res.race} · ${res.gender} · ${res.ageLabel}"
         banner.addView(
-            PixelArtIconRenderer.createAvatarImageView(this, spriteId, sizeDp = 46, bgHex = "#090E1A", borderHex = "#38BDF8").apply {
-                (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(9)
+            PixelArtIconRenderer.createAvatarImageView(this, spriteId, sizeDp = 52, bgHex = "#090E1A", borderHex = "#38BDF8").apply {
+                (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(10)
+                setOnClickListener {
+                    PixelArtIconRenderer.showPortraitPreviewDialog(this@GmScenarioActivity, spriteId, res.name, demo)
+                }
             }
         )
         val col = LinearLayout(this).apply {
@@ -948,7 +951,7 @@ class GmScenarioActivity : AppCompatActivity() {
             PixelArtIconRenderer.createAvatarImageView(
                 context = this,
                 spriteId = spriteId,
-                sizeDp = 48,
+                sizeDp = 54,
                 bgHex = "#090E1A",
                 borderHex = if (npc.alignment == "hostile") "#FB7185" else "#38BDF8"
             ).apply {
@@ -1071,6 +1074,9 @@ class GmScenarioActivity : AppCompatActivity() {
                 entry.speakerName == target.name ||
                 (entry.speakerName.contains(target.name) && !entry.speakerName.contains("取次ぎ") && !entry.speakerName.contains("鉄扉"))
         }?.let { PixelArtIconRenderer.resolveForWorldNpc(it) }
+            ?: freeTalkResident?.takeIf { res ->
+                entry.speakerName == res.name || entry.speakerName.contains(res.name)
+            }?.let { PixelArtIconRenderer.resolveForSpeaker(it.name, "${it.jobTitle} ${it.ageLabel}", it.race, it.gender) }
             ?: PixelArtIconRenderer.resolveForSpeaker(entry.speakerName, entry.speakerTitle)
         val avatar = PixelArtIconRenderer.createAvatarImageView(
             context = this,

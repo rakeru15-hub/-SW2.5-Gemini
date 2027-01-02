@@ -1481,12 +1481,16 @@ object TownHubUiHelper {
             }
 
             val spriteId = PixelArtIconRenderer.resolveForWorldNpc(npc)
+            val npcDemo = listOf(npc.roleTitle, npc.race, npc.gender, npc.age).filter { it.isNotBlank() }.joinToString(" · ")
             npcRow.addView(
                 PixelArtIconRenderer.createAvatarImageView(
-                    ctx, spriteId, sizeDp = 40, bgHex = "#090E1A",
+                    ctx, spriteId, sizeDp = 48, bgHex = "#090E1A",
                     borderHex = if (npc.alignment == "hostile") "#FB7185" else "#FBBF24"
                 ).apply {
                     (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(ctx, 10)
+                    setOnClickListener {
+                        PixelArtIconRenderer.showPortraitPreviewDialog(ctx, spriteId, npc.fullDisplayName, npcDemo)
+                    }
                 }
             )
 
@@ -1590,12 +1594,16 @@ object TownHubUiHelper {
                 }
             }
 
-            val rSprite = PixelArtIconRenderer.resolveForSpeaker(res.name, "${res.jobTitle} ${res.race} ${res.gender}")
+            val rSprite = PixelArtIconRenderer.resolveForSpeaker(res.name, "${res.jobTitle} ${res.ageLabel}", res.race, res.gender)
+            val rDemo = "${res.jobTitle} · ${res.race} · ${res.gender} · ${res.ageLabel}"
             resRow.addView(
                 PixelArtIconRenderer.createAvatarImageView(
-                    ctx, rSprite, sizeDp = 38, bgHex = "#090E1A", borderHex = "#475569"
+                    ctx, rSprite, sizeDp = 46, bgHex = "#090E1A", borderHex = "#475569"
                 ).apply {
                     (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(ctx, 10)
+                    setOnClickListener {
+                        PixelArtIconRenderer.showPortraitPreviewDialog(ctx, rSprite, res.name, rDemo)
+                    }
                 }
             )
 
@@ -2204,7 +2212,7 @@ object TownHubUiHelper {
             val demo = listOf(npc.roleTitle, npc.race, npc.gender, npc.age).filter { it.isNotBlank() }.joinToString(" · ")
             headRow.addView(
                 PixelArtIconRenderer.createAvatarImageView(
-                    ctx, spriteId, sizeDp = 52, bgHex = "#090E1A",
+                    ctx, spriteId, sizeDp = 56, bgHex = "#090E1A",
                     borderHex = if (npc.alignment == "hostile") "#FB7185" else "#38BDF8"
                 ).apply {
                     (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(ctx, 10)

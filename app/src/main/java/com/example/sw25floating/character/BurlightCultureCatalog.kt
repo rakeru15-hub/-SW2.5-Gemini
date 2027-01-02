@@ -4,6 +4,19 @@ import android.content.Context
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import com.example.sw25floating.data.Sw25Database
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.example.sw25floating.ui.PixelArtIconRenderer
 import com.example.sw25floating.ui.StyledChoiceDialog
 import com.example.sw25floating.world.RaxiaWorldRepository
 import org.json.JSONObject
@@ -472,18 +485,25 @@ object BurlightCultureCatalog {
         val regionLabel: String,
         val priceGold: Int,
         val isArmorItem: Boolean,
-        val summary: String
+        val summary: String,
+        val portraitSpriteId: String
     )
 
     val BURLIGHT_COSTUMES: List<CostumeDef> = listOf(
-        CostumeDef("bl_costume_gondoliere_garb", "ゴンドリエーレ・ガーブ", "bullight_harves", "ハーヴェス王国", 120, false, "水路の渡し屋衣装。選択ルール：操船・水路移動判定+1、港湾・運河での聞き込み有利（p.92）"),
-        CostumeDef("bl_arm_daikehorn_heavy_mail", "ダイケホーン重装鎧（防寒スプリント）", "bullight_dikehorn", "ダイケホーン", 720, true, "防寒毛皮裏地を縫い込んだ金属鎧（必筋15/回避-1/防護5）。極寒ペナルティ無効＆水・氷属性被ダメージ-2（p.93）"),
-        CostumeDef("bl_costume_makajahat_motley", "マカジャハット・モトリー", "bullight_makajahat", "マカジャハット王国", 180, false, "鮮烈な左右非対称の芸術衣装。選択ルール：芸能判定および芸術家・マカジャハット住民との交渉+1（p.94）"),
-        CostumeDef("bl_costume_skyweave", "スカイウィーヴ", "bullight_sandkia", "サンドキア", 350, false, "滑空翼布を備えた天空衣装（非金属鎧時のみ有効）。高所から1分間滑空可能＆落下ダメージ-10（p.95）"),
-        CostumeDef("bl_costume_dakahm_weave", "ダカーム織の民族衣", "bullight_rajaha", "ラージャハ帝国", 150, false, "カスロット砂漠の遮熱民族衣。砂漠の猛暑消耗を軽減し、砂漠の民・名誉人族との交流+1（p.96）"),
-        CostumeDef("bl_costume_pamana_dyed", "パマナ染めの礼装衣", "bullight_farbelt_funbari", "ファーベルト平原／ハーヴェス／グランゼール", 280, false, "黄金色のパマナ花染め衣装。貴族・大商人との社交および平原遊牧民との交渉+1（p.97）"),
-        CostumeDef("bl_costume_gladiator_battledress", "グラディエーターズ・バトルドレス", "bullight_jiniasta", "ジニアスタ闘技場", 300, false, "決闘士の戦装束。選択ルール：「精神効果（弱）」に対する精神抵抗+1＆決闘士との交渉有利（p.98）")
+        CostumeDef("bl_costume_gondoliere_garb", "ゴンドリエーレ・ガーブ", "bullight_harves", "ハーヴェス王国", 120, false, "水路の渡し屋衣装。選択ルール：操船・水路移動判定+1、港湾・運河での聞き込み有利（p.93）", "attire_bl_gondoliere"),
+        CostumeDef("bl_arm_daikehorn_heavy_mail", "ダイケホーン重装鎧（防寒スプリント）", "bullight_dikehorn", "ダイケホーン", 720, true, "防寒毛皮裏地を縫い込んだ金属鎧（必筋15/回避-1/防護5）。極寒ペナルティ無効＆水・氷属性被ダメージ-2（p.94）", "attire_bl_dykehorn_armor"),
+        CostumeDef("bl_costume_makajahat_motley", "マカジャハット・モトリー", "bullight_makajahat", "マカジャハット王国", 180, false, "鮮烈な左右非対称の芸術衣装。選択ルール：芸能判定および芸術家・マカジャハット住民との交渉+1（p.95）", "attire_bl_makajahat_motley"),
+        CostumeDef("bl_costume_skyweave", "スカイウィーヴ", "bullight_sandkia", "サンドキア", 350, false, "滑空翼布を備えた天空衣装（非金属鎧時のみ有効）。高所から1分間滑空可能＆落下ダメージ-10（p.96）", "attire_bl_skyweave"),
+        CostumeDef("bl_costume_dakahm_weave", "ダカーム織の民族衣", "bullight_rajaha", "ラージャハ帝国", 150, false, "カスロット砂漠の遮熱民族衣。砂漠の猛暑消耗を軽減し、砂漠の民・名誉人族との交流+1（p.97）", "attire_bl_dakahm_weave"),
+        CostumeDef("bl_costume_pamana_dyed", "パマナ染めの礼装衣", "bullight_farbelt_funbari", "ファーベルト平原／ハーヴェス／グランゼール", 280, false, "黄金色のパマナ花染め衣装。貴族・大商人との社交および平原遊牧民との交渉+1（p.98）", "attire_bl_pamana_dyed"),
+        CostumeDef("bl_costume_gladiator_battledress", "グラディエーターズ・バトルドレス", "bullight_jiniasta", "ジニアスタ闘技場", 300, false, "決闘士の戦装束。選択ルール：「精神効果（弱）」に対する精神抵抗+1＆決闘士との交渉有利（p.99）", "attire_bl_gladiator_dress")
     )
+
+    private fun dpCostume(ctx: Context, v: Int): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), ctx.resources.displayMetrics).toInt()
+
+    private fun dpFCostume(ctx: Context, v: Float): Float =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, ctx.resources.displayMetrics)
 
     fun showBurlightCostumesDialog(
         ctx: Context,
@@ -492,65 +512,184 @@ object BurlightCultureCatalog {
         onSheetUpdated: (CharacterSheet) -> Unit
     ) {
         val curReg = db.resolveCanonicalRegionId(RaxiaWorldRepository.getCurrentPartyRegionId(ctx))
-        val labels = BURLIGHT_COSTUMES.map { c ->
+        val dialog = BottomSheetDialog(ctx)
+
+        val root = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#111C33"), Color.parseColor("#090F1D"))
+            ).apply {
+                val r = dpFCostume(ctx, 20f)
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            }
+            setPadding(dpCostume(ctx, 16), dpCostume(ctx, 14), dpCostume(ctx, 16), dpCostume(ctx, 16))
+        }
+
+        val headRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        headRow.addView(TextView(ctx).apply {
+            text = "👗 ブルライトの伝統衣装 全7種"
+            textSize = 15.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        headRow.addView(TextView(ctx).apply {
+            text = "✕ 閉じる"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setPadding(dpCostume(ctx, 10), dpCostume(ctx, 5), dpCostume(ctx, 10), dpCostume(ctx, 5))
+            setOnClickListener { dialog.dismiss() }
+        })
+        root.addView(headRow)
+
+        root.addView(TextView(ctx).apply {
+            text = "各地域の風土と文化を象徴する衣装と選択ルール効果です（アイコンタップでイラスト拡大・産地滞在時はその場で仕立て購入可）。"
+            textSize = 11.0f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, dpCostume(ctx, 4), 0, dpCostume(ctx, 10))
+        })
+
+        val listCol = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        for (c in BURLIGHT_COSTUMES) {
             val canBuyHere = curReg == c.regionId ||
                 (c.itemId == "bl_costume_pamana_dyed" && curReg in setOf("bullight_farbelt_funbari", "bullight_harves", "bullight_granzale"))
             val owned = sheet.ownedInventory.any { it.itemId == c.itemId || it.name == c.name } ||
                 sheet.accessories.any { it.name == c.name } ||
                 sheet.armors.any { it.name == c.name }
-            val tag = when {
-                owned -> "✅所持済"
-                canBuyHere -> "👗現地仕立て可"
-                else -> "🔒産地:${c.regionLabel}"
-            }
-            "$tag 〈${c.name}〉（${fmtNum(c.priceGold)}G）\n  ${c.summary}"
-        }.toTypedArray()
 
-        StyledChoiceDialog.show(
-            ctx = ctx,
-            icon = "👗",
-            title = "ブルライトの伝統衣装 全7種（BL pp.92-98）",
-            subtitle = "各地域の風土と文化を象徴する衣装と選択ルール効果です。産地滞在時はその場で仕立て購入できます。",
-            items = labels
-        ) { idx ->
-            val c = BURLIGHT_COSTUMES.getOrNull(idx) ?: return@show
-            val canBuyHere = curReg == c.regionId ||
-                (c.itemId == "bl_costume_pamana_dyed" && curReg in setOf("bullight_farbelt_funbari", "bullight_harves", "bullight_granzale"))
-            if (!canBuyHere) {
-                Toast.makeText(ctx, "〈${c.name}〉は産地『${c.regionLabel}』のショップまたは現地滞在中に仕立て購入できます", Toast.LENGTH_LONG).show()
-                return@show
+            val card = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                isClickable = true
+                isFocusable = true
+                background = StyledChoiceDialog.buildSelectableCardDrawable(
+                    ctx,
+                    normalBgHex = if (owned) "#162A45" else if (canBuyHere) "#15233B" else "#101829",
+                    pressedBgHex = "#22395E",
+                    strokeHex = if (owned) "#38BDF8" else if (canBuyHere) "#F59E0B" else "#26354F",
+                    cornerDp = 13
+                )
+                setPadding(dpCostume(ctx, 10), dpCostume(ctx, 9), dpCostume(ctx, 10), dpCostume(ctx, 9))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dpCostume(ctx, 8) }
+                setOnClickListener {
+                    if (!canBuyHere) {
+                        Toast.makeText(ctx, "〈${c.name}〉は産地『${c.regionLabel}』のショップまたは現地滞在中に仕立て購入できます", Toast.LENGTH_LONG).show()
+                        return@setOnClickListener
+                    }
+                    if (sheet.money < c.priceGold) {
+                        Toast.makeText(ctx, "所持金が不足しています（必要:${fmtNum(c.priceGold)}G / 所持:${fmtNum(sheet.money)}G）", Toast.LENGTH_SHORT).show()
+                        return@setOnClickListener
+                    }
+                    val nextInv = RaxiaWorldRepository.addInventoryItem(
+                        sheet.ownedInventory.toMutableList(),
+                        c.itemId,
+                        c.name,
+                        if (c.isArmorItem) "armor" else "accessory",
+                        "ブルライト伝統衣装",
+                        c.priceGold,
+                        1
+                    )
+                    var updated = sheet.withAppendedAssetLog(
+                        timestamp = CharacterRepository.nowTimestamp(),
+                        source = "自動/衣装仕立て",
+                        moneyDelta = -c.priceGold,
+                        reason = "ブルライト伝統衣装〈${c.name}〉購入"
+                    ).copy(ownedInventory = nextInv)
+
+                    if (c.isArmorItem && updated.armors.none { it.name == c.name }) {
+                        val nextArmors = updated.armors.toMutableList()
+                        val emptyArmorIdx = nextArmors.indexOfFirst { it.name.isBlank() && it.category != "盾" }
+                        val entry = ArmorEntry(c.name, "金属鎧", 15, -1, 5, "[防寒・水氷被D-2]", equipped = emptyArmorIdx >= 0)
+                        if (emptyArmorIdx >= 0) nextArmors[emptyArmorIdx] = entry else nextArmors.add(entry)
+                        updated = updated.copy(armors = nextArmors)
+                    }
+                    CharacterRepository.upsert(ctx, updated)
+                    dialog.dismiss()
+                    onSheetUpdated(updated)
+                    Toast.makeText(ctx, "👗 伝統衣装〈${c.name}〉を仕立てて入手しました！", Toast.LENGTH_LONG).show()
+                }
             }
-            if (sheet.money < c.priceGold) {
-                Toast.makeText(ctx, "所持金が不足しています（必要:${fmtNum(c.priceGold)}G / 所持:${fmtNum(sheet.money)}G）", Toast.LENGTH_SHORT).show()
-                return@show
-            }
-            val nextInv = RaxiaWorldRepository.addInventoryItem(
-                sheet.ownedInventory.toMutableList(),
-                c.itemId,
-                c.name,
-                if (c.isArmorItem) "armor" else "accessory",
-                "ブルライト伝統衣装",
-                c.priceGold,
-                1
+
+            card.addView(
+                PixelArtIconRenderer.createAvatarImageView(
+                    context = ctx,
+                    spriteId = c.portraitSpriteId,
+                    sizeDp = 58,
+                    bgHex = "#0B1120",
+                    borderHex = if (owned) "#38BDF8" else if (canBuyHere) "#FBBF24" else "#475569"
+                ).apply {
+                    (layoutParams as LinearLayout.LayoutParams).marginEnd = dpCostume(ctx, 11)
+                    setOnClickListener {
+                        PixelArtIconRenderer.showPortraitPreviewDialog(
+                            ctx,
+                            c.portraitSpriteId,
+                            c.name,
+                            "産地: ${c.regionLabel} ｜ ${fmtNum(c.priceGold)} G"
+                        )
+                    }
+                }
             )
-            var updated = sheet.withAppendedAssetLog(
-                timestamp = CharacterRepository.nowTimestamp(),
-                source = "自動/衣装仕立て",
-                moneyDelta = -c.priceGold,
-                reason = "ブルライト伝統衣装〈${c.name}〉購入"
-            ).copy(ownedInventory = nextInv)
 
-            if (c.isArmorItem && updated.armors.none { it.name == c.name }) {
-                val nextArmors = updated.armors.toMutableList()
-                val emptyArmorIdx = nextArmors.indexOfFirst { it.name.isBlank() && it.category != "盾" }
-                val entry = ArmorEntry(c.name, "金属鎧", 15, -1, 5, "[防寒・水氷被D-2]", equipped = emptyArmorIdx >= 0)
-                if (emptyArmorIdx >= 0) nextArmors[emptyArmorIdx] = entry else nextArmors.add(entry)
-                updated = updated.copy(armors = nextArmors)
+            val col = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
-            CharacterRepository.upsert(ctx, updated)
-            onSheetUpdated(updated)
-            Toast.makeText(ctx, "👗 伝統衣装〈${c.name}〉を仕立てて入手しました！", Toast.LENGTH_LONG).show()
+            val tagText = when {
+                owned -> "✅ 所持済"
+                canBuyHere -> "👗 現地仕立て可"
+                else -> "🔒 産地:${c.regionLabel}"
+            }
+            val tagColor = when {
+                owned -> "#7DD3FC"
+                canBuyHere -> "#FDE68A"
+                else -> "#94A3B8"
+            }
+            col.addView(TextView(ctx).apply {
+                text = "$tagText ｜ ${fmtNum(c.priceGold)} G"
+                textSize = 10.4f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(tagColor))
+            })
+            col.addView(TextView(ctx).apply {
+                text = c.name
+                textSize = 13.6f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                setPadding(0, dpCostume(ctx, 1), 0, dpCostume(ctx, 2))
+            })
+            col.addView(TextView(ctx).apply {
+                text = c.summary
+                textSize = 10.6f
+                setTextColor(Color.parseColor("#CBD5E1"))
+            })
+            card.addView(col)
+            listCol.addView(card)
         }
+
+        val screenH = ctx.resources.displayMetrics.heightPixels.coerceAtLeast(dpCostume(ctx, 520))
+        root.addView(ScrollView(ctx).apply {
+            addView(listCol)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (screenH * 0.66f).toInt()
+            )
+        })
+
+        dialog.setContentView(root)
+        dialog.setOnShowListener {
+            val bs = dialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+            bs?.setBackgroundColor(Color.TRANSPARENT)
+            if (bs != null) BottomSheetBehavior.from(bs).state = BottomSheetBehavior.STATE_EXPANDED
+        }
+        dialog.show()
     }
 
     // =========================================================================

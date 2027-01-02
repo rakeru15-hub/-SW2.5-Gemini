@@ -12,16 +12,19 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
+import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.appcompat.app.AlertDialog
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
 import com.example.sw25floating.character.CharacterSheet
 import com.example.sw25floating.character.FellowProfile
 import com.example.sw25floating.combat.CombatUnit
@@ -29,41 +32,73 @@ import com.example.sw25floating.data.WorldNpc
 import kotlin.math.min
 
 /**
- * 公式イラスト準拠・現代的キャラクター＆NPCアイコンレンダラー
- * - ドット絵を廃止し、ルールブックPDF画像から作成した 128×128 現代的アバター＆円形メダリオン駒をアンチエイリアス描画
- * - assets/modern_icons_128.pak（高圧縮WebPバイナリパック＋RGB_565オンデマンドLruCache）で容量とメモリ消費を最小化
+ * 公式イラスト準拠・高精細 192×192 キャラクター＆NPCポートレートレンダラー (v30)
+ * - ARGB_8888 フルカラー展開＋バイリニア・アンチエイリアス高品質スケーリング
+ * - タップ時に 224dp 大判コレクターズ・ポートレートを表示するモダン BottomSheet プレビュー
+ * - カテゴリチップ付きモダンキャラクターアイコン選択 BottomSheet（全18種族・職業・ラクシア人物対応）
  */
 object PixelArtIconRenderer {
 
     data class ModernIconSpec(
         val id: String,
         val label: String,
-        val category: String // "pc" | "companion" | "monster"
+        val category: String // "pc" | "race" | "companion" | "monster"
     )
 
     val ALL_SPRITES: List<ModernIconSpec> = listOf(
-        ModernIconSpec("pc_knight", "剣士・重装ファイター", "pc"),
-        ModernIconSpec("pc_fencer", "軽戦士・フェンサー", "pc"),
+        // 職業・戦闘スタイル
+        ModernIconSpec("pc_knight", "人間・王道ファイター", "pc"),
+        ModernIconSpec("pc_heavy_warrior", "重装戦士・ガーディアン", "pc"),
+        ModernIconSpec("pc_fencer", "軽戦士・フェンサー／バトルダンサー", "pc"),
+        ModernIconSpec("pc_spellsword", "魔法戦士・魔導騎士", "pc"),
         ModernIconSpec("pc_grappler", "拳闘士・グラップラー", "pc"),
         ModernIconSpec("pc_archer", "弓手・シューター／レンジャー", "pc"),
         ModernIconSpec("pc_gunner", "魔動機師・マギテックガンナー", "pc"),
         ModernIconSpec("pc_mage", "魔術師・ソーサラー／コンジャラー", "pc"),
         ModernIconSpec("pc_priest", "神官・プリースト", "pc"),
-        ModernIconSpec("pc_fairy", "妖精使い・ドルイド", "pc"),
-        ModernIconSpec("pc_scout", "斥候・スカウト／盗賊", "pc"),
+        ModernIconSpec("pc_fairy", "森羅導師・妖精使い（ドルイド）", "pc"),
+        ModernIconSpec("pc_demonruler", "召異術師・デーモンルーラー", "pc"),
+        ModernIconSpec("pc_scout", "斥候・スカウト（軽装）", "pc"),
+        ModernIconSpec("pc_scout_male", "密偵・スカウト（黒外套）", "pc"),
         ModernIconSpec("pc_bard", "吟遊詩人・バード", "pc"),
         ModernIconSpec("pc_warleader", "軍師・ウォーリーダー", "pc"),
-        ModernIconSpec("pc_elf", "エルフの冒険者", "pc"),
-        ModernIconSpec("pc_dwarf", "ドワーフの重戦士", "pc"),
-        ModernIconSpec("pc_tabbit", "タビットの魔導学者", "pc"),
-        ModernIconSpec("pc_runefolk", "ルーンフォーク", "pc"),
-        ModernIconSpec("pc_lildraken", "リルドラケン（竜人戦士）", "pc"),
-        ModernIconSpec("pc_nightmare", "ナイトメア（異貌の冒険者）", "pc"),
+        ModernIconSpec("pc_bl_pro_grappler", "マカジャハット闘士（グラップラー）", "pc"),
+        ModernIconSpec("pc_bl_dykehorn_icemage", "ダイケホーン双霊氷法師", "pc"),
+        ModernIconSpec("attire_bl_gondoliere", "［伝統衣装］ゴンドリエーレ・ガーブ", "pc"),
+        ModernIconSpec("attire_bl_dykehorn_armor", "［伝統衣装］ダイケホーン重装鎧", "pc"),
+        ModernIconSpec("attire_bl_makajahat_motley", "［伝統衣装］マカジャハット・モトリー", "pc"),
+        ModernIconSpec("attire_bl_skyweave", "［伝統衣装］スカイウィーヴ", "pc"),
+        ModernIconSpec("attire_bl_dakahm_weave", "［伝統衣装］ダカーム織の民族衣", "pc"),
+        ModernIconSpec("attire_bl_pamana_dyed", "［伝統衣装］パマナ染めの礼装衣", "pc"),
+        ModernIconSpec("attire_bl_gladiator_dress", "［伝統衣装］グラディエーターズ・バトルドレス", "pc"),
 
+        // 全種族公式イラスト
+        ModernIconSpec("pc_elf", "エルフ", "race"),
+        ModernIconSpec("pc_dwarf", "ドワーフ", "race"),
+        ModernIconSpec("pc_tabbit", "タビット", "race"),
+        ModernIconSpec("pc_runefolk", "ルーンフォーク", "race"),
+        ModernIconSpec("pc_lildraken", "リルドラケン", "race"),
+        ModernIconSpec("pc_nightmare", "ナイトメア", "race"),
+        ModernIconSpec("pc_lycant", "リカント", "race"),
+        ModernIconSpec("pc_grassrunner", "グラスランナー", "race"),
+        ModernIconSpec("pc_melia", "メリア", "race"),
+        ModernIconSpec("pc_tiens", "ティエンス", "race"),
+        ModernIconSpec("pc_leprechaun", "レプラカーン", "race"),
+        ModernIconSpec("pc_alv", "アルヴ", "race"),
+        ModernIconSpec("pc_weakling", "ウィークリング", "race"),
+        ModernIconSpec("pc_weakling_garuda", "ウィークリング（ガルーダ生まれ）", "race"),
+        ModernIconSpec("pc_weakling_tannoz", "ウィークリング（タンノズ生まれ）", "race"),
+        ModernIconSpec("pc_weakling_basilisk", "ウィークリング（バジリスク生まれ）", "race"),
+        ModernIconSpec("pc_weakling_minotaur", "ウィークリング（ミノタウロス生まれ）", "race"),
+        ModernIconSpec("pc_shadow", "シャドウ", "race"),
+        ModernIconSpec("pc_soleil", "ソレイユ", "race"),
+
+        // 従者・騎獣
         ModernIconSpec("comp_mount", "契約騎獣・ウォーホース", "companion"),
         ModernIconSpec("comp_golem", "使役ゴーレム", "companion"),
         ModernIconSpec("comp_fellow", "同行フェロー", "companion"),
 
+        // 魔物
         ModernIconSpec("mon_barbaros", "蛮族（ゴブリン・ボルグ・オーガ）", "monster"),
         ModernIconSpec("mon_dragon", "ドラゴン・上位幻獣", "monster"),
         ModernIconSpec("mon_undead", "アンデッド（亡霊・不死者）", "monster"),
@@ -77,7 +112,7 @@ object PixelArtIconRenderer {
     private val spriteMap: Map<String, ModernIconSpec> by lazy { ALL_SPRITES.associateBy { it.id } }
 
     private val fallbackBitmap: Bitmap by lazy {
-        Bitmap.createBitmap(128, 128, Bitmap.Config.RGB_565).apply {
+        Bitmap.createBitmap(192, 192, Bitmap.Config.ARGB_8888).apply {
             eraseColor(Color.parseColor("#1E293B"))
         }
     }
@@ -91,13 +126,16 @@ object PixelArtIconRenderer {
     private val medallionSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1.6f
-        color = Color.parseColor("#55E2E8F0")
+        color = Color.parseColor("#66E2E8F0")
     }
     private val clipPath = Path()
     private val srcRect = Rect()
 
     private fun dp(ctx: Context, v: Int): Int =
         TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), ctx.resources.displayMetrics).toInt()
+
+    private fun dpF(ctx: Context, v: Float): Float =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, ctx.resources.displayMetrics)
 
     fun ensureInitialized(context: Context) {
         NpcPixelArtCatalog.ensureLoaded(context)
@@ -109,10 +147,10 @@ object PixelArtIconRenderer {
     }
 
     fun getSpriteLabel(spriteId: String): String =
-        spriteMap[spriteId]?.label ?: NpcPixelArtCatalog.getLabel(spriteId) ?: "剣士・重装ファイター"
+        spriteMap[spriteId]?.label ?: NpcPixelArtCatalog.getLabel(spriteId) ?: "人間・王道ファイター"
 
     /**
-     * 128×128 現代的キャラクターアイコン Bitmap を取得（互換メソッド名維持）
+     * 192×192 高精細キャラクター＆NPCポートレート Bitmap を取得（互換メソッド名維持）
      */
     fun getRaw16x16Bitmap(spriteId: String): Bitmap {
         return NpcPixelArtCatalog.decodeModernIcon(spriteId) ?: fallbackBitmap
@@ -123,7 +161,7 @@ object PixelArtIconRenderer {
     }
 
     /**
-     * ヘクスマップ盤面の指定領域へ、アンチエイリアス円形メダリオン駒として現代的イラストを描画
+     * ヘクスマップ盤面の指定領域へ、アンチエイリアス円形メダリオン駒として高精細イラストを描画
      */
     fun drawCrispSprite(canvas: Canvas, spriteId: String, dstRect: RectF) {
         val bmp = getRaw16x16Bitmap(spriteId)
@@ -139,13 +177,10 @@ object PixelArtIconRenderer {
         canvas.drawBitmap(bmp, srcRect, dstRect, smoothPaint)
         canvas.restoreToCount(saveCount)
 
-        medallionSheenPaint.alpha = 95
+        medallionSheenPaint.alpha = 110
         canvas.drawCircle(cx, cy, radius, medallionSheenPaint)
     }
 
-    /**
-     * 半透明アルファ付きで円形メダリオン駒を描画（移動元の残像ゴースト・移動先プレビュー用）
-     */
     fun drawCrispSpriteWithAlpha(canvas: Canvas, spriteId: String, dstRect: RectF, alpha: Int) {
         val bmp = getRaw16x16Bitmap(spriteId)
         srcRect.set(0, 0, bmp.width, bmp.height)
@@ -172,8 +207,39 @@ object PixelArtIconRenderer {
     fun resolveForFellow(fellow: FellowProfile): String =
         NpcPixelArtCatalog.resolveForFellow(fellow)
 
-    fun resolveForSpeaker(speakerName: String, speakerTitle: String = ""): String =
-        NpcPixelArtCatalog.resolveByNameAndTraits(speakerName, speakerTitle)
+    fun resolveForSpeaker(
+        speakerName: String,
+        speakerTitle: String = "",
+        race: String = "",
+        gender: String = ""
+    ): String = NpcPixelArtCatalog.resolveByNameAndTraits(speakerName, speakerTitle, race, gender)
+
+    private fun resolveRaceSpecificIcon(race: String, topSkill: String, hasMagitech: Boolean): String? {
+        return when {
+            race.contains("タビット") -> "pc_tabbit"
+            race.contains("ルーンフォーク") -> if (hasMagitech) "pc_gunner" else "pc_runefolk"
+            race.contains("リルドラケン") -> "pc_lildraken"
+            race.contains("ソレイユ") -> "pc_soleil"
+            race.contains("シャドウ") -> "pc_shadow"
+            race.contains("アルヴ") -> "pc_alv"
+            race.contains("ウィークリング") -> when {
+                race.contains("ガルーダ") -> "pc_weakling_garuda"
+                race.contains("タンノズ") -> "pc_weakling_tannoz"
+                race.contains("バジリスク") -> "pc_weakling_basilisk"
+                race.contains("ミノタウロス") -> "pc_weakling_minotaur"
+                else -> "pc_weakling"
+            }
+            race.contains("ティエンス") -> "pc_tiens"
+            race.contains("レプラカーン") -> "pc_leprechaun"
+            race.contains("メリア") -> "pc_melia"
+            race.contains("グラスランナー") -> "pc_grassrunner"
+            race.contains("リカント") -> "pc_lycant"
+            race.contains("ナイトメア") -> if (topSkill == "lvDem") "pc_demonruler" else "pc_nightmare"
+            race.contains("ドワーフ") && topSkill in setOf("lvFig", "lvPri", "") -> "pc_dwarf"
+            race.contains("エルフ") && topSkill in setOf("lvFai", "lvSho", "") -> "pc_elf"
+            else -> null
+        }
+    }
 
     fun resolveForCharacterSheet(sheet: CharacterSheet): String {
         val explicit = NpcPixelArtCatalog.normalizeId(sheet.pixelIconId.trim())
@@ -185,12 +251,7 @@ object PixelArtIconRenderer {
             .filter { it.second > 0 }
             .maxByOrNull { it.second }?.first.orEmpty()
 
-        if (race.contains("タビット")) return "pc_tabbit"
-        if (race.contains("ルーンフォーク")) return if (sheet.skillLevel("lvMag") > 0) "pc_gunner" else "pc_runefolk"
-        if (race.contains("リルドラケン")) return "pc_lildraken"
-        if (race.contains("ナイトメア")) return "pc_nightmare"
-        if (race.contains("ドワーフ") && topSkill in setOf("lvFig", "lvPri", "")) return "pc_dwarf"
-        if (race.contains("エルフ") && topSkill in setOf("lvFai", "lvSho", "lvDru", "")) return "pc_elf"
+        resolveRaceSpecificIcon(race, topSkill, sheet.skillLevel("lvMag") > 0)?.let { return it }
 
         return when (topSkill) {
             "lvFig" -> "pc_knight"
@@ -198,13 +259,14 @@ object PixelArtIconRenderer {
             "lvFen", "lvBat" -> "pc_fencer"
             "lvSho", "lvRan" -> if (sheet.skillLevel("lvMag") > 0) "pc_gunner" else "pc_archer"
             "lvMag" -> "pc_gunner"
-            "lvSor", "lvCon", "lvDem", "lvAby" -> "pc_mage"
+            "lvDem" -> "pc_demonruler"
+            "lvSor", "lvCon", "lvAby" -> "pc_mage"
             "lvPri" -> "pc_priest"
-            "lvFai", "lvDru", "lvGeo" -> "pc_fairy"
+            "lvDru", "lvFai", "lvGeo" -> "pc_fairy"
             "lvSco" -> "pc_scout"
             "lvBar" -> "pc_bard"
             "lvWar", "lvSag", "lvAlc" -> "pc_warleader"
-            "lvRid" -> "pc_knight"
+            "lvRid" -> "pc_heavy_warrior"
             else -> when {
                 race.contains("エルフ") -> "pc_elf"
                 race.contains("ドワーフ") -> "pc_dwarf"
@@ -228,21 +290,19 @@ object PixelArtIconRenderer {
                 }
             }
             val race = unit.race
-            if (race.contains("タビット")) return "pc_tabbit"
-            if (race.contains("ルーンフォーク")) return if (unit.skillLv("lvMag") > 0) "pc_gunner" else "pc_runefolk"
-            if (race.contains("リルドラケン")) return "pc_lildraken"
-            if (race.contains("ナイトメア")) return "pc_nightmare"
-
             val topSk = unit.skillLevels.entries.filter { it.value > 0 }.maxByOrNull { it.value }?.key.orEmpty()
+            resolveRaceSpecificIcon(race, topSk, unit.skillLv("lvMag") > 0)?.let { return it }
+
             return when (topSk) {
                 "lvFig" -> if (race.contains("ドワーフ")) "pc_dwarf" else "pc_knight"
                 "lvGra" -> "pc_grappler"
                 "lvFen", "lvBat" -> "pc_fencer"
                 "lvSho", "lvRan" -> if (unit.currentWeapon().attackKind == "gun") "pc_gunner" else "pc_archer"
                 "lvMag" -> "pc_gunner"
-                "lvSor", "lvCon", "lvDem", "lvAby" -> "pc_mage"
+                "lvDem" -> "pc_demonruler"
+                "lvSor", "lvCon", "lvAby" -> "pc_mage"
                 "lvPri" -> "pc_priest"
-                "lvFai", "lvDru", "lvGeo" -> if (race.contains("エルフ")) "pc_elf" else "pc_fairy"
+                "lvDru", "lvFai", "lvGeo" -> "pc_fairy"
                 "lvSco" -> "pc_scout"
                 "lvBar" -> "pc_bard"
                 "lvWar" -> "pc_warleader"
@@ -263,10 +323,11 @@ object PixelArtIconRenderer {
                 nm.contains("デミアン") -> "npc_demian"
                 nm.contains("ゼガン") || nm.contains("ディアボロ") -> "npc_zegan"
                 nm.contains("ルカーシュ") || nm.contains("レブナント") -> "npc_lukasz_vanveiren"
-                nm.contains("ホムンクルス") || nm.contains("マリア") -> "npc_homunculus_maria"
+                nm.contains("ホムンクルス") -> "npc_homunculus_maria"
                 nm.contains("ガルン") || nm.contains("レッサーオーガ") -> "npc_grz_garun"
+                nm.contains("ジグカーン") || nm.contains("ガルーダ") -> "npc_cyk_jigkhan"
                 nm.contains("キリアス") || nm.contains("マーティン") || nm.contains("売人") -> "npc_night_eye_dealer"
-                nm.contains("盗賊") || nm.contains("密偵") -> "pc_scout"
+                nm.contains("盗賊") || nm.contains("密偵") -> "pc_scout_male"
                 nm.contains("ドラゴン") || nm.contains("ワイバーン") || nm.contains("ドレイク") -> "mon_dragon"
                 cat.contains("アンデッド") -> "mon_undead"
                 cat.contains("魔神") -> "mon_demon"
@@ -281,25 +342,26 @@ object PixelArtIconRenderer {
     }
 
     /**
-     * 現代的スクワークル角丸クリッピング＆グラスボーダー枠付きのキャラクターアイコン ImageView を生成
+     * 現代的スクワークル角丸＆ジュエルリム枠付きの高精細キャラクターアイコン ImageView を生成
      */
     fun createAvatarImageView(
         context: Context,
         spriteId: String,
-        sizeDp: Int = 44,
+        sizeDp: Int = 46,
         bgHex: String = "#131C31",
         borderHex: String = "#38BDF8"
     ): ImageView {
         ensureInitialized(context)
         val px = dp(context, sizeDp)
-        val strokePx = dp(context, if (sizeDp >= 50) 2 else 1).coerceAtLeast(1)
-        val cornerPx = (px * 0.24f)
+        val strokePx = dp(context, if (sizeDp >= 52) 2 else 1).coerceAtLeast(1)
+        val cornerPx = px * 0.22f
 
         return ImageView(context).apply {
             val bmp = getRaw16x16Bitmap(spriteId)
             val drawable = BitmapDrawable(context.resources, bmp).apply {
                 isFilterBitmap = true
                 setAntiAlias(true)
+                setDither(true)
             }
             setImageDrawable(drawable)
             scaleType = ImageView.ScaleType.CENTER_CROP
@@ -328,12 +390,13 @@ object PixelArtIconRenderer {
         val drawable = BitmapDrawable(context.resources, bmp).apply {
             isFilterBitmap = true
             setAntiAlias(true)
+            setDither(true)
         }
         imageView.setImageDrawable(drawable)
     }
 
     /**
-     * 公式イラストアイコンの高精細拡大プレビューダイアログ
+     * 公式高精細イラストアイコンの大判コレクターズ・ポートレート BottomSheet
      */
     fun showPortraitPreviewDialog(
         context: Context,
@@ -342,47 +405,126 @@ object PixelArtIconRenderer {
         subtitleText: String = ""
     ) {
         ensureInitialized(context)
-        val outer = LinearLayout(context).apply {
+        val sheet = BottomSheetDialog(context)
+        val root = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setBackgroundColor(Color.parseColor("#0F172A"))
-            setPadding(dp(context, 22), dp(context, 20), dp(context, 22), dp(context, 14))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#111C33"), Color.parseColor("#090F1D"))
+            ).apply {
+                cornerRadii = floatArrayOf(
+                    dpF(context, 22f), dpF(context, 22f),
+                    dpF(context, 22f), dpF(context, 22f),
+                    0f, 0f, 0f, 0f
+                )
+                setStroke(dp(context, 1), Color.parseColor("#2A3F66"))
+            }
+            setPadding(dp(context, 22), dp(context, 12), dp(context, 22), dp(context, 22))
         }
-        outer.addView(
+
+        // ドラッグハンドル
+        root.addView(View(context).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dpF(context, 99f)
+                setColor(Color.parseColor("#475569"))
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(context, 42), dp(context, 4)).apply {
+                bottomMargin = dp(context, 16)
+            }
+        })
+
+        // 二重装飾枠つき 224dp 大判HDポートレートフレーム
+        val frameOuter = LinearLayout(context).apply {
+            gravity = Gravity.CENTER
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(Color.parseColor("#1E3A5F"), Color.parseColor("#0F172A"))
+            ).apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dpF(context, 26f)
+                setStroke(dp(context, 2), Color.parseColor("#FBBF24"))
+            }
+            setPadding(dp(context, 6), dp(context, 6), dp(context, 6), dp(context, 6))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(context, 14) }
+        }
+        frameOuter.addView(
             createAvatarImageView(
                 context = context,
                 spriteId = spriteId,
-                sizeDp = 148,
+                sizeDp = 224,
                 bgHex = "#0B1120",
-                borderHex = "#38BDF8"
-            ).apply {
-                (layoutParams as LinearLayout.LayoutParams).bottomMargin = dp(context, 12)
-            }
+                borderHex = "#7DD3FC"
+            )
         )
-        outer.addView(TextView(context).apply {
+        root.addView(frameOuter)
+
+        root.addView(TextView(context).apply {
             text = titleText
-            textSize = 15.2f
+            textSize = 16.5f
             gravity = Gravity.CENTER
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
         })
+
         if (subtitleText.isNotBlank()) {
-            outer.addView(TextView(context).apply {
+            root.addView(TextView(context).apply {
                 text = subtitleText
-                textSize = 11.8f
+                textSize = 12.0f
                 gravity = Gravity.CENTER
-                setTextColor(Color.parseColor("#94A3B8"))
-                setPadding(0, dp(context, 4), 0, 0)
+                setTextColor(Color.parseColor("#BAE6FD"))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = dpF(context, 99f)
+                    setColor(Color.parseColor("#13233D"))
+                    setStroke(dp(context, 1), Color.parseColor("#27446E"))
+                }
+                setPadding(dp(context, 14), dp(context, 5), dp(context, 14), dp(context, 5))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(context, 8) }
             })
         }
-        AlertDialog.Builder(context)
-            .setView(outer)
-            .setPositiveButton("閉じる", null)
-            .show()
+
+        root.addView(TextView(context).apply {
+            text = "閉じる"
+            textSize = 13.0f
+            gravity = Gravity.CENTER
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#E2E8F0"))
+            background = StyledChoiceDialog.buildSelectableCardDrawable(
+                context,
+                normalBgHex = "#1E293B",
+                pressedBgHex = "#334155",
+                strokeHex = "#475569",
+                cornerDp = 99
+            )
+            setPadding(dp(context, 32), dp(context, 10), dp(context, 32), dp(context, 10))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(context, 16) }
+            setOnClickListener { sheet.dismiss() }
+        })
+
+        sheet.setContentView(root)
+        sheet.setOnShowListener {
+            val bottomSheet = sheet.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+            bottomSheet?.setBackgroundColor(Color.TRANSPARENT)
+            if (bottomSheet != null) {
+                BottomSheetBehavior.from(bottomSheet).state = BottomSheetBehavior.STATE_EXPANDED
+            }
+        }
+        sheet.show()
     }
 
     /**
-     * 現代的キャラクターアイコン選択ダイアログ
+     * カテゴリ絞り込みチップ付きの現代的キャラクターアイコン選択 BottomSheet
      */
     fun showSpritePickerDialog(
         context: Context,
@@ -392,97 +534,192 @@ object PixelArtIconRenderer {
     ) {
         ensureInitialized(context)
         val normCurrent = NpcPixelArtCatalog.normalizeId(currentCustomId)
+        val sheet = BottomSheetDialog(context)
+
         val outer = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#0F172A"))
-            setPadding(dp(context, 16), dp(context, 14), dp(context, 16), dp(context, 10))
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#111C33"), Color.parseColor("#0B1120"))
+            ).apply {
+                cornerRadii = floatArrayOf(
+                    dpF(context, 20f), dpF(context, 20f),
+                    dpF(context, 20f), dpF(context, 20f),
+                    0f, 0f, 0f, 0f
+                )
+            }
+            setPadding(dp(context, 16), dp(context, 14), dp(context, 16), dp(context, 14))
         }
-        outer.addView(TextView(context).apply {
-            text = "🖼 キャラクターアイコン選択"
+
+        val headRow = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        headRow.addView(TextView(context).apply {
+            text = "🖼 高精細キャラクター顔グラフィック選択"
             textSize = 15f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            setPadding(0, 0, 0, dp(context, 4))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
+        headRow.addView(TextView(context).apply {
+            text = "✕ 閉じる"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setPadding(dp(context, 10), dp(context, 5), dp(context, 10), dp(context, 5))
+            setOnClickListener { sheet.dismiss() }
+        })
+        outer.addView(headRow)
+
         outer.addView(TextView(context).apply {
-            text = "公式ルルブイラストから作成した現代的アイコン（高圧縮WebPパック）から選択・固定できます。"
-            textSize = 11.2f
+            text = "種族・最高技能からの自動判定、または公式高精細ポートレートから固定できます。"
+            textSize = 11.0f
             setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, 0, 0, dp(context, 10))
+            setPadding(0, dp(context, 3), 0, dp(context, 8))
         })
 
-        var dlgRef: AlertDialog? = null
+        var activeFilter = "all" // "all" | "pc" | "race" | "npc" | "other"
+        val chipRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
+        val chipScroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(chipRow)
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(context, 10) }
+        }
+        outer.addView(chipScroll)
+
         val listCol = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
 
-        val selectable = listOf("" to "⚡ 種族・最高技能から自動判定（現在: ${getSpriteLabel(autoDetectedId)}）") +
-            ALL_SPRITES.filter { it.category != "monster" }.map { it.id to it.label } +
-            NpcPixelArtCatalog.NPC_PORTRAIT_META.map { it.id to "［ラクシア人物］${it.label}" } +
-            ALL_SPRITES.filter { it.category == "monster" }.map { it.id to "［魔物・エネミー］${it.label}" }
-
-        selectable.forEachIndexed { idx, (id, labelText) ->
-            val previewId = id.ifEmpty { autoDetectedId }
-            val isActive = normCurrent == id
-            val row = LinearLayout(context).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                isClickable = true
-                isFocusable = true
-                background = StyledChoiceDialog.buildSelectableCardDrawable(
-                    context,
-                    normalBgHex = if (isActive) "#1E3A5F" else "#172033",
-                    pressedBgHex = "#253B5E",
-                    strokeHex = if (isActive) "#38BDF8" else "#334155",
-                    cornerDp = 12
-                )
-                setPadding(dp(context, 10), dp(context, 8), dp(context, 10), dp(context, 8))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { if (idx < selectable.lastIndex) bottomMargin = dp(context, 7) }
-                setOnClickListener {
-                    dlgRef?.dismiss()
-                    onSelected(id)
-                }
+        fun rebuildListAndChips() {
+            chipRow.removeAllViews()
+            val filters = listOf(
+                "all" to "✨ すべて",
+                "pc" to "⚔ 技能・職業",
+                "race" to "🧬 全18種族",
+                "npc" to "👑 ラクシア人物",
+                "other" to "🐉 従者・魔物"
+            )
+            for ((fKey, fLabel) in filters) {
+                val sel = activeFilter == fKey
+                chipRow.addView(TextView(context).apply {
+                    text = fLabel
+                    textSize = 11.2f
+                    setTypeface(null, if (sel) Typeface.BOLD else Typeface.NORMAL)
+                    setTextColor(Color.parseColor(if (sel) "#FFFFFF" else "#94A3B8"))
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.RECTANGLE
+                        cornerRadius = dpF(context, 99f)
+                        setColor(Color.parseColor(if (sel) "#0284C7" else "#162238"))
+                        setStroke(dp(context, 1), Color.parseColor(if (sel) "#38BDF8" else "#283A5A"))
+                    }
+                    setPadding(dp(context, 12), dp(context, 6), dp(context, 12), dp(context, 6))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = dp(context, 6) }
+                    setOnClickListener {
+                        activeFilter = fKey
+                        rebuildListAndChips()
+                    }
+                })
             }
 
-            row.addView(
-                createAvatarImageView(
-                    context = context,
-                    spriteId = previewId,
-                    sizeDp = 46,
-                    bgHex = "#0B1120",
-                    borderHex = if (isActive) "#FACC15" else "#475569"
-                ).apply {
-                    (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(context, 11)
+            listCol.removeAllViews()
+            val items = mutableListOf<Pair<String, String>>()
+            if (activeFilter == "all" || activeFilter == "pc" || activeFilter == "race") {
+                items.add("" to "⚡ 種族・最高技能から自動判定（現在: ${getSpriteLabel(autoDetectedId)}）")
+            }
+            if (activeFilter == "all" || activeFilter == "pc") {
+                items.addAll(ALL_SPRITES.filter { it.category == "pc" }.map { it.id to it.label })
+            }
+            if (activeFilter == "all" || activeFilter == "race") {
+                items.addAll(ALL_SPRITES.filter { it.category == "race" }.map { it.id to "［種族］${it.label}" })
+            }
+            if (activeFilter == "all" || activeFilter == "npc") {
+                items.addAll(NpcPixelArtCatalog.NPC_PORTRAIT_META.map { it.id to "［人物］${it.label}" })
+            }
+            if (activeFilter == "all" || activeFilter == "other") {
+                items.addAll(
+                    ALL_SPRITES.filter { it.category in setOf("companion", "monster") }
+                        .map { it.id to "［${if (it.category == "companion") "従者" else "魔物"}］${it.label}" }
+                )
+            }
+
+            items.forEachIndexed { idx, (id, labelText) ->
+                val previewId = id.ifEmpty { autoDetectedId }
+                val isActive = normCurrent == id
+                val row = LinearLayout(context).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    isClickable = true
+                    isFocusable = true
+                    background = StyledChoiceDialog.buildSelectableCardDrawable(
+                        context,
+                        normalBgHex = if (isActive) "#1E3A5F" else "#151F33",
+                        pressedBgHex = "#253B5E",
+                        strokeHex = if (isActive) "#38BDF8" else "#2B3D5C",
+                        cornerDp = 12
+                    )
+                    setPadding(dp(context, 10), dp(context, 8), dp(context, 10), dp(context, 8))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { if (idx < items.lastIndex) bottomMargin = dp(context, 7) }
+                    setOnClickListener {
+                        sheet.dismiss()
+                        onSelected(id)
+                    }
                 }
-            )
 
-            row.addView(TextView(context).apply {
-                text = (if (isActive) "★ " else "") + labelText
-                textSize = 12.8f
-                setTypeface(null, if (isActive) Typeface.BOLD else Typeface.NORMAL)
-                setTextColor(Color.parseColor(if (isActive) "#FDE047" else "#F1F5F9"))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
+                row.addView(
+                    createAvatarImageView(
+                        context = context,
+                        spriteId = previewId,
+                        sizeDp = 50,
+                        bgHex = "#0B1120",
+                        borderHex = if (isActive) "#FACC15" else "#475569"
+                    ).apply {
+                        (layoutParams as LinearLayout.LayoutParams).marginEnd = dp(context, 11)
+                    }
+                )
 
-            listCol.addView(row)
+                row.addView(TextView(context).apply {
+                    text = (if (isActive) "★ " else "") + labelText
+                    textSize = 12.8f
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                    setTypeface(null, if (isActive) Typeface.BOLD else Typeface.NORMAL)
+                    setTextColor(Color.parseColor(if (isActive) "#FDE047" else "#F1F5F9"))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+
+                listCol.addView(row)
+            }
         }
 
-        val screenH = context.resources.displayMetrics.heightPixels.coerceAtLeast(dp(context, 480))
+        rebuildListAndChips()
+
+        val screenH = context.resources.displayMetrics.heightPixels.coerceAtLeast(dp(context, 520))
         val scroll = ScrollView(context).apply {
             addView(listCol)
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                (screenH * 0.58f).toInt()
+                (screenH * 0.62f).toInt()
             )
         }
         outer.addView(scroll)
 
-        val dlg = AlertDialog.Builder(context)
-            .setView(outer)
-            .setNegativeButton("閉じる", null)
-            .create()
-        dlgRef = dlg
-        dlg.show()
+        sheet.setContentView(outer)
+        sheet.setOnShowListener {
+            val bottomSheet = sheet.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+            bottomSheet?.setBackgroundColor(Color.TRANSPARENT)
+            if (bottomSheet != null) {
+                BottomSheetBehavior.from(bottomSheet).state = BottomSheetBehavior.STATE_EXPANDED
+            }
+        }
+        sheet.show()
     }
 }
