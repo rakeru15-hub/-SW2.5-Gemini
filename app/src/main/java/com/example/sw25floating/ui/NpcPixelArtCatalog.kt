@@ -11,11 +11,15 @@ import java.io.DataInputStream
 import kotlin.math.abs
 
 /**
- * 公式イラスト準拠・統一色調＆ノイズ除去済 192×192 キャラクター＆NPC顔グラフィックカタログ (v31)
+ * 公式イラスト準拠・統一色調＆ノイズ除去済 192×192 キャラクター＆NPC顔グラフィックカタログ (v32)
  *
- * - 全135種のマスターポートレートを「SW2.5公式アートブック調（温かみのある白磁アイボリー＆チャコールスレート線画）」の単一色調に100%統一（ランダムな虹色ティント・色ムラを完全撤廃）
- * - 非局所平均（NLM）ノイズ除去＋網点デスプリーニング＋高閾値エッジ限定シャープ＋WebP Q90 により粒状ノイズ・モスキートノイズを徹底解消
- * - 固有公式イラストを持つ名有りNPC 85名は本人イラストへ1対1直結し、それ以外の全NPC・街住民・PC自動判定は厳格に「①種族 ➔ ②職業（技能・役職）」の順で同一種族内から割り当て（異種族画像の誤割当ゼロ）
+ * - 全169種のマスターポートレート（顔グラ① 82種＋顔グラ② 24種＋種族［アーケインレリック］34種＋ルルブII/III固有・魔物29種）を
+ *   「SW2.5公式アートブック調（温かみのある白磁アイボリー＆チャコールスレート線画）」の単一色調に100%統一（ランダムな虹色ティント・色ムラゼロ）
+ * - 非局所平均（NLM）ノイズ除去＋網点デスプリーニング（粗網点対応）＋高閾値エッジ限定シャープ＋WebP Q90 により粒状ノイズ・モスキートノイズを徹底解消
+ * - 『アーケインレリック ―種族と秘宝―』の新種族5種（スプリガン通常/巨人、アビスボーン男女、ハイマン男女、フロウライト神官/魔導師、ダークドワーフ男女）、
+ *   アルヴ男・シャドウ女・ソレイユ男、および希少種全20種をすべて該当種族の公式イラストで完全収録
+ * - 固有公式イラストを持つ名有りNPC 85名は本人イラストへ1対1直結し、それ以外の全NPC・街住民・PC自動判定は厳格に
+ *   「①種族（希少種含む） ➔ ②職業（技能・役職）」の順で同一種族内から割り当て（異種族画像の誤割当ゼロ）
  */
 object NpcPixelArtCatalog {
 
@@ -38,7 +42,7 @@ object NpcPixelArtCatalog {
 
     @Volatile
     private var isLoaded: Boolean = false
-    private val webpSlices = HashMap<String, ByteArray>(160)
+    private val webpSlices = HashMap<String, ByteArray>(224)
 
     // 192×192 ARGB_8888 (約147KB/枚)、上限8MBのバイト基準LruCache
     private val decodedCache = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
@@ -59,30 +63,64 @@ object NpcPixelArtCatalog {
         "pc_fairy" to "cls_druid_elf",
         "pc_demonruler" to "cls_demonruler_nightmare",
         "pc_scout" to "cls_cbb_scout_female",
-        "pc_scout_male" to "attire_bl_gondoliere",
+        "pc_scout_male" to "cls_cbb_scout_male",
         "pc_bard" to "attire_bl_makajahat_motley",
         "pc_warleader" to "npc_grz_zinzabert",
         "pc_bl_pro_grappler" to "cls_bl_pro_grappler",
         "pc_bl_dykehorn_icemage" to "cls_bl_dykehorn_icemage",
         "pc_elf" to "race_elf",
+        "pc_elf_snow" to "race_elf_snow",
+        "pc_elf_mist" to "race_elf_mist",
+        "pc_elf_mist_f" to "race_elf_mist_f",
         "pc_dwarf" to "race_dwarf",
+        "pc_dark_dwarf" to "race_dark_dwarf",
+        "pc_dark_dwarf_female" to "race_dark_dwarf_female",
         "pc_tabbit" to "race_tabbit",
+        "pc_tabbit_pika" to "race_tabbit_pika",
+        "pc_tabbit_ribas" to "race_tabbit_ribas",
         "pc_runefolk" to "race_runefolk",
+        "pc_runefolk_guard" to "race_runefolk_guard_m",
+        "pc_runefolk_combat" to "race_runefolk_combat_f",
         "pc_lildraken" to "race_lildraken",
+        "pc_lildraken_smallwing" to "race_lildraken_smallwing",
+        "pc_lildraken_furred" to "race_lildraken_furred",
         "pc_nightmare" to "race_nightmare",
+        "pc_nightmare_shadow" to "race_nightmare_shadow",
+        "pc_nightmare_soleil" to "race_nightmare_soleil",
         "pc_lycant" to "race_lycant",
+        "pc_lycant_large_herb" to "race_lycant_large_herb_m",
+        "pc_lycant_small_herb" to "race_lycant_small_herb_f",
         "pc_grassrunner" to "race_grassrunner",
+        "pc_grassrunner_alysha" to "race_grassrunner_alysha_f",
+        "pc_grassrunner_krimenos" to "race_grassrunner_krimenos_m",
         "pc_melia" to "race_melia",
+        "pc_melia_carnivorous" to "race_melia_carnivorous_f",
+        "pc_melia_fungi" to "race_melia_fungi_m",
         "pc_tiens" to "race_tiens",
+        "pc_tiens_mech" to "race_tiens_mech_f",
+        "pc_tiens_demon" to "race_tiens_demon_m",
         "pc_leprechaun" to "race_leprechaun",
+        "pc_leprechaun_wanderer" to "race_leprechaun_wanderer_f",
+        "pc_leprechaun_explorer" to "race_leprechaun_explorer_m",
+        "pc_spriggan" to "race_spriggan",
+        "pc_spriggan_giant" to "race_spriggan_giant",
+        "pc_abyssborn" to "race_abyssborn",
+        "pc_abyssborn_male" to "race_abyssborn_male",
+        "pc_hyman" to "race_hyman",
+        "pc_hyman_female" to "race_hyman_female",
+        "pc_fluorite" to "race_fluorite",
+        "pc_fluorite_mage" to "race_fluorite_mage",
         "pc_alv" to "race_alv",
+        "pc_alv_male" to "race_alv_male",
         "pc_weakling" to "race_weakling",
         "pc_weakling_garuda" to "race_weakling_garuda",
         "pc_weakling_tannoz" to "race_weakling_tannoz",
         "pc_weakling_basilisk" to "race_weakling_basilisk",
         "pc_weakling_minotaur" to "race_weakling_minotaur",
         "pc_shadow" to "race_shadow",
+        "pc_shadow_female" to "race_shadow_female",
         "pc_soleil" to "race_soleil",
+        "pc_soleil_male" to "race_soleil_male",
         "comp_fellow" to "race_human",
         // 旧汎用128pxキーもすべて300DPIクリーンマスターへ安全リダイレクト
         "art_cheerful_girl" to "attire_bl_pamana_dyed",
@@ -109,14 +147,14 @@ object NpcPixelArtCatalog {
         "art_paladin_lady" to "cls_cbb_spellsword_female",
         "art_beast_lycant" to "race_lycant",
         "art_fox_lycant_girl" to "npc_cyk_stea",
-        "art_tiens_rider" to "race_tiens",
+        "art_tiens_rider" to "race_tiens_mech_f",
         "art_melia_lv10" to "race_melia",
         "art_grass_hat" to "race_grassrunner",
         "art_noble_knight" to "attire_bl_dykehorn_armor",
         "art_merchant_master" to "npc_grz_alistair"
     )
 
-    // PC・種族・職業・伝統衣装・従者・魔物マスター一覧（すべて単一統一トーン）
+    // PC・種族・希少種・職業・伝統衣装・従者・魔物マスター一覧（すべて単一統一トーン）
     val CORE_UNIT_ICONS: List<NpcPortraitMeta> = listOf(
         NpcPortraitMeta("pc_knight", "人間・ファイター（剣士）", "race_human"),
         NpcPortraitMeta("pc_heavy_warrior", "人間・重装戦士（ラメラー鎧）", "attire_bl_dykehorn_armor"),
@@ -145,26 +183,60 @@ object NpcPixelArtCatalog {
         NpcPortraitMeta("attire_bl_pamana_dyed", "伝統衣装・パマナ染めの礼装衣", "attire_bl_pamana_dyed"),
         NpcPortraitMeta("attire_bl_gladiator_dress", "伝統衣装・グラディエーターズ・バトルドレス", "attire_bl_gladiator_dress"),
 
-        // 公式種族ポートレート（基本種族＋OPB新種族＆ウィークリング4系統）
+        // 公式種族ポートレート（全21親種族＋男女差分＋ウィークリング4系統＋AR希少種全20種）
         NpcPortraitMeta("pc_elf", "エルフ", "race_elf"),
+        NpcPortraitMeta("pc_elf_snow", "スノウエルフ（希少種）", "race_elf_snow"),
+        NpcPortraitMeta("pc_elf_mist", "ミストエルフ（希少種・男性）", "race_elf_mist"),
+        NpcPortraitMeta("pc_elf_mist_f", "ミストエルフ（希少種・女性）", "race_elf_mist_f"),
         NpcPortraitMeta("pc_dwarf", "ドワーフ", "race_dwarf"),
+        NpcPortraitMeta("pc_dark_dwarf", "ダークドワーフ（男性・黒炎鍛冶／重戦士）", "race_dark_dwarf"),
+        NpcPortraitMeta("pc_dark_dwarf_female", "ダークドワーフ（女性・重装戦士）", "race_dark_dwarf_female"),
         NpcPortraitMeta("pc_tabbit", "タビット", "race_tabbit"),
+        NpcPortraitMeta("pc_tabbit_pika", "パイカ種タビット（希少種）", "race_tabbit_pika"),
+        NpcPortraitMeta("pc_tabbit_ribas", "リパス種タビット（希少種）", "race_tabbit_ribas"),
         NpcPortraitMeta("pc_runefolk", "ルーンフォーク", "race_runefolk"),
+        NpcPortraitMeta("pc_runefolk_guard", "護衛型ルーンフォーク（希少種）", "race_runefolk_guard_m"),
+        NpcPortraitMeta("pc_runefolk_combat", "戦闘型ルーンフォーク（希少種）", "race_runefolk_combat_f"),
         NpcPortraitMeta("pc_lildraken", "リルドラケン", "race_lildraken"),
+        NpcPortraitMeta("pc_lildraken_smallwing", "小翼種リルドラケン（希少種）", "race_lildraken_smallwing"),
+        NpcPortraitMeta("pc_lildraken_furred", "有毛種リルドラケン（希少種）", "race_lildraken_furred"),
         NpcPortraitMeta("pc_nightmare", "ナイトメア", "race_nightmare"),
+        NpcPortraitMeta("pc_nightmare_shadow", "シャドウナイトメア（希少種）", "race_nightmare_shadow"),
+        NpcPortraitMeta("pc_nightmare_soleil", "ソレイユナイトメア（希少種）", "race_nightmare_soleil"),
         NpcPortraitMeta("pc_lycant", "リカント", "race_lycant"),
+        NpcPortraitMeta("pc_lycant_large_herb", "大型草食獣リカント（希少種）", "race_lycant_large_herb_m"),
+        NpcPortraitMeta("pc_lycant_small_herb", "小型草食獣リカント（希少種）", "race_lycant_small_herb_f"),
         NpcPortraitMeta("pc_grassrunner", "グラスランナー", "race_grassrunner"),
+        NpcPortraitMeta("pc_grassrunner_alysha", "アリーシャ（グラスランナー希少種）", "race_grassrunner_alysha_f"),
+        NpcPortraitMeta("pc_grassrunner_krimenos", "クリメノス（グラスランナー希少種）", "race_grassrunner_krimenos_m"),
         NpcPortraitMeta("pc_melia", "メリア", "race_melia"),
+        NpcPortraitMeta("pc_melia_carnivorous", "カーニバラスメリア（希少種）", "race_melia_carnivorous_f"),
+        NpcPortraitMeta("pc_melia_fungi", "ファンギーメリア（希少種・男性メリア）", "race_melia_fungi_m"),
         NpcPortraitMeta("pc_tiens", "ティエンス", "race_tiens"),
+        NpcPortraitMeta("pc_tiens_mech", "ティエンス機解種（希少種）", "race_tiens_mech_f"),
+        NpcPortraitMeta("pc_tiens_demon", "ティエンス魔解種（希少種）", "race_tiens_demon_m"),
         NpcPortraitMeta("pc_leprechaun", "レプラカーン", "race_leprechaun"),
-        NpcPortraitMeta("pc_alv", "アルヴ", "race_alv"),
+        NpcPortraitMeta("pc_leprechaun_wanderer", "放浪種レプラカーン（希少種）", "race_leprechaun_wanderer_f"),
+        NpcPortraitMeta("pc_leprechaun_explorer", "探索種レプラカーン（希少種）", "race_leprechaun_explorer_m"),
+        NpcPortraitMeta("pc_spriggan", "スプリガン（通常形態・斥候／軽戦士）", "race_spriggan"),
+        NpcPortraitMeta("pc_spriggan_giant", "スプリガン（巨人形態・重戦士）", "race_spriggan_giant"),
+        NpcPortraitMeta("pc_abyssborn", "アビスボーン（女性・魔法戦士）", "race_abyssborn"),
+        NpcPortraitMeta("pc_abyssborn_male", "アビスボーン（男性・戦士）", "race_abyssborn_male"),
+        NpcPortraitMeta("pc_hyman", "ハイマン（男性・魔導師／妖精使い）", "race_hyman"),
+        NpcPortraitMeta("pc_hyman_female", "ハイマン（女性・魔術師／学長）", "race_hyman_female"),
+        NpcPortraitMeta("pc_fluorite", "フロウライト（神官・聖職者）", "race_fluorite"),
+        NpcPortraitMeta("pc_fluorite_mage", "フロウライト（魔導師・賢者）", "race_fluorite_mage"),
+        NpcPortraitMeta("pc_alv", "アルヴ（女性）", "race_alv"),
+        NpcPortraitMeta("pc_alv_male", "アルヴ（男性）", "race_alv_male"),
         NpcPortraitMeta("pc_weakling", "ウィークリング", "race_weakling"),
         NpcPortraitMeta("pc_weakling_garuda", "ウィークリング（ガルーダ生まれ）", "race_weakling_garuda"),
         NpcPortraitMeta("pc_weakling_tannoz", "ウィークリング（タンノズ生まれ）", "race_weakling_tannoz"),
         NpcPortraitMeta("pc_weakling_basilisk", "ウィークリング（バジリスク生まれ）", "race_weakling_basilisk"),
         NpcPortraitMeta("pc_weakling_minotaur", "ウィークリング（ミノタウロス生まれ）", "race_weakling_minotaur"),
-        NpcPortraitMeta("pc_shadow", "シャドウ", "race_shadow"),
-        NpcPortraitMeta("pc_soleil", "ソレイユ", "race_soleil"),
+        NpcPortraitMeta("pc_shadow", "シャドウ（男性）", "race_shadow"),
+        NpcPortraitMeta("pc_shadow_female", "シャドウ（女性）", "race_shadow_female"),
+        NpcPortraitMeta("pc_soleil", "ソレイユ（女性）", "race_soleil"),
+        NpcPortraitMeta("pc_soleil_male", "ソレイユ（男性）", "race_soleil_male"),
 
         NpcPortraitMeta("comp_mount", "契約騎獣・ウォーホース", "comp_mount"),
         NpcPortraitMeta("comp_golem", "使役ゴーレム", "comp_golem"),
@@ -420,7 +492,8 @@ object NpcPixelArtCatalog {
                 j.contains("学者") || j.contains("教授") || j.contains("講師") || j.contains("研究") ||
                 j.contains("司書") || j.contains("書記") || j.contains("文官") || j.contains("記録") ||
                 j.contains("軍師") || j.contains("占術") || j.contains("数理") || j.contains("医師") ||
-                j.contains("薬") || j.contains("学生") || j.contains("学長") || j.contains("生徒会") -> JobCategory.MAGE_SCHOLAR
+                j.contains("薬") || j.contains("学生") || j.contains("学長") || j.contains("生徒会") ||
+                j.contains("理事") -> JobCategory.MAGE_SCHOLAR
 
             j.contains("弓") || j.contains("射手") || j.contains("シューター") || j.contains("狩人") ||
                 j.contains("野伏") || j.contains("レンジャー") || j.contains("猟師") -> JobCategory.ARCHER_RANGER
@@ -444,8 +517,8 @@ object NpcPixelArtCatalog {
     }
 
     /**
-     * 厳格「①種族 ➔ ②職業」順ポートレート解決エンジン
-     * - 第1優先で種族を厳密固定（異なる種族の画像は一切割り当てない）
+     * 厳格「①種族（希少種含む） ➔ ②職業」順ポートレート解決エンジン
+     * - 第1優先で種族・希少種を厳密固定（異なる種族の画像は一切割り当てない）
      * - 第2優先でその種族内の職業（および性別・年齢層）に最も合致する公式イラストを選択
      */
     fun resolveByRaceThenJob(
@@ -459,8 +532,9 @@ object NpcPixelArtCatalog {
         val primaryGender = genderRaw.substringBefore("／").substringBefore("/").trim()
 
         val gCheck = "$primaryGender $jobText"
+        val isMale = primaryGender.contains("男") || primaryGender.contains("牡")
         val isFemale = primaryGender.contains("女") || primaryGender.contains("牝") ||
-            (!primaryGender.contains("男") && (
+            (!isMale && (
                 gCheck.contains("姫") || gCheck.contains("女王") || gCheck.contains("女主人") ||
                     gCheck.contains("嬢") || gCheck.contains("巫女") || gCheck.contains("侍女") ||
                     gCheck.contains("メイド") || gCheck.contains("女将") || gCheck.contains("令嬢")
@@ -472,7 +546,7 @@ object NpcPixelArtCatalog {
         val job = classifyJob(jobText)
         val seed = seedName.ifBlank { "$primaryRace:$jobText" }
 
-        // ==================== ① 種族の厳密固定 ====================
+        // ==================== ① 種族・希少種の厳密固定 ====================
         return when {
             // --- 蛮族・幻獣・アンデッド・特殊種族 ---
             primaryRace.contains("ドレイク") -> "npc_vc_naguzabara"
@@ -489,6 +563,59 @@ object NpcPixelArtCatalog {
             primaryRace.contains("アンデッド") -> "mon_undead"
             primaryRace.contains("魔神") -> "mon_demon"
             primaryRace.contains("妖精") -> "race_melia"
+            primaryRace.contains("ヴァルキリー") -> "npc_kf_vivica_farg"
+
+            // --- 『アーケインレリック』希少種20種の最優先1対1判定 ---
+            primaryRace.contains("スノウエルフ") -> "race_elf_snow"
+            primaryRace.contains("ミストエルフ") -> if (isFemale) "race_elf_mist_f" else "race_elf_mist"
+            primaryRace.contains("パイカ") -> "race_tabbit_pika"
+            primaryRace.contains("リパス") || primaryRace.contains("リバス") -> "race_tabbit_ribas"
+            primaryRace.contains("護衛型") -> "race_runefolk_guard_m"
+            primaryRace.contains("戦闘型") -> "race_runefolk_combat_f"
+            primaryRace.contains("シャドウナイトメア") -> "race_nightmare_shadow"
+            primaryRace.contains("ソレイユナイトメア") -> "race_nightmare_soleil"
+            primaryRace.contains("大型草食獣") -> "race_lycant_large_herb_m"
+            primaryRace.contains("小型草食獣") -> "race_lycant_small_herb_f"
+            primaryRace.contains("小翼種") -> "race_lildraken_smallwing"
+            primaryRace.contains("有毛種") -> "race_lildraken_furred"
+            primaryRace.contains("アリーシャ") -> "race_grassrunner_alysha_f"
+            primaryRace.contains("クリメノス") -> "race_grassrunner_krimenos_m"
+            primaryRace.contains("カーニバラス") -> "race_melia_carnivorous_f"
+            primaryRace.contains("ファンギー") -> "race_melia_fungi_m"
+            primaryRace.contains("機解種") -> "race_tiens_mech_f"
+            primaryRace.contains("魔解種") -> "race_tiens_demon_m"
+            primaryRace.contains("放浪種") -> "race_leprechaun_wanderer_f"
+            primaryRace.contains("探索種") -> "race_leprechaun_explorer_m"
+
+            // --- 『アーケインレリック』新種族・復活5種族（100%該当種族の公式イラストのみ） ---
+            primaryRace.contains("スプリガン") -> when (job) {
+                JobCategory.HEAVY_WARRIOR -> "race_spriggan_giant"
+                else -> "race_spriggan"
+            }
+            primaryRace.contains("アビスボーン") -> when {
+                isMale -> "race_abyssborn_male"
+                isFemale -> "race_abyssborn"
+                job == JobCategory.HEAVY_WARRIOR || job == JobCategory.LIGHT_FIGHTER ->
+                    pickVariant(seed, listOf("race_abyssborn_male", "race_abyssborn"))
+                else -> "race_abyssborn"
+            }
+            primaryRace.contains("ハイマン") -> when {
+                isFemale -> "race_hyman_female"
+                isMale -> "race_hyman"
+                else -> pickVariant(seed, listOf("race_hyman", "race_hyman_female"))
+            }
+            primaryRace.contains("フロウライト") -> when {
+                job == JobCategory.PRIEST_DRUID -> "race_fluorite"
+                job == JobCategory.MAGE_SCHOLAR || job == JobCategory.MAGITECH_ARTISAN -> "race_fluorite_mage"
+                isFemale -> "race_fluorite"
+                isMale -> "race_fluorite_mage"
+                else -> pickVariant(seed, listOf("race_fluorite", "race_fluorite_mage"))
+            }
+            primaryRace.contains("ダークドワーフ") -> if (isFemale) {
+                "race_dark_dwarf_female"
+            } else {
+                "race_dark_dwarf"
+            }
 
             // --- ウィークリング（4系統＋汎用、異種族混入なし） ---
             primaryRace.contains("ウィークリング") -> when {
@@ -507,19 +634,19 @@ object NpcPixelArtCatalog {
                 }
             }
 
-            // --- アルヴ・シャドウ・ソレイユ ---
-            primaryRace.contains("アルヴ") -> "race_alv"
-            primaryRace.contains("シャドウ") && !primaryRace.contains("ナイトメア") -> "race_shadow"
-            primaryRace.contains("ソレイユ") && !primaryRace.contains("ナイトメア") -> "race_soleil"
-
-            // --- ダークドワーフ（必ずドワーフ系鍛冶・戦士画像） ---
-            primaryRace.contains("ダークドワーフ") -> if (isFemale) {
-                "npc_grz_dora"
-            } else {
-                when (job) {
-                    JobCategory.MAGITECH_ARTISAN -> "npc_dulgrock_sunbeard"
-                    else -> "race_dwarf"
-                }
+            // --- アルヴ・シャドウ・ソレイユ（男女双方の公式イラスト対応） ---
+            primaryRace.contains("アルヴ") -> when {
+                isMale -> "race_alv_male"
+                isFemale -> "race_alv"
+                job == JobCategory.MAGE_SCHOLAR || job == JobCategory.SCOUT_CITIZEN ->
+                    pickVariant(seed, listOf("race_alv_male", "race_alv"))
+                else -> "race_alv"
+            }
+            primaryRace.contains("シャドウ") -> if (isFemale) "race_shadow_female" else "race_shadow"
+            primaryRace.contains("ソレイユ") -> when {
+                isMale -> "race_soleil_male"
+                isFemale -> "race_soleil"
+                else -> pickVariant(seed, listOf("race_soleil_male", "race_soleil"))
             }
 
             // --- ドワーフ（100%ドワーフ画像のみ ➔ ②職業分岐） ---
@@ -541,68 +668,79 @@ object NpcPixelArtCatalog {
                 }
             }
 
-            // --- エルフ（スノウエルフ・ミストエルフ・高貴なるエルフ含む、100%エルフ画像のみ ➔ ②職業分岐） ---
+            // --- エルフ（高貴なるエルフ含む、100%エルフ画像のみ ➔ ②職業分岐） ---
             primaryRace.contains("エルフ") -> if (isFemale) {
                 when (job) {
-                    JobCategory.HEAVY_WARRIOR, JobCategory.LIGHT_FIGHTER ->
-                        pickVariant(seed, listOf("npc_vc_yuinie", "npc_nadinejeme_guinumere"))
+                    JobCategory.HEAVY_WARRIOR ->
+                        pickVariant(seed, listOf("npc_vc_yuinie", "npc_nadinejeme_guinumere", "race_elf_snow"))
+                    JobCategory.LIGHT_FIGHTER ->
+                        pickVariant(seed, listOf("race_elf_mist_f", "npc_vc_yuinie", "npc_nadinejeme_guinumere"))
                     JobCategory.ARCHER_RANGER ->
                         pickVariant(seed, listOf("cls_cbb_archer_elf", "attire_bl_skyweave"))
                     JobCategory.MAGE_SCHOLAR, JobCategory.MAGITECH_ARTISAN ->
-                        pickVariant(seed, listOf("npc_kf_maria_tarl", "npc_vanderken_magnus", "npc_grz_daytona"))
+                        pickVariant(seed, listOf("npc_kf_maria_tarl", "npc_vanderken_magnus", "npc_grz_daytona", "race_elf_snow"))
                     JobCategory.PRIEST_DRUID ->
                         pickVariant(seed, listOf("race_elf", "npc_cyk_westy"))
                     JobCategory.BARD_ARTIST ->
-                        pickVariant(seed, listOf("npc_cyk_westy", "npc_grz_daytona"))
+                        pickVariant(seed, listOf("npc_cyk_westy", "npc_grz_daytona", "race_elf_mist_f"))
                     JobCategory.SCOUT_CITIZEN ->
-                        pickVariant(seed, listOf("attire_bl_skyweave", "race_elf", "npc_kf_maria_tarl", "npc_cyk_westy"))
+                        pickVariant(seed, listOf("attire_bl_skyweave", "race_elf", "npc_kf_maria_tarl", "race_elf_mist_f"))
                 }
             } else {
                 when (job) {
-                    JobCategory.HEAVY_WARRIOR, JobCategory.LIGHT_FIGHTER -> "npc_vc_cesare"
-                    JobCategory.ARCHER_RANGER, JobCategory.PRIEST_DRUID -> "cls_druid_elf"
+                    JobCategory.HEAVY_WARRIOR, JobCategory.LIGHT_FIGHTER ->
+                        pickVariant(seed, listOf("npc_vc_cesare", "race_elf_mist"))
+                    JobCategory.ARCHER_RANGER ->
+                        pickVariant(seed, listOf("race_elf_mist", "cls_druid_elf"))
+                    JobCategory.PRIEST_DRUID -> "cls_druid_elf"
                     JobCategory.MAGE_SCHOLAR, JobCategory.MAGITECH_ARTISAN ->
                         pickVariant(seed, listOf("npc_vc_yourelhe", "cls_druid_elf"))
                     JobCategory.BARD_ARTIST, JobCategory.SCOUT_CITIZEN ->
-                        pickVariant(seed, listOf("npc_vc_cesare", "npc_vc_yourelhe", "cls_druid_elf"))
+                        pickVariant(seed, listOf("race_elf_mist", "npc_vc_cesare", "npc_vc_yourelhe", "cls_druid_elf"))
                 }
             }
 
-            // --- タビット（パイカ種・リバス種含む、100%タビット画像のみ ➔ ②職業分岐） ---
+            // --- タビット（100%タビット画像のみ ➔ ②職業分岐） ---
             primaryRace.contains("タビット") -> when (job) {
                 JobCategory.MAGE_SCHOLAR, JobCategory.PRIEST_DRUID, JobCategory.BARD_ARTIST ->
                     pickVariant(seed, listOf("race_tabbit", "npc_kf_tanto_spirianu"))
-                JobCategory.MAGITECH_ARTISAN, JobCategory.ARCHER_RANGER,
-                JobCategory.LIGHT_FIGHTER, JobCategory.HEAVY_WARRIOR -> "npc_cyk_nack"
+                JobCategory.MAGITECH_ARTISAN, JobCategory.ARCHER_RANGER ->
+                    pickVariant(seed, listOf("race_tabbit_pika", "npc_cyk_nack"))
+                JobCategory.LIGHT_FIGHTER, JobCategory.HEAVY_WARRIOR ->
+                    pickVariant(seed, listOf("race_tabbit_ribas", "npc_cyk_nack"))
                 JobCategory.SCOUT_CITIZEN ->
-                    pickVariant(seed, listOf("npc_kf_tanto_spirianu", "race_tabbit", "npc_cyk_nack"))
+                    pickVariant(seed, listOf("npc_kf_tanto_spirianu", "race_tabbit", "race_tabbit_ribas", "race_tabbit_pika"))
             }
 
-            // --- ルーンフォーク（護衛型・戦闘型含む、100%ルーンフォーク画像のみ ➔ ②職業分岐） ---
+            // --- ルーンフォーク（100%ルーンフォーク画像のみ ➔ ②職業分岐） ---
             primaryRace.contains("ルーンフォーク") -> if (isFemale) {
                 when (job) {
-                    JobCategory.MAGITECH_ARTISAN, JobCategory.HEAVY_WARRIOR,
-                    JobCategory.LIGHT_FIGHTER, JobCategory.ARCHER_RANGER -> "npc_cyk_raljenna"
+                    JobCategory.LIGHT_FIGHTER, JobCategory.ARCHER_RANGER -> "race_runefolk_combat_f"
+                    JobCategory.MAGITECH_ARTISAN, JobCategory.HEAVY_WARRIOR ->
+                        pickVariant(seed, listOf("npc_cyk_raljenna", "race_runefolk_combat_f"))
                     else -> pickVariant(seed, listOf("race_runefolk", "npc_cyk_raljenna"))
                 }
             } else {
                 when (job) {
-                    JobCategory.HEAVY_WARRIOR, JobCategory.LIGHT_FIGHTER,
-                    JobCategory.MAGITECH_ARTISAN, JobCategory.ARCHER_RANGER -> "npc_cyk_dial"
+                    JobCategory.HEAVY_WARRIOR, JobCategory.LIGHT_FIGHTER, JobCategory.ARCHER_RANGER ->
+                        "race_runefolk_guard_m"
+                    JobCategory.MAGITECH_ARTISAN ->
+                        pickVariant(seed, listOf("npc_cyk_dial", "race_runefolk_guard_m"))
                     else -> pickVariant(seed, listOf("npc_grz_kuriko", "npc_cyk_dial"))
                 }
             }
 
-            // --- ナイトメア（シャドウ／ソレイユ生まれ含む、100%角ありナイトメア画像のみ ➔ ②職業分岐） ---
+            // --- ナイトメア（100%角ありナイトメア画像のみ ➔ ②職業分岐） ---
             primaryRace.contains("ナイトメア") -> if (isFemale) {
                 when (job) {
                     JobCategory.HEAVY_WARRIOR, JobCategory.LIGHT_FIGHTER, JobCategory.ARCHER_RANGER ->
-                        pickVariant(seed, listOf("npc_bl_semet", "npc_vc_teresa"))
+                        pickVariant(seed, listOf("npc_bl_semet", "npc_vc_teresa", "race_nightmare_shadow"))
                     JobCategory.MAGE_SCHOLAR, JobCategory.MAGITECH_ARTISAN ->
-                        pickVariant(seed, listOf("cls_demonruler_nightmare", "npc_yekyura"))
-                    JobCategory.PRIEST_DRUID -> "npc_grz_rosalia"
+                        pickVariant(seed, listOf("cls_demonruler_nightmare", "npc_yekyura", "race_nightmare_soleil"))
+                    JobCategory.PRIEST_DRUID ->
+                        pickVariant(seed, listOf("npc_grz_rosalia", "race_nightmare_shadow"))
                     JobCategory.BARD_ARTIST, JobCategory.SCOUT_CITIZEN ->
-                        pickVariant(seed, listOf("npc_vc_teresa", "npc_bl_semet", "npc_grz_rosalia"))
+                        pickVariant(seed, listOf("npc_vc_teresa", "npc_bl_semet", "npc_grz_rosalia", "race_nightmare_soleil"))
                 }
             } else {
                 when (job) {
@@ -615,85 +753,110 @@ object NpcPixelArtCatalog {
                 }
             }
 
-            // --- リカント（全獣種・大型/小型草食獣含む、100%獣耳・獣貌リカント画像のみ ➔ ②職業分岐） ---
+            // --- リカント（100%獣耳・獣貌リカント画像のみ ➔ ②職業分岐） ---
             primaryRace.contains("リカント") -> if (isFemale) {
                 when (job) {
                     JobCategory.HEAVY_WARRIOR, JobCategory.LIGHT_FIGHTER ->
-                        pickVariant(seed, listOf("npc_luna_arshonia", "npc_cyk_stea"))
-                    JobCategory.MAGE_SCHOLAR, JobCategory.PRIEST_DRUID, JobCategory.BARD_ARTIST -> "npc_grz_yunifia"
-                    else -> pickVariant(seed, listOf("npc_cyk_stea", "npc_grz_yunifia"))
+                        pickVariant(seed, listOf("npc_luna_arshonia", "npc_cyk_stea", "race_lycant_small_herb_f"))
+                    JobCategory.MAGE_SCHOLAR, JobCategory.PRIEST_DRUID -> "npc_grz_yunifia"
+                    JobCategory.BARD_ARTIST ->
+                        pickVariant(seed, listOf("race_lycant_small_herb_f", "npc_grz_yunifia"))
+                    else -> pickVariant(seed, listOf("npc_cyk_stea", "npc_grz_yunifia", "race_lycant_small_herb_f"))
                 }
             } else {
                 when (job) {
                     JobCategory.HEAVY_WARRIOR ->
-                        pickVariant(seed, listOf("npc_bl_gauguin", "npc_kf_beol", "race_lycant"))
+                        pickVariant(seed, listOf("npc_bl_gauguin", "npc_kf_beol", "race_lycant", "race_lycant_large_herb_m"))
                     JobCategory.LIGHT_FIGHTER ->
                         pickVariant(seed, listOf("race_lycant", "npc_bl_gauguin", "npc_dl_tautumi"))
                     JobCategory.MAGITECH_ARTISAN, JobCategory.ARCHER_RANGER -> "npc_dl_tautumi"
-                    JobCategory.MAGE_SCHOLAR, JobCategory.PRIEST_DRUID, JobCategory.BARD_ARTIST -> "npc_bl_damiano"
+                    JobCategory.MAGE_SCHOLAR, JobCategory.PRIEST_DRUID, JobCategory.BARD_ARTIST ->
+                        pickVariant(seed, listOf("npc_bl_damiano", "race_lycant_large_herb_m"))
                     JobCategory.SCOUT_CITIZEN ->
-                        pickVariant(seed, listOf("npc_bl_damiano", "npc_dl_tautumi", "npc_kf_beol"))
+                        pickVariant(seed, listOf("npc_bl_damiano", "npc_dl_tautumi", "npc_kf_beol", "race_lycant_large_herb_m"))
                 }
             }
 
-            // --- リルドラケン（小翼種・有毛種含む、100%リルドラケン画像のみ ➔ ②職業分岐） ---
+            // --- リルドラケン（100%リルドラケン画像のみ ➔ ②職業分岐） ---
             primaryRace.contains("リルドラケン") -> if (isFemale) {
                 "npc_grz_gizari"
             } else {
                 when (job) {
-                    JobCategory.HEAVY_WARRIOR, JobCategory.LIGHT_FIGHTER -> "race_lildraken"
-                    else -> pickVariant(seed, listOf("npc_cyk_reynard", "race_lildraken"))
+                    JobCategory.HEAVY_WARRIOR, JobCategory.LIGHT_FIGHTER ->
+                        pickVariant(seed, listOf("race_lildraken", "npc_cyk_reynard"))
+                    JobCategory.MAGE_SCHOLAR, JobCategory.PRIEST_DRUID ->
+                        pickVariant(seed, listOf("race_lildraken_smallwing", "race_lildraken_furred"))
+                    JobCategory.MAGITECH_ARTISAN ->
+                        pickVariant(seed, listOf("race_lildraken_furred", "npc_cyk_reynard"))
+                    else -> pickVariant(seed, listOf("npc_cyk_reynard", "race_lildraken", "race_lildraken_smallwing"))
                 }
             }
 
-            // --- グラスランナー（アリーシャ・クリメノス含む、100%グラスランナー画像のみ） ---
-            primaryRace.contains("グラスランナー") -> "race_grassrunner"
-
-            // --- メリア（長命種・短命種・カーニバラス・ファンギー含む、100%メリア画像のみ ➔ ②職業分岐） ---
-            primaryRace.contains("メリア") -> when (job) {
-                JobCategory.BARD_ARTIST, JobCategory.LIGHT_FIGHTER ->
-                    pickVariant(seed, listOf("npc_bl_milana", "npc_dl_nanaly"))
-                JobCategory.PRIEST_DRUID ->
-                    pickVariant(seed, listOf("npc_falfa_fresia", "race_melia", "npc_chenakka"))
-                JobCategory.MAGE_SCHOLAR, JobCategory.MAGITECH_ARTISAN ->
-                    pickVariant(seed, listOf("npc_kf_chiche", "race_melia", "npc_dl_nanaly"))
-                else ->
-                    pickVariant(seed, listOf("race_melia", "npc_kf_chiche", "npc_chenakka", "npc_falfa_fresia"))
+            // --- グラスランナー（100%グラスランナー画像のみ ➔ ②職業×性別分岐） ---
+            primaryRace.contains("グラスランナー") -> if (isFemale) {
+                when (job) {
+                    JobCategory.BARD_ARTIST, JobCategory.LIGHT_FIGHTER -> "race_grassrunner_alysha_f"
+                    else -> pickVariant(seed, listOf("race_grassrunner", "race_grassrunner_alysha_f"))
+                }
+            } else {
+                when (job) {
+                    JobCategory.MAGITECH_ARTISAN, JobCategory.MAGE_SCHOLAR, JobCategory.LIGHT_FIGHTER ->
+                        "race_grassrunner_krimenos_m"
+                    else -> pickVariant(seed, listOf("race_grassrunner_krimenos_m", "race_grassrunner"))
+                }
             }
 
-            // --- ティエンス（機解種・魔解種含む、100%宝玉持ちティエンス画像のみ ➔ ②職業分岐） ---
+            // --- メリア（長命種・短命種含む、100%メリア画像のみ ➔ ②性別×職業分岐） ---
+            primaryRace.contains("メリア") -> if (isMale) {
+                "race_melia_fungi_m"
+            } else {
+                when (job) {
+                    JobCategory.BARD_ARTIST, JobCategory.LIGHT_FIGHTER ->
+                        pickVariant(seed, listOf("npc_bl_milana", "npc_dl_nanaly"))
+                    JobCategory.PRIEST_DRUID ->
+                        pickVariant(seed, listOf("npc_falfa_fresia", "race_melia", "npc_chenakka"))
+                    JobCategory.MAGE_SCHOLAR, JobCategory.MAGITECH_ARTISAN ->
+                        pickVariant(seed, listOf("npc_kf_chiche", "race_melia_carnivorous_f", "race_melia", "npc_dl_nanaly"))
+                    else ->
+                        pickVariant(seed, listOf("race_melia", "npc_kf_chiche", "npc_chenakka", "npc_falfa_fresia", "race_melia_carnivorous_f"))
+                }
+            }
+
+            // --- ティエンス（100%宝玉持ちティエンス画像のみ ➔ ②職業分岐） ---
             primaryRace.contains("ティエンス") -> if (isFemale) {
                 when (job) {
-                    JobCategory.HEAVY_WARRIOR, JobCategory.LIGHT_FIGHTER,
-                    JobCategory.PRIEST_DRUID, JobCategory.ARCHER_RANGER -> "npc_dl_alexandra"
-                    else -> pickVariant(seed, listOf("npc_cyk_vivi", "npc_dl_alexandra"))
+                    JobCategory.MAGITECH_ARTISAN, JobCategory.ARCHER_RANGER -> "race_tiens_mech_f"
+                    JobCategory.HEAVY_WARRIOR, JobCategory.LIGHT_FIGHTER, JobCategory.PRIEST_DRUID ->
+                        pickVariant(seed, listOf("npc_dl_alexandra", "race_tiens_mech_f"))
+                    else -> pickVariant(seed, listOf("npc_cyk_vivi", "npc_dl_alexandra", "race_tiens_mech_f"))
                 }
             } else {
                 when (job) {
+                    JobCategory.MAGE_SCHOLAR, JobCategory.PRIEST_DRUID, JobCategory.MAGITECH_ARTISAN ->
+                        "race_tiens_demon_m"
                     JobCategory.HEAVY_WARRIOR, JobCategory.LIGHT_FIGHTER ->
                         pickVariant(seed, listOf("npc_gavril_azarov", "race_tiens"))
-                    else -> pickVariant(seed, listOf("race_tiens", "npc_gavril_azarov"))
+                    else -> pickVariant(seed, listOf("race_tiens", "npc_gavril_azarov", "race_tiens_demon_m"))
                 }
             }
 
-            // --- レプラカーン（放浪種・探索種含む、100%レプラカーン画像のみ ➔ ②職業分岐） ---
+            // --- レプラカーン（100%レプラカーン画像のみ ➔ ②職業分岐） ---
             primaryRace.contains("レプラカーン") -> if (isFemale) {
                 when (job) {
-                    JobCategory.MAGITECH_ARTISAN, JobCategory.MAGE_SCHOLAR, JobCategory.PRIEST_DRUID -> "npc_kf_permot_irad"
-                    else -> pickVariant(seed, listOf("race_leprechaun", "npc_kf_permot_irad"))
+                    JobCategory.MAGE_SCHOLAR, JobCategory.PRIEST_DRUID ->
+                        pickVariant(seed, listOf("race_leprechaun_wanderer_f", "npc_kf_permot_irad"))
+                    JobCategory.MAGITECH_ARTISAN ->
+                        pickVariant(seed, listOf("npc_kf_permot_irad", "race_leprechaun"))
+                    else -> pickVariant(seed, listOf("race_leprechaun", "race_leprechaun_wanderer_f", "npc_kf_permot_irad"))
                 }
             } else {
                 when (job) {
-                    JobCategory.MAGE_SCHOLAR, JobCategory.MAGITECH_ARTISAN -> "npc_matti_hautaniemi"
-                    else -> pickVariant(seed, listOf("npc_cyk_stoururu", "npc_matti_hautaniemi"))
+                    JobCategory.MAGE_SCHOLAR -> "npc_matti_hautaniemi"
+                    JobCategory.MAGITECH_ARTISAN ->
+                        pickVariant(seed, listOf("race_leprechaun_explorer_m", "npc_matti_hautaniemi"))
+                    else -> pickVariant(seed, listOf("npc_cyk_stoururu", "race_leprechaun_explorer_m", "npc_matti_hautaniemi"))
                 }
             }
-
-            // --- AR追加4種族（ハイマン・フロウライト・スプリガン・アビスボーン） ---
-            primaryRace.contains("ハイマン") -> if (isFemale) "npc_cyk_mystic_mary" else "cls_bl_dykehorn_icemage"
-            primaryRace.contains("フロウライト") -> if (isFemale) "npc_lidiya_algeeva" else "cls_cbb_mage_female"
-            primaryRace.contains("スプリガン") -> "npc_vc_lapyusaris"
-            primaryRace.contains("アビスボーン") -> if (isFemale) "cls_cbb_spellsword_female" else "race_human"
 
             // --- 人間（100%人間画像のみ ➔ ②職業×性別×年齢層分岐） ---
             else -> if (isFemale) {
@@ -759,7 +922,7 @@ object NpcPixelArtCatalog {
     /**
      * DB収録NPCのポートレート解決：
      * 1. 公式固有イラストを持つ85名のみ本人イラストを返す
-     * 2. それ以外の全263名は厳格に「①種族（npc.race） ➔ ②職業（npc.roleTitle）」で解決
+     * 2. それ以外の全262名は厳格に「①種族（npc.race） ➔ ②職業（npc.roleTitle）」で解決
      */
     fun resolveForWorldNpc(npc: WorldNpc): String {
         val normId = normalizeId(npc.id)
@@ -803,6 +966,15 @@ object NpcPixelArtCatalog {
         race: String = "",
         gender: String = ""
     ): String {
+        if (race.isNotBlank()) {
+            return resolveByRaceThenJob(
+                raceRaw = race,
+                jobText = "$roleOrTitle $name",
+                genderRaw = gender,
+                seedName = name
+            )
+        }
+
         val s = "$name $roleOrTitle"
 
         // 固有イラスト持ち85名の明確な固有名一致（種族未指定のシナリオ会話行でも本人顔を表示）
@@ -887,10 +1059,9 @@ object NpcPixelArtCatalog {
         }
         if (directNamed != null) return directNamed
 
-        val inferredRace = race.ifBlank { roleOrTitle }
         val inferredGender = gender.ifBlank { roleOrTitle }
         return resolveByRaceThenJob(
-            raceRaw = inferredRace,
+            raceRaw = roleOrTitle,
             jobText = "$roleOrTitle $name",
             genderRaw = inferredGender,
             seedName = name

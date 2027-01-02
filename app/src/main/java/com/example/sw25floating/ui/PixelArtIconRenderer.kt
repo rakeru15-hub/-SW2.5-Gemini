@@ -32,10 +32,10 @@ import com.example.sw25floating.data.WorldNpc
 import kotlin.math.min
 
 /**
- * 公式イラスト準拠・高精細 192×192 キャラクター＆NPCポートレートレンダラー (v30)
- * - ARGB_8888 フルカラー展開＋バイリニア・アンチエイリアス高品質スケーリング
+ * 公式イラスト準拠・統一色調＆ノイズ除去済 192×192 キャラクター＆NPCポートレートレンダラー (v32)
+ * - ARGB_8888 フルカラー展開＋バイリニア・アンチエイリアス高品質スケーリング（ディザノイズなし）
  * - タップ時に 224dp 大判コレクターズ・ポートレートを表示するモダン BottomSheet プレビュー
- * - カテゴリチップ付きモダンキャラクターアイコン選択 BottomSheet（全18種族・職業・ラクシア人物対応）
+ * - カテゴリチップ付きモダンキャラクターアイコン選択 BottomSheet（全21親種族＋希少種20種・職業・ラクシア人物対応）
  */
 object PixelArtIconRenderer {
 
@@ -72,26 +72,60 @@ object PixelArtIconRenderer {
         ModernIconSpec("attire_bl_pamana_dyed", "［伝統衣装］パマナ染めの礼装衣", "pc"),
         ModernIconSpec("attire_bl_gladiator_dress", "［伝統衣装］グラディエーターズ・バトルドレス", "pc"),
 
-        // 全種族公式イラスト
+        // 全種族＆『アーケインレリック』新種族・希少種20種 公式イラスト
         ModernIconSpec("pc_elf", "エルフ", "race"),
+        ModernIconSpec("pc_elf_snow", "スノウエルフ（希少種）", "race"),
+        ModernIconSpec("pc_elf_mist", "ミストエルフ（希少種・男性）", "race"),
+        ModernIconSpec("pc_elf_mist_f", "ミストエルフ（希少種・女性）", "race"),
         ModernIconSpec("pc_dwarf", "ドワーフ", "race"),
+        ModernIconSpec("pc_dark_dwarf", "ダークドワーフ（男性・黒炎鍛冶／重戦士）", "race"),
+        ModernIconSpec("pc_dark_dwarf_female", "ダークドワーフ（女性・重装戦士）", "race"),
         ModernIconSpec("pc_tabbit", "タビット", "race"),
+        ModernIconSpec("pc_tabbit_pika", "パイカ種タビット（希少種）", "race"),
+        ModernIconSpec("pc_tabbit_ribas", "リパス種タビット（希少種）", "race"),
         ModernIconSpec("pc_runefolk", "ルーンフォーク", "race"),
+        ModernIconSpec("pc_runefolk_guard", "護衛型ルーンフォーク（希少種）", "race"),
+        ModernIconSpec("pc_runefolk_combat", "戦闘型ルーンフォーク（希少種）", "race"),
         ModernIconSpec("pc_lildraken", "リルドラケン", "race"),
+        ModernIconSpec("pc_lildraken_smallwing", "小翼種リルドラケン（希少種）", "race"),
+        ModernIconSpec("pc_lildraken_furred", "有毛種リルドラケン（希少種）", "race"),
         ModernIconSpec("pc_nightmare", "ナイトメア", "race"),
+        ModernIconSpec("pc_nightmare_shadow", "シャドウナイトメア（希少種）", "race"),
+        ModernIconSpec("pc_nightmare_soleil", "ソレイユナイトメア（希少種）", "race"),
         ModernIconSpec("pc_lycant", "リカント", "race"),
+        ModernIconSpec("pc_lycant_large_herb", "大型草食獣リカント（希少種）", "race"),
+        ModernIconSpec("pc_lycant_small_herb", "小型草食獣リカント（希少種）", "race"),
         ModernIconSpec("pc_grassrunner", "グラスランナー", "race"),
+        ModernIconSpec("pc_grassrunner_alysha", "アリーシャ（グラスランナー希少種）", "race"),
+        ModernIconSpec("pc_grassrunner_krimenos", "クリメノス（グラスランナー希少種）", "race"),
         ModernIconSpec("pc_melia", "メリア", "race"),
+        ModernIconSpec("pc_melia_carnivorous", "カーニバラスメリア（希少種）", "race"),
+        ModernIconSpec("pc_melia_fungi", "ファンギーメリア（希少種・男性メリア）", "race"),
         ModernIconSpec("pc_tiens", "ティエンス", "race"),
+        ModernIconSpec("pc_tiens_mech", "ティエンス機解種（希少種）", "race"),
+        ModernIconSpec("pc_tiens_demon", "ティエンス魔解種（希少種）", "race"),
         ModernIconSpec("pc_leprechaun", "レプラカーン", "race"),
-        ModernIconSpec("pc_alv", "アルヴ", "race"),
+        ModernIconSpec("pc_leprechaun_wanderer", "放浪種レプラカーン（希少種）", "race"),
+        ModernIconSpec("pc_leprechaun_explorer", "探索種レプラカーン（希少種）", "race"),
+        ModernIconSpec("pc_spriggan", "スプリガン（通常形態・斥候／軽戦士）", "race"),
+        ModernIconSpec("pc_spriggan_giant", "スプリガン（巨人形態・重戦士）", "race"),
+        ModernIconSpec("pc_abyssborn", "アビスボーン（女性・魔法戦士）", "race"),
+        ModernIconSpec("pc_abyssborn_male", "アビスボーン（男性・戦士）", "race"),
+        ModernIconSpec("pc_hyman", "ハイマン（男性・魔導師／妖精使い）", "race"),
+        ModernIconSpec("pc_hyman_female", "ハイマン（女性・魔術師／学長）", "race"),
+        ModernIconSpec("pc_fluorite", "フロウライト（神官・聖職者）", "race"),
+        ModernIconSpec("pc_fluorite_mage", "フロウライト（魔導師・賢者）", "race"),
+        ModernIconSpec("pc_alv", "アルヴ（女性）", "race"),
+        ModernIconSpec("pc_alv_male", "アルヴ（男性）", "race"),
         ModernIconSpec("pc_weakling", "ウィークリング", "race"),
         ModernIconSpec("pc_weakling_garuda", "ウィークリング（ガルーダ生まれ）", "race"),
         ModernIconSpec("pc_weakling_tannoz", "ウィークリング（タンノズ生まれ）", "race"),
         ModernIconSpec("pc_weakling_basilisk", "ウィークリング（バジリスク生まれ）", "race"),
         ModernIconSpec("pc_weakling_minotaur", "ウィークリング（ミノタウロス生まれ）", "race"),
-        ModernIconSpec("pc_shadow", "シャドウ", "race"),
-        ModernIconSpec("pc_soleil", "ソレイユ", "race"),
+        ModernIconSpec("pc_shadow", "シャドウ（男性）", "race"),
+        ModernIconSpec("pc_shadow_female", "シャドウ（女性）", "race"),
+        ModernIconSpec("pc_soleil", "ソレイユ（女性）", "race"),
+        ModernIconSpec("pc_soleil_male", "ソレイユ（男性）", "race"),
 
         // 従者・騎獣
         ModernIconSpec("comp_mount", "契約騎獣・ウォーホース", "companion"),
@@ -228,7 +262,7 @@ object PixelArtIconRenderer {
             topSkill
         }
 
-        // ①種族 ➔ ②職業（最高技能）の順で厳密解決（異種族画像へのフォールバックなし）
+        // ①種族（希少種含む） ➔ ②職業（最高技能）の順で厳密解決（異種族画像へのフォールバックなし）
         return NpcPixelArtCatalog.resolveByRaceThenJob(
             raceRaw = sheet.race,
             jobText = effectiveJob,
@@ -526,7 +560,7 @@ object PixelArtIconRenderer {
         outer.addView(headRow)
 
         outer.addView(TextView(context).apply {
-            text = "種族・最高技能からの自動判定、または公式高精細ポートレートから固定できます。"
+            text = "①種族（希少種含む）➔ ②職業からの自動判定、または公式高精細ポートレートから固定できます。"
             textSize = 11.0f
             setTextColor(Color.parseColor("#94A3B8"))
             setPadding(0, dp(context, 3), 0, dp(context, 8))
@@ -551,7 +585,7 @@ object PixelArtIconRenderer {
             val filters = listOf(
                 "all" to "✨ すべて",
                 "pc" to "⚔ 技能・職業",
-                "race" to "🧬 全18種族",
+                "race" to "🧬 全種族・希少種",
                 "npc" to "👑 ラクシア人物",
                 "other" to "🐉 従者・魔物"
             )
@@ -583,7 +617,7 @@ object PixelArtIconRenderer {
             listCol.removeAllViews()
             val items = mutableListOf<Pair<String, String>>()
             if (activeFilter == "all" || activeFilter == "pc" || activeFilter == "race") {
-                items.add("" to "⚡ 種族・最高技能から自動判定（現在: ${getSpriteLabel(autoDetectedId)}）")
+                items.add("" to "⚡ ①種族➔②職業から自動判定（現在: ${getSpriteLabel(autoDetectedId)}）")
             }
             if (activeFilter == "all" || activeFilter == "pc") {
                 items.addAll(ALL_SPRITES.filter { it.category == "pc" }.map { it.id to it.label })

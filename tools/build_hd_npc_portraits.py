@@ -1,18 +1,24 @@
 #!/usr/bin/env python3
 """
-SW2.5 Official High-Definition Portrait Builder (v31 - Unified Artbook Tone & Zero-Noise Edition)
+SW2.5 Official High-Definition Portrait Builder (v32 - Complete Race & Arcane Relic Unified Edition)
 - Strictly idempotent: reads legacy 128x128 icons ONLY from tools/legacy_v29_icons_reference.pak (never recursive on PAK_PATH)
-- Extracts 106 official 300-DPI portraits from 顔グラ①.pdf (54 pages) and 顔グラ②.pdf (17 pages),
-  with tight head-and-shoulders framing on all CBB classes
-- Eliminates screentone/halftone print dots and JPEG grain via fastNlMeansDenoising + full bilateral descreening
-  + smooth paper-white highlight clamping + high-threshold edge-only sharpening + WebP Q=90
-- Unifies ALL portraits under ONE cohesive SW2.5 Official Artbook Warm Ivory & Charcoal-Slate Palette
+- Extracts 140 official 300-DPI portraits across:
+    1) 顔グラ①.pdf (54 pages -> 82 portraits: Rulebook/Supplement NPCs, CBB classes, 16 core/OPB races, 4 Weaklings)
+    2) 顔グラ②.pdf (17 pages -> 24 portraits: Burlight NPCs, regional classes, 7 Burlight traditional costumes)
+    3) 種族.pdf   (84 pages -> 34 portraits: Arcane Relic 5 new races [Spriggan normal/giant, Abyssborn F/M,
+       Hyman M/F, Fluorite priest/mage, Dark Dwarf M/F], gender complements [Alv M, Soleil M, Shadow F],
+       and all 20 official Arcane Relic rare subraces!)
+- Eliminates screentone/halftone print dots (including coarse binary manga screentones) and JPEG grain via
+  pre-descreening + fastNlMeansDenoising + full bilateral descreening + smooth paper-white highlight clamping
+  + high-threshold edge-only sharpening + WebP Q=90
+- Unifies ALL 169 portraits under ONE cohesive SW2.5 Official Artbook Warm Ivory & Charcoal-Slate Palette
   (zero per-icon rainbow tints, zero flood-fill mask leaks)
 """
 
 import io
 import math
 import struct
+import subprocess
 import zipfile
 from pathlib import Path
 
@@ -24,17 +30,31 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 PAK_PATH = REPO_ROOT / "app/src/main/assets/modern_icons_128.pak"
 REF_V29_PAK = REPO_ROOT / "tools/legacy_v29_icons_reference.pak"
 V29_ZIP_FALLBACK = REPO_ROOT.parent / "artifacts/file_generation/ttl=63d/output/sw25_repo_v29_handover_full.zip"
+UPLOAD_DIR = REPO_ROOT.parent / "user_uploaded_files/ttl=63d/user_uploaded"
 PDF1_PAGES_DIR = Path("/tmp/kaogura_all_300")
 PDF2_PAGES_DIR = Path("/tmp/kaogura2_300")
+PDF3_PAGES_DIR = Path("/tmp/shuzoku_300")
 INTERMEDIATE_DIR = REPO_ROOT.parent / "artifacts/file_generation/ttl=63d/intermediate"
 OUT_SIZE = 192
 WEBP_QUALITY = 90
 
-# Unified SW2.5 Official Artbook 4-Stop Tone Curve (100% cohesive across all portraits)
-INK_COL = np.array([28.0, 26.0, 34.0], dtype=np.float32)       # Deep charcoal-espresso ink (#1C1A22)
+# Unified SW2.5 Official Artbook 4-Stop Tone Curve (100% cohesive across all 169 portraits)
+INK_COL = np.array([28.0, 26.0, 34.0], dtype=np.float32)          # Deep charcoal-espresso ink (#1C1A22)
 DARK_MID_COL = np.array([116.0, 112.0, 120.0], dtype=np.float32)  # Warm taupe-slate shadow (#747078)
 LIGHT_MID_COL = np.array([212.0, 206.0, 198.0], dtype=np.float32) # Soft warm bisque shading (#D4CEC6)
 PAPER_HI_COL = np.array([247.0, 243.0, 236.0], dtype=np.float32)  # Clean warm alabaster-ivory (#F7F3EC)
+
+SHUZOKU_TARGET_PAGES = [
+    17, 19, 21, 23, 25, 34, 36, 38, 40, 42, 44,
+    45, 46, 48, 49, 50, 51, 52, 59, 61, 63, 75,
+]
+
+COARSE_HALFTONE_KEYS = {
+    "race_alv_male",
+    "race_soleil_male",
+    "race_shadow_female",
+    "race_fluorite_mage",
+}
 
 
 def ensure_v29_reference_pak() -> Path:
@@ -42,6 +62,29 @@ def ensure_v29_reference_pak() -> Path:
         with zipfile.ZipFile(V29_ZIP_FALLBACK, "r") as zf:
             REF_V29_PAK.write_bytes(zf.read("app/src/main/assets/modern_icons_128.pak"))
     return REF_V29_PAK
+
+
+def ensure_rendered_pdfs():
+    pdf1 = UPLOAD_DIR / "顔グラ①.pdf"
+    if not (PDF1_PAGES_DIR / "page-01.png").exists() and pdf1.exists():
+        PDF1_PAGES_DIR.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["pdftoppm", "-png", "-r", "300", str(pdf1), str(PDF1_PAGES_DIR / "page")], check=True)
+
+    pdf2 = UPLOAD_DIR / "顔グラ②.pdf"
+    if not (PDF2_PAGES_DIR / "page-01.png").exists() and pdf2.exists():
+        PDF2_PAGES_DIR.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["pdftoppm", "-png", "-r", "300", str(pdf2), str(PDF2_PAGES_DIR / "page")], check=True)
+
+    pdf3 = UPLOAD_DIR / "種族.pdf"
+    if pdf3.exists():
+        PDF3_PAGES_DIR.mkdir(parents=True, exist_ok=True)
+        for pno in SHUZOKU_TARGET_PAGES:
+            target_png = PDF3_PAGES_DIR / f"p-{pno:02d}.png"
+            if not target_png.exists():
+                subprocess.run(
+                    ["pdftoppm", "-png", "-r", "300", "-f", str(pno), "-l", str(pno), str(pdf3), str(PDF3_PAGES_DIR / "p")],
+                    check=True,
+                )
 
 
 def unpack_pak(pak_path: Path) -> dict[str, Image.Image]:
@@ -109,26 +152,40 @@ def apply_unified_tone_curve(norm: np.ndarray, W: int) -> np.ndarray:
     return np.clip(rgb * vign, 0, 255).astype(np.uint8)
 
 
-def beautify_300dpi_portrait(pil_img: Image.Image, out_size: int = OUT_SIZE) -> Image.Image:
+def beautify_300dpi_portrait(
+    pil_img: Image.Image,
+    out_size: int = OUT_SIZE,
+    coarse_halftone: bool = False,
+) -> Image.Image:
     """
     Denoises printed halftone screentones & JPEG scan grain completely while keeping line-art crisp,
     then applies the unified SW2.5 artbook palette.
     """
-    W = 448
+    W = 320 if coarse_halftone else 448
     im_hi = pil_img.convert("RGB").resize((W, W), Image.Resampling.LANCZOS)
     arr = np.asarray(im_hi, dtype=np.float32)
     gray = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
     gray_u8 = np.clip(gray, 0, 255).astype(np.uint8)
 
+    if coarse_halftone:
+        # Melt binary 60-LPI manga screentone dots into continuous midtones while keeping structural ink edges
+        blur_dots = cv2.GaussianBlur(gray_u8, (7, 7), 1.65)
+        # Preserve solid ink strokes (where 3x3 morphological closing stays dark < 95)
+        closed_ink = cv2.morphologyEx(gray_u8, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+        ink_weight = np.clip((115.0 - closed_ink.astype(np.float32)) / 65.0, 0.0, 1.0)
+        merged = gray_u8.astype(np.float32) * ink_weight + blur_dots.astype(np.float32) * (1.0 - ink_weight)
+        gray_u8 = np.clip(merged, 0, 255).astype(np.uint8)
+
     # 1. Remove JPEG mosquito noise & scan grain via Non-Local Means
     nlm = cv2.fastNlMeansDenoising(gray_u8, None, h=9.5, templateWindowSize=7, searchWindowSize=21)
 
     # 2. Melt printed halftone dots into smooth continuous shading while preserving crisp ink edges
-    descreened = cv2.bilateralFilter(nlm, d=9, sigmaColor=34, sigmaSpace=34)
+    descreened = cv2.bilateralFilter(nlm, d=9, sigmaColor=36, sigmaSpace=36)
     lum = descreened.astype(np.float32)
 
-    # 3. Clean highlight & ink normalization (wipes faint reverse-page paper grain above 90th percentile)
-    p_low = min(45.0, float(np.percentile(lum, 1.5)))
+    # 3. Clean highlight & ink normalization (also restores rich ink contrast on light pencil/wash art)
+    raw_p_low = float(np.percentile(lum, 1.5))
+    p_low = raw_p_low if raw_p_low <= 45.0 else min(135.0, raw_p_low * 0.88)
     p_high = max(210.0, float(np.percentile(lum, 90.0)))
     norm = np.clip((lum - p_low) / max(1.0, (p_high - p_low)), 0.0, 1.0)
 
@@ -153,14 +210,11 @@ def restore_v29_legacy_single_pass(pil_img: Image.Image, out_size: int = OUT_SIZ
     arr = np.asarray(im_up, dtype=np.float32)
     gray = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
 
-    # Gentle radial vignette compensation capped at 1/0.52 (never 4x corner noise blow-up!),
-    # smoothly blending outer dark corners into clean unified warm mid-parchment
     yy, xx = np.mgrid[0:W, 0:W].astype(np.float32) / float(W)
     r = np.sqrt((xx - 0.50) ** 2 + (yy - 0.50) ** 2)
     est_vign = np.clip(1.0 - 1.35 * np.clip(r - 0.34, 0.0, 0.36) ** 1.35, 0.52, 1.0)
     lifted = np.clip(gray / est_vign, 0.0, 255.0)
 
-    # Smoothly fade extreme outer corners (r > 0.46, where v29 had solid dark tunnel) toward clean soft parchment
     corner_fade = np.clip((r - 0.46) / 0.20, 0.0, 1.0)
     corner_fade = corner_fade * corner_fade * (3.0 - 2.0 * corner_fade)
     lifted = lifted * (1.0 - 0.72 * corner_fade) + 224.0 * (0.72 * corner_fade)
@@ -206,6 +260,7 @@ KEEP_V29_LEGACY_KEYS = {
 
 def build_all():
     ref_pak = ensure_v29_reference_pak()
+    ensure_rendered_pdfs()
     v29_originals = unpack_pak(ref_pak)
     raw_crops: dict[str, Image.Image] = {}
 
@@ -267,7 +322,6 @@ def build_all():
             for b, key in ordered:
                 raw_crops[key] = crop_boxed_portrait(img_bgr, b)
 
-        # Tight head-and-shoulders framing on all CBB classes & official races
         MANUAL_SPECS_1 = [
             ("cls_cbb_fencer_girl",       19, (570,  1110, 740,  1280)),
             ("cls_cbb_heavy_warrior",     19, (850,  1140, 1030, 1320)),
@@ -363,10 +417,72 @@ def build_all():
                     d.rectangle([428, 0, 560, 82], fill=(255, 255, 255))
             raw_crops[key] = im
 
+    # 3. Extract 34 portraits from 種族.pdf (『アーケインレリック ―種族と秘宝―』 84 pages)
+    shuzoku_keys: list[str] = []
+    if PDF3_PAGES_DIR.exists():
+        MANUAL_SPECS_3 = [
+            # AR新種族 5種族（形態・男女・職業別 全10種）
+            ("race_spriggan",               17, (750,  1410, 1110, 1770)),
+            ("race_spriggan_giant",         17, (1030, 810,  1590, 1370)),
+            ("race_abyssborn",              19, (1560, 620,  1940, 1000)),
+            ("race_abyssborn_male",         59, (895,  2375, 1275, 2755)),
+            ("race_hyman",                  21, (890,  600,  1290, 1000)),
+            ("race_hyman_female",           61, (1635, 2460, 1935, 2760)),
+            ("race_fluorite",               23, (880,  680,  1400, 1200)),
+            ("race_fluorite_mage",          63, (1585, 2420, 1925, 2760)),
+            ("race_dark_dwarf",             25, (960,  910,  1540, 1490)),
+            ("race_dark_dwarf_female",      25, (500,  880,  940,  1320)),
+
+            # OPB種族 男女補完 3種
+            ("race_alv_male",               45, (1555, 2275, 1915, 2635)),
+            ("race_soleil_male",            49, (580,  1980, 960,  2360)),
+            ("race_shadow_female",          51, (820,  2360, 1160, 2700)),
+
+            # AR希少種 全20種（＋ミストエルフ男女）
+            ("race_elf_snow",               34, (470,  680,  770,  980)),
+            ("race_elf_mist_f",             34, (775,  865,  1055, 1145)),
+            ("race_elf_mist",               75, (1510, 1870, 1930, 2290)),
+            ("race_tabbit_ribas",           36, (445,  725,  825,  1105)),
+            ("race_tabbit_pika",            36, (820,  690,  1160, 1030)),
+            ("race_runefolk_guard_m",       38, (505,  675,  805,  975)),
+            ("race_runefolk_combat_f",      38, (825,  760,  1105, 1040)),
+            ("race_nightmare_shadow",       40, (575,  685,  855,  965)),
+            ("race_nightmare_soleil",       40, (845,  705,  1085, 945)),
+            ("race_lycant_small_herb_f",    42, (490,  1030, 770,  1310)),
+            ("race_lycant_large_herb_m",    42, (780,  690,  1120, 1030)),
+            ("race_lildraken_smallwing",    44, (460,  780,  820,  1140)),
+            ("race_lildraken_furred",       44, (820,  720,  1160, 1060)),
+            ("race_grassrunner_krimenos_m", 46, (460,  760,  780,  1080)),
+            ("race_grassrunner_alysha_f",   46, (770,  860,  1110, 1200)),
+            ("race_melia_fungi_m",          48, (500,  770,  800,  1070)),
+            ("race_melia_carnivorous_f",    48, (800,  750,  1120, 1070)),
+            ("race_tiens_mech_f",           50, (480,  820,  780,  1120)),
+            ("race_tiens_demon_m",          50, (820,  680,  1120, 980)),
+            ("race_leprechaun_explorer_m",  52, (540,  830,  860,  1150)),
+            ("race_leprechaun_wanderer_f",  52, (830,  850,  1150, 1170)),
+        ]
+        page_cache: dict[int, Image.Image] = {}
+        for key, pno, box in MANUAL_SPECS_3:
+            png_path = PDF3_PAGES_DIR / f"p-{pno:02d}.png"
+            if not png_path.exists():
+                continue
+            if pno not in page_cache:
+                page_cache[pno] = Image.open(png_path).convert("RGB")
+            im = page_cache[pno].crop(box)
+            if key == "race_alv_male":
+                # Cleanly mask top-left corner maid hem & top-right credit corner
+                d = ImageDraw.Draw(im)
+                d.polygon([(0, 0), (88, 0), (0, 82)], fill=(255, 255, 255))
+            raw_crops[key] = im
+            shuzoku_keys.append(key)
+
     final_images: dict[str, Image.Image] = {}
 
     for key, crop_im in raw_crops.items():
-        final_images[key] = beautify_300dpi_portrait(crop_im)
+        final_images[key] = beautify_300dpi_portrait(
+            crop_im,
+            coarse_halftone=(key in COARSE_HALFTONE_KEYS),
+        )
 
     for k in sorted(KEEP_V29_LEGACY_KEYS):
         if k not in final_images and k in v29_originals:
@@ -400,24 +516,26 @@ def build_all():
 
     INTERMEDIATE_DIR.mkdir(parents=True, exist_ok=True)
     for sheet_name, subset in [
-        ("v31_unified_npcs_sheet.png", [k for k in ordered_keys if k.startswith("npc_")]),
-        ("v31_unified_races_classes_sheet.png", [k for k in ordered_keys if not k.startswith("npc_")]),
+        ("v32_shuzoku_contact_sheet.png", shuzoku_keys),
+        ("v32_unified_all_races_classes_sheet.png", [k for k in ordered_keys if not k.startswith("npc_")]),
     ]:
-        cols = 9
+        if not subset:
+            continue
+        cols = 6 if sheet_name == "v32_shuzoku_contact_sheet.png" else 9
         rows = math.ceil(len(subset) / cols)
-        cw, ch = 172, 198
+        cw, ch = 204, 232
         sheet = Image.new("RGB", (cols * cw, rows * ch), (13, 19, 34))
         draw = ImageDraw.Draw(sheet)
         for idx, k in enumerate(subset):
-            im = final_images[k].resize((158, 158), Image.Resampling.LANCZOS)
-            cx = (idx % cols) * cw + 7
+            im = final_images[k].resize((192, 192), Image.Resampling.LANCZOS)
+            cx = (idx % cols) * cw + 6
             cy = (idx // cols) * ch + 6
             sheet.paste(im, (cx, cy))
-            lbl = k.replace("npc_", "").replace("attire_bl_", "att:").replace("cls_cbb_", "cbb_")[:20]
-            draw.text((cx + 2, cy + 168), lbl, fill=(226, 232, 240))
+            lbl = k.replace("race_", "")[:24]
+            draw.text((cx + 2, cy + 202), lbl, fill=(226, 232, 240))
         out_p = INTERMEDIATE_DIR / sheet_name
         sheet.save(out_p)
-        print("Saved preview:", out_p)
+        print("Saved preview:", out_p.resolve())
 
 
 if __name__ == "__main__":
