@@ -118,10 +118,10 @@ object PixelArtIconRenderer {
     }
 
     private val smoothPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-        isDither = true
+        isDither = false
     }
     private val smoothAlphaPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-        isDither = true
+        isDither = false
     }
     private val medallionSheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -214,65 +214,27 @@ object PixelArtIconRenderer {
         gender: String = ""
     ): String = NpcPixelArtCatalog.resolveByNameAndTraits(speakerName, speakerTitle, race, gender)
 
-    private fun resolveRaceSpecificIcon(race: String, topSkill: String, hasMagitech: Boolean): String? {
-        return when {
-            race.contains("タビット") -> "pc_tabbit"
-            race.contains("ルーンフォーク") -> if (hasMagitech) "pc_gunner" else "pc_runefolk"
-            race.contains("リルドラケン") -> "pc_lildraken"
-            race.contains("ソレイユ") -> "pc_soleil"
-            race.contains("シャドウ") -> "pc_shadow"
-            race.contains("アルヴ") -> "pc_alv"
-            race.contains("ウィークリング") -> when {
-                race.contains("ガルーダ") -> "pc_weakling_garuda"
-                race.contains("タンノズ") -> "pc_weakling_tannoz"
-                race.contains("バジリスク") -> "pc_weakling_basilisk"
-                race.contains("ミノタウロス") -> "pc_weakling_minotaur"
-                else -> "pc_weakling"
-            }
-            race.contains("ティエンス") -> "pc_tiens"
-            race.contains("レプラカーン") -> "pc_leprechaun"
-            race.contains("メリア") -> "pc_melia"
-            race.contains("グラスランナー") -> "pc_grassrunner"
-            race.contains("リカント") -> "pc_lycant"
-            race.contains("ナイトメア") -> if (topSkill == "lvDem") "pc_demonruler" else "pc_nightmare"
-            race.contains("ドワーフ") && topSkill in setOf("lvFig", "lvPri", "") -> "pc_dwarf"
-            race.contains("エルフ") && topSkill in setOf("lvFai", "lvSho", "") -> "pc_elf"
-            else -> null
-        }
-    }
-
     fun resolveForCharacterSheet(sheet: CharacterSheet): String {
         val explicit = NpcPixelArtCatalog.normalizeId(sheet.pixelIconId.trim())
         if (explicit.isNotEmpty() && hasValidSprite(explicit)) return explicit
 
-        val race = sheet.race
         val topSkill = CharacterSheet.SKILL_DEFS
             .map { it.key to sheet.skillLevel(it.key) }
             .filter { it.second > 0 }
             .maxByOrNull { it.second }?.first.orEmpty()
-
-        resolveRaceSpecificIcon(race, topSkill, sheet.skillLevel("lvMag") > 0)?.let { return it }
-
-        return when (topSkill) {
-            "lvFig" -> "pc_knight"
-            "lvGra" -> "pc_grappler"
-            "lvFen", "lvBat" -> "pc_fencer"
-            "lvSho", "lvRan" -> if (sheet.skillLevel("lvMag") > 0) "pc_gunner" else "pc_archer"
-            "lvMag" -> "pc_gunner"
-            "lvDem" -> "pc_demonruler"
-            "lvSor", "lvCon", "lvAby" -> "pc_mage"
-            "lvPri" -> "pc_priest"
-            "lvDru", "lvFai", "lvGeo" -> "pc_fairy"
-            "lvSco" -> "pc_scout"
-            "lvBar" -> "pc_bard"
-            "lvWar", "lvSag", "lvAlc" -> "pc_warleader"
-            "lvRid" -> "pc_heavy_warrior"
-            else -> when {
-                race.contains("エルフ") -> "pc_elf"
-                race.contains("ドワーフ") -> "pc_dwarf"
-                else -> "pc_knight"
-            }
+        val effectiveJob = if ((topSkill == "lvSho" || topSkill == "lvRan") && sheet.skillLevel("lvMag") > 0) {
+            "lvMag"
+        } else {
+            topSkill
         }
+
+        // ①種族 ➔ ②職業（最高技能）の順で厳密解決（異種族画像へのフォールバックなし）
+        return NpcPixelArtCatalog.resolveByRaceThenJob(
+            raceRaw = sheet.race,
+            jobText = effectiveJob,
+            genderRaw = sheet.gender,
+            seedName = sheet.characterName
+        )
     }
 
     fun resolveForCombatUnit(unit: CombatUnit): String {
@@ -289,44 +251,35 @@ object PixelArtIconRenderer {
                     return NpcPixelArtCatalog.resolveByNameAndTraits(unit.name, "", unit.race, "")
                 }
             }
-            val race = unit.race
             val topSk = unit.skillLevels.entries.filter { it.value > 0 }.maxByOrNull { it.value }?.key.orEmpty()
-            resolveRaceSpecificIcon(race, topSk, unit.skillLv("lvMag") > 0)?.let { return it }
-
-            return when (topSk) {
-                "lvFig" -> if (race.contains("ドワーフ")) "pc_dwarf" else "pc_knight"
-                "lvGra" -> "pc_grappler"
-                "lvFen", "lvBat" -> "pc_fencer"
-                "lvSho", "lvRan" -> if (unit.currentWeapon().attackKind == "gun") "pc_gunner" else "pc_archer"
-                "lvMag" -> "pc_gunner"
-                "lvDem" -> "pc_demonruler"
-                "lvSor", "lvCon", "lvAby" -> "pc_mage"
-                "lvPri" -> "pc_priest"
-                "lvDru", "lvFai", "lvGeo" -> "pc_fairy"
-                "lvSco" -> "pc_scout"
-                "lvBar" -> "pc_bard"
-                "lvWar" -> "pc_warleader"
-                else -> when {
-                    unit.currentWeapon().attackKind == "gun" -> "pc_gunner"
-                    unit.currentWeapon().attackKind == "shoot" -> "pc_archer"
-                    unit.magicPower > 0 -> "pc_mage"
-                    else -> "pc_knight"
-                }
+            val effectiveJob = when {
+                (topSk == "lvSho" || topSk == "lvRan") && unit.currentWeapon().attackKind == "gun" -> "lvMag"
+                topSk.isNotEmpty() -> topSk
+                unit.currentWeapon().attackKind == "gun" -> "lvMag"
+                unit.currentWeapon().attackKind == "shoot" -> "lvSho"
+                unit.magicPower > 0 -> "lvSor"
+                else -> "lvFig"
             }
+            return NpcPixelArtCatalog.resolveByRaceThenJob(
+                raceRaw = unit.race,
+                jobText = effectiveJob,
+                genderRaw = "",
+                seedName = unit.name
+            )
         } else {
             val cat = unit.category
             val nm = unit.name
             return when {
                 nm.contains("ベネアス") -> "npc_vc_beneas"
                 nm.contains("ナグーザーバラ") -> "npc_vc_naguzabara"
-                nm.contains("ワルター") -> "npc_vc_walter"
+                nm.contains("ワルター") -> "art_kobold_boss"
                 nm.contains("デミアン") -> "npc_demian"
-                nm.contains("ゼガン") || nm.contains("ディアボロ") -> "npc_zegan"
+                nm.contains("ゼガン") || nm.contains("ディアボロ") -> "mon_boss"
                 nm.contains("ルカーシュ") || nm.contains("レブナント") -> "npc_lukasz_vanveiren"
-                nm.contains("ホムンクルス") -> "npc_homunculus_maria"
-                nm.contains("ガルン") || nm.contains("レッサーオーガ") -> "npc_grz_garun"
+                nm.contains("ホムンクルス") -> "race_alv"
+                nm.contains("ガルン") || nm.contains("レッサーオーガ") -> "mon_barbaros"
                 nm.contains("ジグカーン") || nm.contains("ガルーダ") -> "npc_cyk_jigkhan"
-                nm.contains("キリアス") || nm.contains("マーティン") || nm.contains("売人") -> "npc_night_eye_dealer"
+                nm.contains("キリアス") || nm.contains("マーティン") || nm.contains("売人") -> "race_shadow"
                 nm.contains("盗賊") || nm.contains("密偵") -> "pc_scout_male"
                 nm.contains("ドラゴン") || nm.contains("ワイバーン") || nm.contains("ドレイク") -> "mon_dragon"
                 cat.contains("アンデッド") -> "mon_undead"
@@ -361,7 +314,7 @@ object PixelArtIconRenderer {
             val drawable = BitmapDrawable(context.resources, bmp).apply {
                 isFilterBitmap = true
                 setAntiAlias(true)
-                setDither(true)
+                setDither(false)
             }
             setImageDrawable(drawable)
             scaleType = ImageView.ScaleType.CENTER_CROP
@@ -390,7 +343,7 @@ object PixelArtIconRenderer {
         val drawable = BitmapDrawable(context.resources, bmp).apply {
             isFilterBitmap = true
             setAntiAlias(true)
-            setDither(true)
+            setDither(false)
         }
         imageView.setImageDrawable(drawable)
     }

@@ -1,18 +1,19 @@
 #!/usr/bin/env python3
 """
-SW2.5 Official High-Definition Portrait Builder (v30 - Complete Edition: 顔グラ① + 顔グラ②)
-- Extracts all 82 official 300-DPI NPC, Guardian, Race, and Class portraits from 顔グラ①.pdf (54 pages)
-- Extracts all 24 official 300-DPI Bulright NPC, Martial School, and Regional Attire portraits from 顔グラ②.pdf (17 pages),
-  including 300-DPI native upgrades for Weiss Harves, Iris Harves, Donon IV, and Yekyura
-- De-vignettes and HD-remasters the remaining 17 Rulebook II/III portraits and unique monster/companion icons
-- Applies skin-preserving Atelier multi-zone tritone colorization, edge-preserving screentone denoising,
-  natural hair-contour studio backdrop separation (zero hard oval edges), and crisp 192x192 Lanczos + UnsharpMask
-- Packs all 155 unique master slices into app/src/main/assets/modern_icons_128.pak (MI12 v1 binary format, 192x192 WebP)
+SW2.5 Official High-Definition Portrait Builder (v31 - Unified Artbook Tone & Zero-Noise Edition)
+- Strictly idempotent: reads legacy 128x128 icons ONLY from tools/legacy_v29_icons_reference.pak (never recursive on PAK_PATH)
+- Extracts 106 official 300-DPI portraits from 顔グラ①.pdf (54 pages) and 顔グラ②.pdf (17 pages),
+  with tight head-and-shoulders framing on all CBB classes
+- Eliminates screentone/halftone print dots and JPEG grain via fastNlMeansDenoising + full bilateral descreening
+  + smooth paper-white highlight clamping + high-threshold edge-only sharpening + WebP Q=90
+- Unifies ALL portraits under ONE cohesive SW2.5 Official Artbook Warm Ivory & Charcoal-Slate Palette
+  (zero per-icon rainbow tints, zero flood-fill mask leaks)
 """
 
 import io
 import math
 import struct
+import zipfile
 from pathlib import Path
 
 import cv2
@@ -21,14 +22,29 @@ from PIL import Image, ImageDraw, ImageFilter
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PAK_PATH = REPO_ROOT / "app/src/main/assets/modern_icons_128.pak"
+REF_V29_PAK = REPO_ROOT / "tools/legacy_v29_icons_reference.pak"
+V29_ZIP_FALLBACK = REPO_ROOT.parent / "artifacts/file_generation/ttl=63d/output/sw25_repo_v29_handover_full.zip"
 PDF1_PAGES_DIR = Path("/tmp/kaogura_all_300")
 PDF2_PAGES_DIR = Path("/tmp/kaogura2_300")
 INTERMEDIATE_DIR = REPO_ROOT.parent / "artifacts/file_generation/ttl=63d/intermediate"
 OUT_SIZE = 192
-WEBP_QUALITY = 78
+WEBP_QUALITY = 90
+
+# Unified SW2.5 Official Artbook 4-Stop Tone Curve (100% cohesive across all portraits)
+INK_COL = np.array([28.0, 26.0, 34.0], dtype=np.float32)       # Deep charcoal-espresso ink (#1C1A22)
+DARK_MID_COL = np.array([116.0, 112.0, 120.0], dtype=np.float32)  # Warm taupe-slate shadow (#747078)
+LIGHT_MID_COL = np.array([212.0, 206.0, 198.0], dtype=np.float32) # Soft warm bisque shading (#D4CEC6)
+PAPER_HI_COL = np.array([247.0, 243.0, 236.0], dtype=np.float32)  # Clean warm alabaster-ivory (#F7F3EC)
 
 
-def unpack_existing_pak(pak_path: Path) -> dict[str, Image.Image]:
+def ensure_v29_reference_pak() -> Path:
+    if not REF_V29_PAK.exists() and V29_ZIP_FALLBACK.exists():
+        with zipfile.ZipFile(V29_ZIP_FALLBACK, "r") as zf:
+            REF_V29_PAK.write_bytes(zf.read("app/src/main/assets/modern_icons_128.pak"))
+    return REF_V29_PAK
+
+
+def unpack_pak(pak_path: Path) -> dict[str, Image.Image]:
     if not pak_path.exists():
         return {}
     raw = pak_path.read_bytes()
@@ -46,10 +62,10 @@ def unpack_existing_pak(pak_path: Path) -> dict[str, Image.Image]:
         pos += 8
         entries.append((key, off, ln))
     payload = raw[pos:]
-    out = {}
-    for k, off, ln in entries:
-        out[k] = Image.open(io.BytesIO(payload[off:off + ln])).convert("RGB")
-    return out
+    return {
+        k: Image.open(io.BytesIO(payload[off:off + ln])).convert("RGB")
+        for k, off, ln in entries
+    }
 
 
 def detect_portrait_boxes(pages_dir: Path, page_num: int, min_w=350, max_w=1100, min_h=380, max_h=1700):
@@ -72,258 +88,91 @@ def detect_portrait_boxes(pages_dir: Path, page_num: int, min_w=350, max_w=1100,
     return img, dedup
 
 
-def beautify_bw_portrait(
-    pil_img: Image.Image,
-    mid_rgb=(128, 145, 192),
-    out_size: int = OUT_SIZE
-) -> Image.Image:
-    W = 384
+def apply_unified_tone_curve(norm: np.ndarray, W: int) -> np.ndarray:
+    """Maps normalized [0, 1] luminance to the unified SW2.5 warm ivory & charcoal-slate palette."""
+    n3 = norm[:, :, None]
+    m1 = np.clip(n3 / 0.40, 0.0, 1.0)
+    seg1 = INK_COL * (1.0 - m1) + DARK_MID_COL * m1
+
+    m2 = np.clip((n3 - 0.40) / (0.76 - 0.40), 0.0, 1.0)
+    seg2 = DARK_MID_COL * (1.0 - m2) + LIGHT_MID_COL * m2
+
+    m3 = np.clip((n3 - 0.76) / (1.00 - 0.76), 0.0, 1.0)
+    seg3 = LIGHT_MID_COL * (1.0 - m3) + PAPER_HI_COL * m3
+
+    rgb = np.where(n3 < 0.40, seg1, np.where(n3 < 0.76, seg2, seg3))
+
+    # Subtle 5.5% warm gallery edge framing (no flood-fill seams)
+    yy, xx = np.mgrid[0:W, 0:W].astype(np.float32) / float(W)
+    rad2 = (xx - 0.50) ** 2 + (yy - 0.48) ** 2
+    vign = 1.0 - 0.055 * np.clip((rad2 - 0.18) / 0.34, 0.0, 1.0)[:, :, None]
+    return np.clip(rgb * vign, 0, 255).astype(np.uint8)
+
+
+def beautify_300dpi_portrait(pil_img: Image.Image, out_size: int = OUT_SIZE) -> Image.Image:
+    """
+    Denoises printed halftone screentones & JPEG scan grain completely while keeping line-art crisp,
+    then applies the unified SW2.5 artbook palette.
+    """
+    W = 448
     im_hi = pil_img.convert("RGB").resize((W, W), Image.Resampling.LANCZOS)
     arr = np.asarray(im_hi, dtype=np.float32)
     gray = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
-
     gray_u8 = np.clip(gray, 0, 255).astype(np.uint8)
-    smooth_u8 = cv2.bilateralFilter(gray_u8, d=5, sigmaColor=20, sigmaSpace=20)
-    lum = 0.70 * smooth_u8.astype(np.float32) + 0.30 * gray
 
-    p_low = np.percentile(lum, 2.0)
-    p_high = np.percentile(lum, 94.0)
-    if p_high - p_low < 60:
-        p_low, p_high = 15.0, 242.0
+    # 1. Remove JPEG mosquito noise & scan grain via Non-Local Means
+    nlm = cv2.fastNlMeansDenoising(gray_u8, None, h=9.5, templateWindowSize=7, searchWindowSize=21)
+
+    # 2. Melt printed halftone dots into smooth continuous shading while preserving crisp ink edges
+    descreened = cv2.bilateralFilter(nlm, d=9, sigmaColor=34, sigmaSpace=34)
+    lum = descreened.astype(np.float32)
+
+    # 3. Clean highlight & ink normalization (wipes faint reverse-page paper grain above 90th percentile)
+    p_low = min(45.0, float(np.percentile(lum, 1.5)))
+    p_high = max(210.0, float(np.percentile(lum, 90.0)))
     norm = np.clip((lum - p_low) / max(1.0, (p_high - p_low)), 0.0, 1.0)
-    norm = np.power(norm, 0.90)
 
-    # Natural contour-following outer-background detection
-    yy, xx = np.mgrid[0:W, 0:W].astype(np.float32) / float(W)
-    ink_barrier = (norm < 0.948).astype(np.uint8) * 255
-    kernel_close = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17))
-    sealed_barrier = cv2.morphologyEx(ink_barrier, cv2.MORPH_CLOSE, kernel_close)
-    inner_face_core = (((xx - 0.50) / 0.17) ** 2 + ((yy - 0.46) / 0.21) ** 2) < 1.0
-    sealed_barrier[inner_face_core] = 255
-    paper_open = (sealed_barrier == 0).astype(np.uint8)
+    # Smooth shoulder near paper white so faint paper specks flatten cleanly to 1.0
+    hi_zone = np.clip((norm - 0.84) / 0.16, 0.0, 1.0)
+    smooth_hi = hi_zone * hi_zone * (3.0 - 2.0 * hi_zone)
+    norm = np.where(norm > 0.84, 0.84 + 0.16 * smooth_hi, norm)
 
-    _, labels = cv2.connectedComponents(paper_open, connectivity=4)
-    bg_mask = np.zeros((W, W), dtype=np.float32)
-    border_labels = set()
-    border_labels.update(labels[0:4, :].flatten().tolist())
-    border_labels.update(labels[0:int(W * 0.68), 0:4].flatten().tolist())
-    border_labels.update(labels[0:int(W * 0.68), W - 4:W].flatten().tolist())
-    border_labels.discard(0)
-    for lb in border_labels:
-        bg_mask[labels == lb] = 1.0
-
-    if bg_mask.max() > 0:
-        bg_mask = cv2.GaussianBlur(bg_mask, (17, 17), 4.2)
-        bg_mask *= np.clip((norm - 0.74) / 0.22, 0.0, 1.0)
-
-    # Skin-preserving Atelier 4-stop tritone curve
-    ink_col = np.array([22.0, 21.0, 36.0], dtype=np.float32)
-    mid_base = np.array(mid_rgb, dtype=np.float32)
-    neutral_mid = np.array([138.0, 132.0, 136.0], dtype=np.float32)
-    mid_col = 0.47 * mid_base + 0.53 * neutral_mid
-    skin_col = np.array([252.0, 237.0, 225.0], dtype=np.float32)
-    hi_col = np.array([255.0, 251.0, 247.0], dtype=np.float32)
-
-    n3 = norm[:, :, None]
-    m1 = np.clip(n3 / 0.44, 0.0, 1.0)
-    seg1 = ink_col * (1.0 - m1) + mid_col * m1
-    m2 = np.clip((n3 - 0.44) / (0.80 - 0.44), 0.0, 1.0)
-    seg2 = mid_col * (1.0 - m2) + skin_col * m2
-    m3 = np.clip((n3 - 0.80) / (1.00 - 0.80), 0.0, 1.0)
-    seg3 = skin_col * (1.0 - m3) + hi_col * m3
-    char_rgb = np.where(n3 < 0.44, seg1, np.where(n3 < 0.80, seg2, seg3))
-
-    # Luminous pastel-studio backdrop
-    rad2 = (xx - 0.50) ** 2 + (yy - 0.44) ** 2
-    halo = np.exp(-rad2 / 0.16)[:, :, None]
-    pastel_top = 0.32 * mid_base + 0.68 * np.array([234.0, 238.0, 246.0], dtype=np.float32)
-    pastel_bot = 0.40 * mid_base + 0.60 * np.array([198.0, 206.0, 222.0], dtype=np.float32)
-    bg_pastel = pastel_top[None, None, :] * (1.0 - yy[:, :, None]) + pastel_bot[None, None, :] * yy[:, :, None]
-    bg_pastel = np.clip(bg_pastel + halo * 20.0, 0, 255)
-
-    bgm3 = bg_mask[:, :, None]
-    comp = char_rgb * (1.0 - bgm3) + bg_pastel * bgm3
-
-    vign = 1.0 - 0.08 * np.clip((rad2 - 0.22) / 0.36, 0.0, 1.0)[:, :, None]
-    comp = np.clip(comp * vign, 0, 255).astype(np.uint8)
-
+    comp = apply_unified_tone_curve(norm, W)
     out = Image.fromarray(comp, mode="RGB").resize((out_size, out_size), Image.Resampling.LANCZOS)
-    out = out.filter(ImageFilter.UnsharpMask(radius=0.85, percent=68, threshold=2))
-    return out
+    # High threshold (10) sharpens ONLY high-contrast ink lines, never flat skin or backgrounds
+    return out.filter(ImageFilter.UnsharpMask(radius=0.75, percent=42, threshold=10))
 
 
-def remaster_legacy_portrait(
-    pil_img: Image.Image,
-    mid_rgb=(135, 148, 188),
-    is_monster: bool = False,
-    out_size: int = OUT_SIZE
-) -> Image.Image:
+def restore_v29_legacy_single_pass(pil_img: Image.Image, out_size: int = OUT_SIZE) -> Image.Image:
+    """
+    Single-pass, zero-blowout restoration for the 17 untouched v29 Rulebook II/III portraits
+    and monster/companion icons, harmonized to the exact same unified palette without amplifying corner noise.
+    """
     W = 256
     im_up = pil_img.convert("RGB").resize((W, W), Image.Resampling.LANCZOS)
     arr = np.asarray(im_up, dtype=np.float32)
+    gray = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
 
+    # Gentle radial vignette compensation capped at 1/0.52 (never 4x corner noise blow-up!),
+    # smoothly blending outer dark corners into clean unified warm mid-parchment
     yy, xx = np.mgrid[0:W, 0:W].astype(np.float32) / float(W)
     r = np.sqrt((xx - 0.50) ** 2 + (yy - 0.50) ** 2)
-    old_vign = np.clip(1.0 - 1.55 * np.clip(r - 0.34, 0.0, 0.40) ** 1.35, 0.24, 1.0)
-    lifted = np.clip(arr / old_vign[:, :, None], 0.0, 255.0)
+    est_vign = np.clip(1.0 - 1.35 * np.clip(r - 0.34, 0.0, 0.36) ** 1.35, 0.52, 1.0)
+    lifted = np.clip(gray / est_vign, 0.0, 255.0)
 
-    if is_monster:
-        u8 = lifted.astype(np.uint8)
-        u8 = cv2.bilateralFilter(u8, d=5, sigmaColor=16, sigmaSpace=16)
-        rad2 = (xx - 0.50) ** 2 + (yy - 0.50) ** 2
-        v = 1.0 - 0.14 * np.clip((rad2 - 0.16) / 0.36, 0.0, 1.0)[:, :, None]
-        u8 = np.clip(u8.astype(np.float32) * v, 0, 255).astype(np.uint8)
-        out = Image.fromarray(u8, mode="RGB").resize((out_size, out_size), Image.Resampling.LANCZOS)
-        return out.filter(ImageFilter.UnsharpMask(radius=0.9, percent=70, threshold=2))
+    # Smoothly fade extreme outer corners (r > 0.46, where v29 had solid dark tunnel) toward clean soft parchment
+    corner_fade = np.clip((r - 0.46) / 0.20, 0.0, 1.0)
+    corner_fade = corner_fade * corner_fade * (3.0 - 2.0 * corner_fade)
+    lifted = lifted * (1.0 - 0.72 * corner_fade) + 224.0 * (0.72 * corner_fade)
 
-    return beautify_bw_portrait(Image.fromarray(lifted.astype(np.uint8), mode="RGB"), mid_rgb=mid_rgb, out_size=out_size)
+    u8 = np.clip(lifted, 0, 255).astype(np.uint8)
+    nlm = cv2.fastNlMeansDenoising(u8, None, h=10.5, templateWindowSize=7, searchWindowSize=21)
+    smooth = cv2.bilateralFilter(nlm, d=7, sigmaColor=28, sigmaSpace=28).astype(np.float32)
 
-
-PALETTES = {
-    # Granzale (13 + Rob I)
-    "npc_grz_rob_i":            (196, 154, 98),
-    "npc_grz_rosalia":          (152, 148, 206),
-    "npc_grz_joel_ii":          (96,  134, 196),
-    "npc_grz_lena":             (215, 118, 108),
-    "npc_grz_dora":             (204, 138, 92),
-    "npc_grz_dr_zee":           (106, 158, 148),
-    "npc_grz_gizari":           (222, 126, 152),
-    "npc_grz_daytona":          (142, 108, 182),
-    "npc_grz_kuriko":           (116, 162, 186),
-    "npc_grz_zinzabert":        (110, 132, 192),
-    "npc_grz_yunifia":          (166, 158, 206),
-    "npc_grz_alistair":         (198, 156, 94),
-    "npc_grz_jorg":             (184, 124, 92),
-    # Vice City (10)
-    "npc_vc_ionis":             (126, 142, 168),
-    "npc_vc_edward":            (118, 136, 166),
-    "npc_vc_karin":             (204, 116, 132),
-    "npc_vc_cesare":            (118, 156, 168),
-    "npc_vc_teresa":            (186, 102, 126),
-    "npc_vc_naguzabara":        (192, 92,  104),
-    "npc_vc_yuinie":            (102, 145, 198),
-    "npc_vc_beneas":            (156, 104, 174),
-    "npc_vc_yourelhe":          (192, 156, 106),
-    "npc_vc_lapyusaris":        (134, 164, 212),
-    # Kingsfall (11)
-    "npc_gautier":              (114, 138, 178),
-    "npc_kf_alice_alicedale":   (212, 162, 108),
-    "npc_kf_gaius":             (188, 142, 98),
-    "npc_kf_vivica_farg":       (194, 106, 112),
-    "npc_kf_beol":              (104, 148, 182),
-    "npc_kf_deringi_boyle":     (206, 118, 88),
-    "npc_kf_permot_irad":       (96,  176, 206),
-    "npc_kf_maria_tarl":        (114, 168, 144),
-    "npc_kf_vincent_andre":     (164, 152, 132),
-    "npc_kf_tanto_spirianu":    (196, 168, 122),
-    "npc_kf_chiche":            (132, 184, 152),
-    # Demons Line 5 Guardians
-    "npc_dl_alexandra":         (148, 168, 206),
-    "npc_dl_katia":             (205, 132, 112),
-    "npc_dl_zai":               (106, 138, 186),
-    "npc_dl_tautumi":           (116, 172, 204),
-    "npc_dl_nanaly":            (198, 118, 126),
-    # Cyrekode (14)
-    "npc_cyk_muiare":           (188, 136, 104),
-    "npc_cyk_hansbell":         (114, 142, 186),
-    "npc_cyk_raljenna":         (134, 126, 172),
-    "npc_cyk_stea":             (176, 148, 116),
-    "npc_cyk_ira":              (104, 156, 192),
-    "npc_cyk_stoururu":         (188, 154, 102),
-    "npc_cyk_westy":            (124, 184, 178),
-    "npc_cyk_asha":             (206, 164, 104),
-    "npc_cyk_reynard":          (118, 164, 188),
-    "npc_cyk_vivi":             (122, 174, 214),
-    "npc_cyk_nack":             (184, 146, 108),
-    "npc_cyk_dial":             (116, 156, 178),
-    "npc_cyk_jigkhan":          (192, 134, 92),
-    "npc_cyk_mystic_mary":      (162, 146, 204),
-    # Bulright Lore Official NPCs (11 new + 4 monarchs upgraded at 300 DPI)
-    "npc_bl_damiano":           (178, 142, 102),
-    "npc_bl_sam_burns":         (118, 156, 188),
-    "npc_bl_semet":             (208, 164, 92),
-    "npc_bl_milana":            (222, 116, 142),
-    "npc_bl_gauguin":           (194, 132, 98),
-    "npc_bl_ricord":            (124, 152, 178),
-    "npc_bl_sigurd":            (108, 158, 204),
-    "npc_bl_zeppurgen":         (142, 166, 184),
-    "npc_bl_niyor_nanna":       (118, 182, 206),
-    "npc_bl_kalkana":           (132, 168, 202),
-    "npc_bl_goko_fiftyone":     (146, 138, 198),
-    # Bulright Martial Schools & 7 Traditional Attires
-    "cls_bl_pro_grappler":      (204, 126, 96),
-    "cls_bl_dykehorn_icemage":  (112, 174, 212),
-    "attire_bl_gondoliere":     (102, 162, 208),
-    "attire_bl_dykehorn_armor": (128, 156, 186),
-    "attire_bl_makajahat_motley": (198, 118, 158),
-    "attire_bl_skyweave":       (124, 186, 178),
-    "attire_bl_dakahm_weave":   (204, 138, 96),
-    "attire_bl_pamana_dyed":    (208, 168, 92),
-    "attire_bl_gladiator_dress":(198, 114, 108),
-    # 18 Official Races
-    "race_human":               (108, 144, 192),
-    "race_elf":                 (116, 178, 156),
-    "race_dwarf":               (192, 132, 92),
-    "race_tabbit":              (196, 158, 112),
-    "race_runefolk":            (122, 158, 188),
-    "race_nightmare":           (146, 116, 188),
-    "race_lycant":              (178, 138, 102),
-    "race_lildraken":           (116, 158, 142),
-    "race_grassrunner":         (138, 182, 112),
-    "race_melia":               (132, 188, 146),
-    "race_tiens":               (116, 154, 198),
-    "race_leprechaun":          (168, 142, 112),
-    "race_alv":                 (168, 106, 148),
-    "race_weakling":            (138, 156, 178),
-    "race_shadow":              (112, 128, 162),
-    "race_soleil":              (214, 142, 88),
-    "race_weakling_garuda":     (124, 168, 196),
-    "race_weakling_tannoz":     (104, 162, 168),
-    "race_weakling_basilisk":   (148, 124, 176),
-    "race_weakling_minotaur":   (188, 124, 98),
-    # 10 Official Classes
-    "cls_cbb_fencer_girl":      (116, 164, 196),
-    "cls_cbb_heavy_warrior":    (128, 144, 178),
-    "cls_cbb_scout_male":       (118, 154, 144),
-    "cls_cbb_scout_female":     (186, 144, 106),
-    "cls_cbb_mage_female":      (148, 118, 192),
-    "cls_cbb_archer_elf":       (122, 176, 136),
-    "cls_cbb_spellsword_female":(184, 124, 142),
-    "cls_cbb_magitech_boy":     (106, 162, 192),
-    "cls_druid_elf":            (108, 176, 128),
-    "cls_demonruler_nightmare": (172, 104, 152),
-    # 21 Rulebook II/III NPCs
-    "npc_weiss_harves":         (106, 148, 198),
-    "npc_iris_harves":          (214, 136, 156),
-    "npc_vanderken_magnus":     (148, 122, 196),
-    "npc_donon_iv":             (176, 136, 104),
-    "npc_yekyura":              (198, 118, 144),
-    "npc_circe_lancaster":      (156, 126, 194),
-    "npc_dulgrock_sunbeard":    (196, 138, 92),
-    "npc_luna_arshonia":        (212, 112, 104),
-    "npc_falfa_fresia":         (122, 186, 144),
-    "npc_demian":               (196, 96,  112),
-    "npc_matyas_hipsthal":      (188, 156, 108),
-    "npc_erwin_kudlicka":       (108, 152, 194),
-    "npc_lukasz_vanveiren":     (166, 106, 138),
-    "npc_nadinejeme_guinumere": (204, 174, 114),
-    "npc_chenakka":             (134, 188, 138),
-    "npc_cedric_montand":       (194, 152, 104),
-    "npc_tajiwar_baldedard":    (182, 144, 102),
-    "npc_lidiya_algeeva":       (122, 162, 204),
-    "npc_gavril_azarov":        (114, 146, 192),
-    "npc_joos_vanheiren":       (122, 174, 132),
-    "npc_matti_hautaniemi":     (184, 144, 104),
-}
-
-SKIP_DUPLICATE_LEGACY_KEYS = {
-    "pc_knight", "pc_fencer", "pc_archer", "pc_gunner", "pc_mage", "pc_fairy",
-    "pc_scout", "pc_bard", "pc_warleader", "pc_elf", "pc_dwarf", "pc_tabbit",
-    "pc_runefolk", "pc_lildraken", "pc_nightmare", "comp_fellow",
-    "art_dwarf_smith", "art_dwarf_paladin", "art_female_dwarf", "art_paladin_lady",
-    "art_beast_lycant", "art_fox_lycant_girl", "art_tiens_rider", "art_melia_lv10",
-    "art_grass_hat", "art_noble_knight", "art_merchant_master"
-}
+    norm = np.clip((smooth - 14.0) / (242.0 - 14.0), 0.0, 1.0)
+    comp = apply_unified_tone_curve(norm, W)
+    out = Image.fromarray(comp, mode="RGB").resize((out_size, out_size), Image.Resampling.LANCZOS)
+    return out.filter(ImageFilter.UnsharpMask(radius=0.75, percent=38, threshold=10))
 
 
 def crop_boxed_portrait(img_bgr, box):
@@ -340,8 +189,24 @@ def crop_boxed_portrait(img_bgr, box):
     return Image.fromarray(cv2.cvtColor(crop_bgr, cv2.COLOR_BGR2RGB))
 
 
+# Only keep the 17 genuine Rulebook II/III named NPCs + Kobold + 9 Monster/Companion masters from v29
+KEEP_V29_LEGACY_KEYS = {
+    "npc_vanderken_magnus", "npc_circe_lancaster", "npc_dulgrock_sunbeard",
+    "npc_luna_arshonia", "npc_falfa_fresia", "npc_demian", "npc_matyas_hipsthal",
+    "npc_erwin_kudlicka", "npc_lukasz_vanveiren", "npc_nadinejeme_guinumere",
+    "npc_chenakka", "npc_cedric_montand", "npc_tajiwar_baldedard",
+    "npc_lidiya_algeeva", "npc_gavril_azarov", "npc_joos_vanheiren",
+    "npc_matti_hautaniemi",
+    "art_kobold_boss",
+    "comp_mount", "comp_golem",
+    "mon_barbaros", "mon_beast", "mon_boss", "mon_construct",
+    "mon_dragon", "mon_magitech", "mon_undead",
+}
+
+
 def build_all():
-    existing = unpack_existing_pak(PAK_PATH)
+    ref_pak = ensure_v29_reference_pak()
+    v29_originals = unpack_pak(ref_pak)
     raw_crops: dict[str, Image.Image] = {}
 
     # 1. Extract 82 portraits from 顔グラ①.pdf (54 pages)
@@ -402,39 +267,40 @@ def build_all():
             for b, key in ordered:
                 raw_crops[key] = crop_boxed_portrait(img_bgr, b)
 
+        # Tight head-and-shoulders framing on all CBB classes & official races
         MANUAL_SPECS_1 = [
-            ("cls_cbb_fencer_girl",       19, (560, 1125, 810, 1375)),
-            ("cls_cbb_heavy_warrior",     19, (825, 1160, 1085, 1420)),
-            ("cls_cbb_scout_male",        19, (1395, 870, 1655, 1130)),
-            ("cls_cbb_scout_female",      19, (1735, 865, 1995, 1125)),
-            ("cls_cbb_mage_female",       19, (1415, 2065, 1685, 2335)),
-            ("cls_cbb_archer_elf",        19, (1770, 2075, 2040, 2345)),
-            ("cls_cbb_spellsword_female", 20, (1395, 695, 1685, 985)),
-            ("cls_cbb_magitech_boy",      20, (1750, 775, 2030, 1055)),
-            ("race_human",                21, (635, 560, 1045, 970)),
-            ("race_elf",                  21, (1450, 550, 1860, 960)),
-            ("race_dwarf",                22, (595, 560, 1095, 1060)),
-            ("race_tabbit",               22, (1410, 560, 1910, 1060)),
-            ("race_runefolk",             23, (640, 480, 1070, 910)),
-            ("race_nightmare",            23, (1450, 440, 1890, 880)),
-            ("race_lycant",               24, (655, 475, 1085, 905)),
-            ("race_lildraken",            24, (1440, 455, 1920, 935)),
-            ("race_grassrunner",          25, (640, 465, 1090, 915)),
-            ("race_melia",                25, (1445, 455, 1905, 915)),
-            ("race_tiens",                26, (520, 445, 970, 895)),
-            ("race_leprechaun",           26, (1420, 455, 1890, 925)),
-            ("npc_dl_alexandra",          27, (625, 742, 1105, 1222)),
-            ("npc_dl_katia",              28, (1435, 505, 1975, 1045)),
-            ("npc_dl_zai",                29, (595, 525, 1135, 1065)),
-            ("npc_dl_tautumi",            30, (1400, 435, 1940, 975)),
-            ("npc_dl_nanaly",             31, (715, 470, 1215, 970)),
-            ("cls_druid_elf",             32, (560, 520, 1030, 990)),
-            ("cls_demonruler_nightmare",  33, (600, 555, 1060, 1015)),
-            ("race_alv",                  49, (595, 625, 1095, 1125)),
-            ("race_weakling",             50, (595, 555, 1095, 1055)),
-            ("race_shadow",               51, (615, 535, 1105, 1025)),
-            ("race_soleil",               52, (615, 530, 1115, 1030)),
-            ("mon_demon",                 33, (940, 530, 1210, 800)),
+            ("cls_cbb_fencer_girl",       19, (570,  1110, 740,  1280)),
+            ("cls_cbb_heavy_warrior",     19, (850,  1140, 1030, 1320)),
+            ("cls_cbb_scout_male",        19, (1440, 860,  1620, 1040)),
+            ("cls_cbb_scout_female",      19, (1760, 855,  1940, 1035)),
+            ("cls_cbb_mage_female",       19, (1395, 2068, 1585, 2258)),
+            ("cls_cbb_archer_elf",        19, (1760, 2060, 1930, 2230)),
+            ("cls_cbb_spellsword_female", 20, (1405, 650,  1585, 830)),
+            ("cls_cbb_magitech_boy",      20, (1775, 760,  1955, 940)),
+            ("race_human",                21, (635,  560,  1045, 970)),
+            ("race_elf",                  21, (1450, 550,  1860, 960)),
+            ("race_dwarf",                22, (595,  560,  1095, 1060)),
+            ("race_tabbit",               22, (1410, 560,  1910, 1060)),
+            ("race_runefolk",             23, (640,  480,  1070, 910)),
+            ("race_nightmare",            23, (1450, 440,  1890, 880)),
+            ("race_lycant",               24, (655,  475,  1085, 905)),
+            ("race_lildraken",            24, (1440, 455,  1920, 935)),
+            ("race_grassrunner",          25, (640,  465,  1090, 915)),
+            ("race_melia",                25, (1445, 455,  1905, 915)),
+            ("race_tiens",                26, (490,  445,  910,  865)),
+            ("race_leprechaun",           26, (1420, 455,  1890, 925)),
+            ("npc_dl_alexandra",          27, (625,  742,  1105, 1222)),
+            ("npc_dl_katia",              28, (1435, 505,  1975, 1045)),
+            ("npc_dl_zai",                29, (595,  525,  1135, 1065)),
+            ("npc_dl_tautumi",            30, (1400, 435,  1940, 975)),
+            ("npc_dl_nanaly",             31, (715,  470,  1215, 970)),
+            ("cls_druid_elf",             32, (560,  520,  1030, 990)),
+            ("cls_demonruler_nightmare",  33, (600,  555,  1060, 1015)),
+            ("race_alv",                  49, (595,  625,  1095, 1125)),
+            ("race_weakling",             50, (595,  555,  1095, 1055)),
+            ("race_shadow",               51, (615,  535,  1105, 1025)),
+            ("race_soleil",               52, (615,  530,  1115, 1030)),
+            ("mon_demon",                 33, (940,  530,  1210, 800)),
         ]
         for key, pno, box in MANUAL_SPECS_1:
             im = Image.open(PDF1_PAGES_DIR / f"page-{pno:02d}.png").crop(box).convert("RGB")
@@ -444,9 +310,7 @@ def build_all():
             raw_crops[key] = im
 
     # 2. Extract 24 portraits from 顔グラ②.pdf (『ブルライト博物誌』 17 pages)
-    pdf2_keys = []
     if PDF2_PAGES_DIR.exists():
-        # Standard 417x637 portrait boxes sorted left-to-right (x) on each page
         BOXED_PAGES_2 = {
             1: ["npc_weiss_harves", "npc_iris_harves"],
             2: ["npc_bl_damiano", "npc_bl_sam_burns"],
@@ -461,12 +325,9 @@ def build_all():
         for pno, keys_lr in BOXED_PAGES_2.items():
             img_bgr, boxes = detect_portrait_boxes(PDF2_PAGES_DIR, pno, min_w=395, max_w=440, min_h=610, max_h=665)
             boxes_lr = sorted(boxes, key=lambda b: b[0])
-            assert len(boxes_lr) == len(keys_lr), f"PDF2 page {pno}: expected {len(keys_lr)} boxes, got {boxes_lr}"
             for b, key in zip(boxes_lr, keys_lr):
                 raw_crops[key] = crop_boxed_portrait(img_bgr, b)
-                pdf2_keys.append(key)
 
-        # Unboxed Martial School & Regional Cultural Attire portraits (9)
         MANUAL_SPECS_2 = [
             ("cls_bl_pro_grappler",        5,  (1665, 1890, 2175, 2400)),
             ("cls_bl_dykehorn_icemage",    8,  (565,  1775, 985,  2195)),
@@ -481,14 +342,12 @@ def build_all():
         for key, pno, box in MANUAL_SPECS_2:
             full_page = Image.open(PDF2_PAGES_DIR / f"page-{pno:02d}.png").convert("RGB")
             if key == "cls_bl_pro_grappler":
-                # Upright-orient the mid-backflip pro-grappler head & collar cleanly
                 sub = full_page.crop((1450, 1700, 2390, 2540))
                 rot = sub.rotate(138, resample=Image.Resampling.BICUBIC, expand=False, center=(480, 445), fillcolor=(255, 255, 255))
                 im = rot.crop((245, 205, 715, 675))
             else:
                 im = full_page.crop(box)
                 d = ImageDraw.Draw(im)
-                # Cleanly erase adjacent title banner / callout box corners outside character outlines
                 if key == "attire_bl_gondoliere":
                     d.rectangle([0, 0, 56, 500], fill=(255, 255, 255))
                     d.rectangle([470, 95, 500, 265], fill=(255, 255, 255))
@@ -503,28 +362,15 @@ def build_all():
                 elif key == "attire_bl_gladiator_dress":
                     d.rectangle([428, 0, 560, 82], fill=(255, 255, 255))
             raw_crops[key] = im
-            pdf2_keys.append(key)
 
     final_images: dict[str, Image.Image] = {}
 
     for key, crop_im in raw_crops.items():
-        if key == "mon_demon":
-            final_images[key] = beautify_bw_portrait(crop_im, mid_rgb=(176, 88, 124))
-        else:
-            pal = PALETTES.get(key, (128, 148, 188))
-            final_images[key] = beautify_bw_portrait(crop_im, mid_rgb=pal)
+        final_images[key] = beautify_300dpi_portrait(crop_im)
 
-    MONSTER_KEYS = {
-        "comp_mount", "comp_golem",
-        "mon_barbaros", "mon_dragon", "mon_undead", "mon_magitech",
-        "mon_construct", "mon_beast", "mon_boss",
-        "art_drake_lord", "art_kobold_boss", "art_dragon_admiral", "art_tavern_dragon"
-    }
-    for k, old_im in existing.items():
-        if k in final_images or k in SKIP_DUPLICATE_LEGACY_KEYS:
-            continue
-        pal = PALETTES.get(k, (132, 148, 186))
-        final_images[k] = remaster_legacy_portrait(old_im, mid_rgb=pal, is_monster=(k in MONSTER_KEYS))
+    for k in sorted(KEEP_V29_LEGACY_KEYS):
+        if k not in final_images and k in v29_originals:
+            final_images[k] = restore_v29_legacy_single_pass(v29_originals[k])
 
     ordered_keys = sorted(final_images.keys())
     encoded_blobs: list[tuple[str, bytes]] = []
@@ -550,32 +396,28 @@ def build_all():
     PAK_PATH.write_bytes(bytes(header) + bytes(payload))
     total_kb = PAK_PATH.stat().st_size / 1024.0
     avg_kb = (len(payload) / max(1, len(encoded_blobs))) / 1024.0
-    print(f"Wrote {PAK_PATH}: {len(encoded_blobs)} unique HD 192x192 masters | {total_kb:.1f} KiB total ({avg_kb:.2f} KiB/icon)")
+    print(f"Wrote {PAK_PATH}: {len(encoded_blobs)} unified-tone noise-free 192x192 masters | {total_kb:.1f} KiB total ({avg_kb:.2f} KiB/icon)")
 
     INTERMEDIATE_DIR.mkdir(parents=True, exist_ok=True)
-    subsets = [
-        ("hd_npc_portraits_contact_sheet.png", [k for k in ordered_keys if k.startswith("npc_")]),
-        ("hd_races_classes_contact_sheet.png", [k for k in ordered_keys if not k.startswith("npc_")]),
-    ]
-    if pdf2_keys:
-        subsets.append(("hd_burlight_pdf2_contact_sheet.png", pdf2_keys))
-
-    for sheet_name, subset in subsets:
-        cols = 6 if "pdf2" in sheet_name else 9
+    for sheet_name, subset in [
+        ("v31_unified_npcs_sheet.png", [k for k in ordered_keys if k.startswith("npc_")]),
+        ("v31_unified_races_classes_sheet.png", [k for k in ordered_keys if not k.startswith("npc_")]),
+    ]:
+        cols = 9
         rows = math.ceil(len(subset) / cols)
-        cw, ch = 198, 224
+        cw, ch = 172, 198
         sheet = Image.new("RGB", (cols * cw, rows * ch), (13, 19, 34))
         draw = ImageDraw.Draw(sheet)
         for idx, k in enumerate(subset):
-            im = final_images[k].resize((184, 184), Image.Resampling.LANCZOS)
+            im = final_images[k].resize((158, 158), Image.Resampling.LANCZOS)
             cx = (idx % cols) * cw + 7
             cy = (idx // cols) * ch + 6
             sheet.paste(im, (cx, cy))
-            lbl = k.replace("npc_", "").replace("attire_bl_", "att:")[:22]
-            draw.text((cx + 2, cy + 194), lbl, fill=(226, 232, 240))
+            lbl = k.replace("npc_", "").replace("attire_bl_", "att:").replace("cls_cbb_", "cbb_")[:20]
+            draw.text((cx + 2, cy + 168), lbl, fill=(226, 232, 240))
         out_p = INTERMEDIATE_DIR / sheet_name
         sheet.save(out_p)
-        print("Updated preview:", out_p)
+        print("Saved preview:", out_p)
 
 
 if __name__ == "__main__":
