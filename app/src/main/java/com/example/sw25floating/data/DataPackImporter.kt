@@ -6,6 +6,7 @@ import com.example.sw25floating.character.MartialSchoolCatalog
 import com.example.sw25floating.scenario.CustomJsonScenarioDef
 import com.example.sw25floating.scenario.GriffonRoadCampaignEngine
 import com.example.sw25floating.scenario.ScenarioSaveRepository
+import com.example.sw25floating.world.AlframeHighResAtlasEngine
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -33,7 +34,8 @@ object DataPackImporter {
         val npcsAdded: Int = 0,
         val scenariosAdded: Int = 0,
         val schoolsAdded: Int = 0,
-        val goldEnchantsAdded: Int = 0
+        val goldEnchantsAdded: Int = 0,
+        val mapOverlaysAdded: Int = 0
     ) {
         fun toDisplayMessage(): String {
             val parts = mutableListOf<String>()
@@ -49,6 +51,7 @@ object DataPackImporter {
             if (scenariosAdded > 0) parts.add("シナリオ:$scenariosAdded")
             if (schoolsAdded > 0) parts.add("流派:$schoolsAdded")
             if (goldEnchantsAdded > 0) parts.add("黄金呪刻:$goldEnchantsAdded")
+            if (mapOverlaysAdded > 0) parts.add("地図レイヤー:$mapOverlaysAdded")
             val detail = if (parts.isEmpty()) "0件" else parts.joinToString(" / ")
             val title = packName.ifBlank { packId }
             val tier = if (priority >= 100) "公式地域サプリ優先" else "MOD拡張"
@@ -488,7 +491,8 @@ object DataPackImporter {
             npcsAdded = nCount,
             scenariosAdded = importedScenarios.size,
             schoolsAdded = importedSchools.size,
-            goldEnchantsAdded = importedGoldEnchants.size
+            goldEnchantsAdded = importedGoldEnchants.size,
+            mapOverlaysAdded = root.optJSONArray("map_overlays")?.let { AlframeHighResAtlasEngine.upsertCustomOverlaysForPack(sw25Db, packId, priority, it) } ?: 0
         )
     }
 
@@ -503,6 +507,7 @@ object DataPackImporter {
         }
         ScenarioSaveRepository.deleteCustomScenariosForPack(sw25Db, packId)
         MartialSchoolCatalog.deleteCustomSchoolsForPack(sw25Db, packId)
+        AlframeHighResAtlasEngine.deleteCustomOverlaysForPack(sw25Db, packId)
     }
 
     private fun deletePackInternal(db: SQLiteDatabase, packId: String) {

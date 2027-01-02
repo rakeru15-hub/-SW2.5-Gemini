@@ -2655,6 +2655,194 @@ object WorldTravelUiHelper {
         dialog.show()
     }
 
+    fun showMapLayerSettingsBottomSheet(
+        ctx: Context,
+        onPrefsChanged: () -> Unit,
+        onPickCustomHighResImage: () -> Unit,
+        onResetCustomHighResImage: () -> Unit
+    ) {
+        val (dialog, root) = createModernBottomSheet(ctx, scrollable = true)
+
+        fun render() {
+            while (root.childCount > 1) {
+                root.removeViewAt(1)
+            }
+            val prefs = AlframeHighResAtlasEngine.loadDisplayPrefs(ctx)
+            val hasCustom = AlframeHighResAtlasEngine.hasCustomBaseMap(ctx)
+
+            root.addView(makePill(ctx, "🏔 高解像度ハイブリッドアトラス設定", "#0C4A6E", "#7DD3FC", "#0284C7"))
+            root.addView(TextView(ctx).apply {
+                text = "ワールドマップ画質・表示レイヤー設定"
+                textSize = 16.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                setPadding(0, dp(ctx, 6), 0, dp(ctx, 3))
+            })
+            root.addView(TextView(ctx).apply {
+                text = "現在のベース地図: ${AlframeHighResAtlasEngine.baseMapStatusLabel(ctx)}\n最大 8.0x ズーム時はビューポート部分デコードにより省メモリで高精細描画されます。"
+                textSize = 10.6f
+                setLineSpacing(dpF(ctx, 2.2f), 1f)
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding(0, 0, 0, dp(ctx, 10))
+            })
+
+            fun addSegmentedRow(title: String, options: List<String>, activeIndex: Int, onSelect: (Int) -> Unit) {
+                val box = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = roundedBg(ctx, "#131C31", "#26334D", radiusDp = 12, strokeDp = 1)
+                    setPadding(dp(ctx, 11), dp(ctx, 9), dp(ctx, 11), dp(ctx, 9))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = dp(ctx, 8) }
+                }
+                box.addView(TextView(ctx).apply {
+                    text = title
+                    textSize = 11.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#E2E8F0"))
+                    setPadding(0, 0, 0, dp(ctx, 6))
+                })
+                val seg = LinearLayout(ctx).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    background = roundedBg(ctx, "#0B1120", "#1E293B", radiusDp = 9, strokeDp = 1)
+                    setPadding(dp(ctx, 3), dp(ctx, 3), dp(ctx, 3), dp(ctx, 3))
+                }
+                options.forEachIndexed { idx, lbl ->
+                    val sel = idx == activeIndex
+                    seg.addView(TextView(ctx).apply {
+                        text = lbl
+                        textSize = 10.5f
+                        gravity = Gravity.CENTER
+                        setTypeface(null, if (sel) Typeface.BOLD else Typeface.NORMAL)
+                        setTextColor(Color.parseColor(if (sel) "#FFFFFF" else "#94A3B8"))
+                        background = if (sel) roundedBg(ctx, "#0284C7", "#38BDF8", radiusDp = 7, strokeDp = 1) else null
+                        setPadding(dp(ctx, 6), dp(ctx, 6), dp(ctx, 6), dp(ctx, 6))
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        setOnClickListener {
+                            onSelect(idx)
+                            render()
+                            onPrefsChanged()
+                        }
+                    })
+                }
+                box.addView(seg)
+                root.addView(box)
+            }
+
+            addSegmentedRow(
+                title = "🏔 地形描画スタイル",
+                options = listOf("2.5K高精細レリーフ", "タクティカル暗色図"),
+                activeIndex = if (prefs.showHighResRelief) 0 else 1
+            ) { idx ->
+                AlframeHighResAtlasEngine.saveDisplayPrefs(ctx, prefs.copy(showHighResRelief = idx == 0))
+            }
+
+            addSegmentedRow(
+                title = "🗺 地方境界線・山脈／河川／砂漠名レイヤー",
+                options = listOf("表示する（拡大連動）", "非表示"),
+                activeIndex = if (prefs.showMacroBordersAndGeoNames) 0 else 1
+            ) { idx ->
+                AlframeHighResAtlasEngine.saveDisplayPrefs(ctx, prefs.copy(showMacroBordersAndGeoNames = idx == 0))
+            }
+
+            addSegmentedRow(
+                title = "🚂 交通路線ネットワーク表示",
+                options = listOf("全路線", "幹線(鉄道・海路)", "選択経路のみ"),
+                activeIndex = prefs.routeDisplayMode
+            ) { idx ->
+                AlframeHighResAtlasEngine.saveDisplayPrefs(ctx, prefs.copy(routeDisplayMode = idx))
+            }
+
+            addSegmentedRow(
+                title = "🏷 拠点名ラベル表示密度",
+                options = listOf("自動LOD(重複回避)", "全拠点表示", "ピンのみ"),
+                activeIndex = prefs.labelDensityMode
+            ) { idx ->
+                AlframeHighResAtlasEngine.saveDisplayPrefs(ctx, prefs.copy(labelDensityMode = idx))
+            }
+
+            // カスタム高解像度地図画像差し替えセクション（将来の改修・独自4K/8K地図適用に対応）
+            val customCard = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                background = roundedBg(ctx, "#131C31", "#334155", radiusDp = 12, strokeDp = 1)
+                setPadding(dp(ctx, 11), dp(ctx, 9), dp(ctx, 11), dp(ctx, 9))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(ctx, 8) }
+            }
+            customCard.addView(TextView(ctx).apply {
+                text = "🖼 カスタム高解像度ベース地図（2K / 4K / 8K 画像対応）"
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#FDE68A"))
+            })
+            customCard.addView(TextView(ctx).apply {
+                text = "お手持ちの高解像度大陸地図（PNG / WebP / JPEG）を読み込んでベース地図として適用できます。領域部分デコーダにより大容量画像でもメモリ負荷なく動作します。"
+                textSize = 10.3f
+                setLineSpacing(dpF(ctx, 2f), 1f)
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding(0, dp(ctx, 3), 0, dp(ctx, 7))
+            })
+
+            val cBtnRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+            cBtnRow.addView(Button(ctx).apply {
+                minHeight = dp(ctx, 40)
+                minimumHeight = dp(ctx, 40)
+                isAllCaps = false
+                text = "📂 高解像度地図画像を選択"
+                textSize = 10.8f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0284C7"))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.3f).apply {
+                    if (hasCustom) marginEnd = dp(ctx, 6)
+                }
+                setOnClickListener {
+                    dialog.dismiss()
+                    onPickCustomHighResImage()
+                }
+            })
+            if (hasCustom) {
+                cBtnRow.addView(Button(ctx).apply {
+                    minHeight = dp(ctx, 40)
+                    minimumHeight = dp(ctx, 40)
+                    isAllCaps = false
+                    text = "標準に戻す"
+                    textSize = 10.5f
+                    setTextColor(Color.parseColor("#FCA5A5"))
+                    backgroundTintList = ColorStateList.valueOf(Color.parseColor("#450A0A"))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.8f)
+                    setOnClickListener {
+                        dialog.dismiss()
+                        onResetCustomHighResImage()
+                    }
+                })
+            }
+            customCard.addView(cBtnRow)
+            root.addView(customCard)
+
+            root.addView(Button(ctx).apply {
+                minHeight = dp(ctx, 42)
+                minimumHeight = dp(ctx, 42)
+                isAllCaps = false
+                text = "閉じる"
+                textSize = 11.5f
+                setTextColor(Color.parseColor("#CBD5E1"))
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#1E293B"))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+                setOnClickListener { dialog.dismiss() }
+            })
+        }
+
+        render()
+        dialog.show()
+    }
+
     fun showModernRegionalPackManagerBottomSheet(
         ctx: Context,
         packs: List<DataPackInfo>,

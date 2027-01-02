@@ -26,16 +26,22 @@ import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * ラクシア世界・アルフレイム大陸＆ケルディオン大陸 現代的インタラクティブ地図キャンバス (v27)
- * - ピンチズーム（1.0x〜4.5x）・ドラッグ移動・ダブルタップ拡大・＋/－ボタンズーム・ルート全体フィット表示
- * - 沿岸浅海グロー・山脈レリーフ・主要河川・バイオーム陰影・方位磁針（コンパスローズ）
- * - 現在地 ➔ 選択目的地のアクティブ移動ルート発光ハイライト（方向シェブロン＆乗継中継リング付き）
- * - 優先度順スマートラベル衝突回避（縮小時は重なりを自動抑制し、拡大に応じて全拠点を鮮明表示）
+ * ラクシア世界・アルフレイム大陸＆ケルディオン大陸 高解像度ハイブリッド地図キャンバス (v28)
+ * - 2560×2560 高精細陰影レリーフ＋BitmapRegionDecoder非同期ビューポート部分デコード（最大8.0xズーム・4K/8Kカスタム地図対応）
+ * - サブピクセル整合フラクタル海岸線・湖沼・蛇行河川・地方境界線・DataPack優先度オーバーレイ合成
+ * - 4段階セマンティックLOD（拡大倍率に応じた海域・湾・山脈・河川・砂漠・森林・推奨Lvの段階表示）
+ * - 現在地 ➔ 目的地の発光ルート・進行方向シェブロン・乗継リング・優先度順ラベル衝突回避・動的縮尺スケールバー
  */
 class RaxiaMapView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null
 ) : View(context, attrs) {
+
+    companion object {
+        const val MIN_ZOOM = 1.0f
+        const val MAX_ZOOM = 8.0f
+        private const val WORLD_SPAN_KM = 3200f // アルフレイム大陸東西スケール目安
+    }
 
     var regions: List<WorldRegion> = emptyList()
         set(value) {
@@ -79,8 +85,14 @@ class RaxiaMapView @JvmOverloads constructor(
             invalidate()
         }
 
-    /** 現在地から選択中の目的地までの最短・推奨ルート上の地域ID列（2要素以上で発光ルートを描画） */
     var highlightedRouteNodeIds: List<String> = emptyList()
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    var displayPrefs: AlframeHighResAtlasEngine.MapDisplayPrefs =
+        AlframeHighResAtlasEngine.MapDisplayPrefs()
         set(value) {
             field = value
             invalidate()
@@ -99,104 +111,93 @@ class RaxiaMapView @JvmOverloads constructor(
     private val density = resources.displayMetrics.density
     private fun dp(v: Float): Float = v * density
 
+    private val viewportSession = AlframeHighResAtlasEngine.ViewportStreamSession()
+    private var cachedPathWidth = -1f
+    private var cachedPathHeight = -1f
+    private var cachedSpecRef: AlframeHighResAtlasEngine.CartographySpec? = null
+    private val landPaths = ArrayList<Pair<Boolean, Path>>()
+    private val lakePaths = ArrayList<Path>()
+    private val riverPaths = ArrayList<Pair<Float, Path>>()
+    private val borderPaths = ArrayList<Path>()
+    private val wallPath = Path()
+
+    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val seaPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(22, 125, 211, 252)
+        color = Color.argb(20, 125, 211, 252)
         style = Paint.Style.STROKE
-        strokeWidth = dp(0.75f)
+        strokeWidth = dp(0.7f)
+    }
+    private val subGridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(13, 148, 163, 184)
+        style = Paint.Style.STROKE
+        strokeWidth = dp(0.5f)
     }
     private val gridMajorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(38, 125, 211, 252)
+        color = Color.argb(36, 125, 211, 252)
         style = Paint.Style.STROKE
-        strokeWidth = dp(1.0f)
+        strokeWidth = dp(0.95f)
         pathEffect = DashPathEffect(floatArrayOf(dp(4f), dp(4f)), 0f)
     }
     private val coastalGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(46, 56, 189, 248)
+        color = Color.argb(44, 56, 189, 248)
         style = Paint.Style.STROKE
         strokeJoin = Paint.Join.ROUND
         strokeCap = Paint.Cap.ROUND
-        strokeWidth = dp(6.5f)
     }
-    private val coastalInnerGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(65, 125, 211, 252)
-        style = Paint.Style.STROKE
-        strokeJoin = Paint.Join.ROUND
-        strokeCap = Paint.Cap.ROUND
-        strokeWidth = dp(2.8f)
-    }
-    private val landFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#1D2E27")
+    private val tacticalLandFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#1B2B25")
         style = Paint.Style.FILL
     }
     private val landStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#7CA186")
+        color = Color.argb(175, 134, 179, 148)
         style = Paint.Style.STROKE
         strokeJoin = Paint.Join.ROUND
-        strokeWidth = dp(1.5f)
     }
-    private val desertPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(125, 202, 158, 86)
+    private val lakeFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#0F3152")
         style = Paint.Style.FILL
     }
-    private val forestPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(135, 21, 94, 56)
-        style = Paint.Style.FILL
-    }
-    private val highlandPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(95, 100, 116, 139)
-        style = Paint.Style.FILL
-    }
-    private val snowNorthPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(130, 186, 204, 224)
-        style = Paint.Style.FILL
-    }
-    private val abyssMiasmaPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(160, 107, 33, 168)
-        style = Paint.Style.FILL
-    }
-    private val lakePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#0F2D4A")
-        style = Paint.Style.FILL
+    private val lakeStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(155, 125, 211, 252)
+        style = Paint.Style.STROKE
     }
     private val riverPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(175, 56, 189, 248)
+        color = Color.argb(185, 56, 189, 248)
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
-        strokeWidth = dp(1.3f)
     }
-    private val mountainRidgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(115, 148, 163, 184)
+    private val macroBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(95, 226, 232, 240)
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
-        strokeJoin = Paint.Join.ROUND
-        strokeWidth = dp(1.2f)
     }
     private val macroHighlightFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(26, 56, 189, 248)
+        color = Color.argb(24, 56, 189, 248)
         style = Paint.Style.FILL
     }
     private val macroHighlightStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(110, 56, 189, 248)
+        color = Color.argb(120, 56, 189, 248)
         style = Paint.Style.STROKE
-        strokeWidth = dp(1.3f)
-        pathEffect = DashPathEffect(floatArrayOf(dp(5f), dp(3f)), 0f)
     }
     private val wallGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(90, 248, 113, 113)
+        color = Color.argb(105, 248, 113, 113)
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
-        strokeWidth = dp(5.5f)
     }
     private val wallPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#F1F5F9")
+        color = Color.parseColor("#F8FAFC")
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
-        strokeWidth = dp(2.8f)
+    }
+    private val customOverlayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
     }
     private val roadPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(128, 226, 206, 165)
+        color = Color.argb(145, 234, 215, 173)
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
@@ -206,54 +207,57 @@ class RaxiaMapView @JvmOverloads constructor(
         strokeCap = Paint.Cap.ROUND
     }
     private val seaRoutePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(155, 56, 189, 248)
+        color = Color.argb(175, 56, 189, 248)
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
     private val airRoutePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(135, 192, 132, 252)
+        color = Color.argb(145, 192, 132, 252)
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
     }
     private val activeRouteGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(95, 56, 189, 248)
+        color = Color.argb(105, 56, 189, 248)
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
-        strokeWidth = dp(8.5f)
     }
     private val activeRouteCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#38BDF8")
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
         strokeJoin = Paint.Join.ROUND
-        strokeWidth = dp(3.0f)
     }
     private val activeRouteDashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#FEF08A")
         style = Paint.Style.STROKE
         strokeCap = Paint.Cap.ROUND
-        strokeWidth = dp(1.6f)
-        pathEffect = DashPathEffect(floatArrayOf(dp(5f), dp(5f)), 0f)
     }
     private val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#FEF08A")
         style = Paint.Style.FILL
     }
     private val macroLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(128, 226, 232, 240)
         textSize = dp(11f)
         typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD_ITALIC)
         textAlign = Paint.Align.CENTER
+        setShadowLayer(dp(2.5f), 0f, dp(1f), Color.argb(180, 2, 6, 23))
     }
     private val seaLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(115, 125, 211, 252)
-        textSize = dp(9.2f)
+        color = Color.argb(145, 125, 211, 252)
+        textSize = dp(9.5f)
         typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
         textAlign = Paint.Align.CENTER
+        setShadowLayer(dp(2f), 0f, dp(1f), Color.argb(170, 2, 6, 23))
+    }
+    private val terrainLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = dp(8.8f)
+        typeface = Typeface.create(Typeface.SERIF, Typeface.ITALIC)
+        textAlign = Paint.Align.CENTER
+        setShadowLayer(dp(2.2f), 0f, dp(1f), Color.argb(210, 2, 6, 23))
     }
     private val nodeShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(130, 2, 6, 23)
+        color = Color.argb(145, 2, 6, 23)
         style = Paint.Style.FILL
     }
     private val nodeFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -262,7 +266,7 @@ class RaxiaMapView @JvmOverloads constructor(
         strokeWidth = dp(1.6f)
     }
     private val labelBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.argb(215, 11, 17, 32)
+        color = Color.argb(220, 11, 17, 32)
         style = Paint.Style.FILL
     }
     private val labelStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -275,32 +279,26 @@ class RaxiaMapView @JvmOverloads constructor(
         typeface = Typeface.DEFAULT_BOLD
         textAlign = Paint.Align.CENTER
     }
-    private val compassPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
+    private val hudOverlayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
-    private val alframeMainPath = Path()
-    private val alshoniIslandPath = Path()
-    private val giginarIslandPath = Path()
-    private val kerdionPath = Path()
-    private val riverPath = Path()
-    private val mountainPath = Path()
     private val tmpPath = Path()
     private val tmpRect = RectF()
-    private val placedLabelRects = ArrayList<RectF>(64)
+    private val visibleNormRect = RectF()
+    private val placedLabelRects = ArrayList<RectF>(72)
 
     private val scaleDetector = ScaleGestureDetector(
         context,
         object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 val prev = zoomScale
-                val next = (zoomScale * detector.scaleFactor).coerceIn(1.0f, 4.5f)
+                val next = (zoomScale * detector.scaleFactor).coerceIn(MIN_ZOOM, MAX_ZOOM)
                 val factor = next / prev
                 panX = detector.focusX - (detector.focusX - panX) * factor
                 panY = detector.focusY - (detector.focusY - panY) * factor
                 zoomScale = next
                 clampPan()
                 onZoomChanged?.invoke(zoomScale)
+                scheduleHighResViewportDecode()
                 invalidate()
                 return true
             }
@@ -321,19 +319,25 @@ class RaxiaMapView @JvmOverloads constructor(
                 panX -= distanceX
                 panY -= distanceY
                 clampPan()
+                scheduleHighResViewportDecode()
                 invalidate()
                 return true
             }
 
             override fun onDoubleTap(e: MotionEvent): Boolean {
                 val prev = zoomScale
-                val next = if (zoomScale < 2.25f) 2.6f else 1.2f
+                val next = when {
+                    zoomScale < 2.1f -> 2.7f
+                    zoomScale < 4.2f -> 5.0f
+                    else -> 1.35f
+                }
                 val factor = next / prev
                 panX = e.x - (e.x - panX) * factor
                 panY = e.y - (e.y - panY) * factor
                 zoomScale = next
                 clampPan()
                 onZoomChanged?.invoke(zoomScale)
+                scheduleHighResViewportDecode()
                 invalidate()
                 return true
             }
@@ -351,6 +355,30 @@ class RaxiaMapView @JvmOverloads constructor(
         }
     )
 
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        displayPrefs = AlframeHighResAtlasEngine.loadDisplayPrefs(context)
+        AlframeHighResAtlasEngine.ensureOverviewLoadedAsync(context) {
+            invalidate()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        viewportSession.cancelPending()
+        super.onDetachedFromWindow()
+    }
+
+    fun reloadAtlasAssetsAndPrefs() {
+        displayPrefs = AlframeHighResAtlasEngine.loadDisplayPrefs(context)
+        cachedSpecRef = null
+        AlframeHighResAtlasEngine.ensureOverviewLoadedAsync(context) {
+            scheduleHighResViewportDecode()
+            invalidate()
+        }
+        scheduleHighResViewportDecode()
+        invalidate()
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         parent?.requestDisallowInterceptTouchEvent(true)
         scaleDetector.onTouchEvent(event)
@@ -363,9 +391,9 @@ class RaxiaMapView @JvmOverloads constructor(
         seaPaint.shader = LinearGradient(
             0f, 0f, w.toFloat().coerceAtLeast(1f) * 0.35f, h.toFloat().coerceAtLeast(1f),
             intArrayOf(
-                Color.parseColor("#061121"),
-                Color.parseColor("#0B1F38"),
-                Color.parseColor("#0F2B4C")
+                Color.parseColor("#050F1E"),
+                Color.parseColor("#0A1D35"),
+                Color.parseColor("#0E294A")
             ),
             floatArrayOf(0f, 0.55f, 1f),
             Shader.TileMode.CLAMP
@@ -374,10 +402,11 @@ class RaxiaMapView @JvmOverloads constructor(
             if (highlightedRouteNodeIds.size >= 2) {
                 focusOnRoute(highlightedRouteNodeIds)
             } else {
-                focusOnRegionId(selectedRegionId.ifBlank { currentPartyRegionId }, targetZoom = 1.75f)
+                focusOnRegionId(selectedRegionId.ifBlank { currentPartyRegionId }, targetZoom = 1.8f)
             }
         } else {
             clampPan()
+            scheduleHighResViewportDecode()
         }
     }
 
@@ -392,7 +421,7 @@ class RaxiaMapView @JvmOverloads constructor(
     fun zoomBy(factor: Float) {
         if (width <= 0 || height <= 0) return
         val prev = zoomScale
-        val next = (zoomScale * factor).coerceIn(1.0f, 4.5f)
+        val next = (zoomScale * factor).coerceIn(MIN_ZOOM, MAX_ZOOM)
         val ratio = next / prev
         val cx = width * 0.5f
         val cy = height * 0.5f
@@ -401,19 +430,21 @@ class RaxiaMapView @JvmOverloads constructor(
         zoomScale = next
         clampPan()
         onZoomChanged?.invoke(zoomScale)
+        scheduleHighResViewportDecode()
         invalidate()
     }
 
-    fun focusOnRegionId(regionId: String, targetZoom: Float = 1.9f) {
+    fun focusOnRegionId(regionId: String, targetZoom: Float = 2.0f) {
         val reg = regions.firstOrNull { it.id == regionId } ?: return
         if (width <= 0 || height <= 0) return
-        zoomScale = targetZoom.coerceIn(1.0f, 4.2f)
+        zoomScale = targetZoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
         val wx = (reg.mapX / 1000f) * width
         val wy = (reg.mapY / 1000f) * height
         panX = (width * 0.5f) - wx * zoomScale
         panY = (height * 0.5f) - wy * zoomScale
         clampPan()
         onZoomChanged?.invoke(zoomScale)
+        scheduleHighResViewportDecode()
         invalidate()
     }
 
@@ -421,14 +452,15 @@ class RaxiaMapView @JvmOverloads constructor(
         if (width <= 0 || height <= 0) return
         val cx = ((macro.boundsX1 + macro.boundsX2) * 0.5f / 1000f) * width
         val cy = ((macro.boundsY1 + macro.boundsY2) * 0.5f / 1000f) * height
-        val spanX = ((macro.boundsX2 - macro.boundsX1).coerceAtLeast(180) / 1000f) * width
-        val spanY = ((macro.boundsY2 - macro.boundsY1).coerceAtLeast(180) / 1000f) * height
-        val fitZoom = min(width / (spanX * 1.18f), height / (spanY * 1.18f)).coerceIn(1.15f, 2.9f)
+        val spanX = ((macro.boundsX2 - macro.boundsX1).coerceAtLeast(160) / 1000f) * width
+        val spanY = ((macro.boundsY2 - macro.boundsY1).coerceAtLeast(160) / 1000f) * height
+        val fitZoom = min(width / (spanX * 1.15f), height / (spanY * 1.15f)).coerceIn(1.15f, 3.6f)
         zoomScale = fitZoom
         panX = (width * 0.5f) - cx * zoomScale
         panY = (height * 0.5f) - cy * zoomScale
         clampPan()
         onZoomChanged?.invoke(zoomScale)
+        scheduleHighResViewportDecode()
         invalidate()
     }
 
@@ -438,7 +470,7 @@ class RaxiaMapView @JvmOverloads constructor(
         val pts = nodeIds.mapNotNull { regMap[it] }
         if (pts.isEmpty()) return
         if (pts.size == 1) {
-            focusOnRegionId(pts.first().id, 1.9f)
+            focusOnRegionId(pts.first().id, 2.0f)
             return
         }
         val minX = pts.minOf { it.mapX }
@@ -447,14 +479,15 @@ class RaxiaMapView @JvmOverloads constructor(
         val maxY = pts.maxOf { it.mapY }
         val cx = ((minX + maxX) * 0.5f / 1000f) * width
         val cy = ((minY + maxY) * 0.5f / 1000f) * height
-        val spanX = ((maxX - minX).coerceAtLeast(160) / 1000f) * width
-        val spanY = ((maxY - minY).coerceAtLeast(160) / 1000f) * height
-        val fitZoom = min(width / (spanX * 1.48f), height / (spanY * 1.55f)).coerceIn(1.1f, 2.85f)
+        val spanX = ((maxX - minX).coerceAtLeast(130) / 1000f) * width
+        val spanY = ((maxY - minY).coerceAtLeast(130) / 1000f) * height
+        val fitZoom = min(width / (spanX * 1.48f), height / (spanY * 1.55f)).coerceIn(1.1f, 3.8f)
         zoomScale = fitZoom
         panX = (width * 0.5f) - cx * zoomScale
         panY = (height * 0.5f) - cy * zoomScale
         clampPan()
         onZoomChanged?.invoke(zoomScale)
+        scheduleHighResViewportDecode()
         invalidate()
     }
 
@@ -466,8 +499,34 @@ class RaxiaMapView @JvmOverloads constructor(
         panY = panY.coerceIn(min(0f, minPanY), max(0f, minPanY))
     }
 
-    private fun worldToScreenX(normX: Int): Float = ((normX / 1000f) * width) * zoomScale + panX
-    private fun worldToScreenY(normY: Int): Float = ((normY / 1000f) * height) * zoomScale + panY
+    private fun computeVisibleNormRect(out: RectF) {
+        if (width <= 0 || height <= 0) {
+            out.set(0f, 0f, 1000f, 1000f)
+            return
+        }
+        val left = ((-panX / zoomScale) / width * 1000f).coerceIn(0f, 1000f)
+        val top = ((-panY / zoomScale) / height * 1000f).coerceIn(0f, 1000f)
+        val right = (((width - panX) / zoomScale) / width * 1000f).coerceIn(0f, 1000f)
+        val bottom = (((height - panY) / zoomScale) / height * 1000f).coerceIn(0f, 1000f)
+        out.set(left, top, right, bottom)
+    }
+
+    private fun scheduleHighResViewportDecode() {
+        if (!displayPrefs.showHighResRelief || zoomScale < 1.55f || width <= 0 || height <= 0) return
+        computeVisibleNormRect(visibleNormRect)
+        viewportSession.requestHighResSliceIfNeeded(
+            context = context,
+            visibleNormRect = visibleNormRect,
+            viewWidthPx = width,
+            viewHeightPx = height,
+            zoomScale = zoomScale
+        ) {
+            invalidate()
+        }
+    }
+
+    private fun worldToScreenX(normX: Float): Float = ((normX / 1000f) * width) * zoomScale + panX
+    private fun worldToScreenY(normY: Float): Float = ((normY / 1000f) * height) * zoomScale + panY
 
     private fun findNearestNodeAtScreen(sx: Float, sy: Float): WorldRegion? {
         val maxTapDist = dp(28f)
@@ -475,8 +534,8 @@ class RaxiaMapView @JvmOverloads constructor(
         var bestDist = maxTapDist
         for (r in regions) {
             if (!r.unlocked) continue
-            val nx = worldToScreenX(r.mapX)
-            val ny = worldToScreenY(r.mapY)
+            val nx = worldToScreenX(r.mapX.toFloat())
+            val ny = worldToScreenY(r.mapY.toFloat())
             val d = hypot((sx - nx).toDouble(), (sy - ny).toDouble()).toFloat()
             if (d <= bestDist) {
                 bestDist = d
@@ -486,110 +545,53 @@ class RaxiaMapView @JvmOverloads constructor(
         return best
     }
 
-    private fun buildContinentAndTerrainPaths(w: Float, h: Float) {
-        fun px(nx: Float) = (nx / 1000f) * w
-        fun py(ny: Float) = (ny / 1000f) * h
-
-        // アルフレイム大陸本島（滑らかな海岸線シルエット）
-        alframeMainPath.reset()
-        alframeMainPath.moveTo(px(190f), py(270f))
-        alframeMainPath.lineTo(px(222f), py(205f))
-        alframeMainPath.lineTo(px(250f), py(155f))
-        alframeMainPath.lineTo(px(308f), py(104f))
-        alframeMainPath.lineTo(px(360f), py(70f))
-        alframeMainPath.lineTo(px(445f), py(58f))
-        alframeMainPath.lineTo(px(520f), py(55f))
-        alframeMainPath.lineTo(px(535f), py(165f))
-        alframeMainPath.lineTo(px(546f), py(242f))
-        alframeMainPath.lineTo(px(555f), py(295f))
-        alframeMainPath.lineTo(px(588f), py(270f))
-        alframeMainPath.lineTo(px(615f), py(235f))
-        alframeMainPath.lineTo(px(685f), py(158f))
-        alframeMainPath.lineTo(px(745f), py(110f))
-        alframeMainPath.lineTo(px(825f), py(98f))
-        alframeMainPath.lineTo(px(890f), py(95f))
-        alframeMainPath.lineTo(px(925f), py(245f))
-        alframeMainPath.lineTo(px(918f), py(362f))
-        alframeMainPath.lineTo(px(910f), py(475f))
-        alframeMainPath.lineTo(px(882f), py(582f))
-        alframeMainPath.lineTo(px(845f), py(660f))
-        alframeMainPath.lineTo(px(755f), py(648f))
-        alframeMainPath.lineTo(px(690f), py(630f))
-        alframeMainPath.lineTo(px(600f), py(565f))
-        alframeMainPath.lineTo(px(520f), py(555f))
-        alframeMainPath.lineTo(px(462f), py(625f))
-        alframeMainPath.lineTo(px(490f), py(690f))
-        alframeMainPath.lineTo(px(575f), py(704f))
-        alframeMainPath.lineTo(px(655f), py(715f))
-        alframeMainPath.lineTo(px(668f), py(785f))
-        alframeMainPath.lineTo(px(665f), py(845f))
-        alframeMainPath.lineTo(px(590f), py(862f))
-        alframeMainPath.lineTo(px(510f), py(868f))
-        alframeMainPath.lineTo(px(455f), py(815f))
-        alframeMainPath.lineTo(px(395f), py(835f))
-        alframeMainPath.lineTo(px(345f), py(845f))
-        alframeMainPath.lineTo(px(292f), py(852f))
-        alframeMainPath.lineTo(px(250f), py(855f))
-        alframeMainPath.lineTo(px(202f), py(836f))
-        alframeMainPath.lineTo(px(160f), py(810f))
-        alframeMainPath.lineTo(px(120f), py(750f))
-        alframeMainPath.lineTo(px(95f), py(680f))
-        alframeMainPath.lineTo(px(98f), py(540f))
-        alframeMainPath.lineTo(px(142f), py(490f))
-        alframeMainPath.lineTo(px(185f), py(455f))
-        alframeMainPath.lineTo(px(188f), py(365f))
-        alframeMainPath.close()
-
-        // アルショニ島
-        alshoniIslandPath.reset()
-        alshoniIslandPath.moveTo(px(95f), py(325f))
-        alshoniIslandPath.lineTo(px(155f), py(295f))
-        alshoniIslandPath.lineTo(px(172f), py(362f))
-        alshoniIslandPath.lineTo(px(115f), py(388f))
-        alshoniIslandPath.close()
-
-        // ギギナール島
-        giginarIslandPath.reset()
-        giginarIslandPath.addOval(RectF(px(522f), py(615f), px(578f), py(668f)), Path.Direction.CW)
-
-        // ケルディオン大陸
-        kerdionPath.reset()
-        kerdionPath.moveTo(px(745f), py(825f))
-        kerdionPath.lineTo(px(855f), py(790f))
-        kerdionPath.lineTo(px(965f), py(815f))
-        kerdionPath.lineTo(px(975f), py(955f))
-        kerdionPath.lineTo(px(770f), py(965f))
-        kerdionPath.close()
-
-        // 主要河川（ウォルタ川・ゴード大河・ビスクーネ河・フラドー川）
-        riverPath.reset()
-        // ウォルタ川（ディルフラム山麓〜ハーヴェス湾）
-        riverPath.moveTo(px(305f), py(555f))
-        riverPath.quadTo(px(278f), py(695f), px(252f), py(850f))
-        // ビスクーネ河（コルガナ地方）
-        riverPath.moveTo(px(290f), py(195f))
-        riverPath.quadTo(px(395f), py(212f), px(530f), py(190f))
-        // フラー／フラドー川（ランドール）
-        riverPath.moveTo(px(475f), py(385f))
-        riverPath.quadTo(px(505f), py(470f), px(520f), py(555f))
-        // ゴード大河（オーレルム地方）
-        riverPath.moveTo(px(525f), py(725f))
-        riverPath.quadTo(px(590f), py(720f), px(655f), py(718f))
-
-        // 主要山脈レリーフ（ディルフラム山脈・カルゾラル高原・コルガナ山嶺）
-        mountainPath.reset()
-        val peaks = listOf(
-            385f to 545f, 405f to 575f, 422f to 608f, 435f to 645f, // ディルフラム〜死骸区境
-            445f to 315f, 468f to 332f, 490f to 350f,               // 中央山岳帯
-            325f to 145f, 352f to 138f, 380f to 146f                // コルガナ山系
-        )
-        for ((mx, my) in peaks) {
-            val cx = px(mx)
-            val cy = py(my)
-            mountainPath.moveTo(cx - px(12f), cy + py(8f))
-            mountainPath.lineTo(cx, cy - py(9f))
-            mountainPath.lineTo(cx + px(12f), cy + py(8f))
+    private fun buildPathFromFlat(pts: FloatArray, w: Float, h: Float, closed: Boolean, target: Path) {
+        target.reset()
+        if (pts.size < 4) return
+        target.moveTo((pts[0] / 1000f) * w, (pts[1] / 1000f) * h)
+        var i = 2
+        while (i + 1 < pts.size) {
+            target.lineTo((pts[i] / 1000f) * w, (pts[i + 1] / 1000f) * h)
+            i += 2
         }
+        if (closed) target.close()
+    }
+
+    private fun ensureVectorPathsBuilt(spec: AlframeHighResAtlasEngine.CartographySpec, w: Float, h: Float) {
+        if (cachedSpecRef === spec && cachedPathWidth == w && cachedPathHeight == h) return
+        cachedSpecRef = spec
+        cachedPathWidth = w
+        cachedPathHeight = h
+
+        landPaths.clear()
+        for (lm in spec.landmasses) {
+            val p = Path()
+            buildPathFromFlat(lm.points, w, h, closed = true, target = p)
+            landPaths.add(lm.isMajor to p)
+        }
+
+        lakePaths.clear()
+        for (lk in spec.lakes) {
+            val p = Path()
+            buildPathFromFlat(lk.points, w, h, closed = true, target = p)
+            lakePaths.add(p)
+        }
+
+        riverPaths.clear()
+        for (rv in spec.rivers) {
+            val p = Path()
+            buildPathFromFlat(rv.points, w, h, closed = false, target = p)
+            riverPaths.add(rv.width to p)
+        }
+
+        borderPaths.clear()
+        for (bd in spec.macroBorders) {
+            val p = Path()
+            buildPathFromFlat(bd.points, w, h, closed = false, target = p)
+            borderPaths.add(p)
+        }
+
+        buildPathFromFlat(spec.abyssWallPoints, w, h, closed = false, target = wallPath)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -598,16 +600,60 @@ class RaxiaMapView @JvmOverloads constructor(
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        // 1. 深海〜外洋グラデーション背景
+        val spec = AlframeHighResAtlasEngine.getMergedSpec(context)
+        ensureVectorPathsBuilt(spec, w, h)
+
+        // 1. 深海グラデーション下地
         canvas.drawRect(0f, 0f, w, h, seaPaint)
 
         canvas.save()
         canvas.translate(panX, panY)
         canvas.scale(zoomScale, zoomScale)
 
-        val invScale = (1f / zoomScale).coerceIn(0.38f, 1.0f)
+        val invScale = (1f / zoomScale).coerceIn(0.16f, 1.0f)
 
-        // 経緯線グリッド
+        // 2. 高解像度2.5K地形レリーフ（概要ミップマップ ＋ 高倍率BitmapRegionDecoderネイティブタイル）
+        var drewReliefBitmap = false
+        if (displayPrefs.showHighResRelief) {
+            val overview = AlframeHighResAtlasEngine.getCachedOverviewBitmap()
+            if (overview != null && !overview.isRecycled) {
+                tmpRect.set(0f, 0f, w, h)
+                canvas.drawBitmap(overview, null, tmpRect, bitmapPaint)
+                drewReliefBitmap = true
+            } else {
+                AlframeHighResAtlasEngine.ensureOverviewLoadedAsync(context) { invalidate() }
+            }
+
+            if (zoomScale >= 1.55f) {
+                val slice = viewportSession.currentSlice
+                if (slice != null && !slice.bitmap.isRecycled) {
+                    tmpRect.set(
+                        (slice.normRect.left / 1000f) * w,
+                        (slice.normRect.top / 1000f) * h,
+                        (slice.normRect.right / 1000f) * w,
+                        (slice.normRect.bottom / 1000f) * h
+                    )
+                    canvas.drawBitmap(slice.bitmap, null, tmpRect, bitmapPaint)
+                    drewReliefBitmap = true
+                } else {
+                    scheduleHighResViewportDecode()
+                }
+            }
+        }
+
+        // 経緯線グリッド（2.4x以上では5%刻みの精密サブグリッドも表示）
+        if (zoomScale >= 2.4f) {
+            subGridPaint.strokeWidth = dp(0.55f) * invScale
+            for (i in 1..19 step 2) {
+                val gx = (i / 20f) * w
+                val gy = (i / 20f) * h
+                canvas.drawLine(gx, 0f, gx, h, subGridPaint)
+                canvas.drawLine(0f, gy, w, gy, subGridPaint)
+            }
+        }
+        gridPaint.strokeWidth = dp(0.75f) * invScale
+        gridMajorPaint.strokeWidth = dp(0.95f) * invScale
+        gridMajorPaint.pathEffect = DashPathEffect(floatArrayOf(dp(4f) * invScale, dp(4f) * invScale), 0f)
         for (i in 1..9) {
             val gx = (i / 10f) * w
             val gy = (i / 10f) * h
@@ -616,39 +662,46 @@ class RaxiaMapView @JvmOverloads constructor(
             canvas.drawLine(0f, gy, w, gy, p)
         }
 
-        // 2. 大陸浅海グロー ＆ 大陸シルエット描画
-        buildContinentAndTerrainPaths(w, h)
-        val landPaths = listOf(alframeMainPath, alshoniIslandPath, giginarIslandPath, kerdionPath)
-        coastalGlowPaint.strokeWidth = dp(6.5f) * invScale
-        coastalInnerGlowPaint.strokeWidth = dp(2.6f) * invScale
-        for (p in landPaths) {
-            canvas.drawPath(p, coastalGlowPaint)
-            canvas.drawPath(p, coastalInnerGlowPaint)
-            canvas.drawPath(p, landFillPaint)
+        // 3. サブピクセル・ベクター海岸線＆水系（8.0x拡大でも輪郭が一切ボケない！）
+        if (!drewReliefBitmap) {
+            coastalGlowPaint.strokeWidth = dp(5.5f) * invScale
+            for ((isMajor, path) in landPaths) {
+                if (isMajor) canvas.drawPath(path, coastalGlowPaint)
+                canvas.drawPath(path, tacticalLandFillPaint)
+            }
+            for (lp in lakePaths) {
+                canvas.drawPath(lp, lakeFillPaint)
+            }
         }
 
-        // バイオーム＆地形陰影
-        canvas.drawOval(RectF(w * 0.10f, h * 0.56f, w * 0.24f, h * 0.76f), desertPaint)
-        canvas.drawOval(RectF(w * 0.47f, h * 0.71f, w * 0.65f, h * 0.85f), desertPaint)
-        canvas.drawOval(RectF(w * 0.60f, h * 0.31f, w * 0.78f, h * 0.56f), forestPaint)
-        canvas.drawOval(RectF(w * 0.33f, h * 0.27f, w * 0.44f, h * 0.37f), forestPaint)
-        canvas.drawOval(RectF(w * 0.36f, h * 0.51f, w * 0.46f, h * 0.68f), highlandPaint)
-        canvas.drawOval(RectF(w * 0.24f, h * 0.08f, w * 0.53f, h * 0.22f), snowNorthPaint)
-        canvas.drawOval(RectF(w * 0.37f, h * 0.02f, w * 0.55f, h * 0.11f), abyssMiasmaPaint)
-        canvas.drawOval(RectF(w * 0.77f, h * 0.08f, w * 0.92f, h * 0.21f), abyssMiasmaPaint)
-        canvas.drawOval(RectF(w * 0.265f, h * 0.455f, w * 0.33f, h * 0.505f), lakePaint)
-
-        riverPaint.strokeWidth = dp(1.3f) * invScale
-        canvas.drawPath(riverPath, riverPaint)
-        mountainRidgePaint.strokeWidth = dp(1.25f) * invScale
-        canvas.drawPath(mountainPath, mountainRidgePaint)
-
-        landStrokePaint.strokeWidth = dp(1.5f) * invScale
-        for (p in landPaths) {
-            canvas.drawPath(p, landStrokePaint)
+        // 河川ベクターハイライト
+        for ((rvW, rPath) in riverPaths) {
+            riverPaint.strokeWidth = dp(rvW * 0.95f) * invScale
+            riverPaint.alpha = if (drewReliefBitmap) 170 else 210
+            canvas.drawPath(rPath, riverPaint)
         }
 
-        // 選択中の地方バウンディングハイライト
+        // 湖岸エッジと海岸線シャープストローク
+        lakeStrokePaint.strokeWidth = dp(0.95f) * invScale
+        for (lp in lakePaths) {
+            canvas.drawPath(lp, lakeStrokePaint)
+        }
+        landStrokePaint.strokeWidth = dp(if (drewReliefBitmap) 1.05f else 1.45f) * invScale
+        landStrokePaint.alpha = if (drewReliefBitmap) 150 else 220
+        for ((_, path) in landPaths) {
+            canvas.drawPath(path, landStrokePaint)
+        }
+
+        // 地方境界破線
+        if (displayPrefs.showMacroBordersAndGeoNames) {
+            macroBorderPaint.strokeWidth = dp(1.0f) * invScale
+            macroBorderPaint.pathEffect = DashPathEffect(floatArrayOf(dp(4.5f) * invScale, dp(3.5f) * invScale), 0f)
+            for (bp in borderPaths) {
+                canvas.drawPath(bp, macroBorderPaint)
+            }
+        }
+
+        // 選択中地方のバウンディングハイライト
         if (highlightedMacroId.isNotBlank()) {
             macroRegions.firstOrNull { it.id == highlightedMacroId }?.let { macro ->
                 tmpRect.set(
@@ -657,100 +710,102 @@ class RaxiaMapView @JvmOverloads constructor(
                     (macro.boundsX2 / 1000f) * w,
                     (macro.boundsY2 / 1000f) * h
                 )
-                macroHighlightStrokePaint.strokeWidth = dp(1.3f) * invScale
+                macroHighlightStrokePaint.strokeWidth = dp(1.35f) * invScale
+                macroHighlightStrokePaint.pathEffect = DashPathEffect(floatArrayOf(dp(5f) * invScale, dp(3f) * invScale), 0f)
                 canvas.drawRoundRect(tmpRect, dp(10f) * invScale, dp(10f) * invScale, macroHighlightFillPaint)
                 canvas.drawRoundRect(tmpRect, dp(10f) * invScale, dp(10f) * invScale, macroHighlightStrokePaint)
             }
         }
 
-        // “奈落の壁”
-        wallGlowPaint.strokeWidth = dp(5.5f) * invScale
-        wallPaint.strokeWidth = dp(2.7f) * invScale
-        canvas.drawLine(w * 0.355f, h * 0.112f, w * 0.525f, h * 0.112f, wallGlowPaint)
-        canvas.drawLine(w * 0.355f, h * 0.112f, w * 0.525f, h * 0.112f, wallPaint)
+        // “奈落の壁”象徴バリアライン
+        if (!wallPath.isEmpty) {
+            wallGlowPaint.strokeWidth = dp(5.2f) * invScale
+            wallPaint.strokeWidth = dp(2.5f) * invScale
+            canvas.drawPath(wallPath, wallGlowPaint)
+            canvas.drawPath(wallPath, wallPaint)
+        }
 
-        // 海域名・地方名ウォーターマーク
-        seaLabelPaint.textSize = dp(9.2f) * invScale
-        canvas.drawText("オーランドレック海", w * 0.27f, h * 0.91f, seaLabelPaint)
-        canvas.drawText("スィーク海", w * 0.10f, h * 0.24f, seaLabelPaint)
-        canvas.drawText("アビス海", w * 0.56f, h * 0.17f, seaLabelPaint)
-        canvas.drawText("鮮血海", w * 0.56f, h * 0.60f, seaLabelPaint)
-        canvas.drawText("混沌海", w * 0.68f, h * 0.79f, seaLabelPaint)
+        // DataPack `map_overlays` による拡張ベクター描画（今後の数十回の地域サプリ改修に自動対応）
+        for (ov in spec.customOverlays) {
+            if (zoomScale < ov.minZoom) continue
+            if (ov.points.size >= 4) {
+                buildPathFromFlat(ov.points, w, h, closed = ov.closed, target = tmpPath)
+                customOverlayPaint.color = try { Color.parseColor(ov.colorHex) } catch (_: Exception) { Color.CYAN }
+                customOverlayPaint.strokeWidth = dp(ov.strokeWidth) * invScale
+                customOverlayPaint.style = if (ov.kind in setOf("island", "lake")) Paint.Style.FILL_AND_STROKE else Paint.Style.STROKE
+                canvas.drawPath(tmpPath, customOverlayPaint)
+            }
+        }
 
-        macroLabelPaint.textSize = dp(10.8f) * invScale
-        canvas.drawText("ブルライト地方", w * 0.30f, h * 0.63f, macroLabelPaint)
-        canvas.drawText("オーレルム地方", w * 0.56f, h * 0.73f, macroLabelPaint)
-        canvas.drawText("ドーデン地方", w * 0.31f, h * 0.36f, macroLabelPaint)
-        canvas.drawText("ランドール地方", w * 0.53f, h * 0.45f, macroLabelPaint)
-        canvas.drawText("ウルシラ地方", w * 0.77f, h * 0.39f, macroLabelPaint)
-        canvas.drawText("ザムサスカ", w * 0.84f, h * 0.11f, macroLabelPaint)
-        canvas.drawText("コルガナ・奈落", w * 0.41f, h * 0.04f, macroLabelPaint)
-        canvas.drawText("ケルディオン大陸", w * 0.86f, h * 0.92f, macroLabelPaint)
-
-        // 3. 背景交通ネットワーク線の描画
+        // 4. 交通ネットワーク描画（全路線 / 主要幹線 / 選択経路のみ）
         val regMap = regions.associateBy { it.id }
         val hasActiveRouteHighlight = highlightedRouteNodeIds.size >= 2
-        val routeDimFactor = if (hasActiveRouteHighlight) 0.52f else 1.0f
-        val drawnPairs = HashSet<String>()
-        val sortedRoutes = routes.sortedBy {
-            when (it.transportMode) {
-                "train", "train_first" -> 0
-                "ship", "ferry" -> 1
-                "stagecoach", "wagon_charter", "sand_ship", "walk" -> 2
-                else -> 3
+        if (displayPrefs.routeDisplayMode != 2) {
+            val routeDimFactor = if (hasActiveRouteHighlight) 0.50f else 0.92f
+            val drawnPairs = HashSet<String>()
+            val sortedRoutes = routes.sortedBy {
+                when (it.transportMode) {
+                    "train", "train_first" -> 0
+                    "ship", "ferry" -> 1
+                    "stagecoach", "wagon_charter", "sand_ship", "walk" -> 2
+                    else -> 3
+                }
+            }
+            railPaint.pathEffect = DashPathEffect(floatArrayOf(dp(5f) * invScale, dp(3f) * invScale), 0f)
+            seaRoutePaint.pathEffect = DashPathEffect(floatArrayOf(dp(4f) * invScale, dp(4f) * invScale), 0f)
+            airRoutePaint.pathEffect = DashPathEffect(floatArrayOf(dp(2.5f) * invScale, dp(4.5f) * invScale), 0f)
+
+            for (rt in sortedRoutes) {
+                val categoryBucket = when (rt.transportMode) {
+                    "train", "train_first" -> "rail"
+                    "ship", "ferry" -> "sea"
+                    "airship", "airship_charter", "teleporter" -> "air"
+                    else -> "land"
+                }
+                if (displayPrefs.routeDisplayMode == 1 && categoryBucket !in setOf("rail", "sea")) {
+                    continue
+                }
+                val a = regMap[rt.fromRegionId] ?: continue
+                val b = regMap[rt.toRegionId] ?: continue
+                val pairKey = if (a.id < b.id) "${a.id}_${b.id}_$categoryBucket" else "${b.id}_${a.id}_$categoryBucket"
+                if (!drawnPairs.add(pairKey)) continue
+
+                val ax = (a.mapX / 1000f) * w
+                val ay = (a.mapY / 1000f) * h
+                val bx = (b.mapX / 1000f) * w
+                val by = (b.mapY / 1000f) * h
+
+                when (categoryBucket) {
+                    "rail" -> {
+                        railPaint.alpha = (240 * routeDimFactor).toInt()
+                        railPaint.strokeWidth = dp(2.2f) * invScale
+                        canvas.drawLine(ax, ay, bx, by, railPaint)
+                    }
+                    "sea" -> {
+                        seaRoutePaint.alpha = (180 * routeDimFactor).toInt()
+                        seaRoutePaint.strokeWidth = dp(1.4f) * invScale
+                        canvas.drawLine(ax, ay, bx, by, seaRoutePaint)
+                    }
+                    "air" -> {
+                        airRoutePaint.alpha = (150 * routeDimFactor).toInt()
+                        airRoutePaint.strokeWidth = dp(1.2f) * invScale
+                        tmpPath.reset()
+                        tmpPath.moveTo(ax, ay)
+                        val mx = (ax + bx) * 0.5f
+                        val my = (ay + by) * 0.5f - dp(18f) * invScale
+                        tmpPath.quadTo(mx, my, bx, by)
+                        canvas.drawPath(tmpPath, airRoutePaint)
+                    }
+                    else -> {
+                        roadPaint.alpha = (145 * routeDimFactor).toInt()
+                        roadPaint.strokeWidth = dp(1.3f) * invScale
+                        canvas.drawLine(ax, ay, bx, by, roadPaint)
+                    }
+                }
             }
         }
-        railPaint.pathEffect = DashPathEffect(floatArrayOf(dp(5f) * invScale, dp(3f) * invScale), 0f)
-        seaRoutePaint.pathEffect = DashPathEffect(floatArrayOf(dp(4f) * invScale, dp(4f) * invScale), 0f)
-        airRoutePaint.pathEffect = DashPathEffect(floatArrayOf(dp(2.5f) * invScale, dp(4.5f) * invScale), 0f)
 
-        for (rt in sortedRoutes) {
-            val a = regMap[rt.fromRegionId] ?: continue
-            val b = regMap[rt.toRegionId] ?: continue
-            val categoryBucket = when (rt.transportMode) {
-                "train", "train_first" -> "rail"
-                "ship", "ferry" -> "sea"
-                "airship", "airship_charter", "teleporter" -> "air"
-                else -> "land"
-            }
-            val pairKey = if (a.id < b.id) "${a.id}_${b.id}_$categoryBucket" else "${b.id}_${a.id}_$categoryBucket"
-            if (!drawnPairs.add(pairKey)) continue
-
-            val ax = (a.mapX / 1000f) * w
-            val ay = (a.mapY / 1000f) * h
-            val bx = (b.mapX / 1000f) * w
-            val by = (b.mapY / 1000f) * h
-
-            when (categoryBucket) {
-                "rail" -> {
-                    railPaint.alpha = (235 * routeDimFactor).toInt()
-                    railPaint.strokeWidth = dp(2.2f) * invScale
-                    canvas.drawLine(ax, ay, bx, by, railPaint)
-                }
-                "sea" -> {
-                    seaRoutePaint.alpha = (165 * routeDimFactor).toInt()
-                    seaRoutePaint.strokeWidth = dp(1.4f) * invScale
-                    canvas.drawLine(ax, ay, bx, by, seaRoutePaint)
-                }
-                "air" -> {
-                    airRoutePaint.alpha = (140 * routeDimFactor).toInt()
-                    airRoutePaint.strokeWidth = dp(1.2f) * invScale
-                    tmpPath.reset()
-                    tmpPath.moveTo(ax, ay)
-                    val mx = (ax + bx) * 0.5f
-                    val my = (ay + by) * 0.5f - dp(18f) * invScale
-                    tmpPath.quadTo(mx, my, bx, by)
-                    canvas.drawPath(tmpPath, airRoutePaint)
-                }
-                else -> {
-                    roadPaint.alpha = (135 * routeDimFactor).toInt()
-                    roadPaint.strokeWidth = dp(1.35f) * invScale
-                    canvas.drawLine(ax, ay, bx, by, roadPaint)
-                }
-            }
-        }
-
-        // 3.5 現在地 ➔ 目的地 アクティブルート発光ライン＆方向シェブロン描画
+        // 4.5 アクティブルート発光ハイライト＆方向シェブロン
         if (hasActiveRouteHighlight) {
             val routeNodes = highlightedRouteNodeIds.mapNotNull { regMap[it] }
             if (routeNodes.size >= 2) {
@@ -768,7 +823,6 @@ class RaxiaMapView @JvmOverloads constructor(
                 canvas.drawPath(tmpPath, activeRouteCorePaint)
                 canvas.drawPath(tmpPath, activeRouteDashPaint)
 
-                // 各区間の中央に進行方向矢印（シェブロン）を描画
                 val arrowSize = dp(5.2f) * invScale
                 for (i in 0 until routeNodes.lastIndex) {
                     val a = routeNodes[i]
@@ -803,18 +857,101 @@ class RaxiaMapView @JvmOverloads constructor(
 
         canvas.restore()
 
-        // 4. 拠点ピン描画（スクリーン座標系）
+        // 5. スクリーン座標系での多段階LOD自然地名（海・湾・地方・山脈・河川・湖・砂漠・樹海）描画
+        for (sl in spec.seaLabels) {
+            if (zoomScale < sl.minZoom) continue
+            val sx = worldToScreenX(sl.x)
+            val sy = worldToScreenY(sl.y)
+            if (sx < -dp(80f) || sx > w + dp(80f) || sy < -dp(30f) || sy > h + dp(30f)) continue
+            seaLabelPaint.textSize = dp(sl.sizeSp)
+            canvas.drawText(sl.text, sx, sy, seaLabelPaint)
+        }
+
+        // 地方名（超拡大 > 4.5x では地域詳細が見やすいよう淡くフェード）
+        val macroAlpha = when {
+            zoomScale > 5.0f -> 45
+            zoomScale > 3.5f -> 85
+            else -> 140
+        }
+        macroLabelPaint.color = Color.argb(macroAlpha, 241, 245, 249)
+        macroLabelPaint.textSize = dp(11f)
+        for (ml in spec.macroLabels) {
+            if (zoomScale < ml.minZoom) continue
+            val sx = worldToScreenX(ml.x)
+            val sy = worldToScreenY(ml.y)
+            if (sx < -dp(90f) || sx > w + dp(90f) || sy < -dp(30f) || sy > h + dp(30f)) continue
+            canvas.drawText(ml.text, sx, sy, macroLabelPaint)
+        }
+
+        if (displayPrefs.showMacroBordersAndGeoNames) {
+            // 山脈名（LOD連動）
+            terrainLabelPaint.color = Color.argb(175, 226, 232, 240)
+            terrainLabelPaint.textSize = dp(8.8f)
+            for (mt in spec.mountainChains) {
+                if (mt.name.isBlank() || zoomScale < mt.minZoom) continue
+                val sx = worldToScreenX(mt.labelX)
+                val sy = worldToScreenY(mt.labelY)
+                if (sx in -dp(60f)..(w + dp(60f)) && sy in -dp(20f)..(h + dp(20f))) {
+                    canvas.drawText("▲${mt.name}", sx, sy, terrainLabelPaint)
+                }
+            }
+            // 河川・湖沼名
+            terrainLabelPaint.color = Color.argb(175, 125, 211, 252)
+            terrainLabelPaint.textSize = dp(8.4f)
+            for (rv in spec.rivers) {
+                if (rv.name.isBlank() || zoomScale < rv.minZoom) continue
+                val sx = worldToScreenX(rv.labelX)
+                val sy = worldToScreenY(rv.labelY)
+                if (sx in -dp(60f)..(w + dp(60f)) && sy in -dp(20f)..(h + dp(20f))) {
+                    canvas.drawText(rv.name, sx, sy, terrainLabelPaint)
+                }
+            }
+            for (lk in spec.lakes) {
+                if (lk.name.isBlank() || zoomScale < lk.minZoom) continue
+                val sx = worldToScreenX(lk.labelX)
+                val sy = worldToScreenY(lk.labelY)
+                if (sx in -dp(60f)..(w + dp(60f)) && sy in -dp(20f)..(h + dp(20f))) {
+                    canvas.drawText(lk.name, sx, sy, terrainLabelPaint)
+                }
+            }
+            // 砂漠・樹海・凍土・魔神領ラベル
+            for (bm in spec.biomes) {
+                if (bm.name.isBlank() || zoomScale < bm.minZoom) continue
+                val sx = worldToScreenX(bm.x)
+                val sy = worldToScreenY(bm.y)
+                if (sx !in -dp(60f)..(w + dp(60f)) || sy !in -dp(20f)..(h + dp(20f))) continue
+                terrainLabelPaint.color = when (bm.kind) {
+                    "desert" -> Color.argb(170, 253, 230, 138)
+                    "forest" -> Color.argb(170, 167, 243, 208)
+                    "abyss" -> Color.argb(180, 240, 171, 252)
+                    else -> Color.argb(165, 203, 213, 225)
+                }
+                canvas.drawText(bm.name, sx, sy, terrainLabelPaint)
+            }
+            // DataPack 追加ラベル
+            for (ov in spec.customOverlays) {
+                if (ov.name.isBlank() || zoomScale < ov.minZoom) continue
+                val sx = worldToScreenX(ov.labelX)
+                val sy = worldToScreenY(ov.labelY)
+                if (sx in -dp(60f)..(w + dp(60f)) && sy in -dp(20f)..(h + dp(20f))) {
+                    terrainLabelPaint.color = try { Color.parseColor(ov.colorHex) } catch (_: Exception) { Color.WHITE }
+                    canvas.drawText(ov.name, sx, sy, terrainLabelPaint)
+                }
+            }
+        }
+
+        // 6. 拠点ピン＆スマートLODラベル描画
         val routeNodeSet = highlightedRouteNodeIds.toSet()
         val visibleRegions = regions.filter { r ->
             if (!r.unlocked) return@filter false
-            val sx = worldToScreenX(r.mapX)
-            val sy = worldToScreenY(r.mapY)
-            sx >= -dp(70f) && sx <= w + dp(70f) && sy >= -dp(45f) && sy <= h + dp(45f)
+            val sx = worldToScreenX(r.mapX.toFloat())
+            val sy = worldToScreenY(r.mapY.toFloat())
+            sx >= -dp(75f) && sx <= w + dp(75f) && sy >= -dp(45f) && sy <= h + dp(45f)
         }
 
         for (r in visibleRegions) {
-            val sx = worldToScreenX(r.mapX)
-            val sy = worldToScreenY(r.mapY)
+            val sx = worldToScreenX(r.mapX.toFloat())
+            val sy = worldToScreenY(r.mapY.toFloat())
             val isCurrent = r.id == currentPartyRegionId
             val isSelected = r.id == selectedRegionId
             val isWaypoint = !isCurrent && !isSelected && r.id in routeNodeSet
@@ -823,13 +960,11 @@ class RaxiaMapView @JvmOverloads constructor(
                 !isCurrent && !isSelected && !isWaypoint
             val alpha = if (isDimmed) 95 else 255
 
-            // シャロウアビス／奈落オーロラハロー
             if (r.id in activeAbyssRegionIds || r.regionType in setOf("abyss", "labyrinth")) {
-                nodeFillPaint.color = Color.argb(if (isDimmed) 45 else 100, 192, 38, 211)
+                nodeFillPaint.color = Color.argb(if (isDimmed) 45 else 105, 192, 38, 211)
                 canvas.drawCircle(sx, sy, dp(13.5f), nodeFillPaint)
             }
 
-            // 中継地点リング
             if (isWaypoint) {
                 nodeFillPaint.color = Color.argb(75, 56, 189, 248)
                 canvas.drawCircle(sx, sy, dp(12.5f), nodeFillPaint)
@@ -838,23 +973,20 @@ class RaxiaMapView @JvmOverloads constructor(
                 canvas.drawCircle(sx, sy, dp(9.5f), nodeStrokePaint)
             }
 
-            // 現在地エメラルドダブルハロー
             if (isCurrent) {
-                nodeFillPaint.color = Color.argb(70, 74, 222, 128)
+                nodeFillPaint.color = Color.argb(75, 74, 222, 128)
                 canvas.drawCircle(sx, sy, dp(17.5f), nodeFillPaint)
                 nodeStrokePaint.color = Color.parseColor("#4ADE80")
                 nodeStrokePaint.strokeWidth = dp(2.2f)
                 canvas.drawCircle(sx, sy, dp(12.0f), nodeStrokePaint)
             }
 
-            // 選択ターゲット・アンバー照準リング
             if (isSelected) {
                 nodeFillPaint.color = Color.argb(55, 251, 191, 36)
                 canvas.drawCircle(sx, sy, dp(16.0f), nodeFillPaint)
                 nodeStrokePaint.color = Color.parseColor("#FBBF24")
                 nodeStrokePaint.strokeWidth = dp(2.4f)
                 canvas.drawCircle(sx, sy, dp(13.8f), nodeStrokePaint)
-                // 照準ティック
                 val tIn = dp(11.5f)
                 val tOut = dp(16.5f)
                 canvas.drawLine(sx - tOut, sy, sx - tIn, sy, nodeStrokePaint)
@@ -871,8 +1003,7 @@ class RaxiaMapView @JvmOverloads constructor(
                 else -> dp(4.7f)
             }
 
-            // ドロップシャドウ
-            canvas.drawCircle(sx, sy + dp(1.5f), baseRadius + dp(1.0f), nodeShadowPaint)
+            canvas.drawCircle(sx, sy + dp(1.5f), baseRadius + dp(1.1f), nodeShadowPaint)
 
             val fillCol = when {
                 isCurrent -> Color.parseColor("#22C55E")
@@ -880,23 +1011,19 @@ class RaxiaMapView @JvmOverloads constructor(
                 r.regionType in setOf("abyss", "labyrinth") -> Color.parseColor("#E879F9")
                 r.regionType == "fort" -> Color.parseColor("#93C5FD")
                 r.regionType == "floating" -> Color.parseColor("#38BDF8")
-                r.regionType in setOf("ruin", "wilderness") -> Color.parseColor("#F87171")
+                r.regionType in setOf("ruin", "wilderness", "dungeon") -> Color.parseColor("#F87171")
                 r.regionType == "arena" -> Color.parseColor("#FB923C")
                 else -> Color.parseColor("#E2E8F0")
             }
             nodeFillPaint.color = Color.argb(alpha, Color.red(fillCol), Color.green(fillCol), Color.blue(fillCol))
             canvas.drawCircle(sx, sy, baseRadius, nodeFillPaint)
 
-            nodeStrokePaint.color = if (isCurrent || isSelected) {
-                Color.WHITE
-            } else {
-                Color.argb(alpha, 15, 23, 42)
-            }
+            nodeStrokePaint.color = if (isCurrent || isSelected) Color.WHITE else Color.argb(alpha, 15, 23, 42)
             nodeStrokePaint.strokeWidth = if (isCurrent || isSelected) dp(1.8f) else dp(1.4f)
             canvas.drawCircle(sx, sy, baseRadius, nodeStrokePaint)
         }
 
-        // 5. 優先度順スマートラベルピル描画（重なり自動回避）
+        // 7. 優先度順ラベルピル（密度設定 ＆ 高倍率推奨Lvサブ表示対応）
         placedLabelRects.clear()
         val labelCandidates = visibleRegions.sortedBy { r ->
             when {
@@ -916,14 +1043,19 @@ class RaxiaMapView @JvmOverloads constructor(
             val isSelected = r.id == selectedRegionId
             val isWaypoint = !isCurrent && !isSelected && r.id in routeNodeSet
             val alwaysForceLabel = isCurrent || isSelected
-            val eligibleAtZoom = alwaysForceLabel || isWaypoint ||
-                zoomScale >= 1.45f ||
-                r.regionType in setOf("capital", "abyss") ||
-                (highlightedMacroId.isNotBlank() && r.macroRegionId == highlightedMacroId)
-            if (!eligibleAtZoom) continue
 
-            val sx = worldToScreenX(r.mapX)
-            val sy = worldToScreenY(r.mapY)
+            val eligibleByMode = when (displayPrefs.labelDensityMode) {
+                2 -> alwaysForceLabel || isWaypoint // ピンのみシンプルモード
+                1 -> true                           // 全拠点表示モード
+                else -> alwaysForceLabel || isWaypoint ||
+                    zoomScale >= 1.45f ||
+                    r.regionType in setOf("capital", "abyss") ||
+                    (highlightedMacroId.isNotBlank() && r.macroRegionId == highlightedMacroId)
+            }
+            if (!eligibleByMode) continue
+
+            val sx = worldToScreenX(r.mapX.toFloat())
+            val sy = worldToScreenY(r.mapY.toFloat())
             val isDimmed = highlightedMacroId.isNotBlank() &&
                 r.macroRegionId != highlightedMacroId &&
                 !isCurrent && !isSelected && !isWaypoint
@@ -938,7 +1070,9 @@ class RaxiaMapView @JvmOverloads constructor(
                 r.regionType == "abyss" -> "🕳"
                 else -> ""
             }
-            val txt = "$prefix$shortName"
+            val lvSuffix = if (zoomScale >= 3.2f) " · Lv${r.recommendedLv}" else ""
+            val txt = "$prefix$shortName$lvSuffix"
+
             labelTextPaint.textSize = when {
                 isCurrent || isSelected -> dp(10.6f)
                 isWaypoint -> dp(9.8f)
@@ -949,24 +1083,13 @@ class RaxiaMapView @JvmOverloads constructor(
             val boxH = dp(15.5f)
             val pinOffset = if (isCurrent || isSelected) dp(13f) else dp(8.5f)
 
-            // 上側配置を基本とし、重なる場合は下側配置も試行
-            val topCand = RectF(
-                sx - tw * 0.5f - padH,
-                sy - pinOffset - boxH,
-                sx + tw * 0.5f + padH,
-                sy - pinOffset
-            )
-            val bottomCand = RectF(
-                sx - tw * 0.5f - padH,
-                sy + pinOffset,
-                sx + tw * 0.5f + padH,
-                sy + pinOffset + boxH
-            )
+            val topCand = RectF(sx - tw * 0.5f - padH, sy - pinOffset - boxH, sx + tw * 0.5f + padH, sy - pinOffset)
+            val bottomCand = RectF(sx - tw * 0.5f - padH, sy + pinOffset, sx + tw * 0.5f + padH, sy + pinOffset + boxH)
 
             val chosenRect = when {
                 placedLabelRects.none { RectF.intersects(it, topCand) } -> topCand
                 placedLabelRects.none { RectF.intersects(it, bottomCand) } -> bottomCand
-                alwaysForceLabel -> topCand
+                alwaysForceLabel || displayPrefs.labelDensityMode == 1 -> topCand
                 else -> null
             } ?: continue
 
@@ -976,7 +1099,7 @@ class RaxiaMapView @JvmOverloads constructor(
                 isCurrent -> Color.argb(235, 6, 78, 59)
                 isSelected -> Color.argb(235, 69, 26, 3)
                 isWaypoint -> Color.argb(225, 12, 74, 110)
-                else -> Color.argb(if (isDimmed) 120 else 210, 11, 17, 32)
+                else -> Color.argb(if (isDimmed) 120 else 212, 11, 17, 32)
             }
             canvas.drawRoundRect(chosenRect, dp(5.5f), dp(5.5f), labelBgPaint)
 
@@ -984,7 +1107,7 @@ class RaxiaMapView @JvmOverloads constructor(
                 isCurrent -> Color.parseColor("#34D399")
                 isSelected -> Color.parseColor("#FBBF24")
                 isWaypoint -> Color.parseColor("#38BDF8")
-                else -> Color.argb(if (isDimmed) 60 else 130, 71, 85, 105)
+                else -> Color.argb(if (isDimmed) 60 else 135, 71, 85, 105)
             }
             canvas.drawRoundRect(chosenRect, dp(5.5f), dp(5.5f), labelStrokePaint)
 
@@ -998,38 +1121,71 @@ class RaxiaMapView @JvmOverloads constructor(
             canvas.drawText(txt, chosenRect.centerX(), textBaseline, labelTextPaint)
         }
 
-        // 6. 左下ミニ・コンパスローズ（方位記号）
-        drawCompassRose(canvas, dp(22f), h - dp(22f))
+        // 8. 左下：コンパスローズ ＆ 動的縮尺スケールバー（km）
+        drawCompassAndScaleBar(canvas, w, h)
     }
 
-    private fun drawCompassRose(canvas: Canvas, cx: Float, cy: Float) {
-        val r = dp(12f)
-        compassPaint.color = Color.argb(175, 11, 17, 32)
-        canvas.drawCircle(cx, cy, r + dp(3f), compassPaint)
-        nodeStrokePaint.color = Color.argb(140, 148, 163, 184)
+    private fun drawCompassAndScaleBar(canvas: Canvas, viewW: Float, viewH: Float) {
+        val cx = dp(21f)
+        val cy = viewH - dp(21f)
+        val r = dp(11.5f)
+        hudOverlayPaint.color = Color.argb(185, 11, 17, 32)
+        canvas.drawCircle(cx, cy, r + dp(3f), hudOverlayPaint)
+        nodeStrokePaint.color = Color.argb(145, 148, 163, 184)
         nodeStrokePaint.strokeWidth = dp(1f)
         canvas.drawCircle(cx, cy, r + dp(3f), nodeStrokePaint)
 
-        // 北針
         tmpPath.reset()
         tmpPath.moveTo(cx, cy - r + dp(2f))
-        tmpPath.lineTo(cx - dp(3.5f), cy + dp(1f))
-        tmpPath.lineTo(cx + dp(3.5f), cy + dp(1f))
+        tmpPath.lineTo(cx - dp(3.3f), cy + dp(1f))
+        tmpPath.lineTo(cx + dp(3.3f), cy + dp(1f))
         tmpPath.close()
-        compassPaint.color = Color.parseColor("#FBBF24")
-        canvas.drawPath(tmpPath, compassPaint)
+        hudOverlayPaint.color = Color.parseColor("#FBBF24")
+        canvas.drawPath(tmpPath, hudOverlayPaint)
 
-        // 南針
         tmpPath.reset()
         tmpPath.moveTo(cx, cy + r - dp(2f))
-        tmpPath.lineTo(cx - dp(3.5f), cy + dp(1f))
-        tmpPath.lineTo(cx + dp(3.5f), cy + dp(1f))
+        tmpPath.lineTo(cx - dp(3.3f), cy + dp(1f))
+        tmpPath.lineTo(cx + dp(3.3f), cy + dp(1f))
         tmpPath.close()
-        compassPaint.color = Color.parseColor("#64748B")
-        canvas.drawPath(tmpPath, compassPaint)
+        hudOverlayPaint.color = Color.parseColor("#64748B")
+        canvas.drawPath(tmpPath, hudOverlayPaint)
 
-        labelTextPaint.textSize = dp(7.5f)
+        labelTextPaint.textSize = dp(7.2f)
         labelTextPaint.color = Color.parseColor("#FDE68A")
-        canvas.drawText("N", cx, cy - r - dp(4.5f), labelTextPaint)
+        canvas.drawText("N", cx, cy - r - dp(4.2f), labelTextPaint)
+
+        // 動的縮尺バー（画面幅約58dp前後に収まるキリの良いkm数を選択）
+        val pxPerKm = (viewW * zoomScale) / WORLD_SPAN_KM
+        if (pxPerKm > 0.01f) {
+            val targetPx = dp(58f)
+            val rawKm = targetPx / pxPerKm
+            val niceKm = when {
+                rawKm >= 750f -> 1000
+                rawKm >= 350f -> 500
+                rawKm >= 160f -> 200
+                rawKm >= 75f -> 100
+                rawKm >= 35f -> 50
+                else -> 25
+            }
+            val barPx = niceKm * pxPerKm
+            val bx0 = cx + r + dp(10f)
+            val bx1 = bx0 + barPx
+            val by = viewH - dp(13f)
+
+            tmpRect.set(bx0 - dp(5f), by - dp(14f), bx1 + dp(5f), by + dp(4f))
+            hudOverlayPaint.color = Color.argb(175, 11, 17, 32)
+            canvas.drawRoundRect(tmpRect, dp(4f), dp(4f), hudOverlayPaint)
+
+            nodeStrokePaint.color = Color.parseColor("#CBD5E1")
+            nodeStrokePaint.strokeWidth = dp(1.3f)
+            canvas.drawLine(bx0, by, bx1, by, nodeStrokePaint)
+            canvas.drawLine(bx0, by - dp(3.5f), bx0, by, nodeStrokePaint)
+            canvas.drawLine(bx1, by - dp(3.5f), bx1, by, nodeStrokePaint)
+
+            labelTextPaint.textSize = dp(8.0f)
+            labelTextPaint.color = Color.parseColor("#E2E8F0")
+            canvas.drawText("${niceKm} km", (bx0 + bx1) * 0.5f, by - dp(3.5f), labelTextPaint)
+        }
     }
 }

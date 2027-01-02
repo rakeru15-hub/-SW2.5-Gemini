@@ -83,6 +83,16 @@ class WorldMapActivity : AppCompatActivity() {
     private val sharedTownState = TownHubUiHelper.State()
     private var isTravelLogExpanded: Boolean = false
 
+    private val importCustomMapLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+            if (uri != null) {
+                val (ok, msg) = AlframeHighResAtlasEngine.importCustomBaseMap(this, uri)
+                mapView.reloadAtlasAssetsAndPrefs()
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                if (ok) refreshAllUi()
+            }
+        }
+
     private val importSupplementLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
             if (uri != null) {
@@ -90,6 +100,7 @@ class WorldMapActivity : AppCompatActivity() {
                     val raw = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                     if (!raw.isNullOrBlank()) {
                         val summary = DataPackImporter.importJsonPack(db, raw)
+                        mapView.reloadAtlasAssetsAndPrefs()
                         reloadWorldData()
                         refreshAllUi()
                         Toast.makeText(this, summary.toDisplayMessage(), Toast.LENGTH_LONG).show()
@@ -258,10 +269,27 @@ class WorldMapActivity : AppCompatActivity() {
             mapView.resetOverview()
             refreshAllUi()
         }
+        findViewById<Button>(R.id.btn_map_layer_settings).setOnClickListener {
+            WorldTravelUiHelper.showMapLayerSettingsBottomSheet(
+                ctx = this,
+                onPrefsChanged = {
+                    mapView.reloadAtlasAssetsAndPrefs()
+                    updateMapOverlayBadgeText()
+                },
+                onPickCustomHighResImage = {
+                    importCustomMapLauncher.launch(arrayOf("image/*"))
+                },
+                onResetCustomHighResImage = {
+                    AlframeHighResAtlasEngine.resetCustomBaseMap(this)
+                    mapView.reloadAtlasAssetsAndPrefs()
+                    Toast.makeText(this, "標準2.5K高精細アトラス地図に戻しました", Toast.LENGTH_SHORT).show()
+                }
+            )
+        }
         btnMapToggleSize.setOnClickListener {
             isMapExpanded = !isMapExpanded
             val lp = frameMapContainer.layoutParams
-            lp.height = dp(if (isMapExpanded) 420 else 260)
+            lp.height = dp(if (isMapExpanded) 470 else 270)
             frameMapContainer.layoutParams = lp
             btnMapToggleSize.text = if (isMapExpanded) "🔽 標準枠" else "🔍 拡大枠"
             mapView.post { focusMapCameraOnSelection() }
@@ -679,6 +707,7 @@ class WorldMapActivity : AppCompatActivity() {
             },
             onDeleteCustomPack = { target ->
                 DataPackImporter.deletePack(db, target.packId)
+                mapView.reloadAtlasAssetsAndPrefs()
                 reloadWorldData()
                 refreshAllUi()
                 Toast.makeText(this, "「${target.name}」を削除しました", Toast.LENGTH_SHORT).show()

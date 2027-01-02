@@ -161,7 +161,7 @@
                 <FrameLayout
                     android:id="@+id/frame_world_map_container"
                     android:layout_width="match_parent"
-                    android:layout_height="260dp">
+                    android:layout_height="270dp">
 
                     <com.example.sw25floating.world.RaxiaMapView
                         android:id="@+id/raxia_map_view"
@@ -228,6 +228,24 @@
                             android:textAllCaps="false"
                             android:textColor="@color/text_primary"
                             android:textSize="9.8sp" />
+
+                        <Button
+                            android:id="@+id/btn_map_layer_settings"
+                            android:layout_width="wrap_content"
+                            android:layout_height="29dp"
+                            android:layout_marginEnd="4dp"
+                            android:backgroundTint="#DD0F172A"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:minHeight="0dp"
+                            android:paddingHorizontal="8dp"
+                            android:singleLine="true"
+                            android:text="🎛 表示"
+                            android:textAllCaps="false"
+                            android:textColor="#7DD3FC"
+                            android:textSize="9.8sp"
+                            android:textStyle="bold" />
 
                         <Button
                             android:id="@+id/btn_map_toggle_size"
