@@ -40,7 +40,7 @@ object AdventureBackupManager {
 
     const val FORMAT_ADVENTURE_BACKUP = "sw25_adventure_backup"
     const val CURRENT_BACKUP_SCHEMA_VERSION = 1
-    private const val CURRENT_MASTER_ASSET_VERSION = 23
+    private const val CURRENT_MASTER_ASSET_VERSION = 24
     private const val MAGIC_HISTORY_PREFS = "sw25_magic_history"
 
     private val RUNTIME_MOD_TABLES = listOf(

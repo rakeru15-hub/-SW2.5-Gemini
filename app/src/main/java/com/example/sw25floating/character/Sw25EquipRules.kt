@@ -309,8 +309,12 @@ object Sw25EquipRules {
         val isThrownMode = categoryJa == "投擲" || usage.contains("投")
 
         if (categoryJa == "ガン") {
-            if (sheet.skillLevel("lvSho") <= 0 || sheet.skillLevel("lvMag") <= 0) {
-                return "〈ガン〉にはシューター技能とマギテック技能の両方が必要です"
+            val hasQuickBulletOrCarcassGun = sheet.ownedInventory.any {
+                it.quantity > 0 && (it.name.contains("即応弾") || it.name.contains("自在弾"))
+            } || sheet.honorItems.any { it.name.contains("死骸銃遊戯") } ||
+                name.contains("ブラッドリボルバー") || name.contains("デスリボルバー")
+            if (sheet.skillLevel("lvSho") <= 0 || (sheet.skillLevel("lvMag") <= 0 && !hasQuickBulletOrCarcassGun)) {
+                return "〈ガン〉にはシューター技能とマギテック技能（またはブルライト特産〈即応弾〉／〈自在弾〉）が必要です"
             }
             if (skillKey != "lvSho" && skillKey != "lvMag") {
                 return "〈ガン〉の使用技能はシューター（＋マギテック魔力）のみ有効です"

@@ -687,6 +687,46 @@ object TownHubUiHelper {
             })
         }
 
+        if (isHere && (region.macroRegionId == "bullight" || region.id.startsWith("bullight_"))) {
+            container.addView(Button(ctx).apply {
+                minHeight = dp(ctx, 40)
+                minimumHeight = dp(ctx, 40)
+                isAllCaps = false
+                text = "📘 ブルライト博物誌メニュー（伝統衣装7種・地方経験表11種・希少特産納品）"
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#E0F2FE"))
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#1E3A5F"))
+                setPadding(dp(ctx, 10), dp(ctx, 7), dp(ctx, 10), dp(ctx, 7))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(ctx, 8) }
+                setOnClickListener {
+                    val leadPc = party.firstOrNull() ?: CharacterRepository.loadAll(ctx).firstOrNull()
+                    StyledChoiceDialog.show(
+                        ctx = ctx,
+                        icon = "📘",
+                        title = "『ブルライト博物誌』地域文化＆特産メニュー",
+                        subtitle = "現在地：${region.name}",
+                        items = arrayOf(
+                            "👗 ブルライトの伝統衣装 全7種（選択ルール効果・現地仕立て）",
+                            "📜 ブルライト地方経験表（全11地域＋6サブ表ロール＆経歴記録）",
+                            "🏆 ブルライト希少特産品・戦利品納品交換（自傷命令回路・サンドアーマー等）"
+                        )
+                    ) { pick ->
+                        when (pick) {
+                            0 -> if (leadPc != null) {
+                                com.example.sw25floating.character.BurlightCultureCatalog.showBurlightCostumesDialog(ctx, db, leadPc) { onRefresh() }
+                            }
+                            1 -> com.example.sw25floating.character.BurlightCultureCatalog.showBurlightExperienceDialog(ctx, db, leadPc) { onRefresh() }
+                            2 -> com.example.sw25floating.character.BurlightCultureCatalog.showRareSpecialtyExchangeDialog(ctx, db, region.id, onRefresh)
+                        }
+                    }
+                }
+            })
+        }
+
         // 見出し行 ＋ 隣の『🗺 街図』タブへのワンタップ導線
         val headerRow = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL

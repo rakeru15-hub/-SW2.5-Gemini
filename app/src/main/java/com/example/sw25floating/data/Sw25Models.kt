@@ -142,10 +142,14 @@ data class MasterShopItem(
     val description: String = "",
     val packId: String = "master",
     val requiredSchoolId: String = "",
-    val requiredHonorCost: Int = 0
+    val requiredHonorCost: Int = 0,
+    val requiredSpoilName: String = "",
+    val requiredSpoilCount: Int = 0
 ) {
     val isRegionalSpecialty: Boolean
-        get() = packId == "core_world_specialty" || description.startsWith("【地域特産")
+        get() = packId == "core_world_specialty" ||
+            description.startsWith("【地域特産") ||
+            description.startsWith("【希少特産")
 
     val isModItem: Boolean
         get() = packId != "master" && !packId.startsWith("core")

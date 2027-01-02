@@ -699,6 +699,7 @@ object ScenarioSaveRepository {
     const val YUSHIZ_S3_ID = "yushiz_s3_academy_sources"
     const val GRIFFON_ROAD_SCENARIO_ID = "griffon_road_caravan_campaign"
     const val BM_ALFRAME_ARENA_ID = BattleMasteryArenaEngine.SCENARIO_ID
+    const val BURLIGHT_MAKAJAHAT_DARKNESS_ID = MakajahatDarknessScenarioEngine.SCENARIO_ID
 
     data class RegionalScenarioEntry(
         val scenarioId: String,
@@ -822,7 +823,27 @@ object ScenarioSaveRepository {
                     )
                 )
             }
-            "bullight_jiniasta", "bullight_makajahat" -> {
+            "bullight_makajahat" -> {
+                out.add(
+                    RegionalScenarioEntry(
+                        scenarioId = BURLIGHT_MAKAJAHAT_DARKNESS_ID,
+                        regionId = "bullight_makajahat",
+                        title = "マカジャハットの闇（ブルライト博物誌公式シティアドベンチャー）",
+                        recommendedLv = "5",
+                        summary = "〈夕焼けのダンサー〉＆軍情報部長ヤロスラフの極秘依頼・砂鷲団アナベル同行・全10拠点8日間捜査・国立劇場盗聴＆ゼアネモライダー洋上決戦"
+                    )
+                )
+                out.add(
+                    RegionalScenarioEntry(
+                        scenarioId = BM_ALFRAME_ARENA_ID,
+                        regionId = regionId,
+                        title = "アルフレイムの闘技場（バトルマスタリー公式フル興行モード）",
+                        recommendedLv = "2〜15",
+                        summary = "AL算出・栄光点＆悪評点・全7ランク・街角イベントD66・交流NPC4名・ボス/ザコオーダー・5種戦場レギュレーション・栄光アイテム全24種"
+                    )
+                )
+            }
+            "bullight_jiniasta" -> {
                 out.add(
                     RegionalScenarioEntry(
                         scenarioId = BM_ALFRAME_ARENA_ID,

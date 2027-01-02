@@ -185,7 +185,14 @@ object MartialSchoolCatalog {
         "valt_battlefield_sword" to setOf("kolgana_guild_hq", "kolgana_kurzholm"),
         "gaon_peerless_beast_throw" to setOf("dorden_magnoa", "aurelm_zelgafort"),
         "paladin_logan_iron_wall" to setOf("ursila_ulvadur", "dorden_kingsfall"),
-        "kuhaiken_mighty_dragon_riding" to setOf("ursila_cyrekode", "dorden_hisdule")
+        "kuhaiken_mighty_dragon_riding" to setOf("ursila_cyrekode", "dorden_hisdule"),
+        // 『ブルライト博物誌』追加6流派
+        "kilgary_dual_blade_dance" to setOf("bullight_rajaha"),
+        "estelle_pole_dance" to setOf("bullight_jiniasta", "bullight_makajahat"),
+        "nainerga_harpoon_lore" to setOf("bullight_harves"),
+        "carcass_gun_play" to setOf("bullight_carcass"),
+        "anti_abyss_inversion_divine" to setOf("bullight_abyss_church", "bullight_harves", "bullight_mirage", "bullight_makajahat"),
+        "yushiz_demon_shadow_optics" to setOf("bullight_yushiz")
     )
 
     fun homeRegionIdsForSchool(school: MartialSchoolSpec): Set<String> {
@@ -225,7 +232,13 @@ object MartialSchoolCatalog {
             "valt_battlefield_sword" to "ヴァルト式戦場剣殺法",
             "gaon_peerless_beast_throw" to "ガオン無双獣投術",
             "paladin_logan_iron_wall" to "聖戦士ローガン鉄壁の型",
-            "kuhaiken_mighty_dragon_riding" to "クーハイケン強竜乗法"
+            "kuhaiken_mighty_dragon_riding" to "クーハイケン強竜乗法",
+            "kilgary_dual_blade_dance" to "キルガリー双刃戦舞闘技",
+            "estelle_pole_dance" to "エステル式ポール舞闘術",
+            "nainerga_harpoon_lore" to "銛王ナイネルガの伝承",
+            "carcass_gun_play" to "死骸銃遊戯",
+            "anti_abyss_inversion_divine" to "対奈落教会議・奈落反転神術",
+            "yushiz_demon_shadow_optics" to "『七色のマナ』式召異魔法術・魔使影光学理論"
         )
         return SCHOOL_HOME_REGIONS.filterValues { cleanReg in it }.keys.mapNotNull { names[it] }
     }
@@ -828,6 +841,9 @@ object MartialSchoolCatalog {
         if ((school.id == "feilasten_vind_dual_blade" || school.name.contains("ファイラステン古流")) && !Sw25EquipRules.hasAmbidexterity(sheet)) {
             return "入門には戦闘特技《両手利き》の習得が必要です（BM p.65）"
         }
+        if ((school.id == "kilgary_dual_blade_dance" || school.name.contains("キルガリー双刃")) && !Sw25EquipRules.hasAmbidexterity(sheet)) {
+            return "入門には戦闘特技《両手利き》の習得が必要です（ブルライト博物誌 p.18）"
+        }
         if ((school.id == "kuhaiken_mighty_dragon_riding" || school.name.contains("クーハイケン強竜乗法")) && sheet.skillLevel("lvRid") < 1) {
             return "入門にはライダー技能Lv1以上の習得が必要です（BM p.70）"
         }
@@ -934,8 +950,71 @@ object MartialSchoolCatalog {
             })
         }
 
+        if (school.id == "nainerga_harpoon_lore" || school.name.contains("ナイネルガ")) {
+            val lockMark = if (!canLearnHere) "🔒" else "🔱"
+            actions.add("$lockMark 【流派武器加工】所持している〈スピア〉兼〈投擲〉武器に〈引き戻しの綱〉を施す（500G＋20名誉点・所要1日）" to {
+                if (!canLearnHere) {
+                    Toast.makeText(ctx, "〈引き戻しの綱〉加工は『$homeLabel』でのみ施工可能です", Toast.LENGTH_LONG).show()
+                } else if (!enrolled) {
+                    Toast.makeText(ctx, "先に【${school.name}】へ入門してください", Toast.LENGTH_LONG).show()
+                } else {
+                    val cands = sheet.weapons.withIndex().filter {
+                        val nm = it.value.name
+                        nm.isNotBlank() && !it.value.note.contains("引き戻しの綱") && !nm.startsWith("引き戻せる") &&
+                            (nm.contains("トライデント") || nm.contains("ジャベリン") || it.value.category == "スピア" || it.value.category == "投擲")
+                    }
+                    if (cands.isEmpty()) {
+                        Toast.makeText(ctx, "加工可能な〈スピア〉／〈投擲〉武器を装備していません", Toast.LENGTH_LONG).show()
+                    } else if (sheet.money < 500 || sheet.remainingHonorPoints() < 20) {
+                        Toast.makeText(ctx, "費用（500G）または残名誉点（20点）が不足しています", Toast.LENGTH_LONG).show()
+                    } else {
+                        StyledChoiceDialog.show(
+                            ctx, "🔱", "〈引き戻しの綱〉を施す武器を選択", "射程1(10m)投擲後に自動で手元へ戻る『引き戻せる〜』加工を行います（所要1日）。",
+                            cands.map { "⚔ ${it.value.name} [${it.value.category} / 命${it.value.hitMod} k${it.value.k}@${it.value.critical}]" }.toTypedArray()
+                        ) { pickIdx ->
+                            val (wIdx, targetW) = cands[pickIdx]
+                            val completed = targetW.copy(
+                                name = "引き戻せる${targetW.name}",
+                                note = (targetW.note + " [引き戻しの綱:10m投擲自動回収]").trim()
+                            )
+                            val order = RaxiaWorldRepository.enqueueWeaponCraftOrder(
+                                context = ctx,
+                                pc = sheet,
+                                weaponIdx = wIdx,
+                                cost = 500,
+                                requiredDays = 1,
+                                modLabel = "〈引き戻しの綱〉流派加工",
+                                facilityName = "ナイネルガ流派鍛冶所",
+                                sourceTag = "自動/流派道場",
+                                extraHonorEntry = HonorItemEntry("流派武器加工：〈引き戻しの綱〉（${targetW.name}）", 20),
+                                completedWeapon = completed
+                            )
+                            val reloaded = CharacterRepository.loadAll(ctx).firstOrNull { it.id == sheet.id } ?: sheet
+                            onSheetUpdated(reloaded)
+                            if (order != null) {
+                                Toast.makeText(ctx, "🔱 「${targetW.name}」の〈引き戻しの綱〉加工を預けました（1日後［${order.readyDateLabel}］に自動受領）", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                }
+            })
+        }
+        if (school.id == "anti_abyss_inversion_divine" || school.name.contains("奈落反転神術")) {
+            actions.add("🕯 【封呪反転攻術】基本神聖魔法Lv1〜5を永久封印して【ターンバック・グレイスⅠ〜Ⅴ】を解禁する" to {
+                BurlightCultureCatalog.showSealCurseInversionDialog(ctx, db, sheet, onSheetUpdated)
+            })
+            actions.add("🧥 〈奈落教のマント〉侵食段階（第1〜第5段階）を確認・管理する" to {
+                BurlightCultureCatalog.showAbyssMantleAndPactStoneDialog(ctx, sheet, onSheetUpdated)
+            })
+        }
+        if (school.id == "yushiz_demon_shadow_optics" || school.name.contains("魔使影光学理論")) {
+            actions.add("🩸 〈紅血の契約石〉HP注入・蓄積プール管理を開く" to {
+                BurlightCultureCatalog.showAbyssMantleAndPactStoneDialog(ctx, sheet, onSheetUpdated)
+            })
+        }
+
         for (gear in school.items) {
-            if (gear.id == "bm_itm_flex_grip_kit" || gear.priceGold <= 0 && gear.id.startsWith("bm_wpn_iron_sand")) continue
+            if (gear.id == "bm_itm_flex_grip_kit" || gear.id == "bl_itm_pullback_rope" || gear.priceGold <= 0 && gear.id.startsWith("bm_wpn_iron_sand")) continue
             val gearPrefix = if (canLearnHere) "🗡 流派専用装備入手" else "🔒 流派専用装備($homeLabel)"
             actions.add("$gearPrefix：〈${gear.name}〉（${gear.priceGold}G ＋ ${gear.honorCost}名誉点 ｜ ${gear.categoryLabel}）" to {
                 if (!canLearnHere) {

@@ -316,6 +316,8 @@ class GmScenarioActivity : AppCompatActivity() {
                     RaxiaWorldRepository.setPartyRegion(this, "aurelm_zelgafort")
                 }
             }
+            MakajahatDarknessScenarioEngine.SCENARIO_ID ->
+                RaxiaWorldRepository.setPartyRegion(this, "bullight_makajahat")
             BattleMasteryArenaEngine.SCENARIO_ID -> {
                 val cur = RaxiaWorldRepository.getCurrentPartyRegionId(this)
                 if (cur !in setOf("bullight_jiniasta", "bullight_makajahat", "bullight_granzale", "bullight_harves")) {
@@ -348,6 +350,7 @@ class GmScenarioActivity : AppCompatActivity() {
             YushizAcademyEngine.LEGACY_YSZ1_ID,
             YushizAcademyEngine.LEGACY_YSZ2_ID -> YushizAcademyEngine.ensureInitialized(this, state)
             GriffonRoadCampaignEngine.SCENARIO_ID -> GriffonRoadCampaignEngine.ensureInitialized(this, state)
+            MakajahatDarknessScenarioEngine.SCENARIO_ID -> MakajahatDarknessScenarioEngine.ensureInitialized(this, state)
             BattleMasteryArenaEngine.SCENARIO_ID -> BattleMasteryArenaEngine.ensureInitialized(this, state)
             else -> ensureCustomScenarioInitialized(scenarioId)
         }
@@ -699,6 +702,11 @@ class GmScenarioActivity : AppCompatActivity() {
                     tvHeaderSub.text = GriffonRoadCampaignEngine.buildStatusSummaryBanner(this, state)
                     currentChoices = GriffonRoadCampaignEngine.buildChoices(this, state)
                 }
+                MakajahatDarknessScenarioEngine.SCENARIO_ID -> {
+                    tvHeaderTitle.text = "🎭 マカジャハットの闇（ブルライト博物誌公式）"
+                    tvHeaderSub.text = MakajahatDarknessScenarioEngine.buildStatusSummaryBanner(this, state)
+                    currentChoices = MakajahatDarknessScenarioEngine.buildChoices(this, state)
+                }
                 BattleMasteryArenaEngine.SCENARIO_ID -> {
                     tvHeaderTitle.text = "🏟 アルフレイムの闘技場（バトルマスタリー公式）"
                     tvHeaderSub.text = BattleMasteryArenaEngine.buildStatusSummaryBanner(this, state)
@@ -849,6 +857,10 @@ class GmScenarioActivity : AppCompatActivity() {
                 tvMapLegend.text = "📍現在地 ｜ オーレルム地方・黄金のキャラバン全18拠点ルート（OP〜第12話〜最終話）"
                 GriffonRoadCampaignEngine.AURELM_CARAVAN_MAP_SPEC
             }
+            MakajahatDarknessScenarioEngine.SCENARIO_ID -> {
+                tvMapLegend.text = "📍現在地 ｜ マカジャハット王都・捜査街区全10拠点マップ（『マカジャハットの闇』）"
+                MakajahatDarknessScenarioEngine.CITY_MAP_SPEC
+            }
             BattleMasteryArenaEngine.SCENARIO_ID -> {
                 tvMapLegend.text = "📍現在地 ｜ ジニアスタ円形大闘技場＆外縁道場・栄光交換所マップ"
                 BattleMasteryArenaEngine.ARENA_MAP_SPEC
@@ -869,6 +881,7 @@ class GmScenarioActivity : AppCompatActivity() {
             CyrekodeScenarioEngine.SCENARIO_CYK1_ID, CyrekodeScenarioEngine.SCENARIO_CYK2_ID, CyrekodeScenarioEngine.SCENARIO_CYK3_ID,
             YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.SCENARIO_YSZ2_ID, YushizAcademyEngine.SCENARIO_YSZ3_ID, YushizAcademyEngine.LEGACY_YSZ1_ID, YushizAcademyEngine.LEGACY_YSZ2_ID,
             GriffonRoadCampaignEngine.SCENARIO_ID,
+            MakajahatDarknessScenarioEngine.SCENARIO_ID -> true
             BattleMasteryArenaEngine.SCENARIO_ID -> true
             else -> false
         }
@@ -1623,6 +1636,16 @@ class GmScenarioActivity : AppCompatActivity() {
                     onNavigateWorldMap = { navigateToWorldMapRegion(RaxiaWorldRepository.getCurrentPartyRegionId(this)) },
                     onUpdated = onUpdated
                 )
+            MakajahatDarknessScenarioEngine.SCENARIO_ID ->
+                MakajahatDarknessScenarioEngine.handleChoice(
+                    context = this,
+                    state = state,
+                    choice = choice,
+                    onRequestCheck = requestCheck,
+                    onRequestBattle = requestBattle,
+                    onNavigateWorldMap = { navigateToWorldMapRegion("bullight_makajahat") },
+                    onUpdated = onUpdated
+                )
             BattleMasteryArenaEngine.SCENARIO_ID ->
                 BattleMasteryArenaEngine.handleChoice(
                     context = this,
@@ -1680,6 +1703,7 @@ class GmScenarioActivity : AppCompatActivity() {
             CyrekodeScenarioEngine.SCENARIO_CYK2_ID,
             CyrekodeScenarioEngine.SCENARIO_CYK3_ID -> "ursila_cyrekode"
             YushizAcademyEngine.SCENARIO_YSZ1_ID, YushizAcademyEngine.SCENARIO_YSZ2_ID, YushizAcademyEngine.SCENARIO_YSZ3_ID, YushizAcademyEngine.LEGACY_YSZ1_ID, YushizAcademyEngine.LEGACY_YSZ2_ID -> "bullight_yushiz"
+            MakajahatDarknessScenarioEngine.SCENARIO_ID -> "bullight_makajahat"
             GriffonRoadCampaignEngine.SCENARIO_ID,
             BattleMasteryArenaEngine.SCENARIO_ID -> RaxiaWorldRepository.getCurrentPartyRegionId(this)
             else -> ScenarioSaveRepository.loadCustomScenarios(db)
@@ -1722,6 +1746,8 @@ class GmScenarioActivity : AppCompatActivity() {
                 YushizAcademyEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum, bossCapturedAlive)
             GriffonRoadCampaignEngine.SCENARIO_ID ->
                 GriffonRoadCampaignEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum, bossCapturedAlive)
+            MakajahatDarknessScenarioEngine.SCENARIO_ID ->
+                MakajahatDarknessScenarioEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum)
             BattleMasteryArenaEngine.SCENARIO_ID ->
                 BattleMasteryArenaEngine.onBattleFinished(this, state, battleId, victory, defeatedLvSum)
             else ->

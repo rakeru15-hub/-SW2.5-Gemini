@@ -238,10 +238,23 @@ object CharacterMagicTabRenderer {
                     systems["deep"]?.takeIf { m.level <= it.skillLv }
                 }
                 m.skillCategory == "基本神聖魔法" -> {
-                    systems["pri"]?.takeIf { m.level <= it.skillLv }
+                    val sys = systems["pri"]
+                    if (sys == null || m.level > sys.skillLv) {
+                        null
+                    } else if (cleanName.startsWith("ターンバック・グレイス")) {
+                        if (BurlightCultureCatalog.sealedBaseMpForTurnbackLevel(sheet, m.level) != null) sys else null
+                    } else if (BurlightCultureCatalog.isBasicDivineSpellSealed(sheet, cleanName)) {
+                        null
+                    } else {
+                        sys
+                    }
                 }
                 m.skillCategory == "特殊神聖魔法" -> {
-                    systems["pri"]?.takeIf { m.level <= it.skillLv && matchesCharacterFaith(sheet.faith, m.faith) }
+                    val mantleRhalis = BurlightCultureCatalog.unlockedRhalisSpellsByMantle(sheet)
+                    systems["pri"]?.takeIf {
+                        m.level <= it.skillLv &&
+                            (matchesCharacterFaith(sheet.faith, m.faith) || cleanName in mantleRhalis)
+                    }
                 }
                 m.skillCategory == "魔動機術" -> {
                     systems["mag"]?.takeIf { m.level <= it.skillLv }

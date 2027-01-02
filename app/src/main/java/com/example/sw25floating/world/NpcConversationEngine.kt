@@ -165,6 +165,7 @@ object NpcConversationEngine {
         ScenarioSaveRepository.YUSHIZ_S3_ID -> "魔導の学府シナリオソース集（短編4篇）"
         ScenarioSaveRepository.GRIFFON_ROAD_SCENARIO_ID -> "グリフォンロード ―黄金のキャラバン―"
         BattleMasteryArenaEngine.SCENARIO_ID -> "アルフレイムの闘技場（公式興行）"
+        ScenarioSaveRepository.BURLIGHT_MAKAJAHAT_DARKNESS_ID -> "マカジャハットの闇（ブルライト博物誌）"
         else -> scenarioId
     }
 
@@ -425,7 +426,8 @@ object NpcConversationEngine {
 
     private val COVERT_UNDERWORLD_IDS = setOf(
         "npc_cyk_kutia", "npc_cyk_sturul", "npc_cyk_randel",
-        "npc_grz_garun", "npc_vc_uld", "npc_vc_ionis", "npc_gr_artia"
+        "npc_grz_garun", "npc_vc_uld", "npc_vc_ionis", "npc_gr_artia",
+        "npc_bl_gaston", "npc_bl_chandra"
     )
 
     private val GUARDIAN_SPIRIT_FELLOW_IDS = setOf(
@@ -1134,6 +1136,46 @@ object NpcConversationEngine {
                 "「角が生えていようが元が荒くれであろうが、帝国と民のために盾となり剣を振るうなら『名誉人族』として遇するのがわしの流儀じゃ」",
                 "「カスロットの砂海と魔域を相手に綺麗事だけで国が守れるか！ 強き者を正当に評価し、黒鉄の大砲のごとく正面から困難を撃ち砕くのみよ」"
             )
+        ),
+        "npc_bl_semet" to VoiceSpec(
+            firstPerson = "あたし", secondPerson = "あんたたち", styleKey = "cheerful_youth",
+            gestureHint = "戦鎚〈ベク・ド・コルバン〉を軽々と肩に担いだ16歳のナイトメア“金色烏”セメトが、不敵な笑みを浮かべる。",
+            customGreeting = "「あたしは砂鷲団のセメト！ 砂漠で鍛えたこの〈ベク・ド・コルバン〉についてこれる腕があるか、試してやろうじゃない！」"
+        ),
+        "npc_bl_milana" to VoiceSpec(
+            firstPerson = "私", secondPerson = "あなたたち", styleKey = "stage_hero",
+            gestureHint = "“情熱の舞姫”ミラーナは鮮やかな花弁のような衣装を翻し、短い命の情熱を瞳に宿して微笑む。",
+            customGreeting = "「ようこそ国立劇場へ！ メリア短命種の私にとって、一夜の舞台は一生そのもの。今夜も魂が燃え尽きるほど踊ってみせるわ！」"
+        ),
+        "npc_bl_gauguin" to VoiceSpec(
+            firstPerson = "俺", secondPerson = "あんた", styleKey = "veteran_stern",
+            gestureHint = "16歳にしてジニアスタ頂点に立つリカントの現王者“鉄壁”ゴーギャンが、静かな闘気を纏って腕を組む。",
+            customGreeting = "「……俺がジニアスタ現王者のゴーギャンだ。年齢なんざ闘技場の砂の上じゃ関係ねえ。俺の“鉄壁”を崩せる自信があるなら、満月の舞台で待ってるぜ」"
+        ),
+        "npc_bl_kalkana" to VoiceSpec(
+            firstPerson = "私", secondPerson = "あんたたち", styleKey = "royal_warm",
+            gestureHint = "13人の子を育て上げたダイケホーンの長“白き母”カルカナが、吹雪を吹き飛ばすような包容力で迎え入れる。",
+            customGreeting = "「よくこの雪山まで登ってきたね！ 凍える前に炉のそばへ寄っておいき。ダイケホーンに来たからには、あんたたちも私の家族同然だよ」"
+        ),
+        "npc_bl_heidelgen" to VoiceSpec(
+            firstPerson = "ワシ", secondPerson = "君たち", styleKey = "scholar_calm",
+            gestureHint = "護衛魔動機シールンザーレィ「ベンリアック」を従えたDr.ハイデルゲンが、眼鏡を光らせて魔動部品を覗き込む。",
+            customGreeting = "「おおっ、冒険者諸君！ もしや死骸区か海底遺跡から珍しい魔動部品を拾ってきたのかね！？ ワシとベンリアックにぜひ見せてくれたまえ！」"
+        ),
+        "npc_bl_ermolai" to VoiceSpec(
+            firstPerson = "俺", secondPerson = "あんたたち", styleKey = "stage_hero",
+            gestureHint = "〈夕焼けのダンサー〉支部長エルモライが、バトルダンサー特有の軽やかな足取りでカウンターから歩み寄る。",
+            customGreeting = "「ようこそ〈夕焼けのダンサー〉へ！ 華やかな舞台の裏に潜むマカジャハットの闇を払うには、あんたたちみたいな信頼できる主役が必要なんだ」"
+        ),
+        "npc_bl_yaroslav" to VoiceSpec(
+            firstPerson = "私", secondPerson = "諸君", styleKey = "cool_shadow",
+            gestureHint = "マカジャハット軍情報部長ヤロスラフ・ゴリエフは周囲の防音結界を確かめ、低く落ち着いた声で切り出す。",
+            customGreeting = "「軍情報部のヤロスラフだ。女王陛下の舞台を陰で支えるのが私の務め……諸君の調査力と剣に期待している」"
+        ),
+        "npc_bl_annabelle" to VoiceSpec(
+            firstPerson = "私", secondPerson = "君たち", styleKey = "gentle_polite",
+            gestureHint = "砂鷲団のエルフ特務員アナベル・リトレが、愛剣〈フリッサ〉の柄に手を添えて凛と一礼する。",
+            customGreeting = "「砂鷲団のアナベル・リトレだ。ラージャハとマカジャハットの誇りを汚す陰謀は決して許さない。私の剣と妖精の力、いつでも頼ってくれ」"
         ),
         "npc_yekyura" to VoiceSpec(
             firstPerson = "私", secondPerson = "あなたたち", styleKey = "shrewd_broker",

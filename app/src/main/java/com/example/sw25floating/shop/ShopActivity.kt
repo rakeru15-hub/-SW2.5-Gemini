@@ -1340,6 +1340,28 @@ class ShopActivity : AppCompatActivity() {
             })
         }
 
+        if (item.requiredSpoilCount > 0 && item.requiredSpoilName.isNotEmpty()) {
+            val partyPool = characters.filter { it.inParty }.ifEmpty { listOf(sheet) }
+            val spoilOwned = com.example.sw25floating.character.BurlightCultureCatalog.countPartySpoil(partyPool, item.requiredSpoilName)
+            val enoughSpoil = spoilOwned >= item.requiredSpoilCount
+            root.addView(TextView(this).apply {
+                text = if (enoughSpoil) {
+                    "🏆 ブルライト希少特産品（戦利品納品可：〈${item.requiredSpoilName}〉×${item.requiredSpoilCount} 必要 ／ パーティ所持:${spoilOwned}個）"
+                } else {
+                    "📦 ブルライト希少特産品（納品素材不足：〈${item.requiredSpoilName}〉×${item.requiredSpoilCount} が必要 ／ パーティ所持:${spoilOwned}個）"
+                }
+                textSize = 11.3f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor(if (enoughSpoil) "#A7F3D0" else "#FDE68A"))
+                background = makeRoundedDrawable(if (enoughSpoil) "#064E3B" else "#422006", if (enoughSpoil) "#34D399" else "#F59E0B", 10f)
+                setPadding(dp(11), dp(8), dp(11), dp(8))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = dp(10) }
+            })
+        }
+
         if (recInfo != null) {
             root.addView(TextView(this).apply {
                 text = "★ おすすめ［${recInfo.badge}］\n${recInfo.reason}"
@@ -1584,8 +1606,43 @@ class ShopActivity : AppCompatActivity() {
             Toast.makeText(this, "残名誉点が不足しています（必要:${totalHonor}点 / 残名誉:${sheet.remainingHonorPoints()}点）", Toast.LENGTH_SHORT).show()
             return
         }
+        val neededSpoils = item.requiredSpoilCount * qty
+        if (neededSpoils > 0 && item.requiredSpoilName.isNotEmpty()) {
+            val partyPool = characters.filter { it.inParty }.ifEmpty { listOf(sheet) }
+            val spoilOwned = com.example.sw25floating.character.BurlightCultureCatalog.countPartySpoil(partyPool, item.requiredSpoilName)
+            if (spoilOwned < neededSpoils) {
+                Toast.makeText(
+                    this,
+                    "納品戦利品〈${item.requiredSpoilName}〉が不足しています（必要:${neededSpoils}個 / パーティ所持:${spoilOwned}個）",
+                    Toast.LENGTH_LONG
+                ).show()
+                return
+            }
+            if (!com.example.sw25floating.character.BurlightCultureCatalog.consumePartySpoil(this, item.requiredSpoilName, neededSpoils)) {
+                Toast.makeText(this, "納品戦利品の消費に失敗しました", Toast.LENGTH_SHORT).show()
+                return
+            }
+            characters = CharacterRepository.loadAll(this)
+        }
 
-        val inv = sheet.ownedInventory.toMutableList()
+        val freshSheet = CharacterRepository.loadAll(this).firstOrNull { it.id == sheet.id } ?: sheet
+        val inv = freshSheet.ownedInventory.toMutableList()
+        if (item.id == "bl_itm_doll_orchestra_doll_random") {
+            var rareWon = 0
+            repeat(qty) {
+                val r = kotlin.random.Random.nextInt(1, 7) + kotlin.random.Random.nextInt(1, 7)
+                if (r == 12) rareWon += 1
+            }
+            if (rareWon > 0) {
+                val rIdx = inv.indexOfFirst { it.itemId == "bl_itm_doll_orchestra_doll_rare" }
+                if (rIdx >= 0) {
+                    inv[rIdx] = inv[rIdx].copy(quantity = inv[rIdx].quantity + rareWon)
+                } else {
+                    inv.add(OwnedItemEntry("bl_itm_doll_orchestra_doll_rare", "人形楽団の人形（レア）", "gear", "地域特産品", 5000, rareWon))
+                }
+                Toast.makeText(this, "🎉 大当たり（2d=12）！〈人形楽団の人形（レア）〉(価値5,000G) ×${rareWon}個を引き当てました！", Toast.LENGTH_LONG).show()
+            }
+        }
         val existIdx = inv.indexOfFirst { it.itemId == item.id || (it.name == item.name && it.kind == item.kind) }
         if (existIdx >= 0) {
             val cur = inv[existIdx]
@@ -1605,11 +1662,11 @@ class ShopActivity : AppCompatActivity() {
 
         val shopLabelBuy = currentShopFacility()?.let { cleanShopDisplayName(it.name) } ?: "ショップ"
         val nextHonors = if (totalHonor > 0) {
-            sheet.honorItems + HonorItemEntry("流派装備：〈${item.name}〉×$qty", totalHonor)
+            freshSheet.honorItems + HonorItemEntry("流派装備：〈${item.name}〉×$qty", totalHonor)
         } else {
-            sheet.honorItems
+            freshSheet.honorItems
         }
-        var updated = sheet.withAppendedAssetLog(
+        var updated = freshSheet.withAppendedAssetLog(
             timestamp = CharacterRepository.nowTimestamp(),
             source = "自動/ショップ購入",
             expDelta = 0,

@@ -577,6 +577,27 @@ object WorldFacilityDialogs {
                     )
                 }
             })
+        } else if (region.id == "bullight_makajahat") {
+            root.addView(Button(ctx).apply {
+                minHeight = dp(ctx, 42)
+                minimumHeight = dp(ctx, 42)
+                isAllCaps = false
+                setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
+                text = "🎭 エルモライ支部長から極秘依頼『マカジャハットの闇』(Lv.5)を受ける"
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#4F46E5"))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) }
+                setOnClickListener {
+                    dlg?.dismiss()
+                    ctx.startActivity(
+                        Intent(ctx, GmScenarioActivity::class.java)
+                            .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, ScenarioSaveRepository.BURLIGHT_MAKAJAHAT_DARKNESS_ID)
+                            .putExtra(GmScenarioActivity.EXTRA_TRIGGER_NPC_NAME, "エルモライ・レズニン")
+                    )
+                }
+            })
         } else if (region.id == "kolgana_vice_city") {
             val isCastle = facility.id == "fac_vc_morgananshin_castle"
             root.addView(Button(ctx).apply {
@@ -601,6 +622,24 @@ object WorldFacilityDialogs {
                             .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, ViceCityCampaignEngine.SCENARIO_ID)
                             .putExtra(GmScenarioActivity.EXTRA_FOCUS_NPC_TARGET, if (isCastle) "A4_castle" else "FIXED_A")
                     )
+                }
+            })
+        }
+
+        if (region.macroRegionId == "bullight" || region.id.startsWith("bullight_")) {
+            root.addView(Button(ctx).apply {
+                minHeight = dp(ctx, 42)
+                minimumHeight = dp(ctx, 42)
+                isAllCaps = false
+                setPadding(dp(ctx, 10), dp(ctx, 8), dp(ctx, 10), dp(ctx, 8))
+                text = "🏆 ブルライト希少特産品・戦利品納品交換（自傷命令回路／サンドアーマー等）"
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#FDE68A"))
+                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#422006"))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(ctx, 8) }
+                setOnClickListener {
+                    com.example.sw25floating.character.BurlightCultureCatalog.showRareSpecialtyExchangeDialog(ctx, Sw25Database.getInstance(ctx), region.id, onStateChanged)
                 }
             })
         }
@@ -1098,6 +1137,51 @@ object WorldFacilityDialogs {
                 })
             }
 
+            // 『ブルライト博物誌』p.36 武器強化：〈引き戻しの綱〉＆〈一押しの黄金房〉
+            if (curRegId.startsWith("bullight_")) {
+                if (!w.note.contains("一押しの黄金房") && !w.name.startsWith("一押しできる")) {
+                    val tasselCost = when (rank) { "A" -> 2000; "S" -> 4000; "SS" -> 6000; else -> 1000 }
+                    options.add("✨ 〈一押しの黄金房〉加工（1点以上適用後の敵残HPが1なら確定1点でHP0化）— ${fmtNum(tasselCost)}G［ブルライト特産・所要2日］" to {
+                        applyStandardWeaponMod(ctx, pc, weaponIdx, tasselCost, 2, "〈一押しの黄金房〉加工") {
+                            it.copy(name = "一押しできる${it.name}", note = (it.note + " [一押しの黄金房]").trim())
+                        }.also { if (it) onStateChanged() }
+                    })
+                }
+                val isSpearThrow = w.name.contains("トライデント") || w.name.contains("ジャベリン") || w.category in setOf("スピア", "投擲")
+                if (isSpearThrow && !w.note.contains("引き戻しの綱") && !w.name.startsWith("引き戻せる")) {
+                    val dbLocal = Sw25Database.getInstance(ctx)
+                    val inHarves = MartialSchoolCatalog.isSchoolIdAvailableInRegion(dbLocal, "nainerga_harpoon_lore", curRegId)
+                    val enrolledNainerga = MartialSchoolCatalog.isEnrolledInSchoolId(dbLocal, pc, "nainerga_harpoon_lore")
+                    val pfx = if (inHarves && enrolledNainerga) "🔱" else "🔒"
+                    val cond = when {
+                        !inHarves -> "ハーヴェス限定流派加工"
+                        !enrolledNainerga -> "要:銛王ナイネルガの伝承入門"
+                        else -> "所要1日・+20名誉点"
+                    }
+                    options.add("$pfx 〈引き戻しの綱〉加工（射程10m投擲後に自動手元回収）— 500G［$cond］" to {
+                        if (!inHarves) {
+                            Toast.makeText(ctx, "〈引き戻しの綱〉は伝授地『ハーヴェス王国』限定の流派武器加工です", Toast.LENGTH_LONG).show()
+                        } else if (!enrolledNainerga) {
+                            Toast.makeText(ctx, "先に【銛王ナイネルガの伝承】へ入門してください", Toast.LENGTH_LONG).show()
+                        } else if (pc.remainingHonorPoints() < 20) {
+                            Toast.makeText(ctx, "残名誉点が不足しています（必要:20点）", Toast.LENGTH_LONG).show()
+                        } else {
+                            applyStandardWeaponMod(
+                                ctx = ctx,
+                                pc = pc,
+                                weaponIdx = weaponIdx,
+                                cost = 500,
+                                requiredDays = 1,
+                                label = "〈引き戻しの綱〉加工",
+                                extraHonorEntry = com.example.sw25floating.character.HonorItemEntry("流派武器加工：〈引き戻しの綱〉（${w.name}）", 20)
+                            ) {
+                                it.copy(name = "引き戻せる${it.name}", note = (it.note + " [引き戻しの綱:10m投擲自動回収]").trim())
+                            }.also { if (it) onStateChanged() }
+                        }
+                    })
+                }
+            }
+
             // イグニダイト加工：現在地に在住し、かつコネクションを結んだダークドワーフ鍛冶師本人のみが施工可能！
             if (!w.name.contains("【イグニダイト】")) {
                 val igniCost = when (rank) { "A" -> 10000; "S" -> 20000; "SS" -> 40000; else -> 5000 }
@@ -1386,6 +1470,21 @@ object WorldFacilityDialogs {
                 options.add("💎 マナタイトの追加装甲（必筋+3・防護点+1）— ${fmtNum(manaCost)}G［所要${manaDays}日］" to {
                     applyStandardArmorMod(ctx, pc, armorIdx, manaCost, manaDays, "マナタイト追加装甲") {
                         it.copy(name = "【マナタイト】${it.name}", reqStr = it.reqStr + 3, defPoint = it.defPoint + 1, note = (it.note + " [マナタイト追加装甲]").trim())
+                    }.also { if (it) onStateChanged() }
+                })
+            }
+            if (curRegId.startsWith("bullight_") && a.category == "盾" && !a.note.contains("コットンクラウンのクッション") && !a.name.startsWith("緩衝詰めの")) {
+                val cottonCost = when (rank) { "A" -> 12000; "S" -> 24000; "SS" -> 36000; else -> 6000 }
+                options.add("☁️ 〈コットンクラウンのクッション〉加工（盾防護点+1／被炎1点以上で焼失）— ${fmtNum(cottonCost)}G［ブルライト特産・所要2日］" to {
+                    applyStandardArmorMod(ctx, pc, armorIdx, cottonCost, 2, "〈コットンクラウンのクッション〉加工") {
+                        it.copy(name = "緩衝詰めの${it.name}", defPoint = it.defPoint + 1, note = (it.note + " [コットンクラウンのクッション]").trim())
+                    }.also { if (it) onStateChanged() }
+                })
+            }
+            if (curRegId == "bullight_dikehorn" && a.category == "金属鎧" && (a.name.contains("スプリント") || a.name.contains("ラメラー")) && !a.note.contains("防寒・水氷被D-2")) {
+                options.add("❄️ 〈ダイケホーン重装鎧〉防寒毛皮裏地改造（回避-1／極寒無効＆水・氷被ダメ-2）— 200G［ダイケホーン伝統・所要2日］" to {
+                    applyStandardArmorMod(ctx, pc, armorIdx, 200, 2, "ダイケホーン防寒重装鎧改造") {
+                        it.copy(name = "【ダイケホーン重装】${it.name}", evaMod = it.evaMod - 1, note = (it.note + " [防寒・水氷被D-2]").trim())
                     }.also { if (it) onStateChanged() }
                 })
             }

@@ -17,7 +17,7 @@ class Sw25Database private constructor(private val appContext: Context) {
 
     companion object {
         private const val MASTER_DB_NAME = "sw25_master.db"
-        private const val MASTER_ASSET_VERSION = 23
+        private const val MASTER_ASSET_VERSION = 24
         private const val PREF_META = "sw25_db_meta"
         private const val PREF_KEY_VER = "master_asset_version"
 
@@ -452,10 +452,19 @@ class Sw25Database private constructor(private val appContext: Context) {
         data class ItemSchoolExtMeta(
             val schoolId: String = "",
             val honorCost: Int = 0,
-            val notNormalShelf: Boolean = false
+            val notNormalShelf: Boolean = false,
+            val requiredSpoilName: String = "",
+            val requiredSpoilCount: Int = 0
         )
         val extMetaMap = HashMap<String, ItemSchoolExtMeta>()
-        val modificationOnlyIds = setOf("ma_itm_war_banner_emblem", "ma_itm_shield_emblem", "bm_itm_flex_grip_kit")
+        val modificationOnlyIds = setOf(
+            "ma_itm_war_banner_emblem",
+            "ma_itm_shield_emblem",
+            "bm_itm_flex_grip_kit",
+            "bl_itm_pullback_rope",
+            "bl_itm_golden_tassel",
+            "bl_itm_cotton_cushion"
+        )
         for (tbl in listOf("weapons", "armors", "items")) {
             try {
                 openMaster().rawQuery("SELECT id, COALESCE(ext_json,'{}') FROM $tbl", null).use { c ->
@@ -465,11 +474,13 @@ class Sw25Database private constructor(private val appContext: Context) {
                         val o = try { JSONObject(rawExt) } catch (_: Exception) { JSONObject() }
                         val scId = o.optString("school_id", "").trim()
                         val hCost = o.optInt("honor_cost", 0)
+                        val spName = o.optString("required_spoil_name", "").trim()
+                        val spCnt = o.optInt("required_spoil_count", 0)
                         val noSale = o.optBoolean("no_for_sale", false) ||
                             o.optBoolean("arena_glory_item", false) ||
                             id in modificationOnlyIds
-                        if (scId.isNotEmpty() || hCost > 0 || noSale) {
-                            extMetaMap[id] = ItemSchoolExtMeta(scId, hCost, noSale)
+                        if (scId.isNotEmpty() || hCost > 0 || noSale || spCnt > 0) {
+                            extMetaMap[id] = ItemSchoolExtMeta(scId, hCost, noSale, spName, spCnt)
                         }
                     }
                 }
@@ -699,7 +710,9 @@ class Sw25Database private constructor(private val appContext: Context) {
                     description = desc,
                     packId = packId,
                     requiredSchoolId = schoolId,
-                    requiredHonorCost = meta?.honorCost ?: 0
+                    requiredHonorCost = meta?.honorCost ?: 0,
+                    requiredSpoilName = meta?.requiredSpoilName.orEmpty(),
+                    requiredSpoilCount = meta?.requiredSpoilCount ?: 0
                 )
             }
         }

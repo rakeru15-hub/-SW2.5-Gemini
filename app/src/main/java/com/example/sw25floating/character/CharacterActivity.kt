@@ -4276,10 +4276,13 @@ class CharacterActivity : AppCompatActivity() {
             val curSheet = saveCurrentCharacter(silent = true)
             StyledChoiceDialog.show(
                 context = this,
-                title = "🎭 OPB経歴 ＆ 流派・ボトルドール・MA/OPB拡張メニュー",
+                title = "🎭 経歴・流派・ブルライト文化・ボトルドール・拡張メニュー",
                 options = listOf(
                     "🎭 OPB経歴・パーソナリティ・剣の恩寵ワークショップを開く",
-                    "🥋 流派・秘伝ワークショップ（イーヴァル狂闘術／『七色のマナ』特別魔法行使学／JSON流派）",
+                    "🥋 流派・秘伝ワークショップ（ブルライト新6流派／BM18流派／ユーシズ流派）",
+                    "📜 『ブルライト博物誌』地方経験表（全11地域＋6サブ表）を振って経歴に記録",
+                    "👗 『ブルライト博物誌』伝統衣装 全7種（選択ルール効果・現地仕立て）",
+                    "🕯 『ブルライト博物誌』封呪反転神術・紅血の契約石・奈落教のマント管理",
                     "🧪 『魔導の学府ユーシズ』〈ボトルドール〉入手・強化・個性設定",
                     "📘 MA・OPB詳細ルール（冒険者⇔ヴァグランツ転向／Lv5置換／妖精3・4・6契約／戦旗章・盾徽章）"
                 )
@@ -4302,7 +4305,24 @@ class CharacterActivity : AppCompatActivity() {
                     1 -> MartialSchoolCatalog.showMartialSchoolWorkshopDialog(this, db, curSheet) { updated ->
                         applySheetToUi(updated, markDirty = false)
                     }
-                    2 -> MartialSchoolCatalog.showBottleDollDialog(this, curSheet) { updated ->
+                    2 -> BurlightCultureCatalog.showBurlightExperienceDialog(this, db, curSheet) { updated ->
+                        applySheetToUi(updated, markDirty = false)
+                    }
+                    3 -> BurlightCultureCatalog.showBurlightCostumesDialog(this, db, curSheet) { updated ->
+                        applySheetToUi(updated, markDirty = false)
+                    }
+                    4 -> {
+                        if (MartialSchoolCatalog.hasSecret(curSheet, "封呪反転攻術")) {
+                            BurlightCultureCatalog.showSealCurseInversionDialog(this, db, curSheet) { updated ->
+                                applySheetToUi(updated, markDirty = false)
+                            }
+                        } else {
+                            BurlightCultureCatalog.showAbyssMantleAndPactStoneDialog(this, curSheet) { updated ->
+                                applySheetToUi(updated, markDirty = false)
+                            }
+                        }
+                    }
+                    5 -> MartialSchoolCatalog.showBottleDollDialog(this, curSheet) { updated ->
                         applySheetToUi(updated, markDirty = false)
                     }
                     else -> MartialSchoolCatalog.showMaAndOpbAdvancedRulesDialog(this, curSheet) { updated ->

@@ -1916,6 +1916,11 @@ class MainActivity : AppCompatActivity() {
 
         val entries = listOf(
             CampaignHubEntry(
+                "🎭", "マカジャハットの闇（ブルライト博物誌）", "Lv.5",
+                "“大舞台”マカジャハット全10拠点×8日間シティ捜査・砂鷲団アナベル同行・国立劇場密談盗聴＆ゼアネモライダー洋上決戦",
+                listOf(ScenarioSaveRepository.BURLIGHT_MAKAJAHAT_DARKNESS_ID to "公式シティアドベンチャー本編")
+            ),
+            CampaignHubEntry(
                 "🏟", "アルフレイムの闘技場（バトルマスタリー）", "Lv.2〜15",
                 "AL算出・栄光点＆全7ランク・D66街角・交流NPC4名・戦場レギュレーション5種・栄光品24種",
                 listOf(BattleMasteryArenaEngine.SCENARIO_ID to "公式フル興行モード")

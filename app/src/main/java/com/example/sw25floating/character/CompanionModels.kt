@@ -1489,7 +1489,10 @@ object FellowGenerator {
                 )
             )
         ) + com.example.sw25floating.scenario.ViceCityFellowsCatalog.allStarterAndEventFellows() +
-            listOf(com.example.sw25floating.scenario.KingsfallScenarioEngine.buildKuyaFellow()) +
+            listOf(
+                com.example.sw25floating.scenario.KingsfallScenarioEngine.buildKuyaFellow(),
+                com.example.sw25floating.scenario.MakajahatDarknessScenarioEngine.buildAnnabelleFellow()
+            ) +
             com.example.sw25floating.scenario.DemonsLineCatalog.allDefaultGuardianFellows()
     }
 }
