@@ -64,6 +64,8 @@ object TownHubUiHelper {
         var isLoreExpanded: Boolean = false
         var isTravelLogExpanded: Boolean = false
         var remoteTravelDestId: String = ""
+        var travelModeFilter: String = "all"
+        var resetToCurrentRequested: Boolean = false
         var isTownMapExpanded: Boolean = false
         var isInsideBuilding: Boolean = false
         var enteredBuildingRegionId: String = ""
@@ -163,7 +165,7 @@ object TownHubUiHelper {
                 macro = curMacro,
                 isCurrentLocation = true,
                 state = state,
-                mapActionLabel = "🗺 地図",
+                mapActionLabel = "🗺 ワールドマップ",
                 onMapAction = { onOpenFullWorldMap(true) },
                 onToggleLore = {
                     state.isLoreExpanded = !state.isLoreExpanded
@@ -241,6 +243,10 @@ object TownHubUiHelper {
         }
         container.addView(bodyBox)
 
+        if (state.resetToCurrentRequested) {
+            state.resetToCurrentRequested = false
+            state.remoteTravelDestId = ""
+        }
         val targetTravelRegion = state.remoteTravelDestId
             .takeIf { it.isNotBlank() && it != curRegion.id }
             ?.let { tid -> allRegions.firstOrNull { it.id == tid } }
@@ -263,7 +269,14 @@ object TownHubUiHelper {
                 state.subTabIndex = SUBTAB_TRAVEL
                 onStateChanged()
             },
-            onFocusRegionInBrowser = null
+            onFocusRegionInBrowser = { focusId ->
+                ctx.startActivity(
+                    Intent(ctx, WorldMapActivity::class.java)
+                        .putExtra(WorldMapActivity.EXTRA_OPEN_MAP_CANVAS, true)
+                        .putExtra(WorldMapActivity.EXTRA_FOCUS_REGION_ID, focusId)
+                        .putExtra(WorldMapActivity.EXTRA_INITIAL_TAB, SUBTAB_TRAVEL)
+                )
+            }
         )
     }
 
@@ -1724,23 +1737,23 @@ object TownHubUiHelper {
         onSwitchToTravel: () -> Unit
     ) {
         if (!isHere) {
-            AlertDialog.Builder(ctx)
-                .setTitle("現在地から離れています")
-                .setMessage("「${region.name}」の施設を利用するには、移動タブから旅をするか、即時移動して利用してください。")
-                .setPositiveButton("🚂 移動タブを開く") { _, _ -> onSwitchToTravel() }
-                .setNeutralButton("⚡ 即時移動して利用") { _, _ ->
+            WorldTravelUiHelper.showRemoteRegionTravelPromptBottomSheet(
+                ctx = ctx,
+                targetRegion = region,
+                targetActionLabel = fac.name,
+                onOpenTravelPlan = { onSwitchToTravel() },
+                onGmInstantJumpAndOpen = {
                     if (checkViscuneRiverExitLock(ctx, RaxiaWorldRepository.getCurrentPartyRegionId(ctx), region, allowGmForceOverride = true) {
                             RaxiaWorldRepository.setPartyRegion(ctx, region.id)
                             onRefresh()
                             openLocalFacilityDialog(ctx, region, fac, onRefresh)
                         }
-                    ) return@setNeutralButton
+                    ) return@showRemoteRegionTravelPromptBottomSheet
                     RaxiaWorldRepository.setPartyRegion(ctx, region.id)
                     onRefresh()
                     openLocalFacilityDialog(ctx, region, fac, onRefresh)
                 }
-                .setNegativeButton("キャンセル", null)
-                .show()
+            )
             return
         }
         openLocalFacilityDialog(ctx, region, fac, onRefresh)
@@ -1914,7 +1927,7 @@ object TownHubUiHelper {
     }
 
     // =========================================================================
-    // SUB-TAB 1: 🚂 タウン内「移動」タブ（現代的ルートチケット＆遠方乗継プランナー）
+    // SUB-TAB 1: 🚂 タウン内「移動」タブ（WorldTravelUiHelper 統合モダンナビゲーター）
     // =========================================================================
     private fun renderTravelSection(
         ctx: Context,
@@ -1926,526 +1939,23 @@ object TownHubUiHelper {
         macroRegions: List<WorldMacroRegion>,
         allRoutes: List<WorldRoute>,
         state: State,
-        showDestinationPicker: Boolean,
-        onRefresh: () -> Unit
+        @Suppress("UNUSED_PARAMETER") showDestinationPicker: Boolean,
+        onRefresh: () -> Unit,
+        onFocusRegionInBrowser: ((String) -> Unit)? = null
     ) {
-        val party = CharacterRepository.loadPartyMembers(ctx)
-        val pSize = party.size.coerceAtLeast(1)
-        val totalGold = party.sumOf { it.money }
-        val splitMode = RaxiaWorldRepository.isSplitFareEnabled(ctx)
-        val rationDays = RaxiaWorldRepository.countPartyItem(party, "gear_dx_rations_1d", "保存食（1日分）") +
-            RaxiaWorldRepository.countPartyItem(party, "gear_dx_rations_1w", "保存食（1週間分）") * 7
-        val capsules = RaxiaWorldRepository.countPartyItem(party, "gear_dx_nutrition_capsule", "栄養カプセル")
-
-        // 1. 旅装・資金・精算方式モダンカード
-        val walletCard = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundResource(R.drawable.bg_rpg_tile_card)
-            setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(ctx, 10) }
-        }
-
-        val metricsRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        metricsRow.addView(makeMetricCell(ctx, "💰 パーティ資金", "${fmtNum(totalGold)} G", "#FBBF24"))
-        metricsRow.addView(makeMetricCell(ctx, "🍖 保存食", "延べ ${rationDays}日分", "#4ADE80"))
-        metricsRow.addView(makeMetricCell(ctx, "💊 栄養カプセル", "${capsules}粒", "#38BDF8", marginEndDp = 0))
-        walletCard.addView(metricsRow)
-
-        walletCard.addView(TextView(ctx).apply {
-            text = RaxiaWorldRepository.estimatePartyDailyLivingSummary(ctx, currentPartyRegion)
-            textSize = 10.5f
-            setTextColor(Color.parseColor("#CBD5E1"))
-            setBackgroundResource(R.drawable.bg_stat_cell)
-            setPadding(dp(ctx, 10), dp(ctx, 6), dp(ctx, 10), dp(ctx, 6))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(ctx, 7) }
-        })
-
-        val btnRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(ctx, 8) }
-        }
-        btnRow.addView(Button(ctx).apply {
-            minHeight = dp(ctx, 38)
-            minimumHeight = dp(ctx, 38)
-            isAllCaps = false
-            text = if (splitMode) "💳 割り勘精算" else "💳 代表一括払い"
-            textSize = 10.5f
-            setTextColor(Color.parseColor("#FDE68A"))
-            backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(ctx, R.color.surface_input))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = dp(ctx, 5) }
-            setOnClickListener {
-                RaxiaWorldRepository.setSplitFareEnabled(ctx, !splitMode)
-                onRefresh()
-            }
-        })
-        btnRow.addView(Button(ctx).apply {
-            minHeight = dp(ctx, 38)
-            minimumHeight = dp(ctx, 38)
-            isAllCaps = false
-            text = "🍖 保存食1週分補充"
-            textSize = 10.5f
-            setTextColor(Color.WHITE)
-            backgroundTintList = ColorStateList.valueOf(Color.parseColor("#059669"))
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            setOnClickListener {
-                quickBuyPartyRations(ctx, party, onRefresh)
-            }
-        })
-        walletCard.addView(btnRow)
-
-        // ホームのタウン内移動タブでも、地図を開かずに全49拠点への遠方乗継プランを検索・出発可能！
-        if (showDestinationPicker) {
-            val pickerRow = LinearLayout(ctx).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(ctx, 6) }
-            }
-            pickerRow.addView(Button(ctx).apply {
-                minHeight = dp(ctx, 40)
-                minimumHeight = dp(ctx, 40)
-                isAllCaps = false
-                text = if (targetRegion.id == currentPartyRegion.id) {
-                    "🌍 遠方の都市・目的地を選ぶ（全${allRegions.size}拠点・乗継検索）"
-                } else {
-                    "🎯 目的地選択中: ${targetRegion.name.substringBefore("（")}（変更する）"
-                }
-                textSize = 11f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.WHITE)
-                backgroundTintList = ColorStateList.valueOf(Color.parseColor("#0284C7"))
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-                setOnClickListener {
-                    showDestinationRegionPickerDialog(ctx, currentPartyRegion, allRegions, macroRegions) { picked ->
-                        state.remoteTravelDestId = if (picked.id == currentPartyRegion.id) "" else picked.id
-                        onRefresh()
-                    }
-                }
-            })
-            if (targetRegion.id != currentPartyRegion.id) {
-                pickerRow.addView(Button(ctx).apply {
-                    minHeight = dp(ctx, 40)
-                    minimumHeight = dp(ctx, 40)
-                    isAllCaps = false
-                    text = "× 直通一覧へ"
-                    textSize = 10.5f
-                    setTextColor(Color.parseColor("#CBD5E1"))
-                    backgroundTintList = ColorStateList.valueOf(ContextCompat.getColor(ctx, R.color.surface_input))
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { marginStart = dp(ctx, 5) }
-                    setOnClickListener {
-                        state.remoteTravelDestId = ""
-                        onRefresh()
-                    }
-                })
-            }
-            walletCard.addView(pickerRow)
-        }
-        container.addView(walletCard)
-
-        // 2. 出発ルートチケット一覧
-        if (targetRegion.id == currentPartyRegion.id) {
-            val regMap = allRegions.associateBy { it.id }
-            val outgoing = allRoutes.mapNotNull { rt ->
-                when {
-                    rt.fromRegionId == currentPartyRegion.id -> regMap[rt.toRegionId]?.let { it to rt }
-                    rt.bidirectional && rt.toRegionId == currentPartyRegion.id -> regMap[rt.fromRegionId]?.let { it to rt }
-                    else -> null
-                }
-            }.sortedWith(compareBy({ it.first.macroRegionId != currentPartyRegion.macroRegionId }, { it.second.hours }))
-
-            container.addView(TextView(ctx).apply {
-                text = "🚂 「${currentPartyRegion.name.substringBefore("（")}」からの直通出発便（${outgoing.size}路線）"
-                textSize = 12.5f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary))
-                setPadding(dp(ctx, 2), 0, dp(ctx, 2), dp(ctx, 6))
-            })
-
-            if (outgoing.isEmpty()) {
-                container.addView(TextView(ctx).apply {
-                    text = "この地点からの一般直通交通網はありません。上の目的地選択から飛空船チャーター等を手配できます。"
-                    textSize = 11.5f
-                    setTextColor(Color.parseColor("#94A3B8"))
-                    setBackgroundResource(R.drawable.bg_rpg_tile_card)
-                    setPadding(dp(ctx, 12), dp(ctx, 10), dp(ctx, 12), dp(ctx, 10))
-                })
-            } else {
-                for ((destReg, rt) in outgoing) {
-                    container.addView(
-                        buildModernRouteTicketCard(ctx, db, currentPartyRegion, destReg, rt, pSize, state, onRefresh)
-                    )
-                }
-            }
-        } else {
-            container.addView(TextView(ctx).apply {
-                text = "🚩 ${currentPartyRegion.name.substringBefore("（")} ➔ ${targetRegion.name.substringBefore("（")}"
-                textSize = 13.5f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.parseColor("#FBBF24"))
-                setPadding(dp(ctx, 2), 0, dp(ctx, 2), dp(ctx, 6))
-            })
-
-            val directOptions = RaxiaWorldRepository.findDirectRouteOptions(db, currentPartyRegion.id, targetRegion.id, party)
-            val nonCharterDirect = directOptions.filter { it.transportMode != "airship_charter" }
-            nonCharterDirect.forEach { rt ->
-                container.addView(
-                    buildModernRouteTicketCard(ctx, db, currentPartyRegion, targetRegion, rt, pSize, state, onRefresh)
-                )
-            }
-
-            if (nonCharterDirect.isEmpty()) {
-                val plans = RaxiaWorldRepository.planMultiHopItineraries(db, currentPartyRegion.id, targetRegion.id, pSize)
-                if (plans.isNotEmpty()) {
-                    container.addView(TextView(ctx).apply {
-                        text = "🧭 自動乗継ルート提案（${plans.size}プラン）"
-                        textSize = 12f
-                        setTypeface(null, Typeface.BOLD)
-                        setTextColor(Color.parseColor("#7DD3FC"))
-                        setPadding(dp(ctx, 2), dp(ctx, 2), dp(ctx, 2), dp(ctx, 5))
-                    })
-                    plans.forEach { plan ->
-                        container.addView(
-                            buildModernMultiHopCard(ctx, db, currentPartyRegion, targetRegion, plan, state, onRefresh)
-                        )
-                    }
-                }
-            }
-
-            directOptions.filter { it.transportMode == "airship_charter" }.forEach { charterRt ->
-                container.addView(
-                    buildModernRouteTicketCard(ctx, db, currentPartyRegion, targetRegion, charterRt, pSize, state, onRefresh)
-                )
-            }
-        }
-
-        // 3. 旅の履歴アコーディオン
-        val logs = RaxiaWorldRepository.loadTravelLogs(ctx)
-        if (logs.isNotEmpty()) {
-            container.addView(TextView(ctx).apply {
-                text = if (state.isTravelLogExpanded) "▲ 旅と移動の記録（${logs.size}件）を閉じる" else "▼ 旅と移動の記録（直近${logs.size}件）を見る"
-                textSize = 11.2f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(Color.parseColor("#94A3B8"))
-                setBackgroundResource(R.drawable.bg_rpg_tile_card)
-                setPadding(dp(ctx, 12), dp(ctx, 9), dp(ctx, 12), dp(ctx, 9))
-                layoutParams = LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { topMargin = dp(ctx, 6) }
-                setOnClickListener {
-                    state.isTravelLogExpanded = !state.isTravelLogExpanded
-                    onRefresh()
-                }
-            })
-            if (state.isTravelLogExpanded) {
-                val modernLogBox = LinearLayout(ctx).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply { topMargin = dp(ctx, 6) }
-                }
-                ModernLogAndDailyLifeUiHelper.renderCompactLogPreviewInto(
-                    ctx = ctx,
-                    container = modernLogBox,
-                    maxItems = 6,
-                    onOpenFullLog = {
-                        ModernLogAndDailyLifeUiHelper.showModernAdventureLogBottomSheet(ctx) { onRefresh() }
-                    }
-                )
-                container.addView(modernLogBox)
-            }
-        }
-    }
-
-    private fun showDestinationRegionPickerDialog(
-        ctx: Context,
-        currentRegion: WorldRegion,
-        allRegions: List<WorldRegion>,
-        macroRegions: List<WorldMacroRegion>,
-        onPicked: (WorldRegion) -> Unit
-    ) {
-        val macroLabels = listOf("🌍 アルフレイム大陸 全拠点（${allRegions.size}）") +
-            macroRegions.map { m ->
-                val cnt = allRegions.count { it.macroRegionId == m.id }
-                "🗺 ${m.name}（${cnt}拠点）"
-            }
-        StyledChoiceDialog.show(
+        WorldTravelUiHelper.renderModernTravelSection(
             ctx = ctx,
-            icon = "🧭",
-            title = "向かう地方を選択（現在地: ${currentRegion.name.substringBefore("（")}）",
-            items = macroLabels.toTypedArray()
-        ) { mIdx ->
-            val filtered = if (mIdx == 0) allRegions else {
-                val mId = macroRegions[mIdx - 1].id
-                allRegions.filter { it.macroRegionId == mId }
-            }
-            val cityLabels = filtered.map { r ->
-                val mark = if (r.id == currentRegion.id) "📍[現在地] " else ""
-                "$mark${r.fullTitle}（推奨Lv.${r.recommendedLv} / ${r.defenseSwordLabel()}）"
-            }.toTypedArray()
-            StyledChoiceDialog.show(
-                ctx = ctx,
-                icon = "🏙",
-                title = "目的地を選択（乗継・直通ルートを自動表示）",
-                items = cityLabels
-            ) { cIdx ->
-                filtered.getOrNull(cIdx)?.let(onPicked)
-            }
-        }
-    }
-
-    private fun buildModernRouteTicketCard(
-        ctx: Context,
-        db: Sw25Database,
-        fromReg: WorldRegion,
-        toReg: WorldRegion,
-        route: WorldRoute,
-        partySize: Int,
-        state: State,
-        onRefresh: () -> Unit
-    ): View {
-        val totalCost = RaxiaWorldRepository.calcRoutePartyCost(route, partySize)
-        val costShort = if (totalCost == 0) "無料 (0 G)" else "計 ${fmtNum(totalCost)} G"
-        val dangerHex = when {
-            route.dangerRate >= 40 -> "#FCA5A5"
-            route.dangerRate >= 15 -> "#FDE68A"
-            else -> "#6EE7B7"
-        }
-        val btnHex = when {
-            route.dangerRate >= 45 -> "#E11D48"
-            route.transportMode in setOf("train", "train_first", "teleporter", "airship") -> "#2563EB"
-            else -> "#059669"
-        }
-
-        val card = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundResource(R.drawable.bg_rpg_tile_card)
-            setPadding(dp(ctx, 13), dp(ctx, 11), dp(ctx, 13), dp(ctx, 11))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(ctx, 8) }
-        }
-
-        // 上段：移動手段ピル ＋ 推奨Lv ＋ 行先タイトル
-        val headRow = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        headRow.addView(buildIconBadge(ctx, route.transportIcon(), "#172554", btnHex))
-
-        val titleCol = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        val pRow = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
-        pRow.addView(makePillBadge(ctx, route.transportLabel(), "#1E3A8A", "#BAE6FD"))
-        pRow.addView(makePillBadge(ctx, "到着先 推奨Lv.${toReg.recommendedLv}", "#1E293B", "#FDE68A", marginEndDp = 0))
-        titleCol.addView(pRow)
-
-        titleCol.addView(TextView(ctx).apply {
-            text = "➔ ${toReg.name.substringBefore("（")}"
-            textSize = 15f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            setPadding(0, dp(ctx, 2), 0, 0)
-        })
-        titleCol.addView(TextView(ctx).apply {
-            text = route.routeName
-            textSize = 10.8f
-            setTextColor(Color.parseColor("#7DD3FC"))
-        })
-        headRow.addView(titleCol)
-        card.addView(headRow)
-
-        // 中段：3列メトリクス（所要時間 ／ 運賃 ／ 危険度）
-        val metrics = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(ctx, 8) }
-        }
-        metrics.addView(makeMetricCell(ctx, "⏱ 所要時間", route.durationLabel(), "#F8FAFC"))
-        metrics.addView(makeMetricCell(ctx, "💰 パーティ運賃", costShort, "#FBBF24"))
-        metrics.addView(makeMetricCell(ctx, "🛡 遭遇危険度", "${route.dangerRate}%", dangerHex, marginEndDp = 0))
-        card.addView(metrics)
-
-        val descText = buildString {
-            if (route.description.isNotBlank()) append(route.description)
-            if (route.reqNote.isNotBlank()) {
-                if (isNotEmpty()) append("\n")
-                append("※").append(route.reqNote)
-            }
-        }
-        if (descText.isNotBlank()) {
-            card.addView(TextView(ctx).apply {
-                text = descText
-                textSize = 11f
-                setTextColor(Color.parseColor("#94A3B8"))
-                setPadding(0, dp(ctx, 6), 0, dp(ctx, 2))
-            })
-        }
-
-        card.addView(Button(ctx).apply {
-            minHeight = dp(ctx, 42)
-            minimumHeight = dp(ctx, 42)
-            isAllCaps = false
-            text = "${route.transportIcon()} 「${toReg.name.substringBefore("（")}」へ出発する"
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            backgroundTintList = ColorStateList.valueOf(Color.parseColor(btnHex))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(ctx, 7) }
-            setOnClickListener {
-                executeTownTravel(
-                    ctx = ctx,
-                    db = db,
-                    fromRegionId = fromReg.id,
-                    destRegion = toReg,
-                    routeTitle = "${route.routeName}［${route.transportLabel()}］",
-                    totalHours = route.hours,
-                    totalPartyCost = totalCost,
-                    dangerRate = route.dangerRate,
-                    encounterTags = route.encounterTags,
-                    needsRations = route.transportMode in setOf("walk", "mount", "sand_ship") && route.hours >= 24,
-                    state = state,
-                    onRefresh = onRefresh
-                )
-            }
-        })
-        return card
-    }
-
-    private fun buildModernMultiHopCard(
-        ctx: Context,
-        db: Sw25Database,
-        fromReg: WorldRegion,
-        toReg: WorldRegion,
-        plan: PlannedItinerary,
-        state: State,
-        onRefresh: () -> Unit
-    ): View {
-        val card = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundResource(R.drawable.bg_rpg_tile_card)
-            setPadding(dp(ctx, 13), dp(ctx, 11), dp(ctx, 13), dp(ctx, 11))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = dp(ctx, 8) }
-        }
-        card.addView(makePillBadge(ctx, "${plan.legs.size}区間乗継ルート", "#1E3A8A", "#BAE6FD"))
-        card.addView(TextView(ctx).apply {
-            text = plan.title
-            textSize = 14f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#FDE68A"))
-            setPadding(0, dp(ctx, 4), 0, dp(ctx, 3))
-        })
-        card.addView(TextView(ctx).apply {
-            text = plan.stepsSummary()
-            textSize = 11.2f
-            setLineSpacing(dpF(ctx, 2f), 1f)
-            setTextColor(Color.parseColor("#E2E8F0"))
-        })
-
-        val metrics = LinearLayout(ctx).apply {
-            orientation = LinearLayout.HORIZONTAL
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(ctx, 7) }
-        }
-        metrics.addView(makeMetricCell(ctx, "⏱ 総所要", plan.durationSummary(), "#F8FAFC"))
-        metrics.addView(makeMetricCell(ctx, "💰 総費用", "${fmtNum(plan.totalCostForParty)} G", "#FBBF24"))
-        metrics.addView(makeMetricCell(ctx, "🛡 最大危険度", "${plan.maxDangerRate}%", "#BAE6FD", marginEndDp = 0))
-        card.addView(metrics)
-
-        card.addView(Button(ctx).apply {
-            minHeight = dp(ctx, 42)
-            minimumHeight = dp(ctx, 42)
-            isAllCaps = false
-            text = "🧭 この乗継ルートで「${toReg.name.substringBefore("（")}」へ出発"
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            backgroundTintList = ColorStateList.valueOf(Color.parseColor("#2563EB"))
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = dp(ctx, 8) }
-            setOnClickListener {
-                val combinedTags = plan.legs.flatMap { it.route.encounterTags }.distinct()
-                executeTownTravel(
-                    ctx = ctx,
-                    db = db,
-                    fromRegionId = fromReg.id,
-                    destRegion = toReg,
-                    routeTitle = "${fromReg.name.substringBefore("（")}→${toReg.name.substringBefore("（")}（${plan.legs.size}区間乗継）",
-                    totalHours = plan.totalHours,
-                    totalPartyCost = plan.totalCostForParty,
-                    dangerRate = plan.maxDangerRate,
-                    encounterTags = combinedTags,
-                    needsRations = plan.totalHours >= 36,
-                    state = state,
-                    onRefresh = onRefresh
-                )
-            }
-        })
-        return card
-    }
-
-    private fun quickBuyPartyRations(ctx: Context, party: List<CharacterSheet>, onRefresh: () -> Unit) {
-        if (party.isEmpty()) {
-            Toast.makeText(ctx, "出撃パーティに冒険者が編成されていません", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val totalCost: Int = party.sumOf { pc -> val cost: Int = if (pc.race.contains("ルーンフォーク")) 100 else 50; cost }
-        val (ok, msg) = RaxiaWorldRepository.settlePartyExpense(
-            context = ctx,
-            totalGoldCost = totalCost,
-            reason = "旅の保存食／栄養カプセル（1週間分）一括補充",
-            sourceTag = "自動/旅装補給",
-            splitAcrossParty = RaxiaWorldRepository.isSplitFareEnabled(ctx)
+            db = db,
+            container = container,
+            targetRegion = targetRegion,
+            currentPartyRegion = currentPartyRegion,
+            allRegions = allRegions,
+            macroRegions = macroRegions,
+            allRoutes = allRoutes,
+            state = state,
+            onRefresh = onRefresh,
+            onOpenOrFocusMap = onFocusRegionInBrowser
         )
-        if (!ok) {
-            Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
-            return
-        }
-        val freshParty = CharacterRepository.loadPartyMembers(ctx)
-        for (pc in freshParty) {
-            val isRf = pc.race.contains("ルーンフォーク")
-            val inv = RaxiaWorldRepository.addInventoryItem(
-                pc.ownedInventory.toMutableList(),
-                if (isRf) "gear_dx_nutrition_capsule" else "gear_dx_rations_1w",
-                if (isRf) "栄養カプセル" else "保存食（1週間分）",
-                "gear",
-                "野営・生活道具",
-                if (isRf) 100 else 50,
-                1
-            )
-            CharacterRepository.upsert(ctx, pc.copy(ownedInventory = inv))
-        }
-        onRefresh()
-        Toast.makeText(ctx, "パーティ全員に1週間分の携行食を補充しました！", Toast.LENGTH_SHORT).show()
     }
 
     fun checkViscuneRiverExitLock(
@@ -2454,169 +1964,13 @@ object TownHubUiHelper {
         destRegion: WorldRegion,
         allowGmForceOverride: Boolean = false,
         onGmForced: (() -> Unit)? = null
-    ): Boolean {
-        if (currentPartyRegionId != "kolgana_vice_city" || destRegion.id == "kolgana_vice_city") return false
-        val vcState = ScenarioSaveRepository.loadState(ctx, ViceCityCampaignEngine.SCENARIO_ID)
-        if (vcState.isCompleted || ViceCityCampaignEngine.hasViscuneRiverPermit(ctx, vcState)) return false
-
-        val builder = AlertDialog.Builder(ctx)
-            .setTitle("💂 ビスクーネ河・船着き場の渡河検問")
-            .setMessage(
-                "衛兵「待て！“千年の”チェザーリ様とナグーザーバラの掟により、〈ビスクーネ渡河許可証〉を持たぬ者は南岸へ渡る舟には乗せん！」\n\n" +
-                    "① 新市街地〈黄金の盾〉で住民証＋かけら15個を納める\n" +
-                    "② 西街区チェザーリ邸で住民証＋3,000Gを支払う\n" +
-                    "③ 旧市街【12:船乗りの家】マシューの依頼を達成する\n" +
-                    "④ 旧市街【61:魔神窟】地下の古代転移装置を起動する"
-            )
-            .setPositiveButton("🏙 ヴァイスシティ探索へ") { _, _ ->
-                ctx.startActivity(
-                    Intent(ctx, GmScenarioActivity::class.java)
-                        .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, ViceCityCampaignEngine.SCENARIO_ID)
-                )
-            }
-            .setNegativeButton("とどまる", null)
-        if (allowGmForceOverride && onGmForced != null) {
-            builder.setNeutralButton("⚡ GM特権で強制移動") { _, _ -> onGmForced() }
-        }
-        builder.show()
-        return true
-    }
-
-    private fun executeTownTravel(
-        ctx: Context,
-        db: Sw25Database,
-        fromRegionId: String,
-        destRegion: WorldRegion,
-        routeTitle: String,
-        totalHours: Int,
-        totalPartyCost: Int,
-        dangerRate: Int,
-        encounterTags: List<String>,
-        needsRations: Boolean,
-        state: State,
-        onRefresh: () -> Unit
-    ) {
-        if (checkViscuneRiverExitLock(ctx, fromRegionId, destRegion)) return
-
-        val (paidOk, payMsg) = RaxiaWorldRepository.settlePartyExpense(
-            context = ctx,
-            totalGoldCost = totalPartyCost,
-            reason = "移動: $routeTitle",
-            sourceTag = "自動/移動交通費",
-            splitAcrossParty = RaxiaWorldRepository.isSplitFareEnabled(ctx)
-        )
-        if (!paidOk) {
-            Toast.makeText(ctx, payMsg, Toast.LENGTH_LONG).show()
-            return
-        }
-
-        val newCal = RaxiaWorldRepository.advanceWorldHours(
-            ctx,
-            totalHours,
-            RaxiaWorldRepository.LivingExpenseMode.TRAVELING
-        )
-        val livingSettlement = RaxiaWorldRepository.lastLivingExpenseSettlement
-        val rationNote = livingSettlement?.let { "\n" + it.summaryLine }.orEmpty()
-
-        RaxiaWorldRepository.setPartyRegion(ctx, destRegion.id)
-        RaxiaWorldRepository.appendTravelLog(
-            ctx,
-            "【移動】$routeTitle にて「${destRegion.fullTitle}」へ到着（${totalHours}時間 / 運賃計${totalPartyCost}G）。"
-        )
-
-        // 到着後は遠方ターゲットをクリアして新しい街の「🏛 施設」タブへ遷移！
-        state.remoteTravelDestId = ""
-        state.subTabIndex = 0
-        onRefresh()
-
-        val roll100 = Random.nextInt(1, 101)
-        if (dangerRate > 0 && roll100 <= dangerRate) {
-            showTravelAmbushDialog(ctx, db, destRegion, routeTitle, encounterTags, "$payMsg$rationNote\n到着時刻: ${newCal.formatDisplay()}", onRefresh)
-            return
-        }
-
-        val arrivalScenario = ScenarioSaveRepository.resolveArrivalScenarioForRegion(ctx, db, destRegion.id)
-        if (arrivalScenario != null) {
-            RaxiaWorldRepository.appendTravelLog(ctx, "【物語発生】「${destRegion.fullTitle}」到着に伴い『${arrivalScenario.title}』が発生！")
-            AlertDialog.Builder(ctx)
-                .setTitle("🏙 「${destRegion.fullTitle}」に到着！")
-                .setMessage("$payMsg$rationNote\n現在時刻: ${newCal.formatDisplay()}\n\n🎭 この街で物語『${arrivalScenario.title}』（推奨Lv.${arrivalScenario.recommendedLv}）が進行可能です！")
-                .setPositiveButton("🎭 物語へ進む") { _, _ ->
-                    ctx.startActivity(
-                        Intent(ctx, GmScenarioActivity::class.java)
-                            .putExtra(GmScenarioActivity.EXTRA_SCENARIO_ID, arrivalScenario.scenarioId)
-                    )
-                }
-                .setNegativeButton("先に街の施設を見る", null)
-                .show()
-        } else {
-            val livingToastSuffix = livingSettlement?.let { " / ${it.summaryLine}" }.orEmpty()
-            Toast.makeText(ctx, "📍 「${destRegion.fullTitle}」に到着！（${newCal.formatDisplay()}$livingToastSuffix）", Toast.LENGTH_LONG).show()
-        }
-    }
-
-    private fun showTravelAmbushDialog(
-        ctx: Context,
-        db: Sw25Database,
-        destRegion: WorldRegion,
-        routeTitle: String,
-        encounterTags: List<String>,
-        arrivalSummary: String,
-        onRefresh: () -> Unit
-    ) {
-        val party = CharacterRepository.loadPartyMembers(ctx)
-        val avgLv = party.map { it.adventurerLevel() }.average().takeIf { !it.isNaN() }?.roundToInt() ?: 3
-        val cat = when {
-            encounterTags.any { it.contains("魔神") } -> "魔神"
-            encounterTags.any { it.contains("アンデッド") } -> "アンデッド"
-            encounterTags.any { it.contains("動物") || it.contains("幻獣") } -> "幻獣"
-            else -> "蛮族"
-        }
-        val pool = db.searchMonsters(
-            category = cat,
-            minLv = (avgLv - 1).coerceAtLeast(1),
-            maxLv = (avgLv + 2).coerceAtMost(15)
-        ).ifEmpty { db.searchMonsters(minLv = 1, maxLv = 6) }
-        val foe = pool.randomOrNull() ?: return
-        val cnt = if (foe.level <= avgLv) 2 else 1
-        val bestScout = party.maxOfOrNull { maxOf(it.skillLevel("lvSco"), it.skillLevel("lvRan")) + it.agiB() } ?: 4
-        val targetDc = (foe.level + 8).coerceIn(10, 20)
-
-        AlertDialog.Builder(ctx)
-            .setTitle("⚠ 旅路での遭遇イベント！（$routeTitle）")
-            .setMessage("$arrivalSummary\n\n道中で ${foe.category}「${foe.name}」（Lv.${foe.level}）×${cnt}体 と遭遇しました！")
-            .setPositiveButton("⚔ 戦闘画面で迎撃する") { _, _ ->
-                val payload = WorldCombatPayload(
-                    sourceKind = "travel_ambush",
-                    referenceId = "ambush_${destRegion.id}",
-                    title = "【道中遭遇戦】$routeTitle vs ${foe.name}",
-                    regionId = destRegion.id,
-                    monsterIds = listOf(foe.id to cnt),
-                    swordShardsOnLeader = 0,
-                    suggestedGoldPerPc = foe.level * 150,
-                    suggestedExpPerPc = foe.level * 90,
-                    suggestedHonor = 5
-                )
-                ctx.startActivity(
-                    Intent(ctx, CombatActivity::class.java)
-                        .putExtra(CombatActivity.EXTRA_WORLD_ENCOUNTER_JSON, payload.toJsonString())
-                )
-            }
-            .setNeutralButton("🎲 スカウト/レンジャー回避(+$bestScout)") { _, _ ->
-                val d1 = Random.nextInt(1, 7)
-                val d2 = Random.nextInt(1, 7)
-                val ach = bestScout + d1 + d2
-                if (ach >= targetDc && !(d1 == 1 && d2 == 1)) {
-                    Toast.makeText(ctx, "🎲 回避成功！（達成値 $ach >= $targetDc）無事「${destRegion.name}」へ到着！", Toast.LENGTH_LONG).show()
-                } else {
-                    RaxiaWorldRepository.advanceWorldHours(ctx, 3, RaxiaWorldRepository.LivingExpenseMode.TRAVELING)
-                    onRefresh()
-                    Toast.makeText(ctx, "🎲 回避失敗（達成値 $ach < $targetDc）…3時間迂回して「${destRegion.name}」へ到着しました。", Toast.LENGTH_LONG).show()
-                }
-            }
-            .setCancelable(false)
-            .show()
-    }
+    ): Boolean = WorldTravelUiHelper.checkViscuneRiverExitLock(
+        ctx = ctx,
+        currentPartyRegionId = currentPartyRegionId,
+        destRegion = destRegion,
+        allowGmForceOverride = allowGmForceOverride,
+        onGmForced = onGmForced
+    )
 
     // =========================================================================
     // SUB-TAB 2: 👤 NPCとの会話・人脈コネクション（現代的キャラクター対話カード）

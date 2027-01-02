@@ -5,7 +5,7 @@
     android:background="@color/bg_dark"
     android:orientation="vertical">
 
-    <!-- 1. 現代的スマホRPGトップHUDヘッダー（地図開閉トグル付き・常時マップ強制を廃止） -->
+    <!-- 1. 現代的ワールドマップ上部アプリバー（現在地・世界暦・目的地検索・地図開閉・拡張管理） -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -27,8 +27,10 @@
             android:paddingHorizontal="10dp"
             android:singleLine="true"
             android:text="← 戻る"
+            android:textAllCaps="false"
             android:textColor="@color/text_primary"
-            android:textSize="11.2sp" />
+            android:textSize="11sp"
+            android:textStyle="bold" />
 
         <LinearLayout
             android:layout_width="0dp"
@@ -43,9 +45,9 @@
                 android:layout_height="wrap_content"
                 android:ellipsize="end"
                 android:singleLine="true"
-                android:text="📍 現在地: “導きの港”ハーヴェス王国"
+                android:text="📍 “導きの港”ハーヴェス王国"
                 android:textColor="@color/accent_green"
-                android:textSize="12.5sp"
+                android:textSize="12.2sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -55,23 +57,42 @@
                 android:singleLine="true"
                 android:text="☀ 第1年目 4月1日(春) 08:00"
                 android:textColor="@color/text_secondary"
-                android:textSize="10.2sp" />
+                android:textSize="10sp" />
         </LinearLayout>
 
         <Button
-            android:id="@+id/btn_world_toggle_map"
+            android:id="@+id/btn_world_search_dest"
             android:layout_width="wrap_content"
             android:layout_height="34dp"
-            android:layout_marginEnd="5dp"
-            android:backgroundTint="#0369A1"
+            android:layout_marginEnd="4dp"
+            android:backgroundTint="#0284C7"
             android:insetTop="0dp"
             android:insetBottom="0dp"
             android:minWidth="0dp"
             android:minHeight="0dp"
             android:paddingHorizontal="9dp"
             android:singleLine="true"
-            android:text="🗺 地図表示"
+            android:text="🔍 検索"
+            android:textAllCaps="false"
             android:textColor="#FFFFFF"
+            android:textSize="10.8sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btn_world_toggle_map"
+            android:layout_width="wrap_content"
+            android:layout_height="34dp"
+            android:layout_marginEnd="4dp"
+            android:backgroundTint="#1E293B"
+            android:insetTop="0dp"
+            android:insetBottom="0dp"
+            android:minWidth="0dp"
+            android:minHeight="0dp"
+            android:paddingHorizontal="8dp"
+            android:singleLine="true"
+            android:text="🗺 地図"
+            android:textAllCaps="false"
+            android:textColor="#BAE6FD"
             android:textSize="10.8sp"
             android:textStyle="bold" />
 
@@ -86,9 +107,10 @@
             android:minHeight="0dp"
             android:paddingHorizontal="8dp"
             android:singleLine="true"
-            android:text="📦 拡張"
+            android:text="📦"
+            android:textAllCaps="false"
             android:textColor="@color/accent_blue"
-            android:textSize="10.8sp"
+            android:textSize="11sp"
             android:textStyle="bold" />
     </LinearLayout>
 
@@ -97,7 +119,7 @@
         android:layout_height="1dp"
         android:background="#26334D" />
 
-    <!-- 2. メインスクロール領域（地方＆都市チップ＋折りたたみ地図＋4機能タブ） -->
+    <!-- 2. メインスクロール領域 -->
     <ScrollView
         android:id="@+id/sv_world_main"
         android:layout_width="match_parent"
@@ -111,7 +133,7 @@
             android:orientation="vertical"
             android:padding="10dp">
 
-            <!-- 地方切替チップバー（地図を閉じていても常時ワンタップ選択可） -->
+            <!-- 2.1 地方フィルタピルバー -->
             <HorizontalScrollView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -125,41 +147,46 @@
                     android:paddingBottom="5dp" />
             </HorizontalScrollView>
 
-            <!-- 地方内の街クイック選択チップ（地図を閉じていても常時表示） -->
-            <HorizontalScrollView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:scrollbars="none">
-
-                <LinearLayout
-                    android:id="@+id/container_region_quick_chips"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal"
-                    android:paddingBottom="4dp" />
-            </HorizontalScrollView>
-
-            <!-- 折りたたみ式インタラクティブ大陸地図カード（デフォルト非表示） -->
+            <!-- 2.2 インタラクティブ大陸アトラスカード（デフォルト表示・ルート発光＆フローティングHUD付き） -->
             <LinearLayout
                 android:id="@+id/layout_world_map_canvas_card"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="2dp"
                 android:background="@drawable/bg_rpg_tile_card"
                 android:orientation="vertical"
                 android:padding="6dp"
-                android:visibility="gone">
+                android:visibility="visible">
 
                 <FrameLayout
                     android:id="@+id/frame_world_map_container"
                     android:layout_width="match_parent"
-                    android:layout_height="220dp">
+                    android:layout_height="260dp">
 
                     <com.example.sw25floating.world.RaxiaMapView
                         android:id="@+id/raxia_map_view"
                         android:layout_width="match_parent"
                         android:layout_height="match_parent" />
 
+                    <!-- 左上：選択中ルート／ズーム状態オーバーレイピル -->
+                    <TextView
+                        android:id="@+id/tv_map_route_overlay_badge"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="top|start"
+                        android:layout_margin="7dp"
+                        android:background="@drawable/bg_rpg_resource_pill"
+                        android:ellipsize="end"
+                        android:maxWidth="210dp"
+                        android:paddingHorizontal="9dp"
+                        android:paddingVertical="4dp"
+                        android:singleLine="true"
+                        android:text="🌍 ラクシア大陸全図 1.4x"
+                        android:textColor="#E2E8F0"
+                        android:textSize="9.8sp"
+                        android:textStyle="bold" />
+
+                    <!-- 右上：カメラプリセットコントロール -->
                     <LinearLayout
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
@@ -170,9 +197,9 @@
                         <Button
                             android:id="@+id/btn_map_focus_current"
                             android:layout_width="wrap_content"
-                            android:layout_height="28dp"
+                            android:layout_height="29dp"
                             android:layout_marginEnd="4dp"
-                            android:backgroundTint="#CC1F2532"
+                            android:backgroundTint="#DD0F172A"
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
                             android:minWidth="0dp"
@@ -180,16 +207,17 @@
                             android:paddingHorizontal="8dp"
                             android:singleLine="true"
                             android:text="📍 現在地"
+                            android:textAllCaps="false"
                             android:textColor="@color/accent_green"
-                            android:textSize="10sp"
+                            android:textSize="9.8sp"
                             android:textStyle="bold" />
 
                         <Button
                             android:id="@+id/btn_map_overview"
                             android:layout_width="wrap_content"
-                            android:layout_height="28dp"
+                            android:layout_height="29dp"
                             android:layout_marginEnd="4dp"
-                            android:backgroundTint="#CC1F2532"
+                            android:backgroundTint="#DD0F172A"
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
                             android:minWidth="0dp"
@@ -197,38 +225,145 @@
                             android:paddingHorizontal="8dp"
                             android:singleLine="true"
                             android:text="🌐 全域"
+                            android:textAllCaps="false"
                             android:textColor="@color/text_primary"
-                            android:textSize="10sp" />
+                            android:textSize="9.8sp" />
 
                         <Button
                             android:id="@+id/btn_map_toggle_size"
                             android:layout_width="wrap_content"
-                            android:layout_height="28dp"
-                            android:backgroundTint="#CC1F2532"
+                            android:layout_height="29dp"
+                            android:backgroundTint="#DD0F172A"
                             android:insetTop="0dp"
                             android:insetBottom="0dp"
                             android:minWidth="0dp"
                             android:minHeight="0dp"
                             android:paddingHorizontal="8dp"
                             android:singleLine="true"
-                            android:text="🔍 拡大"
+                            android:text="🔍 拡大枠"
+                            android:textAllCaps="false"
                             android:textColor="@color/accent_amber"
-                            android:textSize="10sp"
+                            android:textSize="9.8sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <!-- 右下：＋／－ ズームコントロール -->
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="bottom|end"
+                        android:layout_margin="7dp"
+                        android:orientation="vertical">
+
+                        <Button
+                            android:id="@+id/btn_map_zoom_in"
+                            android:layout_width="34dp"
+                            android:layout_height="34dp"
+                            android:layout_marginBottom="4dp"
+                            android:backgroundTint="#DD0F172A"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:minHeight="0dp"
+                            android:padding="0dp"
+                            android:text="＋"
+                            android:textColor="#F8FAFC"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <Button
+                            android:id="@+id/btn_map_zoom_out"
+                            android:layout_width="34dp"
+                            android:layout_height="34dp"
+                            android:backgroundTint="#DD0F172A"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minWidth="0dp"
+                            android:minHeight="0dp"
+                            android:padding="0dp"
+                            android:text="－"
+                            android:textColor="#F8FAFC"
+                            android:textSize="14sp"
                             android:textStyle="bold" />
                     </LinearLayout>
                 </FrameLayout>
 
-                <TextView
+                <!-- 地図カラー凡例バー -->
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
+                    android:layout_marginTop="5dp"
                     android:gravity="center"
-                    android:text="★首都  ⚪都市・街  🟣奈落・魔域  ━━鉄道  ┈┈海路/空路（ピンチ拡大・タップで選択）"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="9.5sp" />
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="4dp">
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="8dp"
+                        android:text="🟢現在地"
+                        android:textColor="#6EE7B7"
+                        android:textSize="9.2sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="8dp"
+                        android:text="★首都"
+                        android:textColor="#FDE68A"
+                        android:textSize="9.2sp" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="8dp"
+                        android:text="🟣魔域"
+                        android:textColor="#E879F9"
+                        android:textSize="9.2sp" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="8dp"
+                        android:text="━鉄道"
+                        android:textColor="#F59E0B"
+                        android:textSize="9.2sp" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="8dp"
+                        android:text="┈海路"
+                        android:textColor="#38BDF8"
+                        android:textSize="9.2sp" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="▶選択経路"
+                        android:textColor="#7DD3FC"
+                        android:textSize="9.2sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
             </LinearLayout>
 
-            <!-- 3. 選択中の街・地域サマリーカード -->
+            <!-- 2.3 拠点クイック選択ピルバー（検索ボタン＋スマート候補拠点） -->
+            <HorizontalScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:id="@+id/container_region_quick_chips"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:paddingBottom="2dp" />
+            </HorizontalScrollView>
+
+            <!-- 3. 選択中の街・地域ヒーローカード（最短ルート・所要時間・運賃プレビュー内蔵） -->
             <LinearLayout
                 android:id="@+id/layout_selected_region_banner"
                 android:layout_width="match_parent"
@@ -236,7 +371,7 @@
                 android:layout_marginTop="6dp"
                 android:background="@drawable/bg_rpg_hero_stage"
                 android:orientation="vertical"
-                android:padding="12dp">
+                android:padding="13dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -251,7 +386,7 @@
                         android:layout_weight="1"
                         android:text="“導きの港”ハーヴェス王国"
                         android:textColor="#FFFFFF"
-                        android:textSize="16sp"
+                        android:textSize="16.5sp"
                         android:textStyle="bold" />
 
                     <TextView
@@ -259,7 +394,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:background="@drawable/bg_rpg_resource_pill"
-                        android:paddingHorizontal="9dp"
+                        android:paddingHorizontal="10dp"
                         android:paddingVertical="3dp"
                         android:text="📍 現在地"
                         android:textColor="@color/accent_green"
@@ -276,6 +411,20 @@
                     android:textColor="#93C5FD"
                     android:textSize="11sp" />
 
+                <TextView
+                    android:id="@+id/tv_selected_route_preview"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="7dp"
+                    android:background="@drawable/bg_stat_cell"
+                    android:paddingHorizontal="10dp"
+                    android:paddingVertical="6dp"
+                    android:text="🧭 現在地からの最短経路プレビュー"
+                    android:textColor="#FDE68A"
+                    android:textSize="10.8sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+
                 <LinearLayout
                     android:id="@+id/layout_remote_quick_actions"
                     android:layout_width="match_parent"
@@ -287,36 +436,39 @@
                     <Button
                         android:id="@+id/btn_go_travel_tab"
                         android:layout_width="0dp"
-                        android:layout_height="36dp"
-                        android:layout_marginEnd="5dp"
-                        android:layout_weight="1.25"
-                        android:backgroundTint="@color/accent_blue"
+                        android:layout_height="40dp"
+                        android:layout_marginEnd="6dp"
+                        android:layout_weight="1.35"
+                        android:backgroundTint="#0284C7"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
                         android:singleLine="true"
-                        android:text="🚂 ここへの移動手段を見る"
+                        android:text="🧭 移動プランを見る"
+                        android:textAllCaps="false"
                         android:textColor="#FFFFFF"
-                        android:textSize="11sp"
+                        android:textSize="11.5sp"
                         android:textStyle="bold" />
 
                     <Button
                         android:id="@+id/btn_gm_instant_jump"
                         android:layout_width="0dp"
-                        android:layout_height="36dp"
-                        android:layout_weight="0.9"
+                        android:layout_height="40dp"
+                        android:layout_weight="0.85"
                         android:backgroundTint="@color/surface_input"
                         android:insetTop="0dp"
                         android:insetBottom="0dp"
                         android:singleLine="true"
                         android:text="⚡ 即時滞在(GM)"
+                        android:textAllCaps="false"
                         android:textColor="@color/accent_green"
                         android:textSize="10.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>
             </LinearLayout>
 
-            <!-- 4. タウン内5機能タブバー（施設 ／ 街図［初期格納］ ／ 移動 ／ 名鑑 ／ 魔域） -->
+            <!-- 4. タウン＆地域5機能タブバー（🏛 施設 ／ 🗺 街図 ／ 🚂 移動 ／ 👤 名鑑 ／ 🕳 魔域） -->
             <LinearLayout
+                android:id="@+id/layout_world_tab_bar"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="8dp"
@@ -386,7 +538,7 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- タブコンテンツ描画コンテナ -->
+            <!-- 5. タブコンテンツ描画コンテナ -->
             <LinearLayout
                 android:id="@+id/container_world_tab_content"
                 android:layout_width="match_parent"
