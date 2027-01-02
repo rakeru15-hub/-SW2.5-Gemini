@@ -32,34 +32,37 @@ import com.example.sw25floating.data.WorldNpc
 import kotlin.math.min
 
 /**
- * 公式イラスト準拠・統一色調＆ノイズ除去済 192×192 キャラクター＆NPCポートレートレンダラー (v32)
+ * 公式フルカラー原画＋統一アートブック調 192×192 キャラクター＆NPCポートレートレンダラー (v33)
  * - ARGB_8888 フルカラー展開＋バイリニア・アンチエイリアス高品質スケーリング（ディザノイズなし）
  * - タップ時に 224dp 大判コレクターズ・ポートレートを表示するモダン BottomSheet プレビュー
- * - カテゴリチップ付きモダンキャラクターアイコン選択 BottomSheet（全21親種族＋希少種20種・職業・ラクシア人物対応）
+ * - カテゴリチップ付きモダンキャラクターアイコン選択 BottomSheet（公式フルカラー全種族・希少種20種・蛮族14種・職業・ラクシア人物対応）
  */
 object PixelArtIconRenderer {
 
     data class ModernIconSpec(
         val id: String,
         val label: String,
-        val category: String // "pc" | "race" | "companion" | "monster"
+        val category: String // "pc" | "race" | "barbaros" | "companion" | "monster"
     )
 
     val ALL_SPRITES: List<ModernIconSpec> = listOf(
-        // 職業・戦闘スタイル
-        ModernIconSpec("pc_knight", "人間・王道ファイター", "pc"),
+        // 職業・戦闘スタイル（カラー原画優先）
+        ModernIconSpec("pc_knight", "人間・ファイター（カラー剣士）", "pc"),
+        ModernIconSpec("pc_knight_paladin", "人間・重装騎士（カラー白金鎧）", "pc"),
         ModernIconSpec("pc_heavy_warrior", "重装戦士・ガーディアン", "pc"),
         ModernIconSpec("pc_fencer", "軽戦士・フェンサー／バトルダンサー", "pc"),
         ModernIconSpec("pc_spellsword", "魔法戦士・魔導騎士", "pc"),
         ModernIconSpec("pc_grappler", "拳闘士・グラップラー", "pc"),
-        ModernIconSpec("pc_archer", "弓手・シューター／レンジャー", "pc"),
-        ModernIconSpec("pc_gunner", "魔動機師・マギテックガンナー", "pc"),
+        ModernIconSpec("pc_archer", "エルフ・弓手（カラー白銀射手）", "pc"),
+        ModernIconSpec("pc_archer_cbb", "エルフ・弓手（シューター）", "pc"),
+        ModernIconSpec("pc_gunner", "人間・魔動機師（カラー銃手）", "pc"),
+        ModernIconSpec("pc_gunner_cbb", "魔動機師・二丁拳銃", "pc"),
         ModernIconSpec("pc_mage", "魔術師・ソーサラー／コンジャラー", "pc"),
         ModernIconSpec("pc_priest", "神官・プリースト", "pc"),
         ModernIconSpec("pc_fairy", "森羅導師・妖精使い（ドルイド）", "pc"),
         ModernIconSpec("pc_demonruler", "召異術師・デーモンルーラー", "pc"),
         ModernIconSpec("pc_scout", "斥候・スカウト（軽装）", "pc"),
-        ModernIconSpec("pc_scout_male", "密偵・スカウト（黒外套）", "pc"),
+        ModernIconSpec("pc_scout_male", "密偵・スカウト（クロスボウ）", "pc"),
         ModernIconSpec("pc_bard", "吟遊詩人・バード", "pc"),
         ModernIconSpec("pc_warleader", "軍師・ウォーリーダー", "pc"),
         ModernIconSpec("pc_bl_pro_grappler", "マカジャハット闘士（グラップラー）", "pc"),
@@ -72,65 +75,102 @@ object PixelArtIconRenderer {
         ModernIconSpec("attire_bl_pamana_dyed", "［伝統衣装］パマナ染めの礼装衣", "pc"),
         ModernIconSpec("attire_bl_gladiator_dress", "［伝統衣装］グラディエーターズ・バトルドレス", "pc"),
 
-        // 全種族＆『アーケインレリック』新種族・希少種20種 公式イラスト
-        ModernIconSpec("pc_elf", "エルフ", "race"),
+        // 全種族（公式フルカラー原画）＆『アーケインレリック』新種族・希少種20種
+        ModernIconSpec("pc_elf", "エルフ（カラー神官剣士）", "race"),
+        ModernIconSpec("pc_elf_f2", "エルフ（カラー魔導師）", "race"),
         ModernIconSpec("pc_elf_snow", "スノウエルフ（希少種）", "race"),
         ModernIconSpec("pc_elf_mist", "ミストエルフ（希少種・男性）", "race"),
         ModernIconSpec("pc_elf_mist_f", "ミストエルフ（希少種・女性）", "race"),
-        ModernIconSpec("pc_dwarf", "ドワーフ", "race"),
-        ModernIconSpec("pc_dark_dwarf", "ダークドワーフ（男性・黒炎鍛冶／重戦士）", "race"),
-        ModernIconSpec("pc_dark_dwarf_female", "ダークドワーフ（女性・重装戦士）", "race"),
-        ModernIconSpec("pc_tabbit", "タビット", "race"),
+        ModernIconSpec("pc_dwarf", "ドワーフ（カラー男性神官戦士）", "race"),
+        ModernIconSpec("pc_dwarf_female", "ドワーフ（カラー女性神官戦士）", "race"),
+        ModernIconSpec("pc_dwarf_veteran", "ドワーフ（カラー熟練工匠）", "race"),
+        ModernIconSpec("pc_dark_dwarf_female", "ダークドワーフ（カラー女性黒炎鍛冶師）", "race"),
+        ModernIconSpec("pc_dark_dwarf", "ダークドワーフ（男性・黒炎重戦士）", "race"),
+        ModernIconSpec("pc_tabbit", "タビット（カラー魔導師）", "race"),
+        ModernIconSpec("pc_tabbit_white", "タビット（カラー白毛学者）", "race"),
         ModernIconSpec("pc_tabbit_pika", "パイカ種タビット（希少種）", "race"),
         ModernIconSpec("pc_tabbit_ribas", "リパス種タビット（希少種）", "race"),
-        ModernIconSpec("pc_runefolk", "ルーンフォーク", "race"),
+        ModernIconSpec("pc_runefolk", "ルーンフォーク（カラー銃手）", "race"),
+        ModernIconSpec("pc_runefolk_f2", "ルーンフォーク（カラー魔動機師）", "race"),
         ModernIconSpec("pc_runefolk_guard", "護衛型ルーンフォーク（希少種）", "race"),
         ModernIconSpec("pc_runefolk_combat", "戦闘型ルーンフォーク（希少種）", "race"),
-        ModernIconSpec("pc_lildraken", "リルドラケン", "race"),
+        ModernIconSpec("pc_lildraken", "リルドラケン（カラー重戦士）", "race"),
+        ModernIconSpec("pc_lildraken_blue", "リルドラケン（カラー蒼鱗商人）", "race"),
+        ModernIconSpec("pc_lildraken_furred", "有毛種リルドラケン（カラー希少種）", "race"),
         ModernIconSpec("pc_lildraken_smallwing", "小翼種リルドラケン（希少種）", "race"),
-        ModernIconSpec("pc_lildraken_furred", "有毛種リルドラケン（希少種）", "race"),
-        ModernIconSpec("pc_nightmare", "ナイトメア", "race"),
+        ModernIconSpec("pc_nightmare", "ナイトメア（カラー男性魔法戦士）", "race"),
+        ModernIconSpec("pc_nightmare_f_color", "ナイトメア（カラー銀髪魔導騎士）", "race"),
         ModernIconSpec("pc_nightmare_shadow", "シャドウナイトメア（希少種）", "race"),
         ModernIconSpec("pc_nightmare_soleil", "ソレイユナイトメア（希少種）", "race"),
-        ModernIconSpec("pc_lycant", "リカント", "race"),
-        ModernIconSpec("pc_lycant_large_herb", "大型草食獣リカント（希少種）", "race"),
+        ModernIconSpec("pc_lycant", "リカント（カラー拳闘士）", "race"),
+        ModernIconSpec("pc_lycant_m2", "リカント（カラー金毛軽戦士）", "race"),
+        ModernIconSpec("pc_lycant_beast", "リカント（カラー獣変貌・拳闘士）", "race"),
+        ModernIconSpec("pc_lycant_large_herb", "大型草食獣リカント（カラー希少種）", "race"),
         ModernIconSpec("pc_lycant_small_herb", "小型草食獣リカント（希少種）", "race"),
-        ModernIconSpec("pc_grassrunner", "グラスランナー", "race"),
+        ModernIconSpec("pc_grassrunner", "グラスランナー（カラー吟遊詩人）", "race"),
+        ModernIconSpec("pc_grassrunner_f2", "グラスランナー（カラー竪琴奏者）", "race"),
         ModernIconSpec("pc_grassrunner_alysha", "アリーシャ（グラスランナー希少種）", "race"),
         ModernIconSpec("pc_grassrunner_krimenos", "クリメノス（グラスランナー希少種）", "race"),
-        ModernIconSpec("pc_melia", "メリア", "race"),
+        ModernIconSpec("pc_melia", "メリア（カラー女性妖精使い）", "race"),
+        ModernIconSpec("pc_melia_male", "メリア（カラー男性）", "race"),
+        ModernIconSpec("pc_melia_pink", "メリア（カラー薔薇花）", "race"),
+        ModernIconSpec("pc_melia_fungi_f", "ファンギーメリア（カラー希少種・女性）", "race"),
+        ModernIconSpec("pc_melia_fungi", "ファンギーメリア（希少種・男性）", "race"),
         ModernIconSpec("pc_melia_carnivorous", "カーニバラスメリア（希少種）", "race"),
-        ModernIconSpec("pc_melia_fungi", "ファンギーメリア（希少種・男性メリア）", "race"),
-        ModernIconSpec("pc_tiens", "ティエンス", "race"),
+        ModernIconSpec("pc_tiens", "ティエンス（カラー騎手）", "race"),
+        ModernIconSpec("pc_tiens_m2", "ティエンス（カラー重戦士）", "race"),
         ModernIconSpec("pc_tiens_mech", "ティエンス機解種（希少種）", "race"),
         ModernIconSpec("pc_tiens_demon", "ティエンス魔解種（希少種）", "race"),
-        ModernIconSpec("pc_leprechaun", "レプラカーン", "race"),
+        ModernIconSpec("pc_leprechaun", "レプラカーン（カラー錬金術師）", "race"),
+        ModernIconSpec("pc_leprechaun_f2", "レプラカーン（カラー細工師）", "race"),
         ModernIconSpec("pc_leprechaun_wanderer", "放浪種レプラカーン（希少種）", "race"),
         ModernIconSpec("pc_leprechaun_explorer", "探索種レプラカーン（希少種）", "race"),
-        ModernIconSpec("pc_spriggan", "スプリガン（通常形態・斥候／軽戦士）", "race"),
-        ModernIconSpec("pc_spriggan_giant", "スプリガン（巨人形態・重戦士）", "race"),
-        ModernIconSpec("pc_abyssborn", "アビスボーン（女性・魔法戦士）", "race"),
-        ModernIconSpec("pc_abyssborn_male", "アビスボーン（男性・戦士）", "race"),
-        ModernIconSpec("pc_hyman", "ハイマン（男性・魔導師／妖精使い）", "race"),
-        ModernIconSpec("pc_hyman_female", "ハイマン（女性・魔術師／学長）", "race"),
-        ModernIconSpec("pc_fluorite", "フロウライト（神官・聖職者）", "race"),
-        ModernIconSpec("pc_fluorite_mage", "フロウライト（魔導師・賢者）", "race"),
-        ModernIconSpec("pc_alv", "アルヴ（女性）", "race"),
+        ModernIconSpec("pc_spriggan", "スプリガン（カラー通常形態・斥候）", "race"),
+        ModernIconSpec("pc_spriggan_boy", "スプリガン（カラー通常形態・拳士）", "race"),
+        ModernIconSpec("pc_spriggan_giant", "スプリガン（カラー巨人形態・重戦士）", "race"),
+        ModernIconSpec("pc_spriggan_giant_m2", "スプリガン（カラー巨人形態・剛腕）", "race"),
+        ModernIconSpec("pc_abyssborn", "アビスボーン（カラー女性魔法戦士）", "race"),
+        ModernIconSpec("pc_abyssborn_male", "アビスボーン（カラー男性戦士）", "race"),
+        ModernIconSpec("pc_hyman", "ハイマン（カラー男性妖精使い）", "race"),
+        ModernIconSpec("pc_hyman_female", "ハイマン（カラー女性魔導師）", "race"),
+        ModernIconSpec("pc_fluorite", "フロウライト（カラー神官）", "race"),
+        ModernIconSpec("pc_fluorite_mage", "フロウライト（カラー結晶魔導師）", "race"),
+        ModernIconSpec("pc_alv", "アルヴ（カラー女性魔法剣士）", "race"),
+        ModernIconSpec("pc_alv_pink", "アルヴ（カラー女性魔術師）", "race"),
         ModernIconSpec("pc_alv_male", "アルヴ（男性）", "race"),
-        ModernIconSpec("pc_weakling", "ウィークリング", "race"),
-        ModernIconSpec("pc_weakling_garuda", "ウィークリング（ガルーダ生まれ）", "race"),
-        ModernIconSpec("pc_weakling_tannoz", "ウィークリング（タンノズ生まれ）", "race"),
-        ModernIconSpec("pc_weakling_basilisk", "ウィークリング（バジリスク生まれ）", "race"),
-        ModernIconSpec("pc_weakling_minotaur", "ウィークリング（ミノタウロス生まれ）", "race"),
-        ModernIconSpec("pc_shadow", "シャドウ（男性）", "race"),
-        ModernIconSpec("pc_shadow_female", "シャドウ（女性）", "race"),
-        ModernIconSpec("pc_soleil", "ソレイユ（女性）", "race"),
-        ModernIconSpec("pc_soleil_male", "ソレイユ（男性）", "race"),
+        ModernIconSpec("pc_weakling_garuda", "ウィークリング（カラー・ガルーダ拳闘士）", "race"),
+        ModernIconSpec("pc_weakling_garuda_m2", "ウィークリング（カラー・ガルーダ翠翼）", "race"),
+        ModernIconSpec("pc_weakling_tannoz", "ウィークリング（カラー・タンノズ男性）", "race"),
+        ModernIconSpec("pc_weakling_tannoz_f", "ウィークリング（カラー・タンノズ女性）", "race"),
+        ModernIconSpec("pc_weakling_basilisk", "ウィークリング（カラー・バジリスク男性）", "race"),
+        ModernIconSpec("pc_weakling_basilisk_f", "ウィークリング（カラー・バジリスク女性）", "race"),
+        ModernIconSpec("pc_weakling_minotaur", "ウィークリング（カラー・ミノタウロス女性騎手）", "race"),
+        ModernIconSpec("pc_weakling_minotaur_m", "ウィークリング（カラー・ミノタウロス男性重戦士）", "race"),
+        ModernIconSpec("pc_shadow", "シャドウ（カラー男性射手）", "race"),
+        ModernIconSpec("pc_shadow_female", "シャドウ（カラー女性密偵・踊り子）", "race"),
+        ModernIconSpec("pc_soleil", "ソレイユ（カラー女性戦舞士）", "race"),
+        ModernIconSpec("pc_soleil_male", "ソレイユ（カラー男性戦士）", "race"),
+
+        // 公式フルカラー蛮族種族 全14種
+        ModernIconSpec("barb_diabolo", "ディアボロ（カラー蛮族・戦士）", "barbaros"),
+        ModernIconSpec("barb_drake", "ドレイク（カラー蛮族・操霊拳闘士）", "barbaros"),
+        ModernIconSpec("barb_drake_broken", "ドレイクブロークン（カラー蛮族・神官戦士）", "barbaros"),
+        ModernIconSpec("barb_drake_dragon", "ドレイク（カラー竜化形態）", "barbaros"),
+        ModernIconSpec("barb_basilisk", "バジリスク（カラー蛮族・魔術師）", "barbaros"),
+        ModernIconSpec("barb_darktroll", "ダークトロール（カラー蛮族・神官戦士）", "barbaros"),
+        ModernIconSpec("barb_albol", "アルボル（カラー蛮族・妖精使い）", "barbaros"),
+        ModernIconSpec("barb_babayaga", "バーバヤガー（カラー蛮族・神官魔女）", "barbaros"),
+        ModernIconSpec("barb_centaur", "ケンタウロス（カラー蛮族・戦士）", "barbaros"),
+        ModernIconSpec("barb_scissorscorpion", "シザースコーピオン（カラー蛮族・魔動機師）", "barbaros"),
+        ModernIconSpec("barb_dawn", "ドーン（カラー蛮族・暗殺者）", "barbaros"),
+        ModernIconSpec("barb_kobold", "コボルド（カラー蛮族・斥候／料理人）", "barbaros"),
+        ModernIconSpec("barb_lamia", "ラミア（カラー蛮族・魔術師）", "barbaros"),
+        ModernIconSpec("barb_larva", "ラルヴァ（カラー蛮族・魔剣士）", "barbaros"),
 
         // 従者・騎獣
-        ModernIconSpec("comp_mount", "契約騎獣・ウォーホース", "companion"),
+        ModernIconSpec("comp_mount", "契約騎獣・ウォーホース（カラー）", "companion"),
         ModernIconSpec("comp_golem", "使役ゴーレム", "companion"),
-        ModernIconSpec("comp_fellow", "同行フェロー", "companion"),
+        ModernIconSpec("comp_fellow", "同行フェロー（カラー）", "companion"),
 
         // 魔物
         ModernIconSpec("mon_barbaros", "蛮族（ゴブリン・ボルグ・オーガ）", "monster"),
@@ -181,22 +221,17 @@ object PixelArtIconRenderer {
     }
 
     fun getSpriteLabel(spriteId: String): String =
-        spriteMap[spriteId]?.label ?: NpcPixelArtCatalog.getLabel(spriteId) ?: "人間・王道ファイター"
+        spriteMap[spriteId]?.label ?: NpcPixelArtCatalog.getLabel(spriteId) ?: "人間・ファイター（カラー剣士）"
 
-    /**
-     * 192×192 高精細キャラクター＆NPCポートレート Bitmap を取得（互換メソッド名維持）
-     */
     fun getRaw16x16Bitmap(spriteId: String): Bitmap {
         return NpcPixelArtCatalog.decodeModernIcon(spriteId) ?: fallbackBitmap
     }
 
+    @Suppress("UNUSED_PARAMETER")
     fun getScaledCrispBitmap(spriteId: String, pixelScale: Int = 1): Bitmap {
         return getRaw16x16Bitmap(spriteId)
     }
 
-    /**
-     * ヘクスマップ盤面の指定領域へ、アンチエイリアス円形メダリオン駒として高精細イラストを描画
-     */
     fun drawCrispSprite(canvas: Canvas, spriteId: String, dstRect: RectF) {
         val bmp = getRaw16x16Bitmap(spriteId)
         srcRect.set(0, 0, bmp.width, bmp.height)
@@ -262,7 +297,6 @@ object PixelArtIconRenderer {
             topSkill
         }
 
-        // ①種族（希少種含む） ➔ ②職業（最高技能）の順で厳密解決（異種族画像へのフォールバックなし）
         return NpcPixelArtCatalog.resolveByRaceThenJob(
             raceRaw = sheet.race,
             jobText = effectiveJob,
@@ -306,16 +340,27 @@ object PixelArtIconRenderer {
             return when {
                 nm.contains("ベネアス") -> "npc_vc_beneas"
                 nm.contains("ナグーザーバラ") -> "npc_vc_naguzabara"
-                nm.contains("ワルター") -> "art_kobold_boss"
+                nm.contains("ワルター") || nm.contains("コボルド") -> "art_kobold_boss"
                 nm.contains("デミアン") -> "npc_demian"
-                nm.contains("ゼガン") || nm.contains("ディアボロ") -> "mon_boss"
+                nm.contains("ゼガン") || nm.contains("ディアボロ") -> "race_barbaros_diabolo"
+                nm.contains("ドレイクブロークン") -> "race_barbaros_drake_broken"
+                nm.contains("ドレイク") -> if (nm.contains("竜") || unit.parts.size >= 3) "race_barbaros_drake_dragon" else "race_barbaros_drake"
+                nm.contains("バジリスク") -> "race_barbaros_basilisk"
+                nm.contains("ダークトロール") || nm.contains("トロール") -> "race_barbaros_darktroll"
+                nm.contains("アルボル") -> "race_barbaros_albol"
+                nm.contains("バーバヤガー") -> "race_barbaros_babayaga"
+                nm.contains("ケンタウロス") -> "race_barbaros_centaur"
+                nm.contains("スコーピオン") -> "race_barbaros_scissorscorpion"
+                nm.contains("ドーン") -> "race_barbaros_dawn"
+                nm.contains("ラミア") -> "race_barbaros_lamia"
+                nm.contains("ラルヴァ") || nm.contains("ヴァンパイア") || nm.contains("ノスフェラトゥ") -> "race_barbaros_larva"
                 nm.contains("ルカーシュ") || nm.contains("レブナント") -> "npc_lukasz_vanveiren"
                 nm.contains("ホムンクルス") -> "race_alv"
                 nm.contains("ガルン") || nm.contains("レッサーオーガ") -> "mon_barbaros"
                 nm.contains("ジグカーン") || nm.contains("ガルーダ") -> "npc_cyk_jigkhan"
                 nm.contains("キリアス") || nm.contains("マーティン") || nm.contains("売人") -> "race_shadow"
                 nm.contains("盗賊") || nm.contains("密偵") -> "pc_scout_male"
-                nm.contains("ドラゴン") || nm.contains("ワイバーン") || nm.contains("ドレイク") -> "mon_dragon"
+                nm.contains("ドラゴン") || nm.contains("ワイバーン") -> "mon_dragon"
                 cat.contains("アンデッド") -> "mon_undead"
                 cat.contains("魔神") -> "mon_demon"
                 cat.contains("魔動機") -> "mon_magitech"
@@ -328,9 +373,6 @@ object PixelArtIconRenderer {
         }
     }
 
-    /**
-     * 現代的スクワークル角丸＆ジュエルリム枠付きの高精細キャラクターアイコン ImageView を生成
-     */
     fun createAvatarImageView(
         context: Context,
         spriteId: String,
@@ -382,9 +424,6 @@ object PixelArtIconRenderer {
         imageView.setImageDrawable(drawable)
     }
 
-    /**
-     * 公式高精細イラストアイコンの大判コレクターズ・ポートレート BottomSheet
-     */
     fun showPortraitPreviewDialog(
         context: Context,
         spriteId: String,
@@ -410,7 +449,6 @@ object PixelArtIconRenderer {
             setPadding(dp(context, 22), dp(context, 12), dp(context, 22), dp(context, 22))
         }
 
-        // ドラッグハンドル
         root.addView(View(context).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
@@ -422,7 +460,6 @@ object PixelArtIconRenderer {
             }
         })
 
-        // 二重装飾枠つき 224dp 大判HDポートレートフレーム
         val frameOuter = LinearLayout(context).apply {
             gravity = Gravity.CENTER
             background = GradientDrawable(
@@ -510,9 +547,6 @@ object PixelArtIconRenderer {
         sheet.show()
     }
 
-    /**
-     * カテゴリ絞り込みチップ付きの現代的キャラクターアイコン選択 BottomSheet
-     */
     fun showSpritePickerDialog(
         context: Context,
         currentCustomId: String,
@@ -560,13 +594,13 @@ object PixelArtIconRenderer {
         outer.addView(headRow)
 
         outer.addView(TextView(context).apply {
-            text = "①種族（希少種含む）➔ ②職業からの自動判定、または公式高精細ポートレートから固定できます。"
+            text = "①種族➔②職業からの自動判定（公式フルカラー優先）、またはお好みの高精細ポートレートに固定できます。"
             textSize = 11.0f
             setTextColor(Color.parseColor("#94A3B8"))
             setPadding(0, dp(context, 3), 0, dp(context, 8))
         })
 
-        var activeFilter = "all" // "all" | "pc" | "race" | "npc" | "other"
+        var activeFilter = "all" // "all" | "race" | "pc" | "barbaros" | "npc" | "other"
         val chipRow = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         val chipScroll = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
@@ -584,8 +618,9 @@ object PixelArtIconRenderer {
             chipRow.removeAllViews()
             val filters = listOf(
                 "all" to "✨ すべて",
-                "pc" to "⚔ 技能・職業",
-                "race" to "🧬 全種族・希少種",
+                "race" to "🎨 全種族・希少種",
+                "pc" to "⚔ 技能・衣装",
+                "barbaros" to "😈 蛮族14種",
                 "npc" to "👑 ラクシア人物",
                 "other" to "🐉 従者・魔物"
             )
@@ -619,11 +654,14 @@ object PixelArtIconRenderer {
             if (activeFilter == "all" || activeFilter == "pc" || activeFilter == "race") {
                 items.add("" to "⚡ ①種族➔②職業から自動判定（現在: ${getSpriteLabel(autoDetectedId)}）")
             }
+            if (activeFilter == "all" || activeFilter == "race") {
+                items.addAll(ALL_SPRITES.filter { it.category == "race" }.map { it.id to "［種族］${it.label}" })
+            }
             if (activeFilter == "all" || activeFilter == "pc") {
                 items.addAll(ALL_SPRITES.filter { it.category == "pc" }.map { it.id to it.label })
             }
-            if (activeFilter == "all" || activeFilter == "race") {
-                items.addAll(ALL_SPRITES.filter { it.category == "race" }.map { it.id to "［種族］${it.label}" })
+            if (activeFilter == "all" || activeFilter == "barbaros") {
+                items.addAll(ALL_SPRITES.filter { it.category == "barbaros" }.map { it.id to "［蛮族］${it.label}" })
             }
             if (activeFilter == "all" || activeFilter == "npc") {
                 items.addAll(NpcPixelArtCatalog.NPC_PORTRAIT_META.map { it.id to "［人物］${it.label}" })
